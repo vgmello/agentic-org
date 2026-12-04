@@ -1,6 +1,6 @@
 import { M, OFFICES, P } from "../data.js";
 import { S } from "../state.js";
-import { esc, ic, iconWithTooltip, isRemoteMember, plural } from "../ui.js";
+import { esc, ic, iconWithTooltip, plural } from "../ui.js";
 import {
   NeuralOrb,
   agentSessionAvailability,
@@ -15,8 +15,11 @@ import {
 } from "./agent-profile.js";
 
 /* ---------------------------------------------------------------- Full-Screen Agent Console
-   Ball stays anchored on the left at full size (never shrunk); right pane shows live execution across
-   Main Session, spawned Subagents, running Tools, plus Direct Session Chat, with Total Session Budget & Tech. */
+   Ball stays anchored left at exact full size (never shrunk) above Total Session Budget & Tech.
+   Right workspace separates:
+   1. Selectable Agent Strip (Main session + every spawned Subagent — click any to inspect & interact)
+   2. Agent Messages & Steer composer (clean human <-> agent conversation, never drowned by tool output)
+   3. Dedicated Live Harness & Tool Stream (independent scroll, Follow-live toggle, filter chips, expandable streaming output) */
 let focusState = null;
 
 function isAgentFocusOpen() {
@@ -39,37 +42,90 @@ function fmtElapsed(sec) {
   return `${m}m ${rem < 10 ? "0" : ""}${rem}s`;
 }
 
-/* Tailored, live-feeling execution topology per agent so every agent shows realistic Main + Subagents + Tools + Budget + Tech. */
+function clockNow() {
+  return new Date().toTimeString().slice(0, 8);
+}
+
+/* Tailored execution models with realistic streaming tool outputs + per-subagent message threads */
 const AGENT_EXEC_SEED = {
   ada: {
     branch: "v1-poc · T-A112",
     capUsd: 12.0,
     mainCost: 1.12,
-    mainActiveTool: { tool: "grep_search", arg: "navWorkspace across apps/agentic-org-ui", status: "running", baseSec: 2, tokens: 1840 },
+    mainEvents: [
+      { id: "m-ev-1", kind: "harness", time: "06:44:12", title: "Session bound", detail: "External Claude Code · HQ (EU) · lease 38m remaining" },
+      { id: "m-ev-2", kind: "harness", time: "06:45:03", title: "Spawned 3 subagents", detail: "Nav Route Auditor (research), Slice Dependency Planner (planner), CSP Fixture Verifier (verifier)" },
+      {
+        id: "m-ev-3", kind: "tool", tool: "read_file", arg: "projects/ac/agents/ac-staff-engineer-ada/RULES.md",
+        status: "done", dur: "0.3s", tokens: 1820, time: "06:45:19",
+        stream: ["Loaded 142 lines · verified Tier A merge sign-off rule", "No blocking policy overrides active"],
+      },
+      {
+        id: "m-ev-4", kind: "tool", tool: "grep_search", arg: "navWorkspace across apps/agentic-org-ui/src",
+        status: "running", baseSec: 3, tokens: 1840, time: "06:48:41",
+        stream: [
+          "src/lib/shell/Sidebar.svelte:48:  const navWorkspace = derived(orgState, ...)",
+          "src/lib/shell/nav-groups.ts:19:  export const DEFAULT_NAV_WORKSPACE = ['work', 'chat', 'activity']",
+          "src/lib/shell/sidebar-order.ts:84:  persistWorkspaceOrder(navWorkspace)",
+          "Scanning remaining 18 files in src/routes/…",
+        ],
+      },
+    ],
     subagents: [
       {
         id: "sa-nav", name: "Nav Route Auditor", kind: "research", model: "Claude Sonnet", status: "running",
         ctxUsed: 24200, ctxLimit: 200000, cost: 0.18, elapsedSec: 42,
-        tools: [
-          { tool: "read_file", arg: "apps/agentic-org-ui/src/lib/shell/Sidebar.svelte", status: "running", baseSec: 1, tokens: 2400 },
-          { tool: "list_dir", arg: "apps/agentic-org-ui/src/routes", status: "done", dur: "0.3s", tokens: 620 },
-          { tool: "grep_search", arg: "aria-current in src/lib/shell", status: "done", dur: "0.4s", tokens: 910 },
+        messages: [
+          { from: "system", at: "06:45", text: "Tasked by Ada: Audit every Sidebar route against IA v2 slice order and flag broken breadcrumbs." },
+          { from: "agent", at: "06:47", text: "Mapped 14 routes in apps/agentic-org-ui/src/routes. Found 2 stale redirects under /projects/[id]/rules that still need updating to /processes. Reading Sidebar.svelte now to confirm mobile drawer parity." },
+        ],
+        events: [
+          { id: "sn-1", kind: "harness", time: "06:45:04", title: "Subagent started", detail: "Isolated read-only workspace · Claude Sonnet · 200k ctx" },
+          { id: "sn-2", kind: "tool", tool: "list_dir", arg: "apps/agentic-org-ui/src/routes", status: "done", dur: "0.2s", tokens: 620, time: "06:45:12", stream: ["home/  inbox/  work/  chat/  projects/  organization/  settings/"] },
+          { id: "sn-3", kind: "tool", tool: "grep_search", arg: "aria-current in src/lib/shell", status: "done", dur: "0.4s", tokens: 910, time: "06:46:02", stream: ["Sidebar.svelte:112  aria-current={active ? 'page' : undefined}", "MobileNav.svelte:64  aria-current={active ? 'page' : undefined}"] },
+          {
+            id: "sn-4", kind: "tool", tool: "read_file", arg: "apps/agentic-org-ui/src/lib/shell/Sidebar.svelte",
+            status: "running", baseSec: 2, tokens: 2400, time: "06:48:40",
+            stream: [
+              "Lines 1..180 loaded (6.4 KB)",
+              "Checking collapsed icon rail badges vs Inbox blocking count…",
+              "Inspecting project favorites drag reorder hook…",
+            ],
+          },
         ],
       },
       {
         id: "sa-plan", name: "Slice Dependency Planner", kind: "planner", model: "Claude Opus", status: "running",
         ctxUsed: 41600, ctxLimit: 200000, cost: 0.39, elapsedSec: 74,
-        tools: [
-          { tool: "agent-os", arg: "task deps --id T-A70 --format json", status: "running", baseSec: 3, tokens: 1120 },
-          { tool: "read_file", arg: "backlog/docs/doc-5 - v1-Implementation-Plan.md", status: "done", dur: "0.5s", tokens: 4300 },
+        messages: [
+          { from: "system", at: "06:45", text: "Tasked by Ada: Re-sequence T-A70 UI slices against IA v2 and verify backend dependencies." },
+          { from: "agent", at: "06:48", text: "Slice 1 (shell typography) and Slice 2 (Chat rail + sticky headers) can run in parallel. Pulling T-A70 dependency graph via agent-os to verify Slice 3 has no hidden backend blocker." },
+        ],
+        events: [
+          { id: "sp-1", kind: "harness", time: "06:45:05", title: "Subagent started", detail: "Inherited workspace · Claude Opus · 200k ctx" },
+          { id: "sp-2", kind: "tool", tool: "read_file", arg: "backlog/docs/doc-5 - v1-Implementation-Plan.md", status: "done", dur: "0.5s", tokens: 4300, time: "06:46:11", stream: ["Parsed 18 increments · 4 UI slices mapped to T-A70"] },
+          {
+            id: "sp-3", kind: "tool", tool: "agent-os", arg: "task deps --id T-A70 --format json",
+            status: "running", baseSec: 4, tokens: 1120, time: "06:48:38",
+            stream: [
+              "GET /api/tasks/T-A70/deps -> 200 OK (38ms)",
+              "Upstream: T-A690 (typography), T-A691 (chat parity), T-A694 (EU tooling)",
+              "Evaluating critical path…",
+            ],
+          },
         ],
       },
       {
         id: "sa-csp", name: "CSP Fixture Verifier", kind: "verifier", model: "Claude Sonnet", status: "done",
         ctxUsed: 18400, ctxLimit: 200000, cost: 0.15, elapsedSec: 58,
-        tools: [
-          { tool: "run_command", arg: "bun test csp-gates --reporter compact", status: "done", dur: "3.4s", tokens: 1290 },
-          { tool: "read_file", arg: "apps/agentic-org-ui/tests/csp.spec.ts", status: "done", dur: "0.2s", tokens: 1480 },
+        messages: [
+          { from: "system", at: "06:45", text: "Tasked by Ada: Verify CSP browser test fixtures against all 5 active themes." },
+          { from: "agent", at: "06:46", text: "All 14 CSP assertions passed across Graphite, Ocean, Report Light, Report Night, and Classic with zero inline-script violations. Ready to hand back." },
+        ],
+        events: [
+          { id: "sc-1", kind: "harness", time: "06:45:06", title: "Subagent started", detail: "Sandbox verifier · Claude Sonnet" },
+          { id: "sc-2", kind: "tool", tool: "run_command", arg: "bun test csp-gates --reporter compact", status: "done", dur: "3.4s", tokens: 1290, time: "06:46:01", stream: ["14 pass, 0 fail (3.41s)", "Zero CSP header violations across 5 themes"] },
+          { id: "sc-3", kind: "harness", time: "06:46:04", title: "Subagent completed", detail: "Returned summary to Main session (Ada)" },
         ],
       },
     ],
@@ -78,63 +134,75 @@ const AGENT_EXEC_SEED = {
     branch: "feat/codec-2a32b · T-A121",
     capUsd: 10.0,
     mainCost: 0.86,
-    mainActiveTool: { tool: "run_command", arg: "scripts/affected-tests.sh --category unit", status: "running", baseSec: 4, tokens: 2150 },
+    mainEvents: [
+      { id: "k-ev-1", kind: "harness", time: "06:42:10", title: "Session woke", detail: "Codex (gpt-6.1-sol) · Office HQ · worktree feat/codec-2a32b" },
+      { id: "k-ev-2", kind: "tool", tool: "edit_file", arg: "crates/org-proto/src/codec/decode.rs", status: "done", dur: "0.4s", tokens: 1940, time: "06:46:18", stream: ["Split decode_envelope_v1() into dedicated decoder module (+68/-54)"] },
+      {
+        id: "k-ev-3", kind: "tool", tool: "run_command", arg: "scripts/affected-tests.sh --category unit",
+        status: "running", baseSec: 5, tokens: 2150, time: "06:48:36",
+        stream: [
+          "Compiling org-proto v0.1.0 (crates/org-proto)",
+          "PASS [0.042s] org-proto::codec::encode::roundtrip_envelope",
+          "PASS [0.038s] org-proto::codec::decode::rejects_unknown_version",
+          "Running 11 remaining unit tests in org-sync…",
+        ],
+      },
+    ],
     subagents: [
       {
         id: "sa-enc", name: "Encoder Wire Diff", kind: "research", model: "gpt-6.1-sol", status: "running",
         ctxUsed: 31200, ctxLimit: 200000, cost: 0.24, elapsedSec: 51,
-        tools: [
-          { tool: "read_file", arg: "crates/org-proto/src/codec/encode.rs", status: "running", baseSec: 1, tokens: 3100 },
-          { tool: "grep_search", arg: "WireFrame::decode crates/org-proto", status: "done", dur: "0.4s", tokens: 880 },
+        messages: [
+          { from: "system", at: "06:46", text: "Tasked by Kai: Verify zero wire-byte drift between old and split encoders." },
+          { from: "agent", at: "06:48", text: "Comparing serialized frame snapshots for all 22 message variants. 19/22 byte-identical so far; checking AttachmentRef now." },
+        ],
+        events: [
+          { id: "ke-1", kind: "harness", time: "06:46:02", title: "Subagent started", detail: "Read-only sandbox · gpt-6.1-sol" },
+          { id: "ke-2", kind: "tool", tool: "read_file", arg: "crates/org-proto/src/codec/encode.rs", status: "running", baseSec: 2, tokens: 3100, time: "06:48:39", stream: ["Inspecting AttachmentRef frame serialization (lines 210..290)…"] },
         ],
       },
       {
-        id: "sa-fix", name: "Fixture Compatibility Check", kind: "verifier", model: "gpt-6.1-sol", status: "done",
+        id: "sa-fix", name: "Fixture Compat Check", kind: "verifier", model: "gpt-6.1-sol", status: "done",
         ctxUsed: 16800, ctxLimit: 200000, cost: 0.12, elapsedSec: 36,
-        tools: [
-          { tool: "run_command", arg: "cargo nextest run -p org-proto wire_compat", status: "done", dur: "2.1s", tokens: 960 },
+        messages: [
+          { from: "system", at: "06:45", text: "Tasked by Kai: Run wire_compat fixture suite." },
+          { from: "agent", at: "06:46", text: "All 32 wire_compat fixtures passed cleanly on first try." },
         ],
-      },
-    ],
-  },
-  rowan: {
-    branch: "fix/custody-lock · T-A118",
-    capUsd: 12.0,
-    mainCost: 0.94,
-    mainActiveTool: { tool: "read_file", arg: "crates/org-sync/src/custody_lease.rs", status: "running", baseSec: 2, tokens: 2890 },
-    subagents: [
-      {
-        id: "sa-lock", name: "Custody Race Reproducer", kind: "verifier", model: "Claude Opus", status: "running",
-        ctxUsed: 35400, ctxLimit: 200000, cost: 0.31, elapsedSec: 63,
-        tools: [
-          { tool: "run_command", arg: "cargo nextest run -p org-sync custody_reconnect", status: "running", baseSec: 5, tokens: 1620 },
-          { tool: "grep_search", arg: "acquire_writer_lock crates/", status: "done", dur: "0.3s", tokens: 740 },
-        ],
-      },
-      {
-        id: "sa-adr", name: "ADR Contract Cross-Check", kind: "research", model: "Claude Sonnet", status: "done",
-        ctxUsed: 19200, ctxLimit: 200000, cost: 0.14, elapsedSec: 29,
-        tools: [
-          { tool: "read_file", arg: "backlog/docs/organization-data/doc-72.md", status: "done", dur: "0.4s", tokens: 2410 },
+        events: [
+          { id: "kf-1", kind: "tool", tool: "run_command", arg: "cargo nextest run -p org-proto wire_compat", status: "done", dur: "2.1s", tokens: 960, time: "06:46:00", stream: ["Summary [2.11s] 32 tests run: 32 passed, 0 skipped"] },
         ],
       },
     ],
   },
 };
 
+/* Live simulated stream lines appended softly while running tools are active */
+const STREAM_TICKS = [
+  "… verifying frame boundary & zero regression",
+  "… inspecting sibling callers (4 matches)",
+  "… checking workspace token budget headroom",
+  "… streaming tool output batch (ok)",
+];
+
 function buildExecutionModel(aid, m, sess, avail) {
   const seed = AGENT_EXEC_SEED[aid];
   const isActive = avail.active;
+
   const subagents = seed
     ? seed.subagents.map((sa) => ({
       ...sa,
       status: isActive ? sa.status : (sa.status === "running" ? "paused" : sa.status),
-      tools: sa.tools.map((t) => ({ ...t, status: !isActive && t.status === "running" ? "paused" : t.status })),
+      messages: sa.messages.map((msg) => ({ ...msg })),
+      events: sa.events.map((ev) => ({
+        ...ev,
+        status: !isActive && ev.status === "running" ? "paused" : ev.status,
+        stream: [...(ev.stream || [])],
+      })),
     }))
     : [
       {
         id: `sa-${aid}-1`,
-        name: `${m.role} Context Reader`,
+        name: `${m.role} Researcher`,
         kind: "research",
         model: m.setup?.model || "Claude Sonnet",
         status: isActive ? "running" : "paused",
@@ -142,14 +210,22 @@ function buildExecutionModel(aid, m, sess, avail) {
         ctxLimit: 200000,
         cost: 0.16,
         elapsedSec: 34,
-        tools: [
-          { tool: "read_file", arg: m.setup?.home ? `${m.setup.home}/plan.md` : "backlog/docs/doc-5.md", status: isActive ? "running" : "paused", baseSec: 2, tokens: 1750 },
-          { tool: "agent-os", arg: "task list --mine --format json", status: "done", dur: "0.4s", tokens: 680 },
+        messages: [
+          { from: "system", at: "06:46", text: `Tasked by ${m.name}: Gather context for "${m.task || "active work"}".` },
+          { from: "agent", at: "06:47", text: "Reading current spec & recent commits to summarize constraints before editing." },
+        ],
+        events: [
+          { id: `ev-${aid}-1`, kind: "harness", time: "06:46:02", title: "Subagent started", detail: `Read-only researcher · ${m.setup?.model || "Claude Sonnet"}` },
+          {
+            id: `ev-${aid}-2`, kind: "tool", tool: "read_file", arg: m.setup?.home ? `${m.setup.home}/plan.md` : "backlog/docs/doc-5.md",
+            status: isActive ? "running" : "paused", baseSec: 2, tokens: 1750, time: "06:48:35",
+            stream: ["Reading active scope and acceptance criteria…", "Cross-checking sibling modules…"],
+          },
         ],
       },
       {
         id: `sa-${aid}-2`,
-        name: "Local Verification Runner",
+        name: "Local Check Verifier",
         kind: "verifier",
         model: "Claude Sonnet",
         status: "done",
@@ -157,44 +233,36 @@ function buildExecutionModel(aid, m, sess, avail) {
         ctxLimit: 200000,
         cost: 0.09,
         elapsedSec: 22,
-        tools: [
-          { tool: "run_command", arg: "scripts/affected-tests.sh --category unit", status: "done", dur: "1.9s", tokens: 890 },
+        messages: [
+          { from: "system", at: "06:45", text: `Tasked by ${m.name}: Run affected unit checks.` },
+          { from: "agent", at: "06:46", text: "All affected unit checks green (0 failures)." },
+        ],
+        events: [
+          { id: `ev-${aid}-3`, kind: "tool", tool: "run_command", arg: "scripts/affected-tests.sh --category unit", status: "done", dur: "1.9s", tokens: 890, time: "06:46:10", stream: ["Summary [1.92s] 18 passed, 0 failed"] },
         ],
       },
     ];
 
-  const recentSteps = sess.entries.flatMap((en) => en.steps || []).slice(-5).reverse().map((s) => ({
-    tool: s.tool,
-    arg: s.arg,
-    status: "done",
-    dur: "0.6s",
-    tokens: s.tokens,
-  }));
-
-  const mainTools = [];
-  if (isActive && (sess.busy || seed?.mainActiveTool)) {
-    mainTools.push(seed?.mainActiveTool || {
-      tool: "agent-os",
-      arg: `task inspect --focus "${m.task || "current queue"}"`,
-      status: "running",
-      baseSec: 2,
-      tokens: 1340,
-    });
-  }
-  mainTools.push(...recentSteps);
-  if (!mainTools.length) {
-    mainTools.push(
-      { tool: "read_file", arg: "AGENTS.md", status: "done", dur: "0.2s", tokens: 1240 },
-      { tool: "agent-os", arg: "context --format yaml", status: "done", dur: "0.3s", tokens: 920 },
-    );
-  }
+  const mainEvents = seed
+    ? seed.mainEvents.map((ev) => ({
+      ...ev,
+      status: !isActive && ev.status === "running" ? "paused" : ev.status,
+      stream: [...(ev.stream || [])],
+    }))
+    : [
+      { id: "m-h-1", kind: "harness", time: "06:44:00", title: "Session active", detail: `${m.setup?.runtime || "Office"} · ${m.setup?.model || "Claude Opus"}` },
+      ...(isActive ? [{
+        id: "m-t-live", kind: "tool", tool: "agent-os", arg: `task inspect --focus "${m.task || "queue"}"`,
+        status: "running", baseSec: 2, tokens: 1340, time: "06:48:30",
+        stream: ["Connected to office socket", `Inspecting active task: ${m.task || "ready queue"}…`],
+      }] : []),
+    ];
 
   const mainCost = (seed?.mainCost ?? 0.64) + (sess.stats.toolCalls * 0.03);
   const subCost = subagents.reduce((acc, s) => acc + s.cost, 0);
   const totalCost = mainCost + subCost;
   const capUsd = seed?.capUsd ?? 10.0;
-  const subTokens = subagents.reduce((acc, s) => acc + s.ctxUsed, 0);
-  const totalTokens = sess.used + subTokens;
+  const totalTokens = sess.used + subagents.reduce((acc, s) => acc + s.ctxUsed, 0);
   const officeName = m.external_session?.connected_office
     || (m.setup?.office && OFFICES[m.setup.office]?.name)
     || "HQ (EU)";
@@ -207,30 +275,59 @@ function buildExecutionModel(aid, m, sess, avail) {
     capUsd,
     totalTokens,
     officeName,
-    mainTools,
+    mainEvents,
     subagents,
   };
 }
 
-function collectRunningTools(exec, tick) {
-  const running = [];
-  exec.mainTools.forEach((t) => {
-    if (t.status === "running") running.push({ owner: "Main session", ownerId: "main", ...t, liveSec: (t.baseSec || 1) + tick });
-  });
-  exec.subagents.forEach((sa) => {
-    sa.tools.forEach((t) => {
-      if (t.status === "running") running.push({ owner: sa.name, ownerId: sa.id, ...t, liveSec: (t.baseSec || 1) + tick });
-    });
-  });
-  return running;
+function selectedAgentInfo(state) {
+  const m = M[state.aid];
+  const { exec, sess } = state;
+  if (state.selectedTarget === "main") {
+    const avail = agentSessionAvailability(state.aid);
+    const st = sess.busy || avail.active ? sess.status : { state: avail.state };
+    const stepEvents = sess.entries.flatMap((en) => (en.steps || []).map((s, i) => ({
+      id: `step-${en.id}-${i}`,
+      kind: "tool",
+      tool: s.tool,
+      arg: s.arg,
+      status: "done",
+      dur: "0.5s",
+      tokens: s.tokens,
+      time: "session",
+      stream: [`Completed ${s.tool}(${s.arg}) · +${fmtTok(s.tokens)} tokens`],
+    })));
+    return {
+      id: "main",
+      isMain: true,
+      name: m.name,
+      subtitle: `Main session · ${m.task || m.role}`,
+      model: m.setup?.model || "Claude Opus",
+      status: st.state,
+      events: [...stepEvents, ...exec.mainEvents],
+      activeTool: exec.mainEvents.find((e) => e.status === "running") || null,
+    };
+  }
+  const sa = exec.subagents.find((x) => x.id === state.selectedTarget) || exec.subagents[0];
+  return {
+    id: sa.id,
+    isMain: false,
+    name: sa.name,
+    subtitle: `Subagent (${sa.kind}) · spawned by ${m.name}`,
+    model: sa.model,
+    status: sa.status,
+    subagent: sa,
+    events: sa.events,
+    activeTool: sa.events.find((e) => e.status === "running") || null,
+  };
 }
 
+/* ---------------------------------------------------------------- Left Column (Full-Size 430px Ball + Budget & Tech) */
 function focusLeftColumnHtml(m, sess, avail, exec) {
   const st = sess.busy || avail.active ? sess.status : { state: avail.state, detail: avail.title.toLowerCase() };
   const pct = Math.round(sess.ratio * 100);
   const budgetPct = Math.min(100, Math.round((exec.totalCost / exec.capUsd) * 100));
   const canCompact = avail.active && !sess.busy;
-  const remote = isRemoteMember(focusState?.aid || m.id);
   const runtimeLabel = m.external_session
     ? `External · ${m.external_session.harness}`
     : `${m.setup?.runtime || "Office"} · Managed`;
@@ -298,130 +395,38 @@ function focusLeftColumnHtml(m, sess, avail, exec) {
   </section>`;
 }
 
-function renderToolRow(t, tick) {
-  const isRun = t.status === "running";
-  const isPaused = t.status === "paused";
-  const dur = isRun ? `${(t.baseSec || 1) + tick}s` : (isPaused ? "paused" : (t.dur || "0.4s"));
-  return `<div class="af-tool-row${isRun ? " is-running" : ""}${isPaused ? " is-paused" : ""}">
-    <span class="af-tool-dot" aria-hidden="true"></span>
-    <span class="af-tool-name">${esc(t.tool)}</span>
-    <span class="af-tool-arg" title="${esc(t.arg)}">${esc(t.arg)}</span>
-    <span class="af-tool-meta tnum">${esc(dur)} · +${fmtTok(t.tokens || 0)}</span>
-  </div>`;
-}
+/* ---------------------------------------------------------------- Right Workspace: Agent Strip + Separated Messages vs Harness */
+function renderRosterStripHtml(state) {
+  const m = M[state.aid];
+  const { exec, sess, tick, selectedTarget } = state;
+  const avail = agentSessionAvailability(state.aid);
+  const mainRunTool = exec.mainEvents.find((e) => e.status === "running");
+  const mainState = sess.busy || avail.active ? sess.status.state : avail.state;
+  const mainIsLive = ["working", "streaming", "thinking", "running"].includes(mainState) || Boolean(mainRunTool);
 
-function renderExecutionPanelHtml(m, sess, avail, exec, state) {
-  const tick = state.tick || 0;
-  const runningTools = collectRunningTools(exec, tick);
-  const runningSubs = exec.subagents.filter((s) => s.status === "running").length;
-  const totalTools = exec.mainTools.length + exec.subagents.reduce((a, s) => a + s.tools.length, 0);
-  const mainOpen = state.expandedNodes.has("main");
-  const st = sess.busy || avail.active ? sess.status : { state: avail.state };
+  const mainCard = `<button type="button" class="af-roster-card${selectedTarget === "main" ? " is-selected" : ""}" data-af-select="main" aria-pressed="${selectedTarget === "main"}">
+    <div class="af-rc-top">
+      <span class="af-rc-dot${mainIsLive ? " is-live" : ""}" aria-hidden="true"></span>
+      <span class="af-rc-name">Main · ${esc(m.name)}</span>
+      <span class="af-rc-cost tnum">${fmtUsd(exec.mainCost)}</span>
+    </div>
+    <div class="af-rc-sub mono">${mainRunTool ? `${esc(mainRunTool.tool)} · ${(mainRunTool.baseSec || 1) + tick}s` : esc(mainState)}</div>
+  </button>`;
 
-  const runningStrip = runningTools.length
-    ? `<div class="af-running-strip" aria-label="Tools currently executing">
-        <span class="af-running-hd"><span class="af-pulse-dot" aria-hidden="true"></span><b>${plural(runningTools.length, "tool", "tools")} running</b></span>
-        <div class="af-running-chips">
-          ${runningTools.map((rt) => `<button type="button" class="af-run-chip" data-af-jump="${esc(rt.ownerId)}" title="${esc(rt.owner)}: ${esc(rt.tool)} ${esc(rt.arg)}">
-            <span class="af-run-who">${esc(rt.owner)}</span>
-            <span class="af-run-tool">${esc(rt.tool)}</span>
-            <span class="af-run-sec tnum">${rt.liveSec}s</span>
-          </button>`).join("")}
-        </div>
-      </div>`
-    : `<div class="af-running-strip is-idle">
-        <span class="af-running-hd"><span class="af-idle-dot" aria-hidden="true"></span>No tools executing right now</span>
-        <span class="muted tnum">${plural(totalTools, "tool call", "tool calls")} recorded in session</span>
-      </div>`;
-
-  const mainNode = `<div class="af-node is-main${mainOpen ? " is-open" : ""}" data-af-node="main">
-    <button type="button" class="af-node-hd" data-af-toggle="main" aria-expanded="${mainOpen}">
-      <span class="af-node-chev">${ic(mainOpen ? "chev-down" : "chev-right", "ic14")}</span>
-      <span class="af-node-badge is-${esc(st.state === "streaming" || st.state === "working" || st.state === "thinking" ? "running" : st.state)}">${esc(st.state)}</span>
-      <div class="af-node-copy">
-        <div class="af-node-title">Main session <span class="af-node-task">· ${esc(m.task || "Standing by for instructions")}</span></div>
-        <div class="af-node-sub mono">${esc(m.setup?.model || "Claude Opus")} · ${fmtTok(sess.used)} ctx · ${fmtUsd(exec.mainCost)} · ${plural(exec.mainTools.length, "tool", "tools")}</div>
+  const subCards = exec.subagents.map((sa) => {
+    const runTool = sa.events.find((e) => e.status === "running");
+    const isSel = selectedTarget === sa.id;
+    return `<button type="button" class="af-roster-card${isSel ? " is-selected" : ""}" data-af-select="${esc(sa.id)}" aria-pressed="${isSel}">
+      <div class="af-rc-top">
+        <span class="af-rc-dot${sa.status === "running" ? " is-live" : sa.status === "paused" ? " is-paused" : ""}" aria-hidden="true"></span>
+        <span class="af-rc-name">${esc(sa.name)}</span>
+        <span class="af-rc-cost tnum">${fmtUsd(sa.cost)}</span>
       </div>
-    </button>
-    ${mainOpen ? `<div class="af-node-body">${exec.mainTools.map((t) => renderToolRow(t, tick)).join("")}</div>` : ""}
-  </div>`;
-
-  const subNodes = exec.subagents.map((sa) => {
-    const open = state.expandedNodes.has(sa.id);
-    const liveElapsed = sa.status === "running" ? sa.elapsedSec + tick : sa.elapsedSec;
-    const activeTool = sa.tools.find((t) => t.status === "running") || sa.tools[0];
-    return `<div class="af-node is-sub${open ? " is-open" : ""}" data-af-node="${esc(sa.id)}">
-      <button type="button" class="af-node-hd" data-af-toggle="${esc(sa.id)}" aria-expanded="${open}">
-        <span class="af-node-chev">${ic(open ? "chev-down" : "chev-right", "ic14")}</span>
-        <span class="af-node-badge is-${esc(sa.status)}">${esc(sa.status)}</span>
-        <div class="af-node-copy">
-          <div class="af-node-title">${esc(sa.name)} <span class="af-node-kind">${esc(sa.kind)}</span></div>
-          <div class="af-node-sub mono">
-            ${esc(sa.model)} · ${fmtTok(sa.ctxUsed)} ctx · ${fmtUsd(sa.cost)} · ${fmtElapsed(liveElapsed)}
-            ${!open && activeTool ? ` · <span class="af-inline-tool">${esc(activeTool.tool)}(${esc(activeTool.arg.slice(0, 34))}${activeTool.arg.length > 34 ? "…" : ""})</span>` : ""}
-          </div>
-        </div>
-      </button>
-      ${open ? `<div class="af-node-body">${sa.tools.map((t) => renderToolRow(t, tick)).join("")}</div>` : ""}
-    </div>`;
+      <div class="af-rc-sub mono">${runTool ? `${esc(runTool.tool)} · ${(runTool.baseSec || 1) + tick}s` : `${esc(sa.kind)} · ${esc(sa.status)}`}</div>
+    </button>`;
   }).join("");
 
-  return `<section class="af-exec-card" aria-label="Live execution tree">
-    <header class="af-exec-head">
-      <div class="af-exec-title-wrap">
-        <h3 class="af-exec-title">Live execution</h3>
-        <span class="af-exec-counts tnum">1 main · ${exec.subagents.length} subagents (${runningSubs} running) · ${totalTools} tools</span>
-      </div>
-      <span class="af-exec-live-tag">${runningTools.length ? "LIVE" : "IDLE"}</span>
-    </header>
-    ${runningStrip}
-    <div class="af-exec-tree">
-      ${mainNode}
-      <div class="af-sub-rail" aria-label="Spawned subagents">${subNodes}</div>
-    </div>
-  </section>`;
-}
-
-function focusRightColumnHtml(m, avail, state) {
-  const disabled = avail.active ? "" : "disabled";
-  const notice = avail.active ? "" : `<div class="callout af-notice" role="status">${ic("info", "ic20")}<div><p style="font-weight:600;color:var(--white)">${esc(avail.title)}</p><p style="font-size:0.8125rem">${esc(avail.reason)}</p></div></div>`;
-  const placeholder = avail.active ? `Message or steer ${esc(m.name)}…` : `${esc(avail.title)} — chat unavailable`;
-  const view = state.view || "split";
-
-  return `<section class="af-work-col is-view-${esc(view)}" id="af-work-col" aria-label="${esc(m.name)} live execution and session chat">
-    <header class="af-work-bar" role="toolbar" aria-label="Console view controls">
-      <div class="af-view-seg" role="tablist" aria-label="Console layout">
-        <button type="button" role="tab" aria-selected="${view === "split"}" data-af-view="split">Split view</button>
-        <button type="button" role="tab" aria-selected="${view === "exec"}" data-af-view="exec">Execution only</button>
-        <button type="button" role="tab" aria-selected="${view === "chat"}" data-af-view="chat">Chat only</button>
-      </div>
-      <div class="af-bar-actions">
-        <button type="button" class="btn ghost icon sm icon-with-tooltip af-icon-toggle" id="af-trace-toggle" aria-pressed="${!!S.consoleTools}" aria-label="Show all traces">
-          ${iconWithTooltip("Show all traces", "eye")}
-        </button>
-        <button type="button" class="btn outline sm af-exit-btn" id="af-close-btn" aria-label="Exit Console">
-          ${ic("minimize", "ic14")}<span>Exit</span>
-        </button>
-      </div>
-    </header>
-
-    <div class="af-exec-slot" id="af-exec-slot"></div>
-
-    <div class="af-chat-col" id="af-chat-col" aria-label="Chat with ${esc(m.name)}">
-      <div class="af-chat-card">
-        ${notice}
-        <div class="af-messages" id="af-messages">
-          <div class="af-thread" id="af-thread"></div>
-        </div>
-      </div>
-      <form class="af-composer-pill" id="af-prompt-form">
-        <label class="sr-only" for="af-prompt-input">Message ${esc(m.name)}</label>
-        <input class="af-input" id="af-prompt-input" placeholder="${placeholder}" autocomplete="off" ${disabled}>
-        <button type="button" class="btn outline sm" id="af-composer-stop" hidden>${ic("pause", "ic16")}Stop</button>
-        <button type="submit" class="btn primary af-send-btn" id="af-send-btn" ${disabled}>Send</button>
-      </form>
-    </div>
-  </section>`;
+  return `${mainCard}<span class="af-roster-sep" aria-hidden="true"></span>${subCards}`;
 }
 
 function focusTurnHtml(en) {
@@ -435,6 +440,178 @@ function focusTurnHtml(en) {
     ${replyHtml}
     <div class="af-turn-trace">${traceHtml}</div>
   </article>`;
+}
+
+function renderMessagesPaneContent(state) {
+  const target = selectedAgentInfo(state);
+  const avail = agentSessionAvailability(state.aid);
+  const headEl = document.getElementById("af-msg-head");
+  if (headEl) {
+    headEl.innerHTML = `<div class="af-pane-title-wrap">
+      <h3 class="af-pane-title">Messages</h3>
+      <span class="af-pane-target">${esc(target.name)}</span>
+    </div>
+    ${!target.isMain ? `<span class="af-research-tag" title="Runtime direct-steering for active subagents is being researched; prototype previews queueing a message to any subagent">Subagent · R&amp;D</span>` : `<span class="af-pane-sub">Main session</span>`}`;
+  }
+
+  const input = document.getElementById("af-prompt-input");
+  const sendBtn = document.getElementById("af-send-btn");
+  if (input) {
+    input.placeholder = !avail.active
+      ? `${avail.title} — unavailable`
+      : target.isMain
+        ? `Message or steer ${target.name}…`
+        : `Send instruction to ${target.name} (queues at next turn)…`;
+    input.disabled = !avail.active;
+  }
+  if (sendBtn) sendBtn.disabled = !avail.active;
+
+  const thread = document.getElementById("af-thread");
+  if (!thread) return;
+
+  if (target.isMain) {
+    const chatEntries = state.sess.entries.filter((en) => en.from === "you");
+    const shown = chatEntries.length ? chatEntries : state.sess.entries;
+    thread.innerHTML = shown.length
+      ? shown.map((en) => focusTurnHtml(en)).join("")
+      : `<div class="af-empty"><p>Start a conversation with ${esc(target.name)}.</p></div>`;
+  } else {
+    const msgs = target.subagent.messages || [];
+    thread.innerHTML = `
+      <div class="af-sub-banner">${ic("info", "ic14")}<span>Direct subagent interaction preview — messages steer <b>${esc(target.name)}</b> independently from Main session (runtime capability under research).</span></div>
+      ${msgs.map((msg) => {
+        if (msg.from === "you") {
+          return `<article class="af-turn"><div class="af-msg-user is-you"><div class="af-user-bubble">${esc(msg.text)}</div></div></article>`;
+        }
+        if (msg.from === "system") {
+          return `<div class="af-sys-note"><span class="mono">${esc(msg.at)}</span> ${esc(msg.text)}</div>`;
+        }
+        return `<article class="af-turn"><div class="af-sub-reply-hd"><b>${esc(target.name)}</b><span class="mono">${esc(msg.at)}</span></div><div class="af-reply-text">${esc(msg.text)}</div></article>`;
+      }).join("")}
+    `;
+  }
+}
+
+function renderHarnessPaneContent(state) {
+  const target = selectedAgentInfo(state);
+  const { harnessFilter, tick, followLive, collapsedLogs } = state;
+  const all = target.events || [];
+  const runningCount = all.filter((e) => e.status === "running").length;
+  const filtered = all.filter((e) => {
+    if (harnessFilter === "running") return e.status === "running";
+    if (harnessFilter === "tools") return e.kind === "tool";
+    if (harnessFilter === "harness") return e.kind === "harness";
+    return true;
+  });
+
+  const headEl = document.getElementById("af-har-head");
+  if (headEl) {
+    headEl.innerHTML = `<div class="af-pane-title-wrap">
+      <h3 class="af-pane-title">Harness &amp; tools</h3>
+      <span class="af-pane-target">${esc(target.name)}</span>
+      ${runningCount ? `<span class="af-exec-live-tag">${runningCount} RUNNING</span>` : `<span class="af-pane-sub">IDLE</span>`}
+    </div>
+    <button type="button" class="af-follow-btn${followLive ? " is-on" : ""}" data-af-follow aria-pressed="${followLive}" title="Lock scroll to latest streaming output">
+      <span class="af-pulse-dot" aria-hidden="true"></span><span>${followLive ? "Following live" : "Scroll paused"}</span>
+    </button>`;
+  }
+
+  const filterEl = document.getElementById("af-har-filters");
+  if (filterEl) {
+    const counts = {
+      all: all.length,
+      running: runningCount,
+      tools: all.filter((e) => e.kind === "tool").length,
+      harness: all.filter((e) => e.kind === "harness").length,
+    };
+    filterEl.innerHTML = [["all", "All"], ["running", "Running"], ["tools", "Tools"], ["harness", "Harness"]].map(([k, lbl]) =>
+      `<button type="button" class="af-fchip${harnessFilter === k ? " is-on" : ""}" data-af-hfilter="${k}" aria-pressed="${harnessFilter === k}">${lbl} <span class="tnum">${counts[k]}</span></button>`
+    ).join("");
+  }
+
+  const streamEl = document.getElementById("af-har-stream");
+  if (!streamEl) return;
+  const prevTop = streamEl.scrollTop;
+
+  streamEl.innerHTML = filtered.length
+    ? filtered.map((ev) => {
+      if (ev.kind === "harness") {
+        return `<div class="af-hev">
+          <span class="af-hev-time mono">${esc(ev.time)}</span>
+          <span class="af-hev-badge">HARNESS</span>
+          <div class="af-hev-copy"><b>${esc(ev.title)}</b> <span>${esc(ev.detail)}</span></div>
+        </div>`;
+      }
+      const isRun = ev.status === "running";
+      const isOpen = !collapsedLogs.has(ev.id);
+      const dur = isRun ? `${(ev.baseSec || 1) + tick}s` : (ev.status === "paused" ? "paused" : (ev.dur || "0.4s"));
+      const liveLines = isRun && tick > 0
+        ? [...(ev.stream || []), STREAM_TICKS[tick % STREAM_TICKS.length]]
+        : (ev.stream || []);
+      return `<div class="af-tev${isRun ? " is-running" : ""}">
+        <button type="button" class="af-tev-hd" data-af-log="${esc(ev.id)}" aria-expanded="${isOpen}">
+          <span class="af-tool-dot" aria-hidden="true"></span>
+          <span class="af-tool-name">${esc(ev.tool)}</span>
+          <span class="af-tool-arg" title="${esc(ev.arg)}">${esc(ev.arg)}</span>
+          <span class="af-tool-meta tnum">${esc(dur)} · +${fmtTok(ev.tokens || 0)}</span>
+        </button>
+        ${isOpen && liveLines.length ? `<pre class="af-tev-out">${liveLines.map((ln) => esc(ln)).join("\n")}${isRun ? '\n<span class="c-caret-blink"></span>' : ""}</pre>` : ""}
+      </div>`;
+    }).join("")
+    : `<div class="af-empty"><p>No ${esc(harnessFilter)} events for ${esc(target.name)}.</p></div>`;
+
+  if (followLive) streamEl.scrollTop = streamEl.scrollHeight;
+  else streamEl.scrollTop = prevTop;
+}
+
+function focusRightColumnHtml(m, avail, state) {
+  const disabled = avail.active ? "" : "disabled";
+  const notice = avail.active ? "" : `<div class="callout af-notice" role="status">${ic("info", "ic20")}<div><p style="font-weight:600;color:var(--white)">${esc(avail.title)}</p><p style="font-size:0.8125rem">${esc(avail.reason)}</p></div></div>`;
+  const view = state.view || "split";
+
+  return `<section class="af-work-col is-view-${esc(view)}" id="af-work-col" aria-label="${esc(m.name)} Console">
+    <header class="af-work-bar" role="toolbar" aria-label="Console view controls">
+      <div class="af-view-seg" role="tablist" aria-label="Console layout">
+        <button type="button" role="tab" aria-selected="${view === "split"}" data-af-view="split">Messages + Harness</button>
+        <button type="button" role="tab" aria-selected="${view === "messages"}" data-af-view="messages">Messages only</button>
+        <button type="button" role="tab" aria-selected="${view === "harness"}" data-af-view="harness">Harness stream</button>
+      </div>
+      <div class="af-bar-actions">
+        <button type="button" class="btn ghost icon sm icon-with-tooltip af-icon-toggle" id="af-trace-toggle" aria-pressed="${!!S.consoleTools}" aria-label="Show inline traces">
+          ${iconWithTooltip("Show inline traces", "eye")}
+        </button>
+        <button type="button" class="btn outline sm af-exit-btn" id="af-close-btn" aria-label="Exit Console">
+          ${ic("minimize", "ic14")}<span>Exit</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="af-roster-bar" id="af-roster-bar" role="group" aria-label="Active session and subagents"></div>
+
+    <div class="af-dual-panes" id="af-dual-panes">
+      <section class="af-msg-pane" aria-label="Agent messages">
+        <header class="af-pane-head" id="af-msg-head"></header>
+        <div class="af-chat-card">
+          ${notice}
+          <div class="af-messages" id="af-messages">
+            <div class="af-thread" id="af-thread"></div>
+          </div>
+        </div>
+        <form class="af-composer-pill" id="af-prompt-form">
+          <label class="sr-only" for="af-prompt-input">Message selected agent</label>
+          <input class="af-input" id="af-prompt-input" placeholder="Message or steer ${esc(m.name)}…" autocomplete="off" ${disabled}>
+          <button type="button" class="btn outline sm" id="af-composer-stop" hidden>${ic("pause", "ic16")}Stop</button>
+          <button type="submit" class="btn primary af-send-btn" id="af-send-btn" ${disabled}>Send</button>
+        </form>
+      </section>
+
+      <section class="af-har-pane" aria-label="Live harness and tool stream">
+        <header class="af-pane-head" id="af-har-head"></header>
+        <div class="af-har-filters" id="af-har-filters" role="group" aria-label="Filter harness stream"></div>
+        <div class="af-har-stream" id="af-har-stream" aria-live="off"></div>
+      </section>
+    </div>
+  </section>`;
 }
 
 function paintFocusSummary(sess, avail, exec) {
@@ -466,57 +643,52 @@ function telemetryRateLabel(stState, orb, sess) {
     const tps = Math.max(1, Math.round(orb?.tokensPerSec || sess.liveTokPerSec || 0));
     return { text: `${tps} tok/s`, live: true };
   }
-  if (stState === "thinking" || stState === "working") return { text: "1.4 Hz", live: false };
+  if (stState === "thinking" || stState === "working" || stState === "running") return { text: "1.4 Hz", live: false };
   if (stState === "compacting") return { text: "1.1 Hz", live: false };
-  if (stState === "idle") return { text: "0.4 Hz", live: false };
+  if (stState === "idle" || stState === "done") return { text: "0.4 Hz", live: false };
   return { text: "—", live: false };
 }
 
-function paintFocusTelemetry(aid, sess, orb) {
+function paintFocusTelemetry(state) {
+  const { aid, sess, orb } = state;
   const avail = agentSessionAvailability(aid);
-  const st = sess.busy || avail.active ? sess.status : { state: avail.state, detail: avail.title.toLowerCase() };
+  const target = selectedAgentInfo(state);
+  const stState = target.isMain
+    ? (sess.busy || avail.active ? sess.status.state : avail.state)
+    : target.status;
   const tel = document.getElementById("af-telemetry");
-  if (tel) tel.dataset.cstate = st.state;
-  setText("af-state-txt", st.state.toUpperCase());
-  const rate = telemetryRateLabel(st.state, orb, sess);
+  if (tel) tel.dataset.cstate = stState;
+  setText("af-state-txt", stState.toUpperCase());
+  const rate = telemetryRateLabel(stState, orb, sess);
   setText("af-tps", rate.text);
   const speedWrap = document.getElementById("af-speed");
   if (speedWrap) speedWrap.classList.toggle("is-live", rate.live);
   const cStop = document.getElementById("af-composer-stop");
-  if (cStop) cStop.hidden = !(avail.active && sess.busy);
+  if (cStop) cStop.hidden = !(avail.active && target.isMain && sess.busy);
 }
 
-function scrollFocusToBottom(force = false) {
+function scrollMessagesToBottom(force = false) {
   const box = document.getElementById("af-messages");
   if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   if (force || nearBottom) box.scrollTop = box.scrollHeight;
 }
 
-function paintFocusExecution(state) {
-  const m = M[state.aid];
+function paintRosterAndStreams(state) {
   const avail = agentSessionAvailability(state.aid);
-  const exec = buildExecutionModel(state.aid, m, state.sess, avail);
-  state.exec = exec;
-  paintFocusSummary(state.sess, avail, exec);
-  const slot = document.getElementById("af-exec-slot");
-  if (slot) slot.innerHTML = renderExecutionPanelHtml(m, state.sess, avail, exec, state);
+  paintFocusSummary(state.sess, avail, state.exec);
+  const roster = document.getElementById("af-roster-bar");
+  if (roster) roster.innerHTML = renderRosterStripHtml(state);
+  renderHarnessPaneContent(state);
 }
 
 function paintFocusAll(state, forceScroll = false) {
-  const { aid, sess, orb } = state;
-  paintFocusTelemetry(aid, sess, orb);
-  paintFocusExecution(state);
-  const thread = document.getElementById("af-thread");
-  if (!thread) return;
-  const chatEntries = sess.entries.filter((en) => en.from === "you");
-  const shown = chatEntries.length ? chatEntries : sess.entries;
-  thread.innerHTML = shown.length
-    ? shown.map((en) => focusTurnHtml(en)).join("")
-    : `<div class="af-empty"><p>Start a conversation with ${esc(M[aid].name)}.</p></div>`;
+  paintFocusTelemetry(state);
+  paintRosterAndStreams(state);
+  renderMessagesPaneContent(state);
   const traceBtn = document.getElementById("af-trace-toggle");
   if (traceBtn) traceBtn.setAttribute("aria-pressed", String(!!S.consoleTools));
-  scrollFocusToBottom(forceScroll);
+  scrollMessagesToBottom(forceScroll);
 }
 
 function bindFocusEvents(shell, state) {
@@ -529,6 +701,23 @@ function bindFocusEvents(shell, state) {
   shell.querySelector("#af-composer-stop").addEventListener("click", () => sess.stopRun());
   shell.querySelector("#af-compact-btn").addEventListener("click", () => sess.compactNow());
 
+  /* Scrolling up inside the Harness stream automatically pauses Follow-live so the user never fights streaming output */
+  const harStream = shell.querySelector("#af-har-stream");
+  if (harStream) {
+    harStream.addEventListener("scroll", () => {
+      const atBottom = harStream.scrollHeight - harStream.scrollTop - harStream.clientHeight < 28;
+      if (!atBottom && state.followLive) {
+        state.followLive = false;
+        const btn = shell.querySelector("[data-af-follow]");
+        if (btn) {
+          btn.classList.remove("is-on");
+          btn.setAttribute("aria-pressed", "false");
+          btn.querySelector("span:last-child").textContent = "Scroll paused";
+        }
+      }
+    }, { passive: true });
+  }
+
   shell.addEventListener("click", (e) => {
     const viewBtn = e.target.closest("[data-af-view]");
     if (viewBtn) {
@@ -538,20 +727,31 @@ function bindFocusEvents(shell, state) {
       shell.querySelectorAll("[data-af-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.afView === state.view)));
       return;
     }
-    const toggleBtn = e.target.closest("[data-af-toggle]");
-    if (toggleBtn) {
-      const id = toggleBtn.dataset.afToggle;
-      if (state.expandedNodes.has(id)) state.expandedNodes.delete(id);
-      else state.expandedNodes.add(id);
-      paintFocusExecution(state);
+    const selBtn = e.target.closest("[data-af-select]");
+    if (selBtn) {
+      state.selectedTarget = selBtn.dataset.afSelect;
+      state.followLive = true;
+      paintFocusAll(state, true);
+      if (state.orb) state.orb.pulse(0.45);
       return;
     }
-    const jumpBtn = e.target.closest("[data-af-jump]");
-    if (jumpBtn) {
-      const id = jumpBtn.dataset.afJump;
-      state.expandedNodes.add(id);
-      paintFocusExecution(state);
-      shell.querySelector(`[data-af-node="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const filterBtn = e.target.closest("[data-af-hfilter]");
+    if (filterBtn) {
+      state.harnessFilter = filterBtn.dataset.afHfilter;
+      renderHarnessPaneContent(state);
+      return;
+    }
+    if (e.target.closest("[data-af-follow]")) {
+      state.followLive = !state.followLive;
+      renderHarnessPaneContent(state);
+      return;
+    }
+    const logBtn = e.target.closest("[data-af-log]");
+    if (logBtn) {
+      const id = logBtn.dataset.afLog;
+      if (state.collapsedLogs.has(id)) state.collapsedLogs.delete(id);
+      else state.collapsedLogs.add(id);
+      renderHarnessPaneContent(state);
       return;
     }
   });
@@ -569,8 +769,27 @@ function bindFocusEvents(shell, state) {
     const inp = document.getElementById("af-prompt-input"), txt = inp.value.trim();
     if (!txt) return;
     inp.value = "";
-    sess.enqueue("you", "chat", txt, true);
-    scrollFocusToBottom(true);
+    const target = selectedAgentInfo(state);
+    if (target.isMain) {
+      sess.enqueue("you", "chat", txt, true);
+      scrollMessagesToBottom(true);
+    } else {
+      const sa = target.subagent;
+      const t = clockNow().slice(0, 5);
+      sa.messages.push({ from: "you", at: t, text: txt });
+      sa.events.push({ id: `steer-${Date.now()}`, kind: "harness", time: clockNow(), title: "Owner steer queued", detail: `Direct message delivered to ${sa.name}` });
+      paintFocusAll(state, true);
+      if (state.orb) state.orb.pulse(0.6);
+      setTimeout(() => {
+        if (focusState !== state) return;
+        sa.messages.push({
+          from: "agent",
+          at: clockNow().slice(0, 5),
+          text: `Got it — folding “${txt}” into my current ${sa.kind} pass and reporting back to ${M[aid].name}.`,
+        });
+        paintFocusAll(state, true);
+      }, 650);
+    }
   });
 }
 
@@ -619,11 +838,11 @@ function openAgentFocus(aid, triggerEl = null) {
   const sess = getConsoleSession(aid);
   const avail = agentSessionAvailability(aid);
   const initialExec = buildExecutionModel(aid, m, sess, avail);
-  const defaultExpanded = new Set(["main", ...initialExec.subagents.filter((s) => s.status === "running").slice(0, 1).map((s) => s.id)]);
 
   const state = {
     aid, overlay: null, orb: null, triggerEl, sess, tokenRaf: 0, pendingEntry: null,
-    view: "split", expandedNodes: defaultExpanded, tick: 0, tickTimer: 0, exec: initialExec,
+    view: "split", selectedTarget: "main", harnessFilter: "all", followLive: true,
+    collapsedLogs: new Set(), tick: 0, tickTimer: 0, exec: initialExec,
   };
   focusState = state;
 
@@ -664,18 +883,20 @@ function openAgentFocus(aid, triggerEl = null) {
       state.tokenRaf = 0;
       const cur = state.pendingEntry;
       if (!cur || focusState !== state) return;
-      const el = document.querySelector(`#af-thread [data-af-reply="${CSS.escape(cur.id)}"]`);
-      if (el) el.innerHTML = `${esc(cur.reply)}${cur.streaming ? '<span class="c-caret-blink"></span>' : ""}`;
-      paintFocusTelemetry(aid, sess, orb);
-      scrollFocusToBottom(false);
+      if (state.selectedTarget === "main") {
+        const el = document.querySelector(`#af-thread [data-af-reply="${CSS.escape(cur.id)}"]`);
+        if (el) el.innerHTML = `${esc(cur.reply)}${cur.streaming ? '<span class="c-caret-blink"></span>' : ""}`;
+        scrollMessagesToBottom(false);
+      }
+      paintFocusTelemetry(state);
     });
   };
 
-  /* Live 1-second timer advances elapsed counters for active tools and running subagents */
+  /* 1s live timer updates active tool elapsed seconds + live streaming log lines without disturbing Messages */
   state.tickTimer = setInterval(() => {
     if (focusState !== state) return;
     state.tick += 1;
-    paintFocusExecution(state);
+    paintRosterAndStreams(state);
   }, 1000);
 
   bindFocusEvents(shell, state);

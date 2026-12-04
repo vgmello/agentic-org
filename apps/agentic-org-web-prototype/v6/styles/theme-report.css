@@ -688,9 +688,11 @@ html[data-theme="report"] .af-shell { background: radial-gradient(circle at 18% 
 html[data-theme="report"] .af-chat-card,
 html[data-theme="report"] .af-composer-pill,
 html[data-theme="report"] .af-session-card,
-html[data-theme="report"] .af-exec-card { background: #FFFFFF; box-shadow: inset 0 0 0 1px #DCE2EC, 0 8px 24px -16px rgba(11, 16, 27, .12); }
+html[data-theme="report"] .af-har-pane { background: #FFFFFF; box-shadow: inset 0 0 0 1px #DCE2EC, 0 8px 24px -16px rgba(11, 16, 27, .12); }
+html[data-theme="report"] .af-roster-card { background: #FFFFFF; box-shadow: inset 0 0 0 1px #DCE2EC; }
+html[data-theme="report"] .af-roster-card.is-selected { background: #EEF4FA; box-shadow: inset 0 0 0 1.5px #2B6CB0; }
 html[data-theme="report"] .af-telemetry { background: #FFFFFF; box-shadow: inset 0 0 0 1px #DCE2EC; }
-html[data-theme="report"] .af-node-body { background: #F6F8FB; }
+html[data-theme="report"] .af-tev-out { background: #F5F7FA; color: #1E293B; }
 html[data-theme="report"] .af-view-seg button[aria-selected="true"] { background: #FFFFFF; color: #0B101B; box-shadow: 0 1px 4px rgba(11, 16, 27, .08), inset 0 0 0 1px #DCE2EC; }
 html[data-theme="report"] .c-trace-panel { background: #F4F6F9; box-shadow: inset 0 0 0 1px #E2E7EF; }
 html[data-theme="report"] .af-msg-user.is-you .af-user-bubble { background: #EEF4FA; color: #0B101B; box-shadow: inset 0 0 0 1px #C5D4E6; }
