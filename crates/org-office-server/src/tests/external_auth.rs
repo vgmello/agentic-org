@@ -273,6 +273,25 @@ fn directory_and_presence_expose_only_the_public_external_lease_summary() {
         "expiring"
     );
     assert!(renewed["active"].as_bool().unwrap());
+    // Model a pause committed before the lease-revocation hook runs.
+    use org_proto::hiring::{AgentSetStatus, AgentSetStatusParams};
+    let pause = Request::new::<AgentSetStatus>(
+        7,
+        &AgentSetStatusParams {
+            command_id: w.office.mint_id().to_string(),
+            member_id: w.ada.clone(),
+            expected_version: card(&ok_value(grant_call::<Who>(&w, &params)), &w.ada)["revision"]
+                .as_u64()
+                .unwrap(),
+            paused: true,
+        },
+    )
+    .unwrap();
+    ok_value(
+        w.office
+            .dispatch_hiring_rpc(Some(&w.owner), &pause)
+            .unwrap(),
+    );
     let revoked = ok_value(grant_call::<MemberExternalRevoke>(
         &w,
         &MemberExternalRevokeParams {
@@ -284,6 +303,7 @@ fn directory_and_presence_expose_only_the_public_external_lease_summary() {
     assert_eq!(revoked["revoked"], true);
     let after_revoke = card(&ok_value(grant_call::<Who>(&w, &params)), &w.ada);
     assert_eq!(after_revoke["session_mode"], "office_managed");
+    assert_eq!(after_revoke["presence"], "paused");
     assert!(after_revoke.get("external_session").is_none());
     let changes = ok_value(grant_call::<ChatEventsPoll>(
         &w,
@@ -301,6 +321,7 @@ fn directory_and_presence_expose_only_the_public_external_lease_summary() {
         .find(|e| e["member_id"] == w.ada)
         .unwrap();
     assert_eq!(changed["session_mode"], "office_managed");
+    assert_eq!(changed["presence"], after_revoke["presence"]);
     assert!(changed.get("external_session").is_none());
 }
 

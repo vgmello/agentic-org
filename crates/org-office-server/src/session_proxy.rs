@@ -236,29 +236,34 @@ pub(crate) struct ExternalAuth(
 
 impl ExternalAuth {
     fn publish_presence(&self, member: &str) {
-        use org_proto::directory::MemberPresence;
-        let placement = org_office::resolve_employee_office(&self.1, member).ok();
+        let overlay = crate::wake_bridge::SessionRuntimeOverlay::new(Arc::clone(&self.0));
+        let params = org_proto::directory::WhoParams {
+            member: Some(member.to_owned()),
+            ..Default::default()
+        };
+        let Ok(Ok(result)) = self.1.who_with_runtime(&params, &overlay) else {
+            return;
+        };
+        let Some(card) = result.members.into_iter().next() else {
+            return;
+        };
         let (mode, external) = crate::wake_bridge::session_summary(
             &self.1,
             &self.0,
             member,
-            org_proto::MemberKind::Agent,
-            placement.as_deref(),
+            card.kind,
+            card.office.as_ref().map(|o| o.id.as_str()),
         );
-        let runtime = self.0.member_runtime_presence(member);
-        let presence = runtime
-            .as_ref()
-            .map_or(MemberPresence::Available, |r| r.presence);
         self.2
             .publish_presence(org_proto::directory::MemberPresenceChangedData {
-                member_id: member.to_owned(),
+                member_id: card.id,
                 session_mode: mode,
                 external_session: external,
-                presence,
+                presence: card.presence,
                 last_seen_at: org_office::format_rfc3339_ms(crate::wake_bridge::now_ms()),
-                status: runtime.as_ref().and_then(|r| r.status.clone()),
-                status_expires_at: runtime.as_ref().and_then(|r| r.status_expires_at.clone()),
-                current_task_id: runtime.and_then(|r| r.current_task_id),
+                status: card.status,
+                status_expires_at: card.status_expires_at,
+                current_task_id: card.current_task_id,
             });
     }
 }
