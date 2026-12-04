@@ -268,9 +268,9 @@ test(
 			return ids;
 		});
 		await message.hover();
-		await message.getByRole('button', { name: 'React Seen', exact: true }).click();
-		await expect(message.getByRole('button', { name: 'Seen, 1', exact: true })).toBeVisible();
-		await expect(message.getByRole('button', { name: 'Seen, 1', exact: true })).toHaveAttribute(
+		await message.getByRole('button', { name: 'React OK', exact: true }).click();
+		await expect(message.getByRole('button', { name: 'OK, 1', exact: true })).toBeVisible();
+		await expect(message.getByRole('button', { name: 'OK, 1', exact: true })).toHaveAttribute(
 			'aria-pressed',
 			'true'
 		);

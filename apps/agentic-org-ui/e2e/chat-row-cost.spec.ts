@@ -18,7 +18,7 @@ test('MEM-2 CHAT-14: the resting action entry is accessible and keyboard use kee
 	await expect(trigger).toHaveCSS('outline-style', 'solid');
 	await expect(trigger).toHaveCSS('outline-width', '2px');
 	await shot(page, 'mem2-keyboard-entry', { context: row });
-	for (const name of ['React Seen', 'React Looking', 'Reply in thread']) {
+	for (const name of ['React OK', 'React Looking', 'Reply in thread']) {
 		await page.keyboard.press(buttonTabKey(page));
 		await expect(row.getByRole('button', { name, exact: true })).toBeFocused();
 	}
@@ -39,7 +39,7 @@ test('MEM-2 CHAT-14: the secondary toolbar mounts on hover or focus and leaves a
 	await openChat(page, 1280, 1, '/chat?c=c-general');
 	await page.mouse.move(0, 0);
 	const row = page.getByTestId('message').filter({ hasText: 'Ready for review: create-org' });
-	const react = row.getByRole('button', { name: 'React Seen', exact: true });
+	const react = row.getByRole('button', { name: 'React OK', exact: true });
 	await expect(row.getByTestId('message-menu')).toHaveCount(1);
 	await expect(react).toHaveCount(0);
 	await shot(page, 'mem2-resting-row', { context: row });
@@ -68,7 +68,7 @@ for (const entry of ['keyboard Reply', 'menu Reply'] as const) {
 		if (entry === 'menu Reply') {
 			await trigger.press('Enter');
 			await page.mouse.move(0, 0);
-			await expect(row.locator('button[aria-label="React Seen"]')).toBeVisible();
+			await expect(row.locator('button[aria-label="React OK"]')).toBeVisible();
 			await page.getByRole('menuitem', { name: 'Reply in thread', exact: true }).click();
 		} else {
 			await reply.focus();
@@ -79,7 +79,7 @@ for (const entry of ['keyboard Reply', 'menu Reply'] as const) {
 		await panel.getByRole('button', { name: 'Close thread', exact: true }).focus();
 		await page.mouse.move(0, 0);
 		await expect.poll(() => original!.evaluate(node => node.isConnected)).toBe(true);
-		await expect(row.locator('button[aria-label="React Seen"]')).toHaveCount(1);
+		await expect(row.locator('button[aria-label="React OK"]')).toHaveCount(1);
 		await panel.getByTestId('message').first().getByTestId('message-menu').click();
 		await expect(page.getByRole('menuitem', { name: 'Reply in thread', exact: true })).toHaveCount(0);
 		await page.keyboard.press('Escape');
@@ -91,7 +91,7 @@ for (const entry of ['keyboard Reply', 'menu Reply'] as const) {
 		await shot(page, `mem2-${entry.replaceAll(' ', '-')}-thread-return`, { context: row });
 		await page.mouse.move(0, 0);
 		await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Chat', exact: true }).focus();
-		await expect(row.locator('button[aria-label="React Seen"]')).toHaveCount(0);
+		await expect(row.locator('button[aria-label="React OK"]')).toHaveCount(0);
 	});
 }
 
@@ -108,7 +108,7 @@ for (const [into, title, finish] of [['bug', 'Report a bug', 'Cancel'], ['bug', 
 		await expect(dialog).toBeVisible();
 		await expect(dialog.getByRole('textbox').first()).toBeFocused();
 		await page.mouse.move(0, 0);
-		await expect(row.locator('button[aria-label="React Seen"]')).toHaveCount(1);
+		await expect(row.locator('button[aria-label="React OK"]')).toHaveCount(1);
 		await shot(page, `mem2-row-dialog-${into}-${finish.replaceAll(' ', '-')}-open`);
 		await dialog.getByRole('button', { name: finish, exact: true }).click();
 		await expect(dialog).toHaveCount(0);
@@ -116,7 +116,7 @@ for (const [into, title, finish] of [['bug', 'Report a bug', 'Cancel'], ['bug', 
 		await expect.poll(() => original!.evaluate(node => document.activeElement === node)).toBe(true);
 		await shot(page, `mem2-row-dialog-${into}-${finish.replaceAll(' ', '-')}-return`, { context: row });
 		await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Chat', exact: true }).focus();
-		await expect(row.locator('button[aria-label="React Seen"]')).toHaveCount(0);
+		await expect(row.locator('button[aria-label="React OK"]')).toHaveCount(0);
 	});
 }
 
@@ -125,7 +125,7 @@ for (const offline of [false, true]) {
 		await openChat(page, 1280, 1, `/chat?c=c-general${offline ? '&chat=offline' : ''}`);
 		const row = page.getByTestId('message-list').getByTestId('message').filter({ hasText: 'Ready for review: create-org' });
 		const trigger = row.getByTestId('message-menu');
-		for (const reaction of ['Seen', 'Looking']) {
+		for (const reaction of ['OK', 'Looking']) {
 			await trigger.click();
 			const item = page.getByRole('menuitem', { name: `React ${reaction}`, exact: true });
 			if (offline) {
@@ -136,7 +136,7 @@ for (const offline of [false, true]) {
 			} else {
 				await expect(item).toBeEnabled();
 				await item.click();
-				await expect(row.getByRole('button', { name: `${reaction}, ${reaction === 'Seen' ? 2 : 1}`, exact: true })).toHaveAttribute('aria-pressed', 'true');
+				await expect(row.getByRole('button', { name: `${reaction}, ${reaction === 'OK' ? 2 : 1}`, exact: true })).toHaveAttribute('aria-pressed', 'true');
 				await expect(trigger).toBeFocused();
 				await shot(page, `mem2-menu-reacted-${reaction}`, { context: row });
 			}
