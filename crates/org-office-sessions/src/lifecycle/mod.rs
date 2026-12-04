@@ -42,14 +42,10 @@ struct DispatchWakeGuard {
 impl DispatchWakeGuard {
     fn try_acquire(set: &Arc<Mutex<HashSet<String>>>, employee_id: &str) -> Option<Self> {
         let mut guard = set.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.insert(employee_id.to_owned()) {
-            Some(Self {
-                set: Arc::clone(set),
-                employee_id: employee_id.to_owned(),
-            })
-        } else {
-            None
-        }
+        guard.insert(employee_id.to_owned()).then(|| Self {
+            set: Arc::clone(set),
+            employee_id: employee_id.to_owned(),
+        })
     }
 }
 
@@ -64,15 +60,12 @@ impl SessionManager {
     /// `true` while the office-wide hold, or a budget hold on the agent or on any of
     /// `task_refs`, blocks new autonomous turns for `employee_id`.
     fn is_budget_held_for(&self, employee_id: &str, task_refs: &[&str]) -> bool {
-        if self
+        let held = self
             .budget_hold
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .is_some()
-        {
-            return true;
-        }
-        wake_turn::office_budget_held(&self.office, employee_id, task_refs)
+            .is_some();
+        held || wake_turn::office_budget_held(&self.office, employee_id, task_refs)
     }
 
     /// Enqueues or immediately dispatches an autonomous wake item for `target_employee_id`
@@ -482,28 +475,21 @@ impl SessionManager {
     }
 }
 
-/// Spawns a lightweight background wake-retry thread that sleeps in short 50ms slices so
-/// office shutdown is never blocked (`Low #15`, `WAKE-4`, `LIVE-3`). Held members back off per
-/// [`WakeBackoff`] (`TASK-333.3`).
+/// Parks between retry scans. Unpark the thread after setting the shutdown flag.
 pub fn spawn_wake_retry_loop(
     manager: Arc<SessionManager>,
     stopping: Arc<std::sync::atomic::AtomicBool>,
     interval: Duration,
 ) -> Option<std::thread::JoinHandle<()>> {
     SessionManager::attach_self(&manager);
-    let slice = Duration::from_millis(50);
+    let interval = interval.max(Duration::from_millis(50));
     std::thread::Builder::new()
         .name("org-wake-retry".into())
         .spawn(move || {
             let mut backoff = WakeBackoff::default();
             while !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                manager.process_due_wakes_backoff_now(&mut backoff);
-                let mut slept = Duration::ZERO;
-                while slept < interval && !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                    let step = slice.min(interval.saturating_sub(slept));
-                    std::thread::sleep(step);
-                    slept += step;
-                }
+                manager.process_due_wakes_with_backoff(&mut backoff, now_ms());
+                std::thread::park_timeout(interval);
             }
         })
         .ok()
