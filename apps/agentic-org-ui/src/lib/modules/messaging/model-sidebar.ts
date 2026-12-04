@@ -75,6 +75,7 @@ export function chatContext(
 export const SYSTEM_NAME = 'System';
 
 export const nameOf = (ctx: ChatContext, id: string): string => {
+	if (!id.trim()) return '';
 	if (id === 'default') return 'Default';
 	if (id === OFFICE) return SYSTEM_NAME;
 	const name = memberOf(ctx, id)?.name?.trim();

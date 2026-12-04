@@ -84,7 +84,7 @@ impl ReviewInboxSource {
         let snapshot = (self.snapshot_fn)()?;
         let caller = ensure_active_human_caller(&self.office, &snapshot, caller_id)?;
         let projects = load_projects_by_id(&self.office)?;
-        let ctx = CallerOrgContext::build(&snapshot, caller, &projects);
+        let ctx = CallerOrgContext::build(&self.office, &snapshot, caller, &projects);
         let candidates = list_active_reviews(&self.office, caller_id)?;
 
         let mut all_items = Vec::new();
@@ -153,6 +153,7 @@ enum ReviewReason {
 }
 
 struct CallerOrgContext<'a> {
+    office: &'a Office,
     caller: &'a Member,
     members_by_id: HashMap<&'a str, &'a Member>,
     team_parents: HashMap<&'a str, Option<&'a str>>,
@@ -163,6 +164,7 @@ struct CallerOrgContext<'a> {
 
 impl<'a> CallerOrgContext<'a> {
     fn build(
+        office: &'a Office,
         snapshot: &'a OrgSnapshot,
         caller: &'a Member,
         projects: &'a HashMap<String, ProjectRecord>,
@@ -193,6 +195,7 @@ impl<'a> CallerOrgContext<'a> {
         }
 
         Self {
+            office,
             caller,
             members_by_id,
             team_parents,
@@ -270,17 +273,24 @@ impl<'a> CallerOrgContext<'a> {
             == Some(self.caller.id.as_str())
     }
 
-    fn display_name(&self, member_id: &str) -> String {
-        let raw = self
-            .members_by_id
-            .get(member_id)
-            .map_or("Member", |m| m.name.as_str());
-        let safe = sanitize_display(raw);
-        if safe.is_empty() {
-            "Member".to_owned()
-        } else {
-            safe
+    fn resolved_member_name(&self, member_id: &str) -> Option<String> {
+        if let Some(member) = self.members_by_id.get(member_id) {
+            let safe = sanitize_display(&member.name);
+            if !safe.is_empty() {
+                return Some(safe);
+            }
         }
+        self.office
+            .load_employee(member_id)
+            .ok()
+            .flatten()
+            .map(|e| sanitize_display(&e.name))
+            .filter(|name| !name.is_empty())
+    }
+
+    fn display_name(&self, member_id: &str) -> String {
+        self.resolved_member_name(member_id)
+            .unwrap_or_else(|| "Member".to_owned())
     }
 
     fn review_team_id(&self, review: &ReviewView, reason: &ReviewReason) -> Option<String> {
@@ -596,9 +606,7 @@ fn build_review_inbox_item(
     };
     let member_name = member
         .as_deref()
-        .and_then(|id| ctx.members_by_id.get(id))
-        .map(|m| sanitize_display(&m.name))
-        .filter(|name| !name.is_empty());
+        .and_then(|id| ctx.resolved_member_name(id));
     let team = ctx.review_team_id(review, &reason);
     let actions = build_review_actions(review, &reason, ctx.caller.id.as_str());
     let created_at_ms = org_office::parse_rfc3339_ms(&review.updated_at)

@@ -390,6 +390,7 @@ fn collector_bounds_source_text_before_returning_it() {
         }
         fn read(&self, _: &Query<'_>) -> Result<SourceRead, SourceFailure> {
             let mut row = item("org:long");
+            row.member_name = Some("\u{6}".repeat(128));
             row.summary = "é".repeat(512);
             row.context = Some("\u{1}".repeat(2048));
             row.recommendation = Some("\"".repeat(1024));
@@ -424,6 +425,7 @@ fn collector_bounds_source_text_before_returning_it() {
     let (_, page) = read(&Clock::new("instance".into()), &[&Long], &query);
     let row = &page.items[0];
     for (text, cap) in [
+        (row.member_name.as_ref().unwrap(), 128),
         (&row.summary, 512),
         (row.context.as_ref().unwrap(), 2048),
         (row.recommendation.as_ref().unwrap(), 1024),

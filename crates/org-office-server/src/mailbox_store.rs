@@ -334,8 +334,13 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
     // An office notice (a `delivery_failed`, say) is never replied to.
     let replyable = header.from_member_id != org_proto::msg::OFFICE_SENDER
         && header.kind != org_proto::msg::KIND_DELIVERY_FAILED;
-    let member_name =
-        (!header.from_display_name.is_empty()).then(|| header.from_display_name.clone());
+    let member_name = {
+        let safe = org_redact::sanitize::sanitize_single_line_display(&org_redact::redact_text(
+            &header.from_display_name,
+            &[],
+        ));
+        (!safe.is_empty()).then_some(safe)
+    };
     let Some(card) = entry.card else {
         let summary = header
             .subject

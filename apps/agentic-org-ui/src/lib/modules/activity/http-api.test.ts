@@ -870,52 +870,99 @@ describe('Activity feed positions', () => {
 		});
 	});
 
-	it('never exposes raw UUIDs for offboarded or missing members in Activity rows (TASK-438)', async () => {
+	it('preserves stored offboarded names in DM titles, threads, and work rows without exposing raw UUIDs (TASK-438)', async () => {
 		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const UNKNOWN_UUID = '99253d0c-4e12-7c9b-915c-ab6f55197b4e';
 		const api = createHttpActivityApi({
 			http: {
 				read: async () => ({
 					status: 200,
 					body: {
 						result: {
-							conversations: [{ id: 'c-1', kind: 'dm', members: ['owner', FORMER_UUID] }]
-						}
-					}
-				}),
-				submit: async () => ({
-					status: 200,
-					body: {
-						result: {
-							messages: [
-								{
-									id: 'm-named',
-									conversation_id: 'c-1',
-									sender_employee_id: FORMER_UUID,
-									sender_display_name: 'Tess Admin',
-									body: 'Historical message',
-									created_at: '2026-11-20T10:00:00Z'
-								},
-								{
-									id: 'm-uuid-only',
-									conversation_id: 'c-1',
-									sender_employee_id: FORMER_UUID,
-									body: 'Older message without stored name',
-									created_at: '2026-11-20T09:00:00Z'
-								}
+							conversations: [
+								{ id: 'c-1', kind: 'dm', members: ['m-1', FORMER_UUID] },
+								{ id: 'c-2', kind: 'dm', members: ['m-1', UNKNOWN_UUID] }
 							]
 						}
 					}
-				})
+				}),
+				submit: async (_path, body) => {
+					const conv = (body as { conversation?: string })?.conversation;
+					return {
+						status: 200,
+						body: {
+							result: {
+								messages:
+									conv === 'c-2'
+										? [
+												{
+													id: 'm-unknown',
+													conversation_id: 'c-2',
+													sender_employee_id: UNKNOWN_UUID,
+													body: 'No stored name anywhere',
+													created_at: '2026-11-20T08:00:00Z'
+												}
+											]
+										: [
+												{
+													id: 'm-named',
+													conversation_id: 'c-1',
+													sender_employee_id: FORMER_UUID,
+													sender_display_name: 'Tess Admin',
+													body: 'Historical message',
+													created_at: '2026-11-20T10:00:00Z'
+												},
+												{
+													id: 'm-sibling',
+													conversation_id: 'c-1',
+													sender_employee_id: FORMER_UUID,
+													body: 'Sibling message without stored name',
+													created_at: '2026-11-20T09:00:00Z'
+												}
+											]
+							}
+						}
+					};
+				}
 			},
 			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
-			workItemsApi: { queue: async () => ({ rows: [] }) as never },
-			inboxApi: { list: async () => [] }
+			workItemsApi: {
+				queue: async () =>
+					({
+						rows: [
+							{
+								id: 'w-1',
+								ref: 'T-A1',
+								type: 'task',
+								title: 'Historical work item',
+								status: 'done',
+								revision: 1,
+								createdAt: '2026-11-20T07:00:00Z',
+								updatedAt: '2026-11-20T07:00:00Z',
+								team: { id: 't-1', name: 'Core' },
+								reporter: { id: UNKNOWN_UUID, name: UNKNOWN_UUID, kind: 'agent' },
+								assignee: { id: UNKNOWN_UUID, name: UNKNOWN_UUID, kind: 'agent' }
+							}
+						]
+					}) as never
+			},
+			inboxApi: { list: async () => [] },
+			viewerId: () => 'm-1'
 		});
 
 		const page = await api.feed('org-1', { kind: 'all' }, 50);
 		const byId = new Map(page.rows.map((r) => [r.id, r]));
 		expect(byId.get('chat:m-named')?.actor.name).toBe('Tess Admin');
-		expect(byId.get('chat:m-uuid-only')?.actor.name).toBe('Former member');
-		expect(byId.get('chat:m-uuid-only')?.text).not.toContain(FORMER_UUID);
+		expect(byId.get('chat:m-named')?.text).toContain('Tess Admin');
+		expect(byId.get('chat:m-named')?.text).not.toContain('Former member');
+		expect(byId.get('chat:m-named')?.thread?.with).toContain('Tess Admin');
+		expect(byId.get('chat:m-sibling')?.actor.name).toBe('Tess Admin');
+		expect(byId.get('chat:m-unknown')?.actor.name).toBe('Former member');
+		expect(byId.get('chat:m-unknown')?.text).not.toContain(UNKNOWN_UUID);
+		expect(byId.get('work:w-1:1')?.actor.name).toBe('Former member');
+		expect(byId.get('work:w-1:1')?.actor.name).not.toContain(UNKNOWN_UUID);
+
+		const thread = await api.thread('org-1', { id: 'm-named', conversationId: 'c-1' });
+		expect(thread.counterpart.name).toBe('Tess Admin');
 	});
 });

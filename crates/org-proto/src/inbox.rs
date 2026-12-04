@@ -115,7 +115,7 @@ pub struct InboxOption {
 }
 
 /// Unknown `source` strings are retained. Unknown kinds/clearing rules render Open only.
-/// Text caps count JSON-encoded bytes: summary512, context2048, recommendation1024,
+/// Text caps count JSON-encoded bytes: member_name128, summary512, context2048, recommendation1024,
 /// options8x(label128, description512); question prompts and option descriptions512, option labels128.
 /// Writers truncate display text at a character boundary with an ellipsis; IDs stay intact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

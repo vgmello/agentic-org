@@ -109,7 +109,8 @@ export function mergeAndCollectMessages(
 	lastReadByConv: ReadonlyMap<string, string>,
 	readAt: Record<string, string>,
 	failed: ReadonlyMap<string, string>,
-	fullScope: boolean
+	fullScope: boolean,
+	memberDirectoryByConv?: ReadonlyMap<string, DirectoryEntry[]>
 ) {
 	const joinedSet = new Set(joinedIds);
 	for (const cachedId of [...cache.messagesByConv.keys()]) {
@@ -163,6 +164,12 @@ export function mergeAndCollectMessages(
 
 	const messages: ChatMessage[] = [];
 	const dirMap = new Map<string, DirectoryEntry>();
+	if (memberDirectoryByConv) {
+		for (const [convId, entries] of memberDirectoryByConv) {
+			if (denied.has(convId)) continue;
+			for (const member of entries) dirMap.set(member.id, member);
+		}
+	}
 	let maxSeq = 0;
 	for (const convId of joinedIds) {
 		if (denied.has(convId) || failed.has(convId)) continue;

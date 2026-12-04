@@ -1,6 +1,6 @@
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
-import { resolveActorDisplayName } from '$lib/format';
+import { isRawUuid, resolveActorDisplayName } from '$lib/format';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import type { InboxItem, InboxKind, SnoozedChatCoverage } from './types';
 
@@ -83,11 +83,29 @@ function mapSnoozedChatInboxItem(
 	const rawKind = asStr(r.kind) ?? 'msg';
 	const kind: InboxKind = existing?.kind ?? 'question';
 	const fromId = asStr(r.from_member_id) ?? 'unknown';
-	const fromName = resolveActorDisplayName(asStr(r.from_display_name), fromId, undefined);
+	const rawDisplayName = asStr(r.from_display_name)?.trim();
+	const validWireName =
+		rawDisplayName && !isRawUuid(rawDisplayName) && rawDisplayName !== fromId
+			? rawDisplayName
+			: undefined;
+	const existingWho = existing?.who;
+	const existingName = existingWho?.name?.trim();
+	const existingNameValid =
+		!!existingName && !isRawUuid(existingName) && existingName !== existingWho?.id;
+	const who = existingNameValid
+		? existingWho!
+		: validWireName
+			? { id: existingWho?.id ?? fromId, name: validWireName, kind: existingWho?.kind ?? 'agent' }
+			: (existingWho ?? { id: fromId, name: fromId, kind: 'agent' });
+	const fallbackTitleFrom = resolveActorDisplayName(
+		validWireName ?? existingWho?.name,
+		who.id,
+		undefined
+	);
 	const subject = asStr(r.subject)?.trim();
 	const reason = asStr(r.reason)?.trim();
 	const attachments = decodeAttachmentMetaList(r.attachments);
-	const title = subject || existing?.title || reason || `Snoozed message from ${fromName}`;
+	const title = subject || existing?.title || reason || `Snoozed message from ${fallbackTitleFrom}`;
 	const reference = existing?.id ?? `chat:msg:${id}`;
 	const expiresAt = asStr(r.expires_at) ?? existing?.expires_at;
 	const conversationId = asStr(r.conversation_id)?.trim();
@@ -114,7 +132,7 @@ function mapSnoozedChatInboxItem(
 			kind,
 			source: existing?.source ?? (rawKind === 'request' ? 'Chat ask' : 'Chat message'),
 			title,
-			who: existing?.who ?? { id: fromId, name: fromName, kind: 'agent' },
+			who,
 			team: existing?.team,
 			project: existing?.project,
 			why: reason ?? existing?.why ?? subject ?? 'Snoozed chat message waiting to return.',
