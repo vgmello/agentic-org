@@ -132,10 +132,9 @@ pub(crate) fn print(outcome: Result<Printed, LifecycleError>) -> Printed {
 
 /// Runs `agent-os [--json] login|logout|exec`; `None` for any other command line.
 pub(crate) fn run_lifecycle(args: &[String], hooks: &LoginHooks) -> Option<(String, u8)> {
-    let (leading_json, tail) = match args {
-        [flag, rest @ ..] if flag == "--json" => (true, rest),
-        _ => (false, args),
-    };
+    let json_tail = org_command::after_json_option(args);
+    let leading_json = json_tail.is_some();
+    let tail = json_tail.unwrap_or(args);
     let verb = tail.first()?.as_str();
     if !LIFECYCLE_VERBS.contains(&verb) {
         return None;
@@ -233,6 +232,13 @@ impl Flags {
                     usage,
                 ));
             };
+            if switches.contains(&"json") {
+                if let Some(tail) = org_command::after_json_option(&args[at - 1..]) {
+                    at = args.len() - tail.len();
+                    out.parse_named(args, &mut at, "json", valued, switches, usage)?;
+                    continue;
+                }
+            }
             out.parse_named(args, &mut at, body, valued, switches, usage)?;
         }
         Ok(out)

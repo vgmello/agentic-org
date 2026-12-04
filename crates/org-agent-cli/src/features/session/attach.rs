@@ -298,13 +298,17 @@ pub(crate) fn wants_help(args: &[String]) -> bool {
 /// bare `--json` output switch: it reads its commands from standard input and always answers in
 /// JSON.
 pub(crate) fn usage_refusal(args: &[String], leading_json: bool) -> Option<Refusal> {
-    let extra = args.get(2..).unwrap_or_default();
+    let mut extra = args.get(2..).unwrap_or_default();
     let mut json_seen = usize::from(leading_json);
     let mut rejected = Vec::new();
-    for arg in extra {
-        if arg == "--json" {
+    while let Some((arg, rest)) = extra.split_first() {
+        if let Some(tail) = org_command::after_json_option(extra) {
+            extra = tail;
             json_seen += 1;
-        } else if arg.starts_with("--json=") {
+            continue;
+        }
+        extra = rest;
+        if arg.starts_with("--json=") {
             return Some(Refusal::new(
                 ErrorCode::InvalidRequest,
                 "--json is a yes-or-no flag for JSON output and takes no value.",
