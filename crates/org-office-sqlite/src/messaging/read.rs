@@ -314,6 +314,7 @@ macro_rules! sqlite_messaging_read {
                     "SELECT m.id FROM messages m
                      WHERE m.organization_id = ?1 AND m.origin_office_id = ?2 AND m.kind = 'request'
                        AND COALESCE(json_extract(m.metadata_json, '$.card.required'), 0) = 0
+                       AND COALESCE(json_extract(m.metadata_json, '$.card.approval'), 0) = 0
                        AND json_type(m.metadata_json, '$.card.default_at') = 'text'
                        AND json_extract(m.metadata_json, '$.card.default_at') <= ?3
                        AND NOT EXISTS(SELECT 1 FROM messaging_answers a

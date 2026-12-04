@@ -30,6 +30,12 @@ pub(super) fn validate_ask_inputs(
         ));
     }
     let questions = validate_ask_questions(&params.questions)?;
+    if params.approval && questions.iter().any(|q| q.default_value.is_some()) {
+        return Err(refusal(
+            ErrorCode::InvalidRequest,
+            "approval asks cannot have defaults",
+        ));
+    }
     let wait_ms = params.wait_ms.unwrap_or(DEFAULT_ASK_WAIT_MS);
     if wait_ms == 0 || wait_ms > MAX_ASK_WAIT_MS {
         return Err(refusal(
@@ -78,8 +84,8 @@ pub(super) fn build_ask_card(
     let all_mandatory_defaulted = questions
         .iter()
         .all(|q| q.optional || q.default_value.is_some());
-    let default_at =
-        (!required && has_defaults && all_mandatory_defaulted).then(|| wait_until.clone());
+    let default_at = (!required && !approval && has_defaults && all_mandatory_defaulted)
+        .then(|| wait_until.clone());
     let (legacy_opts, legacy_default) = if questions.len() == 1
         && questions[0].question_type == AskQuestionType::Choice
         && !questions[0].allow_multiple
@@ -153,7 +159,7 @@ pub(super) fn resolve_addressed_to(
 }
 
 fn defaults_for_card(card: &AskCard) -> Vec<AskDefaultEntry> {
-    if card.required {
+    if card.required || card.approval {
         return Vec::new();
     }
     card.questions

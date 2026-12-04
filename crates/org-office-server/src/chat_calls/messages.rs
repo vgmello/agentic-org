@@ -163,7 +163,7 @@ impl ChatService {
 
     /// A text reply to an open ask is that ask's answer (`TASK-333.46`), so a free-text required
     /// ask resolves and its asker wakes with the body. `None` keeps it a plain reply: the target
-    /// is no open ask, or the office refuses the body as its answer (a choice question, another
+    /// is no open free-text ask, or the office refuses the body as its answer (an approval, another
     /// addressee, the asker itself), which `msg reply --answer` handles.
     /// An explicitly mirrored reply stays a normal threaded message.
     /// shortcut: a retry of an answering reply finds the ask closed and posts the body as a
@@ -191,7 +191,7 @@ impl ChatService {
             text: Some(params.body.clone()),
             attachment_ids: params.attachment_ids.clone(),
         };
-        match self.office.chat_answer(member, answer) {
+        match self.office.answer_plain_reply(member, answer) {
             Ok(Ok(committed)) => {
                 self.finish_answer_committed(member, &committed);
                 let header = committed.reply_header.as_ref();
