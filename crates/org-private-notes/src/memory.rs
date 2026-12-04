@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 use org_proto::private_notes::PRIVATE_NOTE_CHECKPOINT_TAG;
 use org_proto::{ApiError, ErrorCode};
 
-use crate::error::OfficeError;
+use org_office_core::OfficeError;
 
 use super::query::newest_first;
 use super::{

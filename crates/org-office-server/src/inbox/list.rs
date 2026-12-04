@@ -1,5 +1,5 @@
 use super::{collect, Hq, Keyset, Query, Source};
-use org_proto::inbox::{InboxKind, InboxListParams, InboxListResult, InboxState};
+use org_proto::inbox::{InboxItem, InboxKind, InboxListParams, InboxListResult, InboxState};
 use org_proto::{ApiError, ErrorCode};
 
 fn invalid() -> ApiError {
@@ -52,8 +52,7 @@ impl Hq {
         }
         let as_of = self.clock.as_of();
         let mut result = collect(&sources, &query);
-        let more = result.items.len() > limit as usize;
-        result.items.truncate(limit as usize);
+        let more = fit_page(&mut result.items, limit as usize)?;
         let next_cursor = if more {
             result.items.last().map(|item| encode(&Keyset::of(item)))
         } else {
@@ -69,6 +68,33 @@ impl Hq {
             messaging_position: Default::default(),
         })
     }
+}
+
+// Structured questions can be much larger than the summary. Keep a bounded page
+// without dropping any question or option ID. Reserve space for the response envelope.
+fn fit_page(items: &mut Vec<InboxItem>, limit: usize) -> Result<bool, ApiError> {
+    let mut budget = org_proto::MAX_FRAME_BYTES - 32 * 1024;
+    let mut count = 0;
+    for item in items.iter().take(limit) {
+        let bytes = serde_json::to_vec(item)
+            .map_err(|_| ApiError::new(ErrorCode::StorageError, "cannot encode inbox item"))?
+            .len()
+            + 1;
+        if bytes > budget {
+            break;
+        }
+        budget -= bytes;
+        count += 1;
+    }
+    if count == 0 && !items.is_empty() {
+        return Err(ApiError::new(
+            ErrorCode::TooLarge,
+            "inbox item exceeds frame limit",
+        ));
+    }
+    let more = items.len() > count;
+    items.truncate(count);
+    Ok(more)
 }
 
 fn encode(key: &Keyset) -> String {
@@ -99,4 +125,35 @@ fn decode(cursor: &str) -> Result<Keyset, ApiError> {
         return Err(invalid());
     }
     Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn structured_rows_fit_the_frame_without_losing_questions() {
+        let mut item: InboxItem = serde_json::from_value(json!({
+            "ref": "office:msg:1", "source": "ask", "kind": "question",
+            "summary": "Structured question", "state": "open", "clears": "answered",
+            "dismissable": true, "actions": [],
+            "questions": (0..8).map(|i| json!({
+                "id": format!("q{i}"), "question_type": "choice",
+                "prompt": "p".repeat(512),
+                "options": (0..6).map(|j| json!({
+                    "id": format!("option-{j}"), "label": "l".repeat(128),
+                    "description": "d".repeat(512)
+                })).collect::<Vec<_>>()
+            })).collect::<Vec<_>>()
+        }))
+        .unwrap();
+        item.bound_text();
+        let mut items = vec![item.clone(); 100];
+        assert!(fit_page(&mut items, 100).unwrap());
+        assert!(!items.is_empty());
+        assert!(items.len() < 100);
+        assert!(items.iter().all(|row| row == &item));
+        assert!(serde_json::to_vec(&items).unwrap().len() < org_proto::MAX_FRAME_BYTES - 16 * 1024);
+    }
 }

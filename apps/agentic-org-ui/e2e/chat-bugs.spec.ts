@@ -112,8 +112,6 @@ test('CHAT-14 BUG-43: keyboard Retry focuses the delivered message', async ({ pa
 	await go(page, 'general');
 	await page.getByTestId('composer').fill('Retry focus target');
 	await page.getByTestId('composer').press('Control+Enter');
-	await expect(page.getByTestId('not-confirmed')).toBeVisible();
-	await page.getByRole('button', { name: 'Check status', exact: true }).click();
 	const retry = page.getByRole('button', { name: 'Retry', exact: true });
 	await expect(retry).toBeVisible();
 	await retry.focus();
@@ -205,11 +203,7 @@ test('CHAT-8 BUG-45: failed thread replies have inline Retry and Dismiss, preser
 	await thread.getByLabel('Also send to #release-v1').check();
 	await composer.press('Control+Enter');
 	const failed = thread.getByTestId('message').filter({ hasText: 'Keep this failed thread reply' });
-	await expect(failed.getByTestId('not-confirmed')).toBeVisible();
-	await failed.getByRole('button', { name: 'Check status', exact: true }).click();
-	await expect(failed.getByTestId('not-delivered')).toContainText(
-		'the office has no record of it. Retry sends it once.'
-	);
+	await expect(failed.getByTestId('not-delivered')).toContainText("Couldn't deliver this message");
 	await shot(page, 'chat-thread-delivery-failed');
 	await failed.getByRole('button', { name: 'Retry', exact: true }).click();
 	await expect(thread.getByTestId('not-delivered')).toHaveCount(0);
@@ -228,8 +222,6 @@ test('CHAT-8 BUG-45: failed thread replies have inline Retry and Dismiss, preser
 	const dismissed = thread
 		.getByTestId('message')
 		.filter({ hasText: 'Dismiss this thread failure' });
-	await expect(dismissed.getByTestId('not-confirmed')).toBeVisible();
-	await dismissed.getByRole('button', { name: 'Check status', exact: true }).click();
 	await expect(dismissed.getByTestId('not-delivered')).toBeVisible();
 	await dismissed.getByRole('button', { name: 'Dismiss', exact: true }).click();
 	await expect(dismissed).toHaveCount(0);
@@ -623,6 +615,10 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = ''
 		{ conversation, mode }
 	);
 	await page.clock.fastForward(30_000);
+	await page.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
 	await expect(
 		page.getByText('Visible reply also sent to the channel', { exact: true })
 	).toBeVisible();
@@ -677,9 +673,26 @@ test('CHAT-DELIVERY-REVOCATION: checking delivery withdraws the open thread afte
 	page
 }) => {
 	await openOfficeHistory(page, 'recent', '?chat=fail');
+	await go(page, 'other-history');
+	await expect(page.getByText('Independent conversation history')).toBeVisible();
+	await go(page, 'release-v1');
 	await openVisibleReply(page);
 	const thread = page.getByTestId('thread-panel');
 	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
+	// Fail the automatic status check once so the row surfaces manual Check status before revocation.
+	await page.evaluate(async () => {
+		const fakePath = '/e2e/fakes/modules/messaging.ts';
+		const { chatApi } = await import(fakePath);
+		const originalStatus = chatApi.status.bind(chatApi);
+		let dropped = false;
+		chatApi.status = async (orgId: string, changeId: string) => {
+			if (!dropped) {
+				dropped = true;
+				throw { source: 'api', code: 'unavailable', message: 'Temporary check drop.' };
+			}
+			return originalStatus(orgId, changeId);
+		};
+	});
 	const composer = thread.getByTestId('composer');
 	await composer.fill('Still waiting for the send receipt');
 	await composer.press('Control+Enter');

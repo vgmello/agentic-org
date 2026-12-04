@@ -599,6 +599,28 @@ fn held_wakes_back_off_and_a_new_wake_retries_immediately() {
     assert_eq!(backoff.delay_ms(a), None);
 }
 
+#[test]
+fn idle_employee_is_only_reconciled_on_the_full_scan() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_manager(50, Duration::from_secs(3600), Duration::from_secs(30));
+    std::fs::create_dir_all(
+        mgr.store()
+            .pending_wakes_path(&fx.agent_a)
+            .unwrap()
+            .parent()
+            .unwrap(),
+    )
+    .unwrap();
+    let mut backoff = crate::lifecycle::WakeBackoff::default();
+    let scan = |state: &mut _, at| {
+        mgr.process_due_wakes_with_backoff(state, at)
+            .contains(&fx.agent_a)
+    };
+    assert!(scan(&mut backoff, 1));
+    assert!(!scan(&mut backoff, 2_001));
+    assert!(scan(&mut backoff, 60_001));
+}
+
 /// TASK-333.11: a member with no execution configuration is refused before any process starts,
 /// and the refusal reason is recorded once per hold, not once per retry.
 #[test]

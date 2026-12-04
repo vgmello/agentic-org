@@ -57,7 +57,41 @@ pub(super) fn socket_path_limit() -> Result<usize, Refused> {
 
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn disk_backed_temp() -> Result<PathBuf, Refused> {
-    Ok(PathBuf::from("/var/tmp"))
+    Ok(disk_backed_temp_from(std::env::var_os("TMPDIR")))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn disk_backed_temp_from(value: Option<OsString>) -> PathBuf {
+    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+
+    value
+        .map(PathBuf::from)
+        .filter(|path| {
+            if !path.is_absolute() {
+                return false;
+            }
+            let Ok(dir) = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+                .open(path)
+            else {
+                return false;
+            };
+            let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+                return false;
+            };
+            // SAFETY: c_path is NUL-terminated and remains alive for the call.
+            let writable = unsafe {
+                libc::faccessat(
+                    libc::AT_FDCWD,
+                    c_path.as_ptr(),
+                    libc::W_OK | libc::X_OK,
+                    libc::AT_EACCESS,
+                )
+            } == 0;
+            writable && crate::fs::require_disk(&dir, path).is_ok()
+        })
+        .unwrap_or_else(|| PathBuf::from("/var/tmp"))
 }
 
 /// The POSIX shared-memory directory, a `tmpfs` wherever glibc's `shm_open` works.
@@ -138,6 +172,35 @@ mod tests {
     use super::*;
 
     const HOME: &str = "/home/a";
+
+    #[test]
+    fn disk_backed_temp_prefers_only_a_writable_absolute_disk_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fallback = Path::new("/var/tmp");
+        let base = disk_backed_temp().unwrap();
+        let temp = tempfile::tempdir_in(base).unwrap();
+        let path = temp.path();
+        let from = |path: &Path| disk_backed_temp_from(Some(path.as_os_str().to_owned()));
+        assert_eq!(from(path), path);
+        assert_eq!(disk_backed_temp_from(None), fallback);
+        assert_eq!(from(Path::new("relative")), fallback);
+        assert_eq!(from(&path.join("missing")), fallback);
+        let file = tempfile::NamedTempFile::new_in(path).unwrap();
+        assert_eq!(from(file.path()), fallback);
+        if Path::new("/dev/shm").is_dir() {
+            assert_eq!(from(Path::new("/dev/shm")), fallback);
+        }
+
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // Root can write to directories despite mode bits.
+        let result = from(path);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // SAFETY: geteuid has no arguments or memory effects.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(result, fallback);
+        }
+    }
 
     #[test]
     fn the_application_base_follows_xdg_data_home_when_it_is_absolute() {
