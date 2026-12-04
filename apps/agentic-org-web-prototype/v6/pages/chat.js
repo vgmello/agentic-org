@@ -119,12 +119,22 @@ function messageHead(m, time) {
 }
 function messageHtml(m, prev, opts = {}) {
   const time = splitTime(m.time)[1], cont = continues(m, prev);
+  const tools = opts.tools ? messageTools(m, opts.readOnly) : "";
+  const needs = messageNeeds(m, opts.tools && S.thread === m.id ? "in-thread" : opts.cards, opts.ch, opts.threadRoot);
+  if (opts.timeline) {
+    const timeHtml = m.pending ? sendingStatus() : time ? `<time class="msg-time">${esc(time)}</time>` : "";
+    const status = cont && m.pending ? sendingStatus() : "";
+    const author = cont
+      ? `<span class="sr-only">${esc(M[m.who].name)}</span>`
+      : `<span class="hd"><b>${mlink(m.who)}</b><span class="msg-colon">:</span></span>`;
+    const bodyText = m.text || status ? `<span class="tx">${refChipsHtml(richText(m.text || ""), m, opts.ch)}${status}</span>` : "";
+    const line = cont && !bodyText ? author : `<div class="msg-line">${author}${!cont && bodyText ? " " : ""}${bodyText}</div>`;
+    return `<div class="msg msg-tl${cont ? " cont" : ""}${m.pending ? " is-pending" : ""}" data-mid="${esc(m.id)}"><span class="msg-tl-time">${timeHtml}</span><div class="body">${line}${messageAttachmentsHtml(m, opts.ch)}${tools}${askLine(m)}${sourceLine(m)}${threadCopyLine(m)}${threadHitLine(m, opts.q)}${needs}${threadButton(m)}</div></div>`;
+  }
   const head = cont ? `<p class="sr-only">${esc(M[m.who].name)}</p>` : messageHead(m, time);
   const gutter = cont ? `<span class="msg-gutter">${m.pending ? "" : `<time class="msg-time">${esc(time)}</time>`}</span>` : av(m.who, 32);
   /* A grouped message has no header, so its send status sits after the text, never in the narrow gutter. */
   const status = cont && m.pending ? sendingStatus() : "";
-  const tools = opts.tools ? messageTools(m, opts.readOnly) : "";
-  const needs = messageNeeds(m, opts.tools && S.thread === m.id ? "in-thread" : opts.cards, opts.ch, opts.threadRoot);
   const text = m.text || status ? `<p class="tx">${refChipsHtml(richText(m.text || ""), m, opts.ch)}${status}</p>` : "";
   return `<div class="msg${cont ? " cont" : ""}${m.pending ? " is-pending" : ""}" data-mid="${esc(m.id)}">${gutter}<div class="body">${head}
     ${text}${messageAttachmentsHtml(m, opts.ch)}${tools}
@@ -161,7 +171,7 @@ function streamHtml(id) {
   const list = q ? ch.msgs.filter((m) => matches(m, q)) : ch.msgs;
   if (!list.length) return noMatches(ch, q);
   const readOnly = ch.kind === "a2a";
-  const opts = { cards: readOnly ? "chip" : "card", tools: true, readOnly, ch: id, q };
+  const opts = { cards: readOnly ? "chip" : "card", tools: true, readOnly, ch: id, q, timeline: true };
   let lastDay = "";
   const newFrom = q ? null : newFromId(id);
   return list.map((m, i) => {
@@ -643,7 +653,7 @@ const panelModal = () => (matchesMedia(OVERLAY_THREAD) ? ' role="dialog" aria-mo
 /* A thread reply; a chip for the ask on the thread's own root points up to its card. */
 function threadReplyHtml(id, root, i) {
   const replies = root.thread, threadRoot = CH[id].kind === "a2a" ? null : root;
-  return messageHtml(Object.assign({ id: root.id + "-r" + i }, replies[i]), i ? replies[i - 1] : null, { ch: id, threadRoot });
+  return messageHtml(Object.assign({ id: root.id + "-r" + i }, replies[i]), i ? replies[i - 1] : null, { ch: id, threadRoot, timeline: true });
 }
 function chatThreadHtml(id, root, title) {
   if (!root) return "";
@@ -651,7 +661,7 @@ function chatThreadHtml(id, root, title) {
   const count = replies.length ? plural(replies.length, "reply", "replies") : "No replies yet";
   const list = replies.map((_r, i) => threadReplyHtml(id, root, i)).join("");
   /* A writable thread carries the ask's own card, answerable here; the stream points to it while the thread is open. */
-  const head = markRoot(messageHtml(Object.assign({}, root, { thread: null }), null, { cards: readOnly ? "chip" : "thread-card", ch: id }));
+  const head = markRoot(messageHtml(Object.assign({}, root, { thread: null }), null, { cards: readOnly ? "chip" : "thread-card", ch: id, timeline: true }));
   return `<div class="thread-scrim" data-act="thread-close" data-scrim aria-hidden="true"></div>
     <aside class="thread${rootOpen(root.id) ? " root-open" : ""}"${panelModal()} aria-labelledby="chat-thread-title"><header class="side-panel-header"><div class="thread-title"><h2 id="chat-thread-title" tabindex="-1">Thread</h2><span class="muted">${esc(title)}</span></div><button class="btn ghost icon" type="button" data-act="thread-close" aria-label="Close thread">${ic("x", "ic20")}</button></header>
       <div class="msgs">${threadSummaryHtml(root)}${head}<p class="chat-thread-count">${count}</p>${list}</div>

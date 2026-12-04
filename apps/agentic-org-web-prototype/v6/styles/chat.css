@@ -401,7 +401,7 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 
 /* ---------------------------------------------------------------- stream */
 /* Short histories start at the top; --chat-spacer lets a long history open on a message boundary. */
-.chat .chmain .msgs { --chat-sticky-bg: var(--ocean-canvas, var(--graphite-canvas, var(--card-surface, var(--gray-800)))); gap: 16px; padding-block: 16px calc(20px + var(--chat-spacer, 0px)); }
+.chat .chmain .msgs { --chat-sticky-bg: var(--ocean-canvas, var(--graphite-canvas, var(--card-surface, var(--gray-800)))); gap: 10px; padding-block: 16px calc(20px + var(--chat-spacer, 0px)); }
 /* Day divider. The label sticks to the stream's top edge while that day's messages scroll under it, until the
    next day's label takes its place; stuck, it is a solid band (.is-stuck, set on scroll) so no text shows
    through. A zero-height marker before it keeps the day's start for placement (a stuck label's box moves). */
@@ -417,6 +417,89 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 .chat-day.is-stuck { background: color-mix(in srgb, var(--chat-sticky-bg) 96%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--line); }
 .chat .msg { position: relative; margin-inline: -8px; padding: 4px 8px; border-radius: var(--radius-md); }
 .chat .chmain .msg:hover, .chat .chmain .msg:focus-within { background: var(--hover); }
+/* Timeline message rows: no avatars; muted timestamp on the left, continuous subtle gray vertical line, then inline "Name: message". */
+.chat .msg.msg-tl {
+  display: flex;
+  align-items: flex-start;
+  gap: 26px;
+  padding-block: 5px;
+}
+.chat .msg.msg-tl::before {
+  content: "";
+  position: absolute;
+  left: 65px;
+  top: -6px;
+  bottom: -6px;
+  width: 1px;
+  background: var(--line2);
+  pointer-events: none;
+}
+.chat .msgs > .msg.msg-tl:first-child::before,
+.chat .msgs > :is(.chat-day, .chat-new-rule) + .msg.msg-tl::before { top: 8px; }
+.chat .msgs > .msg.msg-tl:last-child::before { bottom: 8px; }
+.chat .msg.msg-tl .msg-tl-time {
+  flex: none;
+  width: 44px;
+  padding-block-start: 3px;
+  text-align: right;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--gray-400) 78%, var(--gray-300));
+  white-space: nowrap;
+}
+.chat .msg.msg-tl.cont .msg-tl-time { opacity: 0.48; }
+.chat .msg.msg-tl.cont:is(:hover, :focus-within) .msg-tl-time { opacity: 1; }
+.chat .msg.msg-tl .msg-line {
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--gray-300);
+  overflow-wrap: anywhere;
+}
+.chat .msg.msg-tl .hd {
+  display: inline;
+  min-height: 0;
+  gap: 0;
+}
+.chat .msg.msg-tl .hd b {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--white);
+}
+.chat .msg.msg-tl .msg-colon {
+  font-weight: 700;
+  color: var(--white);
+}
+.chat .msg.msg-tl .tx {
+  display: inline;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--gray-300);
+}
+.chat .msg.msg-tl.cont { margin-block-start: -4px; }
+.chat .chmain .msg.msg-tl.is-cut .hd {
+  position: static;
+  margin-inline: 0;
+  padding: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+.chat .msg.msg-tl .msg-tools {
+  top: 3px;
+  right: 8px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--chat-sticky-bg, var(--gray-900));
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+@media (max-width: 639px) {
+  .chat .msg.msg-tl { gap: 18px; }
+  .chat .msg.msg-tl::before { left: 56px; }
+  .chat .msg.msg-tl .msg-tl-time { width: 38px; }
+  .chat .msg.msg-tl > .body > .chat-needs { margin-inline-start: 0; }
+}
 /* Where this visit's unread messages begin. */
 .chat-new-rule { display: flex; align-items: center; gap: 12px; margin-block: -4px; font-size: var(--fs-xs); font-weight: 600; color: var(--tone-accent-ink); }
 .chat-new-rule::before, .chat-new-rule::after { content: ""; flex: 1 1 auto; border-block-start: 1px solid color-mix(in srgb, var(--tone-accent) 60%, transparent); }
