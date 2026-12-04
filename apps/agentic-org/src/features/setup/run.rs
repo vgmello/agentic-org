@@ -11,11 +11,16 @@
 //! then root, then the options) is a tested contract.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{IsTerminal, Write};
 
+use org_cli_shell::error::ShellError;
 use org_cli_shell::terminal::sanitize;
 use org_host_setup::Request;
 
+use super::local_domain::{
+    ask_local_domain_choice, is_local_loopback_or_internal_origin, resolve_local_domain_action,
+    run_local_domain_step_with, DomainStepTarget, LocalDomainAction,
+};
 use crate::host;
 
 pub(crate) const HELP: &str = "Set up this computer's instance and register its service:\n  \
@@ -45,6 +50,8 @@ pub(crate) enum SetupError {
     /// A command line setup cannot use: an unknown or repeated flag, a flag without its
     /// value, a value out of range, flags that do not go together. Exit 2.
     Usage(String),
+    /// Ctrl+C or Esc at an interactive setup prompt. Exit 130.
+    Cancelled,
     /// A refusal or a failure: who runs it, the configuration file, the platform. Exit 1.
     Failed(String),
 }
@@ -307,7 +314,8 @@ fn run_as_with_color(
     .map_err(SetupError::Usage)?;
     let platform = host::platform(false)?;
     let program = host::own_program()?;
-    let mut ask = ask_port;
+    let mut port_cancelled = false;
+    let mut ask = |address: &str| ask_port(color_stderr, address, &mut port_cancelled);
     let terminal = std::io::stdout().is_terminal();
     let instance_name = options.get("--name").cloned();
     let is_remote_bind = remote_bind.is_some();
@@ -330,7 +338,11 @@ fn run_as_with_color(
         remote_bind,
         federation,
     };
-    org_host_setup::run(&platform, request, out).map_err(SetupError::Failed)?;
+    let setup_result = org_host_setup::run(&platform, request, out);
+    if port_cancelled {
+        return Err(SetupError::Cancelled);
+    }
+    setup_result.map_err(SetupError::Failed)?;
     let initial_status = org_host_setup::domain_status(instance_name.as_deref(), None).ok();
     let active_origin = initial_status
         .as_ref()
@@ -349,9 +361,11 @@ fn run_as_with_color(
         active_is_remote_https,
     );
     if domain_action != LocalDomainAction::Skip {
+        let fallback_port_origin = port.map(|p| format!("http://127.0.0.1:{p}"));
         let loopback_origin = active_origin
             .as_deref()
             .filter(|u| u.starts_with("http://"))
+            .or(fallback_port_origin.as_deref())
             .unwrap_or("http://127.0.0.1:7420");
         let mut stderr = std::io::stderr();
         if let Some(enabled_origin) = run_local_domain_step_with(
@@ -388,53 +402,6 @@ fn run_as_with_color(
     Ok(SetUp::Done)
 }
 
-pub(super) fn is_local_loopback_or_internal_origin(origin: &str) -> bool {
-    origin.starts_with("http://127.0.0.1:")
-        || origin.starts_with("http://[::1]:")
-        || origin == "https://agentic-org.internal"
-        || (origin.starts_with("https://") && origin.ends_with(".agentic-org.internal"))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LocalDomainAction {
-    /// Ask interactively on stderr between `https://<domain>` (default) and loopback HTTP.
-    Prompt,
-    /// Enable `https://<domain>` directly without asking (`--local-domain`).
-    Enable,
-    /// Stay on loopback HTTP (`--no-local-domain`, remote HTTPS, or non-interactive).
-    Skip,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WizardChoice {
-    EnableLocalDomain,
-    UseLoopback,
-    Cancelled,
-}
-
-pub(super) struct DomainStepTarget<'a> {
-    pub(super) instance_name: Option<&'a str>,
-    pub(super) action: LocalDomainAction,
-    pub(super) loopback_origin: &'a str,
-}
-
-pub(super) fn resolve_local_domain_action(
-    can_prompt: bool,
-    local_domain: bool,
-    no_local_domain: bool,
-    active_is_remote_https: bool,
-) -> LocalDomainAction {
-    if active_is_remote_https || no_local_domain {
-        LocalDomainAction::Skip
-    } else if local_domain {
-        LocalDomainAction::Enable
-    } else if can_prompt {
-        LocalDomainAction::Prompt
-    } else {
-        LocalDomainAction::Skip
-    }
-}
-
 pub(super) fn should_auto_open_browser(
     can_prompt: bool,
     no_open: bool,
@@ -459,148 +426,6 @@ pub(super) fn try_open_browser_with(
                 sanitize(&err),
                 sanitize(url)
             );
-        }
-    }
-}
-
-fn ask_local_domain_choice(
-    color_stderr: bool,
-    domain_origin: &str,
-    loopback_origin: &str,
-) -> WizardChoice {
-    let items = [
-        (
-            WizardChoice::EnableLocalDomain,
-            domain_origin,
-            "By name, no ports, trusted HTTPS. Needs administrator approval once.",
-        ),
-        (
-            WizardChoice::UseLoopback,
-            loopback_origin,
-            "By port. Nothing extra to set up.",
-        ),
-    ];
-    match org_cli_shell::prompt::select_on_stderr(
-        color_stderr,
-        "How should you reach this instance?",
-        &items,
-        Some(WizardChoice::EnableLocalDomain),
-    ) {
-        Ok(choice) => choice,
-        Err(_) => WizardChoice::Cancelled,
-    }
-}
-
-pub(super) fn run_local_domain_step_with(
-    target: DomainStepTarget<'_>,
-    initial_status: Option<org_host_setup::LocalDomainView>,
-    prompt_choice: impl FnOnce(&str, &str) -> WizardChoice,
-    enable_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
-    out: &mut dyn Write,
-    notice_out: &mut dyn Write,
-) -> Option<String> {
-    let named = target
-        .instance_name
-        .filter(|n| !n.is_empty() && *n != "default");
-    let (enable_cmd, disable_cmd) = match named {
-        Some(name) => {
-            let clean = sanitize(name);
-            (
-                format!("agentic-org domain enable --name {clean}"),
-                format!("agentic-org domain disable --name {clean}"),
-            )
-        }
-        None => (
-            "agentic-org domain enable".to_owned(),
-            "agentic-org domain disable".to_owned(),
-        ),
-    };
-    let mut target_domain = match named {
-        Some(name) => format!("{name}.agentic-org.internal"),
-        None => "agentic-org.internal".to_owned(),
-    };
-    let mut target_origin = format!("https://{target_domain}");
-    if let Some(view) = initial_status {
-        if !view.domain.is_empty() {
-            target_domain = view.domain;
-            target_origin = format!("https://{target_domain}");
-        }
-        if !view.origin.is_empty() {
-            target_origin = view.origin;
-        }
-        if view.enabled {
-            let _ = writeln!(out, "Local domain: {} (enabled)", sanitize(&target_origin));
-            return Some(target_origin);
-        }
-    }
-    if target.action == LocalDomainAction::Prompt {
-        match prompt_choice(&target_origin, target.loopback_origin) {
-            WizardChoice::EnableLocalDomain => {}
-            WizardChoice::UseLoopback => {
-                let _ = writeln!(
-                    out,
-                    "Local domain: skipped (using {}). Enable anytime with `{enable_cmd}`.",
-                    sanitize(target.loopback_origin)
-                );
-                return None;
-            }
-            WizardChoice::Cancelled => {
-                let _ = writeln!(
-                    out,
-                    "Local domain: skipped (prompt cancelled). Continuing on loopback HTTP; run `{enable_cmd}` anytime."
-                );
-                return None;
-            }
-        }
-    }
-    let notice = org_host_setup::local_domain_elevation_notice(
-        &sanitize(&target_domain),
-        &enable_cmd,
-        &disable_cmd,
-    );
-    let _ = writeln!(notice_out, "\n{notice}\n");
-    let _ = notice_out.flush();
-    let _ = writeln!(out, "Enabling {}...", sanitize(&target_origin));
-    let _ = out.flush();
-    match enable_fn() {
-        Ok(view) if view.enabled => {
-            let _ = writeln!(out, "Local domain: {} (enabled)", sanitize(&view.origin));
-            Some(view.origin)
-        }
-        Ok(view) => {
-            if let Some(cmd) = view.headless_fallback_command {
-                let _ = writeln!(
-                    out,
-                    "Local domain: skipped (non-interactive session). Continuing on loopback HTTP; run `{}` anytime.",
-                    sanitize(&cmd)
-                );
-            } else {
-                let detail = view
-                    .last_error
-                    .or_else(|| view.issues.into_iter().next())
-                    .unwrap_or_else(|| "not enabled".to_owned());
-                let _ = writeln!(
-                    out,
-                    "Local domain: skipped ({}). Continuing on loopback HTTP; run `{enable_cmd}` anytime.",
-                    sanitize(&detail)
-                );
-            }
-            None
-        }
-        Err(err) if err.kind == org_host_setup::HostCliErrorKind::Cancelled => {
-            let _ = writeln!(
-                out,
-                "Local domain: skipped (admin prompt cancelled). Continuing on loopback HTTP; run `{enable_cmd}` anytime."
-            );
-            None
-        }
-        Err(err) => {
-            let _ = writeln!(
-                out,
-                "Local domain: skipped ({}). Continuing on loopback HTTP; run `{enable_cmd}` anytime.",
-                sanitize(&err.message)
-            );
-            None
         }
     }
 }
@@ -685,28 +510,43 @@ fn parse_federation_flags(
     }
 }
 
-/// Asks for the port on the terminal: the question goes to standard error, so standard
-/// output carries only setup's report.
-fn ask_port(address: &str) -> Result<Option<u16>, String> {
-    let mut err = std::io::stderr();
-    write!(
-        err,
-        "Address: {address}  (Enter to accept, or type a port) "
-    )
-    .and_then(|()| err.flush())
-    .map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    std::io::stdin()
-        .lock()
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
-    match line.trim() {
-        "" => Ok(None),
-        port => port
-            .parse::<u16>()
-            .ok()
-            .filter(|p| *p != 0)
-            .map(Some)
-            .ok_or_else(|| format!("{port:?} is not a port from 1 to 65535; nothing was saved")),
+pub(super) fn default_port_from_address(address: &str) -> Option<&str> {
+    let port = address.trim_end_matches('/').rsplit_once(':')?.1;
+    port.parse::<u16>().ok().filter(|p| *p != 0).map(|_| port)
+}
+
+pub(super) fn parse_port_answer(
+    raw: &str,
+    default_port: Option<&str>,
+) -> Result<Option<u16>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || default_port.is_some_and(|default| trimmed == default) {
+        return Ok(None);
     }
+    trimmed
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p != 0)
+        .map(Some)
+        .ok_or_else(|| format!("{trimmed:?} is not a port from 1 to 65535; nothing was saved"))
+}
+
+/// Asks for the port on the terminal via `org_cli_shell::prompt` (`cliclack` on stderr), so
+/// standard output carries only setup's report and all setup prompts share one wizard style.
+fn ask_port(
+    color_stderr: bool,
+    address: &str,
+    cancelled: &mut bool,
+) -> Result<Option<u16>, String> {
+    let default_port = default_port_from_address(address);
+    let prompt = format!("Local HTTP address ({address}) — Enter to accept, or type a port");
+    let answer = org_cli_shell::prompt::input_on_stderr(color_stderr, &prompt, default_port)
+        .map_err(|err| match err {
+            ShellError::Cancelled => {
+                *cancelled = true;
+                "setup cancelled".to_owned()
+            }
+            other => other.to_string(),
+        })?;
+    parse_port_answer(&answer, default_port)
 }

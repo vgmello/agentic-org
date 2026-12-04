@@ -33,10 +33,11 @@ struct CodexBwrapFixture {
 impl CodexBwrapFixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        let rt_dir = dir.path().join("rt");
-        let tmp_dir = dir.path().join("tmp");
-        let existing_secret = dir.path().join("existing-secret");
+        let base = dir.path().canonicalize().unwrap();
+        let home = base.join("home");
+        let rt_dir = base.join("rt");
+        let tmp_dir = base.join("tmp");
+        let existing_secret = base.join("existing-secret");
         fs::create_dir_all(&home).unwrap();
         fs::create_dir_all(&rt_dir).unwrap();
         fs::create_dir_all(&tmp_dir).unwrap();
@@ -353,7 +354,7 @@ fn task333_92_codex_bwrap_pruning_preserves_capability_gates_and_fail_closed_den
         );
     }
 
-    // 5. Unsandboxed specs never prune and fail closed (shell disabled, read-only).
+    // 6. Unsandboxed specs never prune and fail closed (shell disabled, read-only).
     let mut unsandboxed_spec = fx.spec(
         "codex",
         false,
@@ -375,7 +376,7 @@ fn task333_92_codex_bwrap_pruning_preserves_capability_gates_and_fail_closed_den
         .iter()
         .any(|a| a == "sandbox_mode=\"read-only\""));
 
-    // 6. Default LinuxBwrap plan (Claude) still narrows allowlist and AcceptEdits -> Ask.
+    // 7. Default LinuxBwrap plan (Claude) still narrows allowlist and AcceptEdits -> Ask.
     let mut claude_spec = fx.spec(
         "claude",
         true,
@@ -389,4 +390,466 @@ fn task333_92_codex_bwrap_pruning_preserves_capability_gates_and_fail_closed_den
     sandbox.adapt_session_spec(&SandboxPlan::linux_bwrap(BTreeSet::new()), &mut claude_spec);
     assert!(claude_spec.policy.allow.is_empty());
     assert_eq!(claude_spec.permission_mode, PermissionMode::Ask);
+}
+
+#[test]
+fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_leaf_links() {
+    let fx = CodexBwrapFixture::new();
+    let base = fx.home.parent().unwrap();
+    let real_run = base.join("real-run");
+    let linked_var_run = base.join("linked-var-run");
+    fs::create_dir_all(real_run.join("dbus")).unwrap();
+    fs::create_dir_all(real_run.join("dbus-dir")).unwrap();
+    let real_docker = real_run.join("docker.sock");
+    let real_dbus = real_run.join("dbus/system_bus_socket");
+    fs::write(&real_docker, b"").unwrap();
+    fs::write(&real_dbus, b"").unwrap();
+    org_platform::fs::create_symlink(&real_run, &linked_var_run).unwrap();
+
+    // Leaf symlink inside `real-run` pointing elsewhere (and dangling): must stay unfollowed.
+    let leaf_link = real_run.join("dangling-leaf");
+    org_platform::fs::create_symlink(&base.join("does-not-exist-target"), &leaf_link).unwrap();
+    let linked_ancestor_leaf_link = linked_var_run.join("dangling-leaf");
+
+    let linked_docker_pat =
+        PathPattern::try_from(linked_var_run.join("docker.sock").to_str().unwrap()).unwrap();
+    let real_docker_pat = PathPattern::try_from(real_docker.to_str().unwrap()).unwrap();
+    let linked_dbus_pat = PathPattern::try_from(
+        linked_var_run
+            .join("dbus/system_bus_socket")
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let linked_dbus_dir_glob =
+        PathPattern::try_from(format!("{}/dbus-dir/**", linked_var_run.display()).as_str())
+            .unwrap();
+    let linked_leaf_pat =
+        PathPattern::try_from(linked_ancestor_leaf_link.to_str().unwrap()).unwrap();
+
+    let mut spec = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![
+            cap_any(ToolCapability::Edit),
+            cap_any(ToolCapability::Shell),
+        ],
+        vec![
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(linked_docker_pat.clone()),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(real_docker_pat.clone()),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(linked_dbus_pat.clone()),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(linked_dbus_dir_glob.clone()),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(linked_leaf_pat.clone()),
+            },
+        ],
+    );
+    spec.sandbox.deny_read.extend([
+        linked_docker_pat.clone(),
+        real_docker_pat.clone(),
+        linked_dbus_pat.clone(),
+        linked_dbus_dir_glob,
+        linked_leaf_pat.clone(),
+    ]);
+    spec.sandbox
+        .deny_write
+        .extend([linked_docker_pat.clone(), real_docker_pat]);
+
+    let codex = org_agent_runtime_codex::CodexRuntime::new();
+    let plan = SandboxPlan::linux_bwrap(BTreeSet::new())
+        .with_narrow_policy_on_prune(!codex.host_profile().keeps_allow_on_mount_mask_prune);
+    LocalOsSandbox.adapt_session_spec(&plan, &mut spec);
+
+    let real_docker_str = real_docker.display().to_string();
+    let real_dbus_str = real_dbus.display().to_string();
+    let real_dbus_dir_str = real_run.join("dbus-dir").display().to_string();
+    let real_leaf_str = leaf_link.display().to_string();
+    assert_eq!(
+        spec.sandbox
+            .deny_read
+            .iter()
+            .filter(|p| p.as_str() == real_docker_str)
+            .count(),
+        1,
+        "symlinked ancestor must resolve and deduplicate in deny_read: {:?}",
+        spec.sandbox.deny_read
+    );
+    assert_eq!(
+        spec.sandbox
+            .deny_write
+            .iter()
+            .filter(|p| p.as_str() == real_docker_str)
+            .count(),
+        1,
+        "symlinked ancestor must resolve and deduplicate in deny_write: {:?}",
+        spec.sandbox.deny_write
+    );
+    assert_eq!(
+        spec.policy
+            .deny
+            .iter()
+            .filter(|r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == real_docker_str))
+            .count(),
+        1,
+        "symlinked ancestor must resolve and deduplicate in policy.deny: {:?}",
+        spec.policy.deny
+    );
+    assert!(spec
+        .sandbox
+        .deny_read
+        .iter()
+        .all(|p| !p.as_str().contains("linked-var-run")));
+    assert!(spec
+        .sandbox
+        .deny_read
+        .iter()
+        .any(|p| p.as_str() == real_dbus_str));
+    assert!(spec
+        .sandbox
+        .deny_read
+        .iter()
+        .any(|p| p.as_str() == real_dbus_dir_str));
+    assert!(
+        spec.sandbox
+            .deny_read
+            .iter()
+            .any(|p| p.as_str() == real_leaf_str),
+        "leaf symlink must stay unfollowed under canonical ancestor: {:?}",
+        spec.sandbox.deny_read
+    );
+
+    // Ancestor-only normalization on `policy.deny` must still narrow allowlist/AcceptEdits
+    // fail-closed on Claude's default `LinuxBwrap` plan (`narrow_policy_on_prune = true`).
+    let mut claude_ancestor_spec = fx.spec(
+        "claude",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![cap_any(ToolCapability::Read)],
+        Vec::new(),
+    );
+    claude_ancestor_spec.sandbox.deny_read.clear();
+    claude_ancestor_spec.sandbox.deny_write.clear();
+    claude_ancestor_spec.policy.deny = vec![Rule {
+        tool: RuleTool::try_from("*").unwrap(),
+        scope: RuleScope::Path(linked_docker_pat),
+    }];
+    LocalOsSandbox.adapt_session_spec(
+        &SandboxPlan::linux_bwrap(BTreeSet::new()),
+        &mut claude_ancestor_spec,
+    );
+    assert!(claude_ancestor_spec.policy.allow.is_empty());
+    assert_eq!(claude_ancestor_spec.permission_mode, PermissionMode::Ask);
+    assert!(claude_ancestor_spec
+        .policy
+        .deny
+        .iter()
+        .any(|r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == real_docker_str)));
+
+    let (launch, _) = codex.plan_session(&spec, &fx.codex_ctx()).unwrap();
+    let fs_arg = launch
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.filesystem="))
+        .expect("office filesystem profile arg");
+    assert!(fs_arg.contains(&format!("\"{real_docker_str}\"=\"none\"")));
+    assert!(fs_arg.contains(&format!("\"{real_dbus_str}\"=\"none\"")));
+    assert!(fs_arg.contains(&format!("\"{real_dbus_dir_str}\"=\"none\"")));
+    assert!(fs_arg.contains(&format!("\"{real_leaf_str}\"=\"none\"")));
+    assert!(!fs_arg.contains("linked-var-run"));
+    assert!(!fs_arg.contains("does-not-exist-target"));
+}
+
+#[test]
+fn task333_94_bwrap_pruning_collapses_strict_descendants_of_real_denied_dirs() {
+    let fx = CodexBwrapFixture::new();
+    let base = fx.home.parent().unwrap();
+
+    // Real directories with nested children matching EU production collisions:
+    // `.gemini` -> `.gemini/antigravity-cli/antigravity-oauth-token`,
+    // `.codex` -> `.codex/auth.json`,
+    // `offices` -> `offices/o1` -> `offices/o1/git-credentials`.
+    let dot_gemini = base.join(".gemini");
+    let agy_token = dot_gemini.join("antigravity-cli/antigravity-oauth-token");
+    fs::create_dir_all(agy_token.parent().unwrap()).unwrap();
+    fs::write(&agy_token, b"tok").unwrap();
+
+    let dot_gemini_other = base.join(".gemini-other");
+    let sibling_secret = dot_gemini_other.join("secret");
+    fs::create_dir_all(&dot_gemini_other).unwrap();
+    fs::write(&sibling_secret, b"sib").unwrap();
+
+    let dot_codex = base.join(".codex");
+    let codex_auth = dot_codex.join("auth.json");
+    fs::create_dir_all(&dot_codex).unwrap();
+    fs::write(&codex_auth, b"{}").unwrap();
+
+    let offices = base.join("offices");
+    let office_one = offices.join("o1");
+    let git_creds = office_one.join("git-credentials");
+    fs::create_dir_all(&git_creds).unwrap();
+
+    // Writable-protected dir with nested file, plus a deny_write descendant under a deny_read dir.
+    let ro_dir = base.join("ro-dir");
+    let ro_nested = ro_dir.join("sub/hooks");
+    fs::create_dir_all(ro_nested.parent().unwrap()).unwrap();
+    fs::write(&ro_nested, b"").unwrap();
+    let dw_under_dr = dot_gemini.join("settings.json");
+    fs::write(&dw_under_dr, b"{}").unwrap();
+
+    // Symlinked directory must NOT be treated as a real ancestor directory covering descendants.
+    let target_dir = base.join("sym-target");
+    let target_file = target_dir.join("secret.txt");
+    fs::create_dir_all(&target_dir).unwrap();
+    fs::write(&target_file, b"s").unwrap();
+    let sym_dir = base.join("sym-dir");
+    org_platform::fs::create_symlink(&target_dir, &sym_dir).unwrap();
+    let via_sym_file = sym_dir.join("secret.txt");
+
+    let pat = |s: &str| PathPattern::try_from(s).unwrap();
+    let mut spec = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![
+            cap_any(ToolCapability::Edit),
+            cap_any(ToolCapability::Shell),
+        ],
+        vec![
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(pat(&format!("{}/**", dot_gemini.display()))),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(pat(agy_token.to_str().unwrap())),
+            },
+        ],
+    );
+    spec.sandbox.deny_read.extend([
+        pat(&format!("{}/**", dot_gemini.display())),
+        pat(agy_token.to_str().unwrap()),
+        pat(sibling_secret.to_str().unwrap()),
+        pat(&format!("{}/**", dot_codex.display())),
+        pat(codex_auth.to_str().unwrap()),
+        pat(&format!("{}/**", offices.display())),
+        pat(&format!("{}/**", office_one.display())),
+        pat(&format!("{}/**", git_creds.display())),
+        pat(sym_dir.to_str().unwrap()),
+        pat(via_sym_file.to_str().unwrap()),
+    ]);
+    spec.sandbox.deny_write.extend([
+        pat(&format!("{}/**", ro_dir.display())),
+        pat(ro_nested.to_str().unwrap()),
+        pat(dw_under_dr.to_str().unwrap()),
+    ]);
+
+    let codex = org_agent_runtime_codex::CodexRuntime::new();
+    let plan = SandboxPlan::linux_bwrap(BTreeSet::new())
+        .with_narrow_policy_on_prune(!codex.host_profile().keeps_allow_on_mount_mask_prune);
+    LocalOsSandbox.adapt_session_spec(&plan, &mut spec);
+
+    let dr: Vec<&str> = spec
+        .sandbox
+        .deny_read
+        .iter()
+        .map(PathPattern::as_str)
+        .collect();
+    let dw: Vec<&str> = spec
+        .sandbox
+        .deny_write
+        .iter()
+        .map(PathPattern::as_str)
+        .collect();
+
+    // Real ancestors stay; strict concrete descendants are collapsed out of sandbox mounts.
+    assert!(dr.contains(&dot_gemini.to_str().unwrap()), "{dr:?}");
+    assert!(!dr.contains(&agy_token.to_str().unwrap()), "{dr:?}");
+    assert!(dr.contains(&dot_codex.to_str().unwrap()), "{dr:?}");
+    assert!(!dr.contains(&codex_auth.to_str().unwrap()), "{dr:?}");
+    assert!(dr.contains(&offices.to_str().unwrap()), "{dr:?}");
+    assert!(!dr.contains(&office_one.to_str().unwrap()), "{dr:?}");
+    assert!(!dr.contains(&git_creds.to_str().unwrap()), "{dr:?}");
+
+    // Sibling prefix dir is never collapsed.
+    assert!(dr.contains(&sibling_secret.to_str().unwrap()), "{dr:?}");
+
+    // Symlinked dir stays as a symlink entry and does NOT collapse child resolved into target_dir.
+    assert!(dr.contains(&sym_dir.to_str().unwrap()), "{dr:?}");
+    assert!(dr.contains(&target_file.to_str().unwrap()), "{dr:?}");
+
+    // deny_write collapses descendants under both deny_write real dirs and deny_read real dirs.
+    assert!(dw.contains(&ro_dir.to_str().unwrap()), "{dw:?}");
+    assert!(!dw.contains(&ro_nested.to_str().unwrap()), "{dw:?}");
+    assert!(!dw.contains(&dw_under_dr.to_str().unwrap()), "{dw:?}");
+
+    // policy.deny also collapses covered descendants (same/wildcard tool) while keeping the
+    // covering real ancestor directory so Codex never re-injects collapsed descendants.
+    assert!(spec.policy.deny.iter().any(
+        |r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == dot_gemini.to_str().unwrap())
+    ));
+    assert!(!spec.policy.deny.iter().any(
+        |r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == agy_token.to_str().unwrap())
+    ));
+
+    // Codex plan_session emits only top-level masks, never descendant mounts under masked dirs
+    // (including when ctx.config_dir itself is denied as a whole directory).
+    let mut ctx = fx.codex_ctx();
+    ctx.config_dir =
+        Some(org_agent_runtime::SpecPath::try_from(dot_codex.to_str().unwrap()).unwrap());
+    let (launch, _) = codex.plan_session(&spec, &ctx).unwrap();
+    let fs_arg = launch
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.filesystem="))
+        .expect("office filesystem profile arg");
+    assert!(fs_arg.contains(&format!("\"{}\"=\"none\"", dot_gemini.display())));
+    assert!(!fs_arg.contains("antigravity-oauth-token"));
+    assert!(!fs_arg.contains("auth.json"));
+    assert!(!fs_arg.contains("git-credentials"));
+    assert!(!fs_arg.contains("settings.json"));
+    assert!(fs_arg.contains(&format!("\"{}\"=\"none\"", sibling_secret.display())));
+    assert!(fs_arg.contains(&format!("\"{}\"=\"read\"", ro_dir.display())));
+    assert!(!fs_arg.contains("sub/hooks"));
+}
+
+#[test]
+fn task333_95_codex_unix_socket_network_flag_and_privileged_runtime_socket_masks() {
+    let fx = CodexBwrapFixture::new();
+    let codex = org_agent_runtime_codex::CodexRuntime::new();
+    let sock = SpecPath::try_from("/office/run/o/own/s.sock").unwrap();
+
+    // 1. With an allowed office socket, Codex enables `dangerously_allow_all_unix_sockets=true`
+    //    iff the target lacks per-path AF_UNIX filtering (Linux), and keeps macOS unchanged.
+    let mut with_sock = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![cap_any(ToolCapability::Shell)],
+        Vec::new(),
+    );
+    with_sock.sandbox.allowed_unix_sockets = vec![sock.clone()];
+    let (launch_with, _) = codex.plan_session(&with_sock, &fx.codex_ctx()).unwrap();
+    let net_with = launch_with
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.network="))
+        .expect("network profile arg");
+    assert!(net_with.contains("unix_sockets={\"/office/run/o/own/s.sock\"=\"allow\"}"));
+    assert_eq!(
+        net_with.contains("dangerously_allow_all_unix_sockets=true"),
+        !org_platform::confinement::unix_socket_path_filter_supported(),
+        "{net_with}"
+    );
+
+    // 2. Without any allowed_unix_sockets, `dangerously_allow_all_unix_sockets` is NEVER set.
+    let mut no_sock = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![cap_any(ToolCapability::Shell)],
+        Vec::new(),
+    );
+    no_sock.sandbox.allowed_unix_sockets.clear();
+    let (launch_none, _) = codex.plan_session(&no_sock, &fx.codex_ctx()).unwrap();
+    let net_none = launch_none
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.network="))
+        .expect("network profile arg");
+    assert!(!net_none.contains("dangerously_allow_all_unix_sockets"));
+
+    // 3. `SessionManager` denies sibling office sockets under `<run>/o/<other>` (keeping own
+    //    socket reachable) and `/run/user/<effective_uid>` privileged sockets even without
+    //    relying on `XDG_RUNTIME_DIR`.
+    let run_dir = tempfile::tempdir().unwrap();
+    let own_dir = run_dir.path().join("o/3f02b2013fa2");
+    let other_dir = run_dir.path().join("o/4f02b2013fa3");
+    let outside_dir = run_dir.path().join("outside-sibling");
+    fs::create_dir_all(&own_dir).unwrap();
+    fs::create_dir_all(&other_dir).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+    // Leaf symlinks inside `<run>/o/` must never be followed into own socket dir or `/`, while
+    // a symlink pointing to an unrelated sibling is masked at its unresolved link path only.
+    let link_to_own = run_dir.path().join("o/aaaa1111aaaa");
+    let link_to_root = run_dir.path().join("o/bbbb2222bbbb");
+    let link_to_outside = run_dir.path().join("o/cccc3333cccc");
+    org_platform::fs::create_symlink(&own_dir, &link_to_own).unwrap();
+    org_platform::fs::create_symlink(std::path::Path::new("/"), &link_to_root).unwrap();
+    org_platform::fs::create_symlink(&outside_dir, &link_to_outside).unwrap();
+    let own_sock = own_dir.join("s.sock");
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let cfg = SessionManagerConfig::with_runtimes(own_sock.clone(), RuntimeRegistry::production());
+    let mgr = SessionManager::new(office, cfg);
+    let denies = mgr.denied_office_globs_for(None);
+    let deny_strs: Vec<&str> = denies.iter().map(PathPattern::as_str).collect();
+    let other_canon = other_dir.canonicalize().unwrap();
+    let own_canon = own_dir.canonicalize().unwrap();
+    let outside_canon = outside_dir.canonicalize().unwrap();
+    let link_outside_expected = run_dir
+        .path()
+        .join("o")
+        .canonicalize()
+        .unwrap()
+        .join("cccc3333cccc");
+    assert!(
+        deny_strs
+            .iter()
+            .any(|p| p.starts_with(&other_canon.display().to_string())),
+        "sibling office socket dir must be denied: {deny_strs:?}"
+    );
+    assert!(
+        !deny_strs
+            .iter()
+            .any(|p| p.starts_with(&own_canon.display().to_string())),
+        "own office socket dir must remain reachable even with symlink pointing to it: {deny_strs:?}"
+    );
+    assert!(
+        !deny_strs.contains(&"/"),
+        "symlink targeting `/` inside `<run>/o/` must never emit `/` deny: {deny_strs:?}"
+    );
+    assert!(
+        deny_strs.contains(&link_outside_expected.to_str().unwrap()),
+        "outside symlink in `<run>/o/` must be masked at unresolved link path: {deny_strs:?}"
+    );
+    assert!(
+        !deny_strs
+            .iter()
+            .any(|p| p.starts_with(&outside_canon.display().to_string())),
+        "outside symlink in `<run>/o/` must not be dereferenced into target: {deny_strs:?}"
+    );
+    if let Ok(uid) = org_platform::fs::effective_uid() {
+        for expected in [
+            format!("/run/user/{uid}/bus"),
+            format!("/run/user/{uid}/openssh_agent"),
+            format!("/run/user/{uid}/systemd/**"),
+            format!("/run/user/{uid}/gnupg/**"),
+            format!("/run/user/{uid}/dbus-1/**"),
+        ] {
+            assert!(
+                deny_strs.contains(&expected.as_str()),
+                "missing privileged user-runtime socket deny `{expected}`: {deny_strs:?}"
+            );
+        }
+        let user_root = format!("/run/user/{uid}");
+        let user_root_glob = format!("/run/user/{uid}/**");
+        assert!(
+            !deny_strs.contains(&user_root.as_str())
+                && !deny_strs.contains(&user_root_glob.as_str()),
+            "must never blanket-deny `/run/user/{uid}` itself: {deny_strs:?}"
+        );
+    }
 }

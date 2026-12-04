@@ -131,6 +131,10 @@ pub type RecordCommandFn = Box<dyn Fn(&str, &str) + Send + Sync>;
 
 /// Looks up the lock-free in-memory `AtomicU32` counter of waiting messages/wakes for a bound
 /// agent (`TASK-115` AC #6 / `doc-101`). Looked up once on bind; hot-path RPCs do one relaxed load.
+/// Tells the session layer a member read or finished a message, so the wakes queued for it are
+/// dropped (`T-A289`): `(member, message_id)`.
+pub type MessageSeenFn = Box<dyn Fn(&str, &str) + Send + Sync>;
+
 pub type WaitingMessagesCounterFn =
     Box<dyn Fn(&str) -> Arc<std::sync::atomic::AtomicU32> + Send + Sync>;
 
@@ -226,6 +230,7 @@ pub struct OfficePorts {
     pub external_auth: Option<Arc<dyn ExternalAuthPort>>,
     pub record_agent_command: Option<RecordCommandFn>,
     pub waiting_messages_counter: Option<WaitingMessagesCounterFn>,
+    pub on_message_seen: Option<MessageSeenFn>,
     pub on_agent_stop: Option<AgentLifecycleHookFn>,
     pub hr_message_guard: Option<HrMessageGuardFn>,
     pub submit: SubmitFn,

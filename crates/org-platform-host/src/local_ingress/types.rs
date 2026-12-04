@@ -33,6 +33,14 @@ impl LocalIngressTarget {
     }
 }
 
+/// Whether an elevation reassurance notice is shown before an interactive domain choice
+/// ("If you choose https://..., ...") or immediately before direct enablement (`--local-domain`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElevationNoticeTiming {
+    BeforeChoice,
+    DirectEnable,
+}
+
 /// A wildcard or colliding TCP listener detected on `:443` or `:80`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortConflict {

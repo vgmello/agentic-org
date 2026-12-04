@@ -511,11 +511,37 @@ pub(super) fn push_exact_pattern(out: &mut Vec<PathPattern>, path: &Path) {
     push_raw_pattern(out, &resolved.display().to_string());
 }
 
+fn append_user_runtime_socket_patterns(out: &mut Vec<PathPattern>, runtime_dir: &Path) {
+    if !runtime_dir.is_absolute() {
+        return;
+    }
+    // Mask privileged user-session sockets/dirs (systemd, D-Bus, SSH/GPG agent, Podman, keyring)
+    // individually without masking `runtime_dir` itself, so an office socket placed under
+    // `$XDG_RUNTIME_DIR/agentic-org/...` remains reachable (`TASK-333.95`).
+    for sock_file in [
+        "bus",
+        "openssh_agent",
+        "ssh-agent.socket",
+        "snapd-session-agent.socket",
+        "pk-debconf-socket",
+        "gpg-agent",
+        "gpg-agent.ssh",
+    ] {
+        push_exact_pattern(out, &runtime_dir.join(sock_file));
+    }
+    for subdir in ["systemd", "podman", "dbus-1", "gnupg", "keyring"] {
+        push_glob_pattern(out, &runtime_dir.join(subdir));
+    }
+}
+
 pub(super) fn append_privileged_socket_patterns(out: &mut Vec<PathPattern>) {
-    // Keep non-wildcard system socket paths plus concrete `$XDG_RUNTIME_DIR` children here
-    // (avoiding `/run/user/*/...` wildcards which Codex's `path_pattern_base` truncates to
-    // `/run/user`, blocking `/run/user/<uid>` sockets/tmpdir; Claude adds `/run/user/*/...`
-    // privately in `org-agent-runtime-claude/src/plan.rs`).
+    // Keep non-wildcard system socket paths plus concrete `$XDG_RUNTIME_DIR` and
+    // `/run/user/<effective_uid>` children here (avoiding `/run/user/*/...` wildcards which
+    // Codex's `path_pattern_base` truncates to `/run/user`, blocking `/run/user/<uid>`
+    // sockets/tmpdir; Claude adds `/run/user/*/...` privately in
+    // `org-agent-runtime-claude/src/plan.rs`). Covering `/run/user/<effective_uid>` directly
+    // ensures service daemons launched without `XDG_RUNTIME_DIR` still mask host user sockets
+    // when Linux seccomp requires `allow_all_unix_sockets` (`TASK-333.95`).
     for privileged in [
         "/run/dbus/system_bus_socket",
         "/var/run/dbus/system_bus_socket",
@@ -525,13 +551,21 @@ pub(super) fn append_privileged_socket_patterns(out: &mut Vec<PathPattern>) {
     ] {
         push_raw_pattern(out, privileged);
     }
+    let mut user_runtime_dirs: Vec<PathBuf> = Vec::new();
     if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
         let xdg_path = PathBuf::from(xdg);
         if xdg_path.is_absolute() {
-            push_exact_pattern(out, &xdg_path.join("bus"));
-            push_glob_pattern(out, &xdg_path.join("systemd"));
-            push_glob_pattern(out, &xdg_path.join("podman"));
+            user_runtime_dirs.push(xdg_path);
         }
+    }
+    if let Ok(uid) = org_platform::fs::effective_uid() {
+        let fallback = PathBuf::from(format!("/run/user/{uid}"));
+        if !user_runtime_dirs.contains(&fallback) {
+            user_runtime_dirs.push(fallback);
+        }
+    }
+    for dir in user_runtime_dirs {
+        append_user_runtime_socket_patterns(out, &dir);
     }
 }
 

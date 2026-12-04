@@ -36,8 +36,8 @@ use super::render::{
 };
 use super::spec_file::{safe_remove_bridge_socket, TempSpecFile};
 use super::types::{
-    ActivatedListeners, InstallSpec, LocalIngressTarget, PlatformError, PlatformStatus,
-    PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
+    ActivatedListeners, ElevationNoticeTiming, InstallSpec, LocalIngressTarget, PlatformError,
+    PlatformStatus, PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
 };
 
 const MIN_SYSTEMD_VERSION: u32 = 246;
@@ -671,9 +671,22 @@ fn systemctl_is_active(unit: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub(super) fn elevation_notice(domain: &str, enable_cmd: &str, disable_cmd: &str) -> String {
+pub(super) fn elevation_notice(
+    domain: &str,
+    enable_cmd: &str,
+    disable_cmd: &str,
+    timing: ElevationNoticeTiming,
+) -> String {
+    let lead = match timing {
+        ElevationNoticeTiming::BeforeChoice => format!(
+            "If you choose https://{domain}, your system will ask for administrator approval next (polkit or sudo)."
+        ),
+        ElevationNoticeTiming::DirectEnable => {
+            "Your system will ask for administrator approval next (polkit or sudo).".to_owned()
+        }
+    };
     format!(
-        "Your system will ask for administrator approval next (polkit or sudo).\n\
+        "{lead}\n\
          To make https://{domain} work with trusted HTTPS and no port numbers, Agentic Org configures a small local DNS drop-in for {domain}, registers its local HTTPS loopback socket, and trusts a per-instance Local Root CA in your system trust store.\n\
          Administrator approval is needed only once per instance. Agentic Org never sees your password: your OS handles it.\n\
          You can change this later with `{enable_cmd}` or `{disable_cmd}` (and in Settings -> Domains)."

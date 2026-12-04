@@ -505,6 +505,12 @@ pub(crate) fn build_office_ports(
                 sessions.waiting_messages_counter(member)
             }))
         },
+        on_message_seen: {
+            let sessions = Arc::clone(&session_manager);
+            Some(Box::new(move |member, id| {
+                sessions.on_message_seen(member, id)
+            }))
+        },
         on_agent_stop: Some(session_hooks.on_agent_stop),
         hr_message_guard: {
             let office = Arc::clone(&office);

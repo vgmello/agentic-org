@@ -515,23 +515,37 @@ fn target_and_uninstall_validation_bind_instance_domain_slot_and_deny_unknown_fi
 
 #[test]
 fn elevation_notice_explains_one_time_admin_prompt_and_commands() {
-    for notice in [
-        super::elevation_notice(
-            "lab.agentic-org.internal",
-            "agentic-org domain enable --name lab",
-            "agentic-org domain disable --name lab",
-        ),
-        super::refused::elevation_notice(
-            "lab.agentic-org.internal",
-            "agentic-org domain enable --name lab",
-            "agentic-org domain disable --name lab",
-        ),
+    use super::ElevationNoticeTiming;
+
+    for timing in [
+        ElevationNoticeTiming::BeforeChoice,
+        ElevationNoticeTiming::DirectEnable,
     ] {
-        assert!(notice.contains("https://lab.agentic-org.internal"));
-        assert!(notice.contains("never sees your password"));
-        assert!(notice.contains("agentic-org domain enable --name lab"));
-        assert!(notice.contains("agentic-org domain disable --name lab"));
-        assert!(notice.contains("Settings -> Domains"));
+        for notice in [
+            super::elevation_notice(
+                "lab.agentic-org.internal",
+                "agentic-org domain enable --name lab",
+                "agentic-org domain disable --name lab",
+                timing,
+            ),
+            super::refused::elevation_notice(
+                "lab.agentic-org.internal",
+                "agentic-org domain enable --name lab",
+                "agentic-org domain disable --name lab",
+                timing,
+            ),
+        ] {
+            if timing == ElevationNoticeTiming::BeforeChoice {
+                assert!(notice.starts_with("If you choose https://lab.agentic-org.internal,"));
+            } else {
+                assert!(!notice.starts_with("If you choose"));
+            }
+            assert!(notice.contains("https://lab.agentic-org.internal"));
+            assert!(notice.contains("never sees your password"));
+            assert!(notice.contains("agentic-org domain enable --name lab"));
+            assert!(notice.contains("agentic-org domain disable --name lab"));
+            assert!(notice.contains("Settings -> Domains"));
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -539,6 +553,7 @@ fn elevation_notice_explains_one_time_admin_prompt_and_commands() {
             "lab.agentic-org.internal",
             "agentic-org domain enable --name lab",
             "agentic-org domain disable --name lab",
+            ElevationNoticeTiming::BeforeChoice,
         );
         assert!(mac_notice.contains("/etc/resolver/lab.agentic-org.internal"));
         assert!(mac_notice.contains("Touch ID"));
@@ -675,4 +690,41 @@ fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback(
         Err(PlatformError::HeadlessFallbackRequired { command, .. })
             if command == "sudo /usr/local/bin/agentic-org domain enable"
     ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_ca_trust_rollback_removes_fresh_pem_and_restores_previous_pem() {
+    use super::macos::install_ca_pem_and_trust;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ca_path = tmp.path().join("local-ca.pem");
+
+    // Fresh install cancel/failure: removes the newly written CA PEM cleanly.
+    let err = install_ca_pem_and_trust(&ca_path, "NEW-CA-PEM", |written| {
+        assert_eq!(std::fs::read_to_string(written).unwrap(), "NEW-CA-PEM");
+        Err(PlatformError::ElevationCancelled)
+    })
+    .unwrap_err();
+    assert!(matches!(err, PlatformError::ElevationCancelled));
+    assert!(!ca_path.exists());
+
+    // Success leaves the new CA PEM in place.
+    install_ca_pem_and_trust(&ca_path, "OLD-TRUSTED-PEM", |_| Ok(())).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&ca_path).unwrap(),
+        "OLD-TRUSTED-PEM"
+    );
+
+    // Re-enable cancel/failure: restores the previously trusted CA PEM instead of deleting it.
+    let err = install_ca_pem_and_trust(&ca_path, "ROTATED-PEM", |written| {
+        assert_eq!(std::fs::read_to_string(written).unwrap(), "ROTATED-PEM");
+        Err(PlatformError::ElevationCancelled)
+    })
+    .unwrap_err();
+    assert!(matches!(err, PlatformError::ElevationCancelled));
+    assert_eq!(
+        std::fs::read_to_string(&ca_path).unwrap(),
+        "OLD-TRUSTED-PEM"
+    );
 }
