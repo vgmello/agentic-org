@@ -12,7 +12,7 @@ import { agentModelFields } from "./model-setup.js";
 import { scopedWorkToolbar, scopedWorkWorkspace, teamWork, visibleWorkItems, workGroups, workList } from "./work.js";
 import { teamProcessCount, teamProcesses } from "./processes.js";
 import { S } from "../state.js";
-import { SEP, acts, av, avStack, crumbs, esc, feed, hireMenu, ic, isPerson, joinSep, kindWord, leadOf, leadTxt, linkTabs, memberIds, menuItem, mlink, moreMenu, needsCard, openFrom, pill, plink, plural, presInline, presPill, progress, projPill, queueHeadline, sectionTabs, showMenu, statusLine } from "../ui.js";
+import { SEP, acts, av, avStack, crumbs, esc, feed, hireMenu, ic, isPerson, joinSep, kindWord, leadOf, leadTxt, linkTabs, memberIds, menuItem, mlink, moreMenu, needsCard, openFrom, pill, plink, plural, presInline, presPill, progress, projPill, queueHeadline, remoteBadge, remoteConnectionHtml, sectionTabs, showMenu, statusLine } from "../ui.js";
 
 /* ---------------------------------------------------------------- teams */
 function teamsHeader(title, count, current, controls = "", actions = "") {
@@ -228,6 +228,7 @@ function agentOverviewTab(id, m, avail, myW, myActs) {
         <section class="section compact"><div class="sec-h"><h2>Recent activity</h2><a class="link" href="#/members/${id}/sessions">Live stream${ic("chev-right", "ic16")}</a></div>${feed(myActs.slice(0, 4))}</section>
         <section class="section"><div class="sec-h"><h2>Setup &amp; channels</h2><a class="link" href="#/members/${id}/settings">Settings${ic("chev-right", "ic16")}</a></div>
           <dl class="dl" style="max-width:640px">
+            <dt>Connection</dt><dd>${remoteConnectionHtml(id)}</dd>
             <dt>Runtime</dt><dd>${esc(m.setup.runtime)} · ${esc(m.setup.model)}</dd>
             <dt>How it runs</dt><dd>${esc(m.setup.how)}</dd>
             <dt>Office</dt><dd>${officeLabel}</dd>
@@ -317,7 +318,7 @@ function pageMember(id, tab, sub) {
   const nowLine = !agent && (pp || line) ? `<p class="now">${pp}${line ? `<span>${line}</span>` : ""}</p>` : "";
   const nav = linkTabs("#/members/" + id, tabs, resolvedTab === "overview" ? "" : resolvedTab, "Profile sections");
   const backLink = owner ? crumbs([["#/teams", "Teams"], [null, m.name]]) : crumbs([["#/teams", "Teams"], ["#/teams/members", "Members"], [null, m.name]]);
-  return `${backLink}<div class="section-header"><header class="prof">${av(id, 40, "word")}<div class="grow"><h1 tabindex="-1">${esc(m.name)} <span class="role">${esc(m.role)}</span></h1>
+  return `${backLink}<div class="section-header"><header class="prof">${av(id, 40, "word")}<div class="grow"><h1 tabindex="-1">${esc(m.name)} ${remoteBadge(id, { label: true })} <span class="role">${esc(m.role)}</span></h1>
     <p class="meta">${memberMetaFacts(id, m, owner)}</p>${nowLine}</div></header>${sectionTabs(nav, controls, actions, "profile-actions")}</div>${body}`;
 }
 function setupCard(id) {

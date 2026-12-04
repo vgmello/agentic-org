@@ -6,7 +6,7 @@
 import { CH, M, OPEN, TEAMS, W } from "../data.js";
 import { agentConversations, lastActiveLabel } from "./chat-model.js";
 import { conversationHref } from "./agent-conversations.js";
-import { av, esc, ic, kindWord, plural, presInline, presence, statusLine } from "../ui.js";
+import { av, esc, ic, isRemoteMember, kindWord, plural, presInline, presence, remoteBadge, remoteConnectionHtml, statusLine } from "../ui.js";
 
 const NARROW = "(max-width: 959px)";
 const WORK_LIMIT = 3;
@@ -90,7 +90,7 @@ function headerHtml(id) {
   return `<header class="pp-head">
     ${av(id, 40)}
     <div class="pp-id">
-      <h2 id="person-panel-title" tabindex="-1">${esc(m.name)}</h2>
+      <h2 id="person-panel-title" class="pp-title-row" tabindex="-1"><span>${esc(m.name)}</span>${remoteBadge(id, { label: true })}</h2>
       <p class="pp-role">${m.role ? `<span>${esc(m.role)}</span>` : ""}${kindLine(id)}</p>
     </div>
     <button class="btn ghost icon pp-close" type="button" data-person-close aria-label="Close">${ic("x", "ic20")}</button>
@@ -99,9 +99,11 @@ function headerHtml(id) {
 
 function panelHtml(id) {
   const m = M[id];
+  const conn = m.kind === "agent" && isRemoteMember(id) ? `<p class="pp-remote">${remoteConnectionHtml(id)}</p>` : "";
   return `${headerHtml(id)}
     <div class="pp-body">
       ${statusHtml(id)}
+      ${conn}
       ${m.owner ? "" : teamHtml(m)}
       ${actionsHtml(id)}
       ${workHtml(id)}

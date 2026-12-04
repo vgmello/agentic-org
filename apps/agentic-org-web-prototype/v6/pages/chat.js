@@ -27,7 +27,7 @@ import { VIEW_CLICKS, attachmentNameHit, closeViewer, filesButton, filesPanelHtm
 import { render, route } from "../shell/router.js";
 import { CHAT_SEND_SHORTCUTS, S } from "../state.js";
 import {
-  av, esc, ic, joinSep, kindWord, mlink, moreMenu, plink, plural, presence, statusLine, toast,
+  av, esc, ic, joinSep, kindWord, mlink, moreMenu, plink, plural, presence, remoteBadge, remoteConnectionHtml, statusLine, toast,
 } from "../ui.js";
 
 const chatDrafts = new Map();      /* conversation id -> unsent message */
@@ -489,7 +489,8 @@ function dmStatus(who, chId, slot) {
 function contextParts(ch, chId, slot = "ctx") {
   if (ch.kind === "dm") {
     const status = dmStatus(ch.with, chId, slot);
-    return [["Role", esc(M[ch.with].role)], ["Kind", kindWord(ch.with)], ["Status", status ? `<span class="chat-status">${status}</span>` : ""]];
+    const conn = slot === "details" && M[ch.with].kind === "agent" ? [["Connection", remoteConnectionHtml(ch.with)]] : [];
+    return [["Role", esc(M[ch.with].role)], ["Kind", kindWord(ch.with)], ...conn, ["Status", status ? `<span class="chat-status">${status}</span>` : ""]];
   }
   /* The owner's role leads the context; the footer offers the ways to weigh in. */
   if (ch.kind === "a2a") return [["Access", `<span class="chat-readas">${ic("eye", "ic14")}Reading as the owner</span>`], ["Kind", "Between agents"], ["Agents", ch.pair.map((k) => mlink(k)).join(" and ")]];
@@ -509,9 +510,9 @@ function description(ch) {
 }
 const headerContext = (ch, chId) => joinSep(contextParts(ch, chId).filter(([k]) => k !== DESCRIPTION_PART[ch.kind]).map(([, v]) => (v ? `<span>${v}</span>` : "")));
 /* "Title | description": a thin divider, then the muted description, which wraps rather than truncating. */
-function titleLine(title, desc) {
+function titleLine(title, desc, badge = "") {
   const rest = desc ? `<span class="chat-desc-sep" aria-hidden="true"></span><p class="chat-desc">${esc(desc)}</p>` : "";
-  return `<div class="chat-titleline"><h1 id="ch-title" tabindex="-1">${esc(title)}</h1>${rest}</div>`;
+  return `<div class="chat-titleline"><h1 id="ch-title" tabindex="-1">${esc(title)}</h1>${badge}${rest}</div>`;
 }
 /* Plain words for when the full context line would be cut off: no links, so nothing clipped is focusable;
    Details holds the full line with its links. */
@@ -610,7 +611,7 @@ function chatHeaderHtml(id, ch, title) {
     ${listButton(id)}
     <div class="ph-t chat-title">
       ${headerLead(ch)}
-      <div class="chat-heading">${backToAgent(ch)}${titleLine(title, description(ch))}
+      <div class="chat-heading">${backToAgent(ch)}${titleLine(title, description(ch), ch.kind === "dm" ? remoteBadge(ch.with, { label: true }) : "")}
         ${context}
       </div>
       ${readAsTag(ch)}${requestsTag(ch, id)}

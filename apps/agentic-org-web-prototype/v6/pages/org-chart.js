@@ -2,7 +2,7 @@
    panel, search, and an outline fallback on narrow screens. Teams nest by reporting
    line: a team's parent is the team its lead's manager belongs to. */
 import { M, P, TEAMS } from "../data.js";
-import { av, esc, ic, kindWord, memberIds, plural, presPill, searchRow, searchToggle } from "../ui.js";
+import { av, esc, ic, isRemoteMember, kindWord, memberIds, plural, presPill, remoteBadge, remoteConnectionHtml, searchRow, searchToggle } from "../ui.js";
 
 const OWNER = "you";
 const GAP_X = 28, GAP_Y = 56, MIN_K = 0.3, MAX_K = 1.8;
@@ -90,7 +90,7 @@ function toggleBtn(n, label) {
   return `<button type="button" class="org-toggle" data-org-act="toggle" data-v="${esc(n.id)}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} ${esc(label)}" title="${open ? "Hide" : "Show"} ${esc(label)}">${open ? "−" : "+"} ${n.children.length}</button>`;
 }
 function personLine(id, cls = "") {
-  return `<div class="org-person ${cls}">${av(id, cls === "is-lead" ? 32 : 24, "tip")}<span class="org-person-t"><b>${esc(M[id].name)}</b>${cls === "is-lead" ? `<small>${esc(M[id].role)}</small>` : ""}</span>${cls === "is-lead" ? '<span class="org-badge">Lead</span>' : `<small class="org-person-role">${esc(M[id].role)}</small>`}</div>`;
+  return `<div class="org-person ${cls}">${av(id, cls === "is-lead" ? 32 : 24, "tip")}<span class="org-person-t"><span class="org-person-nm"><b>${esc(M[id].name)}</b>${remoteBadge(id, { compact: true })}</span>${cls === "is-lead" ? `<small>${esc(M[id].role)}</small>` : ""}</span>${cls === "is-lead" ? '<span class="org-badge">Lead</span>' : `<small class="org-person-role">${esc(M[id].role)}</small>`}</div>`;
 }
 function cardShell(n, inner, extraCls, label) {
   const dim = ORG.query && !matches(n, ORG.query) ? " is-dim" : "";
@@ -120,7 +120,7 @@ function personCard(n) {
   const id = n.ref, m = M[id], teams = teamsOf(id);
   const kind = m.owner ? "Owner" : kindWord(id);
   return cardShell(n, `
-    <header class="org-card-hd">${av(id, 32, "tip")}<div class="org-card-tt"><h3>${esc(m.name)}</h3><p>${esc(m.owner ? "Runs Agentic Org" : m.role)}</p></div>${TEAMS[teams[0]]?.lead === id || m.owner ? `<span class="org-badge">${m.owner ? "Owner" : "Lead"}</span>` : ""}</header>
+    <header class="org-card-hd">${av(id, 32, "tip")}<div class="org-card-tt"><h3 class="org-card-nm">${esc(m.name)}${remoteBadge(id, { compact: true })}</h3><p>${esc(m.owner ? "Runs Agentic Org" : m.role)}</p></div>${TEAMS[teams[0]]?.lead === id || m.owner ? `<span class="org-badge">${m.owner ? "Owner" : "Lead"}</span>` : ""}</header>
     <div class="org-card-meta">${m.owner ? "" : `<span class="org-kind">${esc(kind)}</span>`}${teams.map((t) => `<span class="org-team-chip">${esc(TEAMS[t].name)}</span>`).join("")}${toggleBtn(n, "direct reports")}</div>`,
     "is-person", `${m.name}, ${m.owner ? "Owner" : m.role}`);
 }
@@ -159,9 +159,10 @@ function personInspector(id) {
   const presence = m.owner ? "" : `<p class="org-insp-pres">${presPill(id, true)}</p>`;
   const task = m.task ? `<p class="org-insp-lede">Working on: ${esc(m.task)}</p>` : "";
   const open = m.owner ? "" : `<div class="org-insp-acts"><a class="btn primary" href="#/members/${esc(id)}">Open profile${ic("chev-right", "ic16")}</a></div>`;
-  return `<header class="org-insp-hd">${av(id, 40)}<div><p class="org-eyebrow">${esc(eyebrow)}</p><h2 id="org-insp-h">${esc(m.name)}</h2><p class="org-insp-role">${esc(role)}</p></div></header>
+  return `<header class="org-insp-hd">${av(id, 40)}<div><p class="org-eyebrow">${esc(eyebrow)}</p><h2 id="org-insp-h" class="org-insp-nm">${esc(m.name)}${remoteBadge(id, { label: true })}</h2><p class="org-insp-role">${esc(role)}</p></div></header>
     ${presence}${task}
     <dl class="org-dl">
+      ${m.kind === "agent" ? dlRow("Connection", remoteConnectionHtml(id)) : ""}
       ${dlRow("Reports to", managerChip(m))}
       ${dlRow(`Direct reports <span class="org-count">${reports.length}</span>`, chipsOr(reports, personChip, "None"))}
       ${dlRow("Teams", chipsOr(teamsOf(id), teamChip, "Not on a team"))}
