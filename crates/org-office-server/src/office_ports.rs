@@ -459,7 +459,7 @@ pub(crate) fn build_office_ports(
     hq_federation_listening: Arc<AtomicBool>,
     hq_fed_slot: HqFederationSlot,
     sync_wake: Arc<dyn Fn() + Send + Sync>,
-) -> serve::OfficePorts {
+) -> (serve::OfficePorts, Arc<git_calls::GitService>) {
     let session_hooks = build_session_hooks(&office, &session_manager, &hq_fed_slot, &live);
     live::follow_session_approvals(&live, &session_manager);
     // An upload the Chief of Staff stages names the member her run acts for, and binds only
@@ -526,7 +526,8 @@ pub(crate) fn build_office_ports(
         Arc::clone(&session_manager),
     ));
     let tess = build_tess_port(&office, &session_manager, &delegation_gate);
-    serve::OfficePorts {
+    let git_svc_ret = Arc::clone(&git_svc);
+    let ports = serve::OfficePorts {
         operation_get: {
             let office = Arc::clone(&office);
             Box::new(move |member, id| {
@@ -658,5 +659,6 @@ pub(crate) fn build_office_ports(
         resume: Some(resume),
         directory: messaging.directory,
         submit,
-    }
+    };
+    (ports, git_svc_ret)
 }

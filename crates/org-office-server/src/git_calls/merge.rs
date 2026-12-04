@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use org_git::{
-    check_ref_format, cleanup_worktree, fetch_cache, AllowedProtocol, GitCredential, GitError,
-    GitRunner, RemoteSpec,
+    check_ref_format, cleanup_worktree, fetch_cache, AllowedProtocol, CleanupOptions,
+    GitCredential, GitError, GitRunner, RemoteSpec,
 };
 use org_office::git::bare_cache_path;
 use org_proto::reviews::{
@@ -288,11 +288,21 @@ impl GitService {
                         remote,
                         branch,
                         integration,
-                        head,
-                        false,
+                        CleanupOptions {
+                            approved_head: Some(head),
+                            base_commit: (!ws.base_commit.is_empty())
+                                .then_some(ws.base_commit.as_str()),
+                            shared_group: false,
+                        },
                     ) {
-                        Ok(_) => {
+                        Ok(cleaned) => {
                             remote_deleted = true;
+                            eprintln!(
+                                "agentic-org-office: review.merge cleaned worktree for {} ({}), freed {}",
+                                ws.task_key,
+                                branch,
+                                super::cleanup::format_bytes(cleaned.freed_bytes),
+                            );
                             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(entry) = guard.workspaces.get_mut(&ws_key) {
                                 entry.state = "cleaned".into();

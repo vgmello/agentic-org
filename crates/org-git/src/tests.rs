@@ -8,7 +8,8 @@ use std::process::Command;
 use crate::{
     canonical_cache_config, cleanup_worktree, create_checkpoint_bundle, create_worktree,
     derive_sandbox_rules, fetch_cache, init_bare_cache, ls_remote_heads, push_task_branch,
-    validate_remote_url, AllowedProtocol, GitError, GitRunner, RemoteSpec, RepoLocks,
+    validate_remote_url, AllowedProtocol, CleanupOptions, GitError, GitRunner, RemoteSpec,
+    RepoLocks,
 };
 
 fn git_raw(dir: &Path, args: &[&str]) -> String {
@@ -385,8 +386,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
             &remote,
             &created.branch,
             "main",
-            &head_sha,
-            false,
+            CleanupOptions {
+                approved_head: Some(&head_sha),
+                base_commit: Some(&base_sha),
+                shared_group: false,
+            },
         ),
         Err(GitError::Conflict(_))
     ));
@@ -401,8 +405,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
             &remote,
             &created.branch,
             "main",
-            &base_sha,
-            false
+            CleanupOptions {
+                approved_head: Some(&base_sha),
+                base_commit: Some(&base_sha),
+                shared_group: false,
+            },
         ),
         Err(GitError::Conflict(_))
     ));
@@ -547,12 +554,20 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap();
     assert_eq!(cleaned.tag_name, "archive/task/T-A1-fix-login");
     assert!(!cleaned.merged);
+    assert!(
+        cleaned.freed_bytes >= 64 * 1024,
+        "freed_bytes must account for reclaimed Cargo target: {}",
+        cleaned.freed_bytes
+    );
     assert!(
         !wt_dir.join("target").exists(),
         "teardown leaves no Cargo target"

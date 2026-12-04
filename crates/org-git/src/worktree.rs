@@ -31,6 +31,22 @@ pub struct CleanupOutcome {
     pub tag_name: String,
     pub head_commit: String,
     pub merged: bool,
+    /// Approximate bytes reclaimed on disk from the removed worktree directory (including ignored
+    /// build outputs such as `target/` and `node_modules/`, never following symlinks).
+    pub freed_bytes: u64,
+}
+
+/// Policy controls for [`cleanup_worktree`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CleanupOptions<'a> {
+    /// When `Some`, refuse cleanup unless worktree `HEAD` matches this exact commit SHA
+    /// (`review.merge` approved-commit pinning).
+    pub approved_head: Option<&'a str>,
+    /// When `Some` and the branch was never pushed (`!on_remote`) with `HEAD` still equal to this
+    /// recorded base commit (zero commits made, e.g. cancelled before work), skip pushing a remote
+    /// `merged/` tag and clean up local state only.
+    pub base_commit: Option<&'a str>,
+    pub shared_group: bool,
 }
 
 /// Derived sandbox writable roots and fixed write denies for one task worktree (`doc-35`, `FC-103`).
@@ -675,12 +691,40 @@ fn verify_cleanup_refs(
     )))
 }
 
+/// Computes recursive file sizes inside `root` without following symlinks (so symlink loops or
+/// escapes outside the worktree can never hang or misreport disk usage).
+fn dir_size_bytes(root: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let ty = meta.file_type();
+            if ty.is_symlink() {
+                continue;
+            }
+            if ty.is_dir() {
+                stack.push(path);
+            } else if ty.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
 /// Cleans up a closed task's worktree after confirming zero uncommitted changes and zero unpushed
 /// commits, pushing a `merged/<branch>` or `archive/<branch>` tag and compare-and-swap deleting
-/// remote and local refs (`doc-35` §When a task is done).
+/// remote and local refs (`doc-35` §When a task is done, `TASK-333.85`).
 #[expect(
     clippy::too_many_arguments,
-    reason = "public worktree cleanup API takes explicit runner, paths, remote, branches, and group mode"
+    reason = "public worktree cleanup API takes explicit runner, paths, remote, branches, and cleanup options"
 )]
 pub fn cleanup_worktree(
     runner: &GitRunner,
@@ -690,15 +734,14 @@ pub fn cleanup_worktree(
     remote: &RemoteSpec,
     branch: &str,
     integration_branch: &str,
-    approved_head: &str,
-    shared_group: bool,
+    options: CleanupOptions<'_>,
 ) -> Result<CleanupOutcome, GitError> {
     if !branch.starts_with("task/") {
         return Err(GitError::SecurityViolation(
             "cleanup only operates on `task/*` branches".into(),
         ));
     }
-    fetch_cache(runner, cache_dir, remote, shared_group)?;
+    fetch_cache(runner, cache_dir, remote, options.shared_group)?;
     sanitize_worktree_links(cache_dir, admin_dir_name, worktree_dir)?;
     let (head_oid, is_merged, on_remote) = verify_cleanup_head_and_status(
         runner,
@@ -709,10 +752,12 @@ pub fn cleanup_worktree(
         integration_branch,
     )?;
 
-    if head_oid != approved_head {
-        return Err(GitError::Conflict(
-            "worktree HEAD differs from the approved commit".into(),
-        ));
+    if let Some(approved_head) = options.approved_head {
+        if head_oid != approved_head {
+            return Err(GitError::Conflict(
+                "worktree HEAD differs from the approved commit".into(),
+            ));
+        }
     }
 
     verify_cleanup_submodules(runner, &worktree_dir.join(admin_dir_name), worktree_dir)?;
@@ -728,29 +773,36 @@ pub fn cleanup_worktree(
         &worktree_dir.join(admin_dir_name),
         remote,
         branch,
-        approved_head,
+        &head_oid,
     )?;
 
-    let tag_name = if is_merged {
-        format!("merged/{branch}")
+    let unpushed_empty_branch =
+        !on_remote && is_merged && options.base_commit.is_some_and(|base| base == head_oid);
+    let tag_name = if unpushed_empty_branch {
+        String::new()
     } else {
-        format!("archive/{branch}")
+        let name = if is_merged {
+            format!("merged/{branch}")
+        } else {
+            format!("archive/{branch}")
+        };
+        let tag_ref = format!("refs/tags/{name}");
+        runner.run_checked(
+            Some(cache_dir),
+            None,
+            AllowedProtocol::None,
+            &GitCredential::None,
+            &["update-ref", &tag_ref, &head_oid],
+        )?;
+        runner.run_checked(
+            Some(cache_dir),
+            None,
+            remote.protocol,
+            &remote.credential,
+            &["push", "--", &remote.url, &format!("{tag_ref}:{tag_ref}")],
+        )?;
+        name
     };
-    let tag_ref = format!("refs/tags/{tag_name}");
-    runner.run_checked(
-        Some(cache_dir),
-        None,
-        AllowedProtocol::None,
-        &GitCredential::None,
-        &["update-ref", &tag_ref, &head_oid],
-    )?;
-    runner.run_checked(
-        Some(cache_dir),
-        None,
-        remote.protocol,
-        &remote.credential,
-        &["push", "--", &remote.url, &format!("{tag_ref}:{tag_ref}")],
-    )?;
 
     if on_remote {
         let lease = format!("--force-with-lease=refs/heads/{branch}:{head_oid}");
@@ -764,6 +816,7 @@ pub fn cleanup_worktree(
         )?;
     }
 
+    let freed_bytes = dir_size_bytes(worktree_dir);
     fs::remove_dir_all(worktree_dir).map_err(|e| GitError::io(worktree_dir, e))?;
     let cache_head_ref = format!("refs/heads/{branch}");
     let existing_cache_head = runner.run(
@@ -793,6 +846,7 @@ pub fn cleanup_worktree(
         tag_name,
         head_commit: head_oid,
         merged: is_merged,
+        freed_bytes,
     })
 }
 

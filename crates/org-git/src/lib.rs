@@ -47,7 +47,7 @@ pub use worktree::{
     check_ref_format, choose_unique_task_branch, cleanup_worktree, create_checkpoint_bundle,
     create_worktree, derive_sandbox_rules, push_task_branch, resolve_remote_branch_commit,
     rollback_created_worktree, sanitize_worktree_links, slugify_branch_suffix, validate_commit_oid,
-    CleanupOutcome, PushResult, SandboxRules, WorktreeCreated,
+    CleanupOptions, CleanupOutcome, PushResult, SandboxRules, WorktreeCreated,
 };
 
 /// Errors produced by `org-git` operations.
