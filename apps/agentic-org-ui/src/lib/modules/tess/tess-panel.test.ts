@@ -293,6 +293,53 @@ describe('TessPanelState', () => {
 		const block = panel.turns[0].blocks?.[0];
 		expect(block?.kind === 'action_proposal' && block.proposal.status).toBe('error');
 	});
+
+	it('captures the opener on closed->open and toggleExpand, preserves while asking, and drops detached/closed/org-switched refs', () => {
+		const panel = new TessPanelState(createStubApi());
+		const opener = { tagName: 'BUTTON', isConnected: true } as unknown as HTMLElement;
+		const inner = { tagName: 'BUTTON', isConnected: true } as unknown as HTMLElement;
+		panel.openPanel(opener);
+
+		// Calling openPanel, toggleExpand, or ask while already open must preserve the original opener.
+		panel.openPanel(inner);
+		panel.toggleExpand(inner);
+		panel.ask('Budget status', {
+			organizationId: 'org-1',
+			snapshot: sampleOrg('hq'),
+			items: [],
+			offices,
+			ownerId: 'you',
+			routeLabel: 'Home'
+		});
+		expect(panel.close(false)).toBe(opener);
+		expect(panel.close(false)).toBeNull();
+
+		// Opening directly via toggleExpand() (e.g. ⌘⇧E from closed) captures opener until close.
+		panel.toggleExpand(opener);
+		expect(panel.expanded).toBe(true);
+		panel.toggleExpand();
+		expect(panel.open).toBe(true);
+		expect(panel.close(false)).toBe(opener);
+
+		// Route navigation drops detached route-local openers while preserving connected shell openers.
+		const routeLocal = { tagName: 'BUTTON', isConnected: false } as unknown as HTMLElement;
+		panel.openPanel(routeLocal);
+		panel.noteRouteChange();
+		expect(panel.close(false)).toBeNull();
+
+		panel.openPanel(opener);
+		panel.noteRouteChange();
+		expect(panel.close(false)).toBe(opener);
+
+		// Switching organization or disposing clears any retained opener.
+		panel.openPanel(opener);
+		panel.setOrganization('org-2');
+		expect(panel.close(false)).toBeNull();
+
+		panel.openPanel(opener);
+		panel.dispose();
+		expect(panel.close(false)).toBeNull();
+	});
 });
 
 describe('isBuiltInAgent', () => {

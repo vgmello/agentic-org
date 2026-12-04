@@ -87,6 +87,7 @@ fn message() -> Message {
         header: header(),
         body: BODY.into(),
         meta: meta(),
+        attachments: Vec::new(),
     }
 }
 
@@ -203,6 +204,31 @@ fn header_and_message_wire_shapes() {
         serde_json::from_value::<MessageHeader>(old).unwrap(),
         header()
     );
+
+    // A message with attachments preserves their metadata and Debug prints only their count.
+    let with_file = Message {
+        attachments: vec![crate::attachments::AttachmentMeta {
+            id: "0193a5c0-0000-7000-8000-000000000501".into(),
+            title: "Screenshot".into(),
+            filename: "secret-screenshot.png".into(),
+            description: None,
+            artifact_status: crate::attachments::ArtifactStatus::Final,
+            mime_type: "image/png".into(),
+            byte_count: 1024,
+            width: Some(800),
+            height: Some(600),
+            page_count: None,
+            uploaded_by_employee_id: "0193a5c0-0000-7000-8000-000000000001".into(),
+            created_at: "2026-11-08T05:00:00.000Z".into(),
+        }],
+        ..bare
+    };
+    let roundtrip: Message =
+        serde_json::from_value(serde_json::to_value(&with_file).unwrap()).unwrap();
+    assert_eq!(roundtrip, with_file);
+    let dbg = format!("{with_file:?}");
+    assert!(dbg.contains("attachments: 1"), "{dbg}");
+    assert!(!dbg.contains("secret-screenshot.png"), "{dbg}");
 }
 
 #[test]
@@ -315,6 +341,7 @@ fn reply_params() -> MsgReplyParams {
     MsgReplyParams {
         id: "01M6WR".into(),
         to_id: "01M6WRN71MBX8FHS08MB0Q9Z24".into(),
+        also_in_channel: false,
         priority: None,
         subject: None,
         body: BODY.into(),
@@ -333,6 +360,7 @@ fn reply_wire_shape() {
         }),
     );
     let full = MsgReplyParams {
+        also_in_channel: true,
         priority: Some(MessagePriority::Normal),
         subject: Some("Re: Quick check".into()),
         meta: Meta::new(),
@@ -342,7 +370,7 @@ fn reply_wire_shape() {
         &full,
         json!({
             "id": "01M6WR", "to_id": "01M6WRN71MBX8FHS08MB0Q9Z24", "priority": "normal",
-            "subject": "Re: Quick check", "body": BODY
+            "subject": "Re: Quick check", "body": BODY, "also_in_channel": true
         }),
     );
 }
@@ -634,6 +662,7 @@ fn wait_and_read_wire_shapes() {
             timeout_ms: 60_000,
             from: None,
             urgent_only: false,
+            after_seq: None,
         },
         json!({"timeout_ms": 60000}),
     );
@@ -642,8 +671,9 @@ fn wait_and_read_wire_shapes() {
             timeout_ms: 60_000,
             from: Some("ada".into()),
             urgent_only: true,
+            after_seq: Some(42),
         },
-        json!({"timeout_ms": 60000, "from": "ada", "urgent_only": true}),
+        json!({"timeout_ms": 60000, "from": "ada", "urgent_only": true, "after_seq": 42}),
     );
     assert!(serde_json::from_value::<MsgWaitParams>(json!({})).is_err());
     check(&MsgWaitResult { message: None }, json!({}));
@@ -1073,6 +1103,7 @@ fn a_message_at_every_limit_fits_in_a_frame() {
             header: header_at_limits(),
             body,
             meta,
+            attachments: Vec::new(),
         }),
     };
     let line = serde_json::to_string(&Response::ok::<MsgRead>(u64::MAX, &result).unwrap()).unwrap();
@@ -1236,4 +1267,23 @@ fn serde_errors_can_quote_params_so_servers_never_echo_them() {
         .unwrap_err()
         .to_string();
     assert!(err.contains(BODY), "{err}");
+}
+
+#[test]
+fn plain_chat_kinds_exclude_only_msg_reply_info() {
+    assert_eq!(PLAIN_CHAT_KINDS, ["msg", "reply", "info"]);
+    for kind in ["msg", "reply", "info"] {
+        assert!(is_plain_chat_kind(kind), "{kind}");
+    }
+    for kind in [
+        "request",
+        "handoff",
+        "announcement",
+        "blocker",
+        "review_request",
+        "delivery_failed",
+        "approval",
+    ] {
+        assert!(!is_plain_chat_kind(kind), "{kind}");
+    }
 }

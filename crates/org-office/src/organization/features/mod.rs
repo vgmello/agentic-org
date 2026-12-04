@@ -47,8 +47,8 @@ pub use super::ops::{Changed, Op, OrgRejection, RejectCode, NOT_AUTHORIZED};
 pub use super::authority::HIRE_DENIED;
 pub use add_person::AddPerson;
 pub use agent_lifecycle::{
-    CreateProviderConnection, MoveAgent, OffboardAgent, SetAgentStatus, SetWatchingModel,
-    UpdateAgent, UpsertAgentExecution,
+    CreateProviderConnection, MoveAgent, OffboardAgent, ProviderConnectionCreated, SetAgentStatus,
+    SetWatchingModel, UpdateAgent, UpsertAgentExecution,
 };
 pub use archive_team::ArchiveTeam;
 pub use create_organization::{CreateOrganization, Creator, OrganizationCreated};

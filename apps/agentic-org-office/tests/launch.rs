@@ -800,3 +800,91 @@ use org_office_launch::FirstLine;
 
 #[path = "launch/inbox_hint.rs"]
 mod inbox_hint;
+
+/// Exercise the installed native sandbox. Linux needs unprivileged namespaces.
+#[test]
+fn confined_mcp_reads_only_mounted_workspace_and_has_private_network() {
+    if !org_platform::confinement::mcp_wrapper_available() {
+        return;
+    }
+    if org_platform::confinement::mcp_uses_bubblewrap() {
+        let probe = std::process::Command::new("/usr/bin/bwrap")
+            .args([
+                "--unshare-all",
+                "--ro-bind",
+                "/",
+                "/",
+                "--",
+                "/usr/bin/true",
+            ])
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8_lossy(&probe.stderr);
+        if !probe.status.success()
+            && (diagnostic.contains("namespace") || diagnostic.contains("NETLINK_ROUTE"))
+            && (diagnostic.contains("Operation not permitted")
+                || diagnostic.contains("No permissions"))
+        {
+            eprintln!("Skipping nested namespace test: {diagnostic}");
+            return;
+        }
+        assert!(probe.status.success(), "{diagnostic}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let tree = root.join("tree");
+    std::fs::create_dir(&tree).unwrap();
+    std::fs::write(tree.join("visible"), "fixture").unwrap();
+    std::fs::write(root.join("private"), "private fixture").unwrap();
+    let mut launch = std::process::Command::new(env!("CARGO_BIN_EXE_agentic-org-office"));
+    launch.arg("--confined-mcp").arg(&tree).arg(&tree);
+    if org_platform::confinement::mcp_uses_bubblewrap() {
+        let host_net = std::fs::read_link("/proc/self/ns/net").unwrap();
+        launch
+            .args([
+                "/usr/bin/python3",
+                "-c",
+                r#"
+import os, pathlib, sys
+assert pathlib.Path('visible').read_text() == 'fixture'
+try:
+    pathlib.Path('../private').read_text()
+except (PermissionError, FileNotFoundError):
+    pass
+else:
+    raise AssertionError('outside file readable')
+assert 'MCP_HOST_FIXTURE' not in os.environ
+assert os.readlink('/proc/self/ns/net') != sys.argv[1]
+try:
+    pathlib.Path('visible').write_text('unexpected')
+except OSError:
+    pass
+else:
+    raise AssertionError('worktree writable')
+"#,
+            ])
+            .arg(host_net);
+    } else {
+        launch.args([
+            "/opt/homebrew/bin/node",
+            "-e",
+            r#"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+assert.equal(fs.readFileSync('visible', 'utf8'), 'fixture');
+assert.equal(process.env.MCP_HOST_FIXTURE, undefined);
+assert.throws(() => fs.readFileSync('../private'), {code: 'EPERM'});
+assert.throws(() => fs.writeFileSync('visible', 'unexpected'), {code: 'EPERM'});
+const socket = require('node:net').connect(9, '127.0.0.1');
+socket.on('connect', () => { throw Error('network access permitted'); });
+socket.on('error', error => assert.equal(error.code, 'EPERM'));
+"#,
+        ]);
+    }
+    let output = launch.env("MCP_HOST_FIXTURE", "fixture").output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

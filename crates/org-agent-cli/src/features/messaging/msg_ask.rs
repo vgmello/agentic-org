@@ -92,6 +92,11 @@ pub(super) fn write_msg_ask<T: OfficeTransport + ?Sized>(
     }
     insert_opt(&mut params, "body", opt_str(request, "body"));
     insert_opt(&mut params, "subject", opt_str(request, "subject"));
+    insert_opt(
+        &mut params,
+        "recommendation",
+        opt_str(request, "recommendation"),
+    );
     insert_opt(&mut params, "blocks", opt_str(request, "blocks"));
     insert_opt(
         &mut params,

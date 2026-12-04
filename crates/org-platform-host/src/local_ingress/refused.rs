@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use super::types::{
-    ActivatedListeners, InstallSpec, LocalIngressTarget, PlatformError, PlatformStatus,
-    PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
+    ActivatedListeners, ElevationNoticeTiming, InstallSpec, LocalIngressTarget, PlatformError,
+    PlatformStatus, PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
 };
 
 fn unsupported() -> PlatformError {
@@ -32,19 +32,12 @@ pub(super) fn apply_root_spec(_spec: &RootApplySpec) -> Result<(), PlatformError
 
 pub(super) fn status(
     _target: &LocalIngressTarget,
-    _bridge_socket_path: &Path,
+    _state_dir: &Path,
 ) -> Result<PlatformStatus, PlatformError> {
     Err(unsupported())
 }
 
 pub(super) fn installed_ca_cert_pem(_target: &LocalIngressTarget) -> Option<String> {
-    None
-}
-
-pub(super) fn installed_loopback_ip_and_port(
-    _domain: &str,
-    _instance_name: Option<&str>,
-) -> Option<(std::net::Ipv4Addr, Option<u16>)> {
     None
 }
 
@@ -56,4 +49,26 @@ pub(super) fn check_port_conflicts(
 
 pub(super) fn adopt_activated_listeners() -> Result<ActivatedListeners, PlatformError> {
     Err(unsupported())
+}
+
+pub(super) fn elevation_notice(
+    domain: &str,
+    enable_cmd: &str,
+    disable_cmd: &str,
+    timing: ElevationNoticeTiming,
+) -> String {
+    let lead = match timing {
+        ElevationNoticeTiming::BeforeChoice => format!(
+            "If you choose https://{domain}, your system will ask for administrator approval next."
+        ),
+        ElevationNoticeTiming::DirectEnable => {
+            "Your system will ask for administrator approval next.".to_owned()
+        }
+    };
+    format!(
+        "{lead}\n\
+         To make https://{domain} work with trusted HTTPS and no port numbers, Agentic Org configures local split-DNS, installs one shared local HTTPS router for this machine, and trusts a Machine Local Root CA.\n\
+         Administrator approval is needed only once per machine (additional HQs register with zero prompts). Agentic Org never sees your password: your OS handles it.\n\
+         You can change this later with `{enable_cmd}` or `{disable_cmd}` (and in Settings -> Domains)."
+    )
 }

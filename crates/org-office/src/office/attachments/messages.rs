@@ -26,7 +26,7 @@ use crate::attachments::records::AttachmentRecord;
 use crate::error::OfficeError;
 use crate::messaging::files::{MessageFiles, StagedFile};
 use crate::office::storage;
-use crate::store::open::attachment_ops::MessageFileById;
+use crate::store::open::attachment_ops::{MessageFileById, MessageFilesForMessage};
 
 impl Office {
     /// The files a message, ask or answer names, ready for its decision. `record_id` is the
@@ -168,43 +168,71 @@ impl Office {
         let Some(bound) = self.store.read(read).map_err(storage)?.0 else {
             return Ok(None);
         };
-        let file = bound.file;
-        let uploader = file
-            .uploaded_by_employee_id
-            .clone()
-            .or_else(|| bound.answerer.clone());
-        let (Ok(id), Ok(target), Some(uploader), Some(hash)) = (
-            Id::parse(&file.id),
-            Id::parse(&bound.message_id),
-            uploader,
-            ContentHash::parse(&file.content_sha256),
-        ) else {
-            // A file this phase did not bind (no uploader, no canonical IDs) is not served.
-            return Ok(None);
-        };
-        let filename = file.filename.clone().unwrap_or_else(|| file.id.clone());
-        let created_at = file.created_at.clone().unwrap_or_default();
-        Ok(Some(AttachmentRecord {
-            id,
-            target_kind: if bound.answerer.is_some() {
-                AttachmentTargetKind::AskAnswer
-            } else {
-                AttachmentTargetKind::Message
-            },
-            target_id: Some(target),
-            content_sha256: hash,
-            mime_type: file.media_type,
-            byte_count: file.byte_count,
-            title: file.title.unwrap_or_else(|| filename.clone()),
-            filename,
-            description: file.description,
-            artifact_status: file.artifact_status,
-            width: file.width,
-            height: file.height,
-            page_count: file.page_count,
-            uploaded_by_employee_id: uploader,
-            updated_at: created_at.clone(),
-            created_at,
-        }))
+        Ok(bound_message_file_to_record(bound))
     }
+
+    /// One page of files bound to a single message (`TASK-405`), ordered by attachment ID.
+    pub(super) fn message_attachments_for_target(
+        &self,
+        message_id: &Id,
+        after: Option<&Id>,
+        limit: usize,
+    ) -> Result<Vec<AttachmentRecord>, OfficeError> {
+        let bound = self
+            .store
+            .read(MessageFilesForMessage(message_id.as_str().to_owned()))
+            .map_err(storage)?
+            .0;
+        let mut records: Vec<AttachmentRecord> = bound
+            .into_iter()
+            .filter_map(bound_message_file_to_record)
+            .filter(|rec| after.is_none_or(|cursor| rec.id.as_str() > cursor.as_str()))
+            .collect();
+        records.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        records.truncate(limit);
+        Ok(records)
+    }
+}
+
+fn bound_message_file_to_record(
+    bound: crate::messaging::ports::BoundMessageFile,
+) -> Option<AttachmentRecord> {
+    let file = bound.file;
+    let uploader = file
+        .uploaded_by_employee_id
+        .clone()
+        .or_else(|| bound.answerer.clone());
+    let (Ok(id), Ok(target), Some(uploader), Some(hash)) = (
+        Id::parse(&file.id),
+        Id::parse(&bound.message_id),
+        uploader,
+        ContentHash::parse(&file.content_sha256),
+    ) else {
+        // A file this phase did not bind (no uploader, no canonical IDs) is not served.
+        return None;
+    };
+    let filename = file.filename.clone().unwrap_or_else(|| file.id.clone());
+    let created_at = file.created_at.clone().unwrap_or_default();
+    Some(AttachmentRecord {
+        id,
+        target_kind: if bound.answerer.is_some() {
+            AttachmentTargetKind::AskAnswer
+        } else {
+            AttachmentTargetKind::Message
+        },
+        target_id: Some(target),
+        content_sha256: hash,
+        mime_type: file.media_type,
+        byte_count: file.byte_count,
+        title: file.title.unwrap_or_else(|| filename.clone()),
+        filename,
+        description: file.description,
+        artifact_status: file.artifact_status,
+        width: file.width,
+        height: file.height,
+        page_count: file.page_count,
+        uploaded_by_employee_id: uploader,
+        updated_at: created_at.clone(),
+        created_at,
+    })
 }

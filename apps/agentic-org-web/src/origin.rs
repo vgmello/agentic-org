@@ -4,9 +4,39 @@
 //! the gateway's start error and reads the origin's authority for the `Host` comparison.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
-use org_host_control::listen::{ListenMode, ListenOrigin, OriginScheme};
+use org_host_control::listen::{ListenConfig, ListenMode, ListenOrigin, OriginError, OriginScheme};
+
+/// Bound primary browser listener shape checked against [`ListenMode`] and [`ListenOrigin`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoundListener {
+    Tcp(SocketAddr),
+    LocalRouterUnix,
+}
+
+/// Refuse to start unless `origin` fits the bound listener in `mode`.
+pub(crate) fn check_bound_listener(
+    origin: &ListenOrigin,
+    mode: ListenMode,
+    listener: BoundListener,
+) -> io::Result<()> {
+    match (mode, listener) {
+        (ListenMode::LocalRouterUnix, BoundListener::LocalRouterUnix) => origin
+            .check(
+                ListenMode::LocalRouterUnix,
+                IpAddr::V4(ListenConfig::LOCAL_DOMAIN_IP),
+                443,
+            )
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error)),
+        (ListenMode::LocalRouterUnix, BoundListener::Tcp(_))
+        | (_, BoundListener::LocalRouterUnix) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            OriginError::SchemeMismatch,
+        )),
+        (tcp_mode, BoundListener::Tcp(addr)) => check_listener(origin, tcp_mode, addr),
+    }
+}
 
 /// Refuse to start unless `origin` fits the listener bound at `listener` in `mode`. Runs before
 /// any runtime or application initialization. The error carries the [`OriginError`] as its
@@ -26,7 +56,7 @@ pub(crate) fn check_listener(
                 ListenMode::HttpLoopback | ListenMode::HttpPublished => {
                     io::ErrorKind::PermissionDenied
                 }
-                ListenMode::Https => io::ErrorKind::InvalidInput,
+                ListenMode::Https | ListenMode::LocalRouterUnix => io::ErrorKind::InvalidInput,
             };
             io::Error::new(kind, error)
         })
@@ -185,7 +215,9 @@ mod tests {
                         ListenMode::HttpLoopback | ListenMode::HttpPublished => {
                             io::ErrorKind::PermissionDenied
                         }
-                        ListenMode::Https => io::ErrorKind::InvalidInput,
+                        ListenMode::Https | ListenMode::LocalRouterUnix => {
+                            io::ErrorKind::InvalidInput
+                        }
                     };
                     assert_eq!(kind, start_kind, "{row}");
                     reason.code()

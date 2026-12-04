@@ -32,7 +32,7 @@ fn a_mention_inside_a_dm_relays_as_a_direct_message() {
             (DeliveredBecause::Addressed, true),
         ] {
             assert_eq!(
-                relayed_wake_kind_for_message(kind, "msg", "tess", because, mentioned, None),
+                relayed_wake_kind_for_message(kind, "msg", "tess", because, mentioned, None, false),
                 Some("direct_message"),
                 "{kind:?} {because:?} {mentioned}"
             );
@@ -45,8 +45,36 @@ fn a_mention_inside_a_dm_relays_as_a_direct_message() {
             "tess",
             DeliveredBecause::Mention,
             true,
-            None
+            None,
+            false,
         ),
         Some("mention")
     );
+}
+
+#[test]
+fn announcement_wakes_only_for_mentions_or_owner_urgent() {
+    for (because, mentioned, owner_urgent, expected) in [
+        (DeliveredBecause::Announcement, false, false, None),
+        (DeliveredBecause::Mention, true, false, Some("mention")),
+        (
+            DeliveredBecause::Announcement,
+            false,
+            true,
+            Some("direct_message"),
+        ),
+    ] {
+        assert_eq!(
+            relayed_wake_kind_for_message(
+                ConversationKind::Channel,
+                "announcement",
+                "ben",
+                because,
+                mentioned,
+                None,
+                owner_urgent,
+            ),
+            expected
+        );
+    }
 }

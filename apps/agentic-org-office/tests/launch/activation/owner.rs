@@ -524,9 +524,10 @@ fn calls_only_the_old_tables_served_answer_unsupported_through_the_real_worker()
         limit: None,
     };
     let wait = MsgWaitParams {
-        timeout_ms: 30_000,
+        timeout_ms: 100,
         from: None,
         urgent_only: false,
+        after_seq: None,
     };
 
     // `subscribe` on the office socket is served by B6 and refuses unbound callers.
@@ -558,9 +559,11 @@ fn calls_only_the_old_tables_served_answer_unsupported_through_the_real_worker()
         read.message.as_ref().map(|m| m.header.id.as_str()),
         Some(sent.id.as_str())
     );
-    // A person never waits on the office: refused at once, not held for 30 s.
+    // `msg.wait` is served on the host channel (`TASK-333.69`): with no unread messages,
+    // a short wait returns promptly with `message: None`.
     let started = std::time::Instant::now();
-    owner.call::<MsgWait>(&wait).unwrap_err();
+    let waited = owner.call::<MsgWait>(&wait).unwrap();
+    assert!(waited.message.is_none());
     assert!(started.elapsed() < Duration::from_secs(10));
     // The retired phase-1 work writes fail closed on the owner's host channel.
     for (method, params) in [
@@ -696,4 +699,68 @@ fn a_store_that_stops_exits_the_worker_1() {
     let snapshot = snapshot(&mut again.caller(Some(&owner_id)));
     assert!(snapshot.members.iter().any(|m| m.id == owner_id));
     again.stop();
+}
+
+/// Run explicitly on Linux to measure the whole worker, including exited threads.
+#[test]
+#[ignore = "30-second idle CPU profile"]
+fn idle_office_cpu_profile() {
+    let _process = process_isolation();
+    let world = World::new();
+    seed(&world);
+    // Historical session directories remain after a member stops working.
+    let sessions = org_office_sessions::SessionStore::new(&world.data.join("durable"), OFFICE);
+    for n in 100..132 {
+        std::fs::create_dir_all(sessions.employee_dir(&command_id(n)).unwrap()).unwrap();
+    }
+    let mut office = live(&world);
+    let stat = format!("/proc/{}/stat", office.session.run.child.id());
+    if std::fs::read_to_string(&stat).is_err() {
+        office.stop();
+        return;
+    }
+    let mut caller = office.caller(Some(OWNER));
+    let created = caller.raw(
+        "tasks.create",
+        json!({
+            "command_id": command_id(71), "task_id": command_id(72),
+            "team_id": TOP_TEAM, "title": "Pending local profile task"
+        }),
+    );
+    assert!(created.get("result").is_some(), "{created}");
+    let polls = std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let mut cursors = json!({"wait_ms": 2000});
+        while start.elapsed() < Duration::from_secs(36) {
+            let frame = caller.raw("chat.events_poll", cursors);
+            let result = frame.get("result").expect("event poll must succeed");
+            cursors = json!({"wait_ms": 2000, "after_org_seq": result["org_head_seq"],
+                "after_live_seq": result["live_head_seq"], "after_presence_seq": result["presence_head_seq"]});
+        }
+    });
+    let ticks = || {
+        let line = std::fs::read_to_string(&stat).unwrap();
+        let fields: Vec<_> = line
+            .rsplit_once(')')
+            .unwrap()
+            .1
+            .split_whitespace()
+            .collect();
+        fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap()
+    };
+    let hz = Command::new("getconf").arg("CLK_TCK").output().unwrap();
+    let hz: f64 = std::str::from_utf8(&hz.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    let before = ticks();
+    let start = std::time::Instant::now();
+    std::thread::sleep(Duration::from_secs(30));
+    let cpu = 100.0 * (ticks() - before) as f64 / hz / start.elapsed().as_secs_f64();
+    eprintln!("Disposable idle office consumed {cpu:.2}% of one core");
+    polls.join().unwrap();
+    office.stop();
+    assert!(cpu < 2.0);
 }

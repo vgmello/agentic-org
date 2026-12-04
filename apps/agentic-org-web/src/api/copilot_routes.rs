@@ -11,9 +11,8 @@ use std::time::Duration;
 
 use hyper::{http::request::Parts, StatusCode};
 use org_proto::copilot::{CopilotDraft, CopilotDraftParams, CopilotFeatures};
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
+use org_proto::web::WebErrorCode;
 use org_proto::Empty;
-use serde_json::Value;
 
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{
@@ -208,31 +207,13 @@ async fn run_office<C: org_proto::Call>(
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => return not_found(),
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::CopilotBusy | WebErrorCode::RateLimited => {
-                    StatusCode::TOO_MANY_REQUESTS
-                }
-                WebErrorCode::CopilotUnavailable
-                | WebErrorCode::CopilotFailed
-                | WebErrorCode::Timeout
-                | WebErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions {
+            preserve_copilot_503: true,
+            ..super::office_error::OfficeErrorOptions::sanitized_not_found()
+        },
+    )
 }
 
 #[cfg(test)]

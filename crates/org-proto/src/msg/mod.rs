@@ -146,6 +146,18 @@ pub const KIND_MSG: &str = "msg";
 pub const KIND_REQUEST: &str = "request";
 /// A reply (`msg.reply`, or a `msg.send` with `reply_to`).
 pub const KIND_REPLY: &str = "reply";
+/// An informational plain chat note (never a browser Inbox item; see `TASK-406`).
+pub const KIND_INFO: &str = "info";
+/// Message kinds that are plain chat: excluded from browser Inbox items, counts, snoozed view,
+/// and `inbox.changed` hints (`TASK-406`). `agent-os msg inbox` is unaffected.
+/// Asks (`request`), approvals, review requests, blockers, handoffs, announcements and office
+/// notices are not listed here and still surface in the browser Inbox.
+pub const PLAIN_CHAT_KINDS: [&str; 3] = [KIND_MSG, KIND_REPLY, KIND_INFO];
+
+/// Whether `kind` is a plain chat message kind excluded from the browser Inbox (`TASK-406`).
+pub fn is_plain_chat_kind(kind: &str) -> bool {
+    PLAIN_CHAT_KINDS.contains(&kind)
+}
 /// A notice from the server that a message couldn't be delivered (see
 /// [`MessageDeliveryFailed`]). Clients may not send this kind, or reply to such a notice:
 /// `invalid_request`.

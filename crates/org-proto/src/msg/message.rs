@@ -7,6 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::{BodySize, Meta, MetaSize};
+use crate::attachments::AttachmentMeta;
 
 /// How soon a message needs attention. An omitted priority means `normal`, except that a
 /// `request` (an `ask`) defaults to `urgent`; the server decides. Unknown values decode as
@@ -177,6 +178,9 @@ pub struct Message {
     pub body: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: Meta,
+    /// Files bound to this message (`TASK-405`, `TASK-98.2`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentMeta>,
 }
 
 impl fmt::Debug for Message {
@@ -185,6 +189,7 @@ impl fmt::Debug for Message {
             .field("header", &self.header)
             .field("body", &BodySize(&self.body))
             .field("meta", &MetaSize(&self.meta))
+            .field("attachments", &self.attachments.len())
             .finish()
     }
 }

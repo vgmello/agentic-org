@@ -558,6 +558,7 @@ impl Office {
         to_member_id: &str,
         from_member_id: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<PeekUnreadOut, OfficeError> {
         let Ok(emp) = Id::parse(to_member_id) else {
@@ -570,8 +571,10 @@ impl Office {
             .store
             .read(PeekUnreadRead {
                 to_member_id: emp,
+                owner: self.effective_owner_for_ops(),
                 from_member_id: from_member_id.map(str::to_owned),
                 urgent_only,
+                after_seq,
                 now_utc: now_utc.to_owned(),
             })
             .map_err(storage)?;

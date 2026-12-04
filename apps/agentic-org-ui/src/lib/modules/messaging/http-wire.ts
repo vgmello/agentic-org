@@ -1,9 +1,11 @@
+import { isRawUuid } from '$lib/format';
 import {
 	asApiErrorCode,
 	gatewayStatusCode,
 	type GatewayReply
 } from '$lib/platform/http/gateway-errors';
-import { asBool, asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
+import { asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
+import { normalizeOptions, normalizeQuestions } from '$lib/platform/http/ask-questions';
 import { chatThreadRootId } from '$lib/proto-chat';
 import { decodeMessageAttachments } from './http-wire-attachments';
 import {
@@ -52,7 +54,6 @@ const MSG_KINDS: ReadonlySet<string> = new Set([
 	'reply'
 ]);
 const REASONS: ReadonlySet<string> = new Set(ANNOUNCEMENT_REASONS);
-const QUESTION_TYPES: ReadonlySet<string> = new Set(['choice', 'yes_no', 'free_text']);
 const CHANNEL_ACCESS: ReadonlySet<string> = new Set(['open', 'invite', 'restricted']);
 
 export const optField = <K extends string, V>(
@@ -95,45 +96,6 @@ export function unwrapChatReply(reply: GatewayReply, fallbackMessage: string): R
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
 	}
 	return result;
-}
-
-function normalizeOptions(raw: unknown): AskOption[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const options: AskOption[] = [];
-	for (const entry of raw) {
-		const r = asRec(entry);
-		const id = asStr(r?.id);
-		const label = asStr(r?.label);
-		if (!id || !label) continue;
-		const description = asStr(r?.description);
-		options.push({ id, label, ...optField('description', description || undefined) });
-	}
-	return options.length ? options : undefined;
-}
-
-function normalizeQuestion(raw: unknown): AskQuestion | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id);
-	const prompt = asStr(r?.prompt);
-	const rawType = asStr(r?.question_type);
-	if (!id || !prompt || !rawType || !QUESTION_TYPES.has(rawType)) return undefined;
-	const def = asStr(r?.default_option) || asStr(r?.default_value) || undefined;
-	return {
-		id,
-		question_type: rawType as QuestionType,
-		prompt,
-		...optField('options', normalizeOptions(r?.options)),
-		...optField('allow_multiple', asBool(r?.allow_multiple) || undefined),
-		...optField('default_option', def),
-		...optField('default_value', def),
-		...optField('optional', asBool(r?.optional) || undefined)
-	};
-}
-
-function normalizeQuestions(raw: unknown): AskQuestion[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const list = raw.map(normalizeQuestion).filter((q): q is AskQuestion => q !== undefined);
-	return list.length ? list : undefined;
 }
 
 function normalizeQuestionAnswers(raw: unknown): QuestionAnswer[] | undefined {
@@ -234,19 +196,31 @@ function normalizeAutoChannel(r: Rec): AutoChannel | undefined {
 	return undefined;
 }
 
-function extractActiveMembers(raw: unknown): string[] {
-	if (!Array.isArray(raw)) return [];
-	const out: string[] = [];
+function extractActiveMembers(raw: unknown): { members: string[]; directory: DirectoryEntry[] } {
+	if (!Array.isArray(raw)) return { members: [], directory: [] };
+	const members: string[] = [];
+	const directory: DirectoryEntry[] = [];
 	for (const entry of raw) {
 		if (typeof entry === 'string') {
-			if (entry) out.push(entry);
+			if (entry) members.push(entry);
 			continue;
 		}
 		const rec = asRec(entry);
 		const id = asStr(rec?.employee_id);
-		if (id && !asStr(rec?.left_at)) out.push(id);
+		if (!id) continue;
+		if (!asStr(rec?.left_at)) members.push(id);
+		const displayName = asStr(rec?.display_name)?.trim();
+		if (displayName && !isRawUuid(displayName) && displayName !== id) {
+			directory.push({
+				id,
+				kind: 'agent',
+				name: displayName,
+				handle: displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || id,
+				...(rec?.former === true ? { former: true } : {})
+			});
+		}
 	}
-	return out;
+	return { members, directory };
 }
 
 function extractPinIds(raw: unknown): string[] {
@@ -270,26 +244,44 @@ function resolveConvKind(
 	return CONV_KINDS.has(rawKind) ? (rawKind as ConversationKind) : 'unknown';
 }
 
-interface MappedConversation {
+export interface DecodedChatConversation {
 	conversation: Conversation;
 	readAt?: string;
 	lastReadMessageId?: string;
 	pinIds: string[];
+	memberDirectory: DirectoryEntry[];
+	lastMessageAt: string;
+	hasMessages: boolean;
+	isMember?: boolean;
+	projectId?: string;
+	teamId?: string;
+}
+
+export interface DecodedChatMessage {
+	message: ChatMessage;
+	seq: number;
+	sender?: DirectoryEntry;
+	senderDisplayName?: string;
+	/** Raw string body (`""` for attachment-only messages, `undefined` when omitted/unshared). */
+	rawBody?: string;
 }
 
 export function mapConversation(
 	raw: unknown,
 	fallbackKind: ConversationKind = 'channel'
-): MappedConversation | undefined {
+): DecodedChatConversation | undefined {
 	const r = asRec(raw);
 	const id = asStr(r?.id);
 	if (!r || !id) return undefined;
 	const rawAccess = asStr(r.access);
 	const access =
 		rawAccess && CHANNEL_ACCESS.has(rawAccess) ? (rawAccess as ChannelAccess) : undefined;
-	const members = Array.isArray(r.members)
+	const { members, directory: memberDirectory } = Array.isArray(r.members)
 		? extractActiveMembers(r.members)
 		: extractActiveMembers(r.participants);
+	const auto = normalizeAutoChannel(r);
+	const projectId = asStr(r.project_id) ?? (auto?.type === 'project' ? auto.project_id : undefined);
+	const teamId = asStr(r.team_id) ?? (auto?.type === 'team' ? auto.team_id : undefined);
 	const conversation: Conversation = {
 		id,
 		kind: resolveConvKind(asStr(r.kind), fallbackKind),
@@ -298,16 +290,25 @@ export function mapConversation(
 		...optField('access', access),
 		members,
 		...optField('archived', r.archived === true ? true : undefined),
-		...optField('auto', normalizeAutoChannel(r)),
+		...optField('auto', auto),
 		created_at: asIso(r.created_at ?? r.created_at_ms)
 	};
 	return {
 		conversation,
 		...optField('readAt', asStr(r.read_at) ?? asStr(r.last_read_at)),
 		...optField('lastReadMessageId', asStr(r.last_read_message_id)),
-		pinIds: extractPinIds(r.pins)
+		pinIds: extractPinIds(r.pins),
+		memberDirectory,
+		lastMessageAt: asStr(r.last_message_at) ?? '',
+		hasMessages: Boolean(asStr(r.last_message_id)),
+		...(typeof r.is_member === 'boolean' ? { isMember: r.is_member } : {}),
+		...(projectId ? { projectId } : {}),
+		...(teamId ? { teamId } : {})
 	};
 }
+
+/** Public decoder for a Chat wire conversation object (shared by Chat and Activity). */
+export const decodeChatConversation = mapConversation;
 
 function extractCardFields(meta: Rec | undefined): Partial<ChatMessage> {
 	const card = asRec(meta?.card);
@@ -315,7 +316,7 @@ function extractCardFields(meta: Rec | undefined): Partial<ChatMessage> {
 	const reason =
 		rawReason && REASONS.has(rawReason) ? (rawReason as AnnouncementReason) : undefined;
 	return {
-		...optField('questions', normalizeQuestions(card?.questions)),
+		...optField('questions', normalizeQuestions(card?.questions, false)),
 		...optField('options', normalizeOptions(card?.options)),
 		...optField('default_option', asStr(card?.default_option) || undefined),
 		...optField('default_at', asStr(card?.default_at) || undefined),
@@ -329,19 +330,13 @@ function extractCardFields(meta: Rec | undefined): Partial<ChatMessage> {
 	};
 }
 
-function isMemberSenderKind(kind: string | undefined): boolean {
-	return kind === 'agent' || kind === 'person' || kind === 'employee';
-}
-
 function resolveSender(r: Rec): { from: string; entry?: DirectoryEntry } {
 	const senderKind = asStr(r.sender_kind);
 	const senderId = asStr(r.sender_employee_id);
 	const senderName = asStr(r.sender_display_name);
-	const from =
-		senderKind === 'office' || senderKind === 'system'
-			? 'office'
-			: (senderId ?? senderName ?? 'unknown');
-	if (!senderId || !senderName || !isMemberSenderKind(senderKind)) {
+	const isOffice = senderKind === 'office' || senderKind === 'system';
+	const from = isOffice ? 'office' : (senderId ?? senderName ?? 'unknown');
+	if (isOffice || !senderId || !senderName || isRawUuid(senderName)) {
 		return { from };
 	}
 	return {
@@ -350,7 +345,8 @@ function resolveSender(r: Rec): { from: string; entry?: DirectoryEntry } {
 			id: senderId,
 			kind: senderKind === 'person' ? 'person' : 'agent',
 			name: senderName,
-			handle: senderName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || senderId
+			handle: senderName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || senderId,
+			former: true
 		}
 	};
 }
@@ -365,22 +361,26 @@ function resolveAcceptance(raw: unknown): Pick<ChatMessage, 'accepted_by' | 'acc
 export function mapMessage(
 	raw: unknown,
 	fallbackConvId: string,
-	pinnedIds: ReadonlySet<string>
-): { message: ChatMessage; seq: number; sender?: DirectoryEntry } | undefined {
+	pinnedIds: ReadonlySet<string>,
+	options?: { requireConversationId?: boolean }
+): DecodedChatMessage | undefined {
 	const r = asRec(raw);
 	const id = asStr(r?.id);
-	if (!r || !id) return undefined;
+	const rawConvId = asStr(r?.conversation_id);
+	if (!r || !id || (options?.requireConversationId && !rawConvId)) return undefined;
 	const rawKind = asStr(r.kind) ?? 'msg';
 	const kind: MessageKind = MSG_KINDS.has(rawKind) ? (rawKind as MessageKind) : 'unknown';
 	const { from, entry: sender } = resolveSender(r);
+	const senderDisplayName = asStr(r.sender_display_name);
+	const rawBody = asStr(r.body);
 	const message: ChatMessage = {
 		id,
-		conversation_id: asStr(r.conversation_id) ?? fallbackConvId,
+		conversation_id: rawConvId ?? fallbackConvId,
 		...optField('thread_root_id', chatThreadRootId(r)),
 		...optField('also_in_channel', r.also_in_channel === true ? true : undefined),
 		from,
 		kind,
-		body: asStr(r.body) ?? '',
+		body: rawBody ?? '',
 		created_at: asIso(r.created_at ?? r.created_at_ms),
 		...extractCardFields(asRec(r.meta)),
 		...optField('answer', normalizeAnswer(r.answer)),
@@ -390,7 +390,32 @@ export function mapMessage(
 		...optField('attachment_meta', decodeMessageAttachments(r.attachments)),
 		...optField('pinned', pinnedIds.has(id) ? true : undefined)
 	};
-	return { message, seq: asNum(r.origin_sequence) ?? 0, sender };
+	return {
+		message,
+		seq: asNum(r.origin_sequence) ?? 0,
+		sender,
+		...(senderDisplayName ? { senderDisplayName } : {}),
+		...(rawBody !== undefined ? { rawBody } : {})
+	};
+}
+
+const EMPTY_PIN_SET: ReadonlySet<string> = new Set();
+
+/** Public decoder for a Chat wire message object (shared by Chat and Activity). */
+export function decodeChatMessage(
+	raw: unknown,
+	options?: {
+		fallbackConversationId?: string;
+		pinnedIds?: ReadonlySet<string>;
+		requireConversationId?: boolean;
+	}
+): DecodedChatMessage | undefined {
+	return mapMessage(
+		raw,
+		options?.fallbackConversationId ?? '',
+		options?.pinnedIds ?? EMPTY_PIN_SET,
+		options?.requireConversationId ? { requireConversationId: true } : undefined
+	);
 }
 
 interface WireAskQuestion {
@@ -437,14 +462,7 @@ export function buildAskQuestions(
 		];
 	}
 	if (call.approval) {
-		return [
-			{
-				id: 'q1',
-				question_type: 'choice',
-				prompt: call.body,
-				options: APPROVAL_OPTIONS
-			}
-		];
+		return [{ id: 'q1', question_type: 'choice', prompt: call.body, options: APPROVAL_OPTIONS }];
 	}
 	return [{ id: 'q1', question_type: 'free_text', prompt: call.body }];
 }

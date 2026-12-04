@@ -1,8 +1,10 @@
-import { badgeInitials as initialsOf, relativeAge } from '$lib/format';
+import { badgeInitials as initialsOf, relativeAge, resolveActorDisplayName } from '$lib/format';
+import { isFormer } from '$lib/modules/organization/model';
 import { familiarityInfo } from '$lib/platform/workspace/external-auth';
 import type { Area, Member, OrgSnapshot, Team, WorkItemSummary } from '$lib/proto';
 import {
 	deriveDecisionSpotlight,
+	optionRecommendation,
 	resolveDisplayLabel,
 	type SpotlightDecision
 } from '../../spotlight';
@@ -63,7 +65,8 @@ function resolveMemberRole(
 	teamName: string | undefined
 ): string {
 	const title = member?.agent?.title?.trim();
-	const kindWord = isAgent ? 'Agent' : 'Person';
+	const former = member ? isFormer(member) : false;
+	const kindWord = former ? 'Offboarded' : isAgent ? 'Agent' : 'Person';
 	if (title) return `${title} · ${kindWord}`;
 	if (teamName) return `${teamName} · ${kindWord}`;
 	return kindWord;
@@ -87,7 +90,7 @@ function resolveRecommendationTone(
 	urgent: boolean
 ): 'ok' | 'warn' | 'bad' | 'neutral' {
 	if (category === 'problem') return 'bad';
-	if (category === 'decision') return 'warn';
+	if (category === 'decision') return 'neutral';
 	if (category === 'approval') return 'ok';
 	if (category === 'work' && urgent) return 'warn';
 	return 'neutral';
@@ -112,18 +115,20 @@ function resolveWorkLinks(input: {
 	openLabel: string | undefined;
 	title: string;
 	explicitWork?: WorkItemSummary;
+	inboxWorkRef?: InboxItem['work_ref'];
 	explicitProjectId?: string;
 	workByRef: ReadonlyMap<string, WorkItemSummary>;
 }) {
-	const workRef = extractWorkRef(
-		input.rawOpenPath,
-		input.openLabel,
-		input.title,
-		input.explicitWork
-	);
+	const workRef =
+		input.inboxWorkRef?.key ??
+		extractWorkRef(input.rawOpenPath, input.openLabel, input.title, input.explicitWork);
 	const matchedWork =
 		input.explicitWork ?? (workRef ? input.workByRef.get(workRef.toUpperCase()) : undefined);
-	const workRefDisplay = matchedWork ? `${matchedWork.short_id} · ${matchedWork.title}` : workRef;
+	const workRefDisplay = input.inboxWorkRef
+		? `${input.inboxWorkRef.key} · ${input.inboxWorkRef.title}`
+		: matchedWork
+			? `${matchedWork.short_id} · ${matchedWork.title}`
+			: workRef;
 	const resolvedProjectId = input.explicitProjectId ?? matchedWork?.project_id;
 	const workHref = workRef ? safeWorkListHref(resolvedProjectId) : undefined;
 	const openHref = sanitizeOpenHref(input.rawOpenPath, resolvedProjectId);
@@ -187,13 +192,14 @@ function mapOpenDecision(decision: SpotlightDecision, maps: LookupMaps, nowMs: n
 		openLabel: inbox?.open?.label,
 		title: decision.title,
 		explicitWork: work,
+		inboxWorkRef: inbox?.work_ref,
 		explicitProjectId: inbox?.project?.id ?? decision.projectId,
 		workByRef: maps.workByRef
 	});
 	const createdIso = inbox?.created_at ?? work?.updated_at;
 	const openedIso = inbox?.created_at ?? work?.created_at ?? work?.updated_at;
 	const recommendation = inbox
-		? inbox.recommendation
+		? optionRecommendation(inbox)
 		: decision.recommendation !== decision.backgroundContext
 			? decision.recommendation
 			: undefined;
@@ -229,7 +235,7 @@ function mapOpenDecision(decision: SpotlightDecision, maps: LookupMaps, nowMs: n
 		hasProject: Boolean(links.resolvedProjectId),
 		why: decision.backgroundContext,
 		recommendation,
-		recommendationTone: inbox?.external_auth
+		recommendationTone: inbox
 			? decision.recTone
 			: resolveRecommendationTone(category, decision.urgent),
 		urgent: decision.urgent,
@@ -238,6 +244,7 @@ function mapOpenDecision(decision: SpotlightDecision, maps: LookupMaps, nowMs: n
 		clearsLabel: resolveClearsLabel(decision),
 		workRef: links.workRef,
 		workRefDisplay: links.workRefDisplay,
+		commandPreview: inbox?.command_preview,
 		workHref: links.workHref,
 		openHref: links.openHref,
 		relatedHref: links.relatedHref,
@@ -284,11 +291,13 @@ function mapNonOpenInboxItem(
 	nowMs: number
 ): TriageItem {
 	const member = maps.memberMap.get(item.who.id);
-	const isAgent = item.who.kind === 'agent';
+	const isAgent = member ? member.kind === 'agent' : item.who.kind === 'agent';
+	const actorName = resolveActorDisplayName(item.who.name, item.who.id, member?.name);
 	const links = resolveWorkLinks({
 		rawOpenPath: item.open?.path,
 		openLabel: item.open?.label,
 		title: item.title,
+		inboxWorkRef: item.work_ref,
 		explicitProjectId: item.project?.id,
 		workByRef: maps.workByRef
 	});
@@ -307,8 +316,8 @@ function mapNonOpenInboxItem(
 		kindDisplay: `${KIND_WORD[item.kind]} · ${item.source}`,
 		typeLabel: item.source,
 		actorId: item.who.id,
-		actorName: item.who.name,
-		actorInitials: initialsOf(item.who.name),
+		actorName,
+		actorInitials: initialsOf(actorName),
 		actorRole: resolveMemberRole(member, isAgent, teamLabel(item.team, maps)),
 		isAgent,
 		teamId: item.team?.id,
@@ -317,8 +326,8 @@ function mapNonOpenInboxItem(
 		projectName: refLabel(item.project, maps.projectNames),
 		hasProject: Boolean(links.resolvedProjectId),
 		why: item.why,
-		recommendation: item.recommendation,
-		recommendationTone: isHandled ? 'ok' : resolveRecommendationTone(item.kind, false),
+		recommendation: optionRecommendation(item),
+		recommendationTone: 'neutral',
 		urgent: false,
 		...(isHandled ? {} : { expiresAtIso: item.expires_at }),
 		clearsLabel: isHandled
@@ -326,6 +335,7 @@ function mapNonOpenInboxItem(
 			: 'Returns to Inbox when due, or un-snooze early',
 		workRef: links.workRef,
 		workRefDisplay: links.workRefDisplay,
+		commandPreview: item.command_preview,
 		workHref: links.workHref,
 		openHref: links.openHref,
 		relatedHref: links.relatedHref,

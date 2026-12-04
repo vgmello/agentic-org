@@ -472,7 +472,7 @@ fn only_the_owner_may_inspect_list_read_or_stop_her_sessions() {
         );
     }
 
-    // An ordinary agent's sessions stay open to every active person.
+    // Active people retain ordinary session management, but not transcript reads.
     let root = f.office.org_snapshot().unwrap().teams[0].id.clone();
     let (agent, _) = hire_agent_with_runtime(
         &f.office,
@@ -485,10 +485,14 @@ fn only_the_owner_may_inspect_list_read_or_stop_her_sessions() {
     );
     for request in session_rpcs(&agent) {
         let bob_call = rpc_error(&f.manager, &bob, &request);
-        assert!(
-            bob_call.is_none() || bob_call == Some(ErrorCode::NotFound),
-            "a person may `{}` on an ordinary agent: {bob_call:?}",
-            request.method
-        );
+        if request.method == "member.session_transcript" {
+            assert_eq!(bob_call, Some(ErrorCode::NotAuthorized));
+        } else {
+            assert!(
+                bob_call.is_none() || bob_call == Some(ErrorCode::NotFound),
+                "a person may `{}` on an ordinary agent: {bob_call:?}",
+                request.method
+            );
+        }
     }
 }

@@ -5,12 +5,12 @@ description: CLI tools for Svelte 5 documentation lookup and code analysis. MUST
 
 ## CLI tools
 
-You have access to `@sveltejs/mcp` CLI for Svelte-specific assistance. Run these commands from `apps/agentic-org-ui` with the pinned local binary `./node_modules/.bin/svelte-mcp` (after `bun install --frozen-lockfile`); never with `npx` or `bunx`, which would download a package at run time:
+You have access to `@sveltejs/mcp` CLI for Svelte-specific assistance. Run these commands from `apps/agentic-org-ui` with the offline-safe launcher `node scripts/svelte-mcp.mjs` (after `bun install --frozen-lockfile`); never with `npx` or `bunx`, which would download a package at run time:
 
 ### List documentation sections
 
 ```bash
-./node_modules/.bin/svelte-mcp list-sections
+node scripts/svelte-mcp.mjs list-sections
 ```
 
 Lists all available Svelte 5 and SvelteKit documentation sections with titles and paths.
@@ -18,7 +18,7 @@ Lists all available Svelte 5 and SvelteKit documentation sections with titles an
 ### Get documentation
 
 ```bash
-./node_modules/.bin/svelte-mcp get-documentation "<section1>,<section2>,..."
+node scripts/svelte-mcp.mjs get-documentation "<section1>,<section2>,..."
 ```
 
 Retrieves full documentation for specified sections. Use after `list-sections` to fetch relevant docs.
@@ -26,13 +26,13 @@ Retrieves full documentation for specified sections. Use after `list-sections` t
 **Example:**
 
 ```bash
-./node_modules/.bin/svelte-mcp get-documentation "$state,$derived,$effect"
+node scripts/svelte-mcp.mjs get-documentation "$state,$derived,$effect"
 ```
 
 ### Svelte autofixer
 
 ```bash
-./node_modules/.bin/svelte-mcp svelte-autofixer "<code_or_path>" [options]
+node scripts/svelte-mcp.mjs svelte-autofixer "<code_or_path>" [options]
 ```
 
 Analyzes Svelte code and suggests fixes for common issues.
@@ -46,13 +46,13 @@ Analyzes Svelte code and suggests fixes for common issues.
 
 ```bash
 # Analyze inline code (escape $ as \$)
-./node_modules/.bin/svelte-mcp svelte-autofixer '<script>let count = \$state(0);</script>'
+node scripts/svelte-mcp.mjs svelte-autofixer '<script>let count = \$state(0);</script>'
 
 # Analyze a file
-./node_modules/.bin/svelte-mcp svelte-autofixer ./src/lib/Component.svelte
+node scripts/svelte-mcp.mjs svelte-autofixer ./src/lib/Component.svelte
 
 # Target Svelte 4
-./node_modules/.bin/svelte-mcp svelte-autofixer ./Component.svelte --svelte-version 4
+node scripts/svelte-mcp.mjs svelte-autofixer ./Component.svelte --svelte-version 4
 ```
 
 **Important:** When passing code with runes (`$state`, `$derived`, etc.) via the terminal, escape the `$` character as `\$` to prevent shell variable substitution.

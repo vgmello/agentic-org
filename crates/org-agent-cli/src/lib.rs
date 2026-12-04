@@ -20,9 +20,9 @@ use org_command::{Office, Output};
 
 pub use features::session::{CORE_RULES, EXTERNAL_RULES, SESSION_ATTACH_HELP, SKILL_INDEX};
 pub use org_command::{validate_input, Command, IfMatch, MutationPolicy};
-pub use registry::{catalogue_table, runtime_table, table};
+pub use registry::{catalogue_table, runtime_table, table, MsgWatchPlan, WatchOptions};
 pub use runtime::binding::{api_refusal, Binding};
-pub use runtime::help::OPERATOR_HIRE_INSTANCE_HINT;
+pub use runtime::help::{EXTERNAL_WATCH_NEXT_ACTION, OPERATOR_HIRE_INSTANCE_HINT};
 pub use runtime::office::{BoundOffice, WorkspaceConnector};
 pub use runtime::transport::{hint_for, OfficeTransport, Refusal, TransportOffice};
 
@@ -57,15 +57,15 @@ fn env_format() -> Option<String> {
 /// alongside shorthands and operator positional rewrites so every downstream helper sees the
 /// canonical `[resource, verb, ...]` shape.
 fn prepare_args(args: &[String]) -> Cow<'_, [String]> {
-    let leading_json = args.first().is_some_and(|a| a == "--json");
-    if !leading_json || args.len() == 1 || args.get(1).is_some_and(|a| a == "--json") {
+    let Some(tail) = org_command::after_json_option(args)
+        .filter(|tail| !tail.is_empty() && org_command::after_json_option(tail).is_none())
+    else {
         let expanded = registry::normalize_args(args);
         return match registry::rewrite_positional(&expanded) {
             Some(rewritten) => Cow::Owned(rewritten),
             None => expanded,
         };
-    }
-    let tail = &args[1..];
+    };
     if matches!(tail, [flag] if is_help_flag(flag)) {
         return Cow::Owned(tail.to_vec());
     }
@@ -143,7 +143,7 @@ fn execute_bound(args: &[String], office: &mut BoundOffice, env_format: Option<&
         env_format,
     );
     let top_help = matches!(args, [flag] if is_help_flag(flag))
-        || matches!(args, [a, flag] if a == "--json" && is_help_flag(flag));
+        || matches!(org_command::after_json_option(args), Some([flag]) if is_help_flag(flag));
     if output.exit_code == 0 && top_help {
         output.stdout = format!("{}\n{}", quickstart(office.is_bound()), output.stdout);
     }
@@ -156,17 +156,14 @@ fn is_help_flag(arg: &str) -> bool {
 
 /// Recognizes `[--json] session attach ...`, returning `(leading_json, &["session", "attach", ...])`.
 fn match_session_attach(args: &[String]) -> Option<(bool, &[String])> {
-    match args {
-        [flag, a, b, ..] if flag == "--json" && a == "session" && b == "attach" => {
-            Some((true, &args[1..]))
-        }
-        [a, b, ..] if a == "session" && b == "attach" => Some((false, args)),
-        _ => None,
-    }
+    let tail = org_command::after_json_option(args);
+    let command = tail.unwrap_or(args);
+    matches!(command, [a, b, ..] if a == "session" && b == "attach")
+        .then_some((tail.is_some(), command))
 }
 
 /// Runs `agent-os`, writing the single envelope or help output to stdout and returning the exit
-/// code. `login|whoami|logout|exec` are the external lifecycle; every other command binds
+/// code. `login|logout|exec` are the external lifecycle; every other command binds
 /// through `AGENT_OS_*` environment variables, else the signed-in workspace of the working
 /// folder.
 pub fn run(args: &[String]) -> u8 {
@@ -177,8 +174,49 @@ pub fn run(args: &[String]) -> u8 {
         return run_session_attach(leading_json, attach_args, auth::env_office());
     }
     let env_fmt = env_format();
-    let output = execute_bound(args, &mut auth::env_office(), env_fmt.as_deref());
+    match prepare_msg_watch_stream("agent-os", args, env_fmt.as_deref()) {
+        MsgWatchPlan::NotStream => {}
+        MsgWatchPlan::Finished(output) => {
+            return emit(&mut io::stdout().lock(), &output.stdout, output.exit_code);
+        }
+        MsgWatchPlan::Stream(opts) => {
+            let mut office = auth::env_office();
+            auth::notice::onboard(&office, &mut io::stderr().lock());
+            return run_msg_watch_stream(&opts, &mut io::stdout().lock(), &mut office);
+        }
+    }
+    let mut office = auth::env_office();
+    let effective = prepare_args(args);
+    let notices = auth::notice::eligible(registry::runtime_table(), &effective);
+    let output = execute_bound(args, &mut office, env_fmt.as_deref());
+    if notices && output.exit_code != 2 {
+        let mut stderr = io::stderr().lock();
+        auth::notice::onboard(&office, &mut stderr);
+        auth::notice::unread(&office, &effective, &mut stderr);
+    }
     emit(&mut io::stdout().lock(), &output.stdout, output.exit_code)
+}
+
+/// Validates a potential continuous `msg watch` command line against the shared `org-command`
+/// table without opening any office socket.
+pub fn prepare_msg_watch_stream(
+    program: &str,
+    args: &[String],
+    env_format: Option<&str>,
+) -> MsgWatchPlan {
+    let effective = prepare_args(args);
+    registry::prepare_msg_watch_stream(program, &effective, env_format)
+}
+
+/// Streams incoming messages as one escaped JSON line per message to `writer`, exiting `0` on
+/// `BrokenPipe` and `1` (after one failure envelope) on lease expiry, revoke, logout, or office
+/// stop.
+pub fn run_msg_watch_stream<W: Write, T: OfficeTransport + ?Sized>(
+    opts: &WatchOptions,
+    writer: &mut W,
+    transport: &mut T,
+) -> u8 {
+    registry::run_msg_watch_stream(opts, writer, transport)
 }
 
 /// Writes `text` and answers the exit code. A reader that closed the pipe

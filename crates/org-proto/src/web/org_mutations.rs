@@ -389,7 +389,8 @@ pub fn classify_org_reply(
                 | WebErrorCode::Expired
                 | WebErrorCode::ClockSkew
                 | WebErrorCode::Unavailable
-                | WebErrorCode::OperationReused => OrgReplyClassification::Outcome {
+                | WebErrorCode::OperationReused
+                | WebErrorCode::PolicyViolation => OrgReplyClassification::Outcome {
                     outcome: MutationOutcome::Rejected {
                         operation_id,
                         error: WebError::new(error.code, error.message),
@@ -410,6 +411,8 @@ pub fn classify_org_reply(
                 | WebErrorCode::ChecklistIncomplete
                 | WebErrorCode::UnsupportedVersion
                 | WebErrorCode::RateLimited
+                | WebErrorCode::Unsupported
+                | WebErrorCode::Cancelled
                 | WebErrorCode::CopilotUnavailable
                 | WebErrorCode::CopilotFailed
                 | WebErrorCode::CopilotBusy => OrgReplyClassification::Outcome {

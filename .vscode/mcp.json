@@ -1,10 +1,12 @@
 {
   "servers": {
-    "gortex": {
+    "codegraph": {
       "args": [
-        "mcp"
+        "serve",
+        "--mcp",
+        "--no-telemetry"
       ],
-      "command": "gortex"
+      "command": "codegraph"
     }
   }
 }

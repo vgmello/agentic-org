@@ -81,6 +81,10 @@ pub(super) fn try_send_wake_on_live_handle(
         recycle_stale_warm_handle(employee_id, &run_id, "oauth_token_expiring", ctx);
         return Ok(false);
     }
+    if sandbox_plan.task_binding_stale(&ctx.office, employee_id, queue_task_id) {
+        recycle_stale_warm_handle(employee_id, &run_id, "task_worktree_changed", ctx);
+        return Ok(false);
+    }
     if ctx
         .sandbox_runner
         .is_plan_stale(&ctx.office, employee_id, &sandbox_plan)
@@ -299,7 +303,7 @@ pub(super) fn drain_pending_wakes_into_live_pump(employee_id: &str, ctx: &TurnEn
     let Some(claim) = claim_live_drain_batch(employee_id, ctx) else {
         return false;
     };
-    if claim.requires_session_recycle {
+    if let Some(reason) = claim.recycle_reason {
         let run_id = {
             let reg = ctx.registry.lock().unwrap_or_else(|p| p.into_inner());
             reg.live.get(employee_id).and_then(|h| {
@@ -311,12 +315,7 @@ pub(super) fn drain_pending_wakes_into_live_pump(employee_id: &str, ctx: &TurnEn
             })
         };
         if let Some(run_id) = run_id {
-            return recycle_stale_warm_handle(
-                employee_id,
-                &run_id,
-                "session_affinity_requested",
-                ctx,
-            );
+            return recycle_stale_warm_handle(employee_id, &run_id, reason, ctx);
         }
         return false;
     }
@@ -370,7 +369,7 @@ pub(super) struct LiveDrainClaim {
     pub(super) task_id: Option<String>,
     pub(super) task_refs: Vec<String>,
     pub(super) person_triggered: bool,
-    pub(super) requires_session_recycle: bool,
+    pub(super) recycle_reason: Option<&'static str>,
     pub(super) trigger: serde_json::Value,
     pub(super) ts: u64,
     pub(super) turn_override: crate::router::TurnModelOverride,
@@ -465,7 +464,13 @@ pub(super) fn claim_live_drain_batch(
         "at": rfc3339_now(),
     });
     let attachment_ids = crate::wake::collect_wake_attachment_ids(&queue.items);
-    let requires_session_recycle = queue.items.iter().any(|i| i.session_affinity.is_some());
+    let recycle_reason = if ctx.store.carryover().has_carryover(employee_id) {
+        Some("carryover_pending")
+    } else if queue.items.iter().any(|i| i.session_affinity.is_some()) {
+        Some("session_affinity_requested")
+    } else {
+        None
+    };
     let Ok(turn_override) = crate::wake::extract_wake_model_override(&queue.items) else {
         queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None);
         let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
@@ -478,7 +483,7 @@ pub(super) fn claim_live_drain_batch(
         task_id,
         task_refs: task_refs_owned,
         person_triggered,
-        requires_session_recycle,
+        recycle_reason,
         trigger,
         ts,
         turn_override,

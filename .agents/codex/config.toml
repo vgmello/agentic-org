@@ -13,19 +13,20 @@ max_concurrent_threads_per_session = 2
 # apps/agentic-org-ui/package.json; needs `bun install` there first.
 [mcp_servers.svelte]
 command = "sh"
-args = ["-c", "cd \"$(git rev-parse --show-toplevel)/apps/agentic-org-ui\" && exec node node_modules/@sveltejs/mcp/dist/index.mjs"]
+args = ["-c", "cd \"$(git rev-parse --show-toplevel)/apps/agentic-org-ui\" && exec node scripts/svelte-mcp.mjs"]
 
-# Language servers through mcp-language-server (definition, references, hover,
-# diagnostics, rename): the Codex counterpart of Claude Code's LSP plugins.
-# Install it and the servers as DEVELOPMENT.md "AI tools" describes.
+# Language servers through the repository's zero-dependency Node LSP-MCP bridge
+# (definition, references, hover, diagnostics, rename_symbol, edit_file): the
+# Codex counterpart of Claude Code's LSP plugins. Install the language servers
+# as DEVELOPMENT.md "AI tools" describes.
 [mcp_servers.rust_analyzer]
 command = "sh"
-args = ["-c", "exec mcp-language-server --workspace \"$(git rev-parse --show-toplevel)\" --lsp rust-analyzer"]
+args = ["-c", "root=\"$(git rev-parse --show-toplevel)\" && exec node \"$root/scripts/lsp-mcp-bridge.mjs\" --workspace \"$root\" --lsp rust-analyzer"]
 
 [mcp_servers.typescript_lsp]
 command = "sh"
-args = ["-c", "exec mcp-language-server --workspace \"$(git rev-parse --show-toplevel)/apps/agentic-org-ui\" --lsp typescript-language-server -- --stdio"]
+args = ["-c", "root=\"$(git rev-parse --show-toplevel)\" && exec node \"$root/scripts/lsp-mcp-bridge.mjs\" --workspace \"$root/apps/agentic-org-ui\" --lsp typescript-language-server -- --stdio"]
 
 [mcp_servers.svelte_lsp]
 command = "sh"
-args = ["-c", "exec mcp-language-server --workspace \"$(git rev-parse --show-toplevel)/apps/agentic-org-ui\" --lsp svelteserver -- --stdio"]
+args = ["-c", "root=\"$(git rev-parse --show-toplevel)\" && exec node \"$root/scripts/lsp-mcp-bridge.mjs\" --workspace \"$root/apps/agentic-org-ui\" --lsp svelteserver -- --stdio"]

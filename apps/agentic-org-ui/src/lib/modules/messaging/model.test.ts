@@ -19,6 +19,7 @@ import {
 	answerWords,
 	applyMention,
 	appOnly,
+	chatContext,
 	chatHref,
 	collapse,
 	composerState,
@@ -27,10 +28,12 @@ import {
 	foldedWords,
 	locate,
 	mentionAt,
+	nameOf,
 	nonMemberView,
 	mentionOptions,
 	mentionsOf,
 	needsYou,
+	othersThan,
 	parseChatLocation,
 	parseSearch,
 	parseSlash,
@@ -715,5 +718,53 @@ describe('a channel the viewer is not in', () => {
 	});
 	it('a member of the channel sees neither', () => {
 		expect(nonMemberView(ctxAs('sam'), { ...channel, members: ['sam'] })).toBeUndefined();
+	});
+});
+
+describe('offboarded directory members and blank ids (TASK-438)', () => {
+	it('returns empty string for blank ids so AskCard without addressed_to does not say Former member', () => {
+		expect(nameOf(ctx, '')).toBe('');
+		expect(nameOf(ctx, '   ')).toBe('');
+	});
+
+	it('keeps former directory members readable in names/titles while excluding them from active pickers and DM replies', () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const withFormer = chatContext(org, {
+			now: NOW,
+			actor: 'you',
+			directory: [
+				{
+					id: FORMER_UUID,
+					kind: 'agent',
+					name: 'Tess Admin',
+					handle: 'tess-admin',
+					former: true
+				}
+			]
+		});
+		const dm = {
+			id: 'c-dm-former',
+			kind: 'dm' as const,
+			members: ['you', FORMER_UUID],
+			created_at: NOW
+		};
+		const channel = {
+			id: 'c-chan-former',
+			kind: 'channel' as const,
+			name: 'general',
+			members: ['you', 'sam', FORMER_UUID],
+			created_at: NOW
+		};
+		const state = fresh();
+		expect(nameOf(withFormer, FORMER_UUID)).toBe('Tess Admin');
+		expect(titleOf(dm, withFormer, 'you')).toBe('Tess Admin');
+		expect(othersThan(withFormer.members, 'you').some((m) => m.id === FORMER_UUID)).toBe(false);
+		expect(mentionOptions(withFormer, channel, 'tess').some((o) => o.handle === 'tess-admin')).toBe(
+			false
+		);
+		expect(composerState(state, withFormer, dm, true)).toMatchObject({
+			canWrite: false,
+			note: 'Tess Admin was offboarded.'
+		});
 	});
 });

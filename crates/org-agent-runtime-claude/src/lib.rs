@@ -163,8 +163,14 @@ impl AgentRuntime for ClaudeRuntime {
             host_credential_files: &[".claude/.credentials.json"],
             uses_host_oauth_token_injection: true,
             uses_mount_mask_sandbox: true,
+            keeps_allow_on_mount_mask_prune: false,
             needs_explicit_sandbox_ro_dirs: false,
             sandbox_settings_file: Some("claude-settings.json"),
+            uses_outer_os_sandbox: false,
+            outer_sandbox_superseded_flag: None,
+            outer_sandbox_required_config_files: &[],
+            outer_sandbox_isolated_state_rel: None,
+            outer_sandbox_persist_subdirs: &[],
         }
     }
 

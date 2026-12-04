@@ -21,14 +21,10 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
     let owner_id = office.owner_member_id().to_owned();
     let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: "claude-sub-test".into(),
             name: "Claude Sub Test".into(),
             provider_type: "anthropic".into(),
@@ -40,14 +36,13 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
         },
     )
     .unwrap();
-    let conn_resp = office
+    let created = office
         .dispatch_hiring_rpc(Some(&owner_id), &conn_req)
-        .unwrap();
-    assert!(
-        matches!(conn_resp.outcome, org_proto::Outcome::Result(_)),
-        "provider connection create failed: {:?}",
-        conn_resp.outcome
-    );
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .expect("provider connection create");
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     office
         .provider_binding_set(
             &owner_id,
@@ -195,7 +190,7 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
             expected_version: None,
             model_profile_id: prof_id,
             model_id: "claude-sonnet-4-6".into(),
-            tools_config: Vec::new(),
+            tools_config: Some(Vec::new()),
             permission_preset: Some("autonomous_sandboxed".into()),
             enabled: true,
             system_prompt_markdown: "Prompt v2".into(),

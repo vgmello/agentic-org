@@ -49,8 +49,6 @@ fn seed_provider_and_profile(office: &Office, owner: &str) {
         1,
         &ProviderConnectionCreateParams {
             command_id: office.mint_id().to_string(),
-            connection_id: office.mint_id().to_string(),
-            default_profile_id: office.mint_id().to_string(),
             key: "copilot-conn".into(),
             name: "Copilot Conn".into(),
             provider_type: "anthropic".into(),
@@ -390,6 +388,7 @@ fn copilot_refuses_non_grant_socket_caller_via_shared_answer() {
         external_auth: None,
         record_agent_command: None,
         waiting_messages_counter: None,
+        on_message_seen: None,
         on_agent_stop: None,
         hr_message_guard: None,
         submit: Box::new(|_, _, _| Err("unused".into())),

@@ -91,7 +91,7 @@ pub trait UserSpaceStore: Send + Sync {
 /// The refusal every private call gets on a satellite.
 pub fn satellite_refusal() -> ApiError {
     ApiError::new(
-        ErrorCode::Unavailable,
+        ErrorCode::PolicyViolation,
         "private files are kept only at HQ and are unavailable on a satellite office",
     )
 }

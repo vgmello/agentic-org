@@ -105,7 +105,19 @@ fn run_with_defaults(
     let mut transport = open_channel(target.explicit_instance(), target.explicit_office())?;
     let (document, result) = fetch_document(&mut transport, &member, max_bytes)?;
     let Some(out) = args.out else {
-        ctx.out(&document)?;
+        if ctx.modes().json {
+            let doc = serde_json::json!({
+                "document": document,
+                "bytes": document.len(),
+                "digest": result.digest,
+                "turns": result.turns,
+                "dropped_turns": result.dropped_turns,
+                "format": result.format,
+            });
+            ctx.out(&format!("{doc}\n"))?;
+        } else {
+            ctx.out(&document)?;
+        }
         return Ok(());
     };
     org_platform::fs::write_owner_only_file(&out, document.as_bytes())
@@ -141,12 +153,14 @@ fn fetch_document<T: OfficeTransport + ?Sized>(
 ) -> Result<(String, ConversationExportResult), CliError> {
     let mut document = String::new();
     let mut offset = 0;
+    let mut digest = None;
     loop {
         let params = MemberConversationExportParams {
             employee_id: member.to_owned(),
             session_id: None,
             max_bytes,
             offset: Some(offset),
+            digest: digest.clone(),
         };
         let raw_params = serde_json::to_value(params)
             .map_err(|e| CliError::failed("cli::encode", e.to_string()))?;
@@ -156,6 +170,7 @@ fn fetch_document<T: OfficeTransport + ?Sized>(
         let mut result: ConversationExportResult = serde_json::from_value(raw)
             .map_err(|e| CliError::failed("cli::decode", e.to_string()))?;
         document.push_str(&std::mem::take(&mut result.part));
+        digest.get_or_insert_with(|| result.digest.clone());
         match result.next_offset {
             Some(next) if next > offset => offset = next,
             Some(_) => return Err(CliError::failed("cli::decode", "export did not advance")),

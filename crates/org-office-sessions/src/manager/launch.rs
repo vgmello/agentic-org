@@ -110,10 +110,11 @@ impl SessionManager {
     ) -> Result<StartReservation, ApiError> {
         let emp_id = employee.id.as_str();
         // An imported conversation opens a fresh session, never a warm or resumed one (`TASK-391`).
-        let control = if self.store.has_carryover(emp_id) {
-            WarmReuseControl::ForceFresh
-        } else {
-            control
+        let control = match control {
+            WarmReuseControl::Default if self.store.carryover().has_carryover(emp_id) => {
+                WarmReuseControl::FreshWhenIdle
+            }
+            control => control,
         };
         // Load the lease cache now, so the check under the registry lock below never misses it.
         let _ = self.external_lease(emp_id);
@@ -121,7 +122,7 @@ impl SessionManager {
             let snapshot = self.snapshot_warm_handle(emp_id)?;
             let freshness = snapshot
                 .as_ref()
-                .map(|snap| self.warm_handle_freshness(emp_id, snap));
+                .map(|snap| self.warm_handle_freshness(emp_id, snap, task_ref));
             let decision = self.decide_start_or_send(
                 emp_id,
                 snapshot.as_ref(),
@@ -214,12 +215,21 @@ impl SessionManager {
 
     /// Disk (`read_dir`) and SQLite (`list_employees`, `load_agent_execution`) checks, run
     /// with no lock held.
-    fn warm_handle_freshness(&self, emp_id: &str, snap: &WarmHandleSnapshot) -> WarmFreshness {
+    fn warm_handle_freshness(
+        &self,
+        emp_id: &str,
+        snap: &WarmHandleSnapshot,
+        task_ref: Option<&str>,
+    ) -> WarmFreshness {
         WarmFreshness {
             sandbox_topology_stale: self.sandbox_runner.is_plan_stale(
                 &self.office,
                 emp_id,
                 &snap.sandbox_plan,
+            ) || snap.sandbox_plan.task_binding_stale(
+                &self.office,
+                emp_id,
+                task_ref,
             ),
             route_stale: !snap.has_connection
                 && self
@@ -341,19 +351,44 @@ impl SessionManager {
         mut opts: LaunchRouteOpts<'_>,
     ) -> Result<PreparedSessionLaunch, ApiError> {
         let emp_id = employee.id.as_str();
-        let mut objective = self.prepend_watch_notices(emp_id, objective);
-        let carryover = self.carryover_objective(emp_id, &objective)?;
-        if let Some(opening) = carryover.as_ref() {
-            objective.clone_from(opening);
+        let objective = self.prepend_watch_notices(emp_id, objective);
+        let carryover = self.pending_carryover(emp_id)?;
+        if carryover.is_some() {
             opts.resume_runtime_session_id = None;
             opts.force_fresh = true;
         }
         let planned = self.plan_session_launch(employee, params, opts)?;
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
+        let (delivery, objective, attachment_ids) = match carryover {
+            Some((record, digest, done)) => {
+                match org_context_projection::delivery::carryover_delivery(
+                    record,
+                    digest.clone(),
+                    done,
+                    &objective,
+                    &attachment_ids,
+                    planned.task_ref.as_deref(),
+                    planned.runtime.max_opening_bytes(),
+                ) {
+                    // Launch objective, attachments and task_ref are folded onto the last part.
+                    Some((delivery, true)) => (Some(delivery), String::new(), Vec::new()),
+                    // Launch turn did not fit on the last part (or was empty); queue it after carryover.
+                    Some((delivery, false)) => (Some(delivery), objective, attachment_ids),
+                    // Progress was already exhausted; clear the record so it is never stuck on disk.
+                    None => {
+                        self.store
+                            .carryover()
+                            .clear_delivered_carryover(emp_id, &digest);
+                        (None, objective, attachment_ids)
+                    }
+                }
+            }
+            None => (None, objective, attachment_ids),
+        };
         let mut prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
-        // The pump deletes it once the opening turn is fully written to the runtime, so a
-        // refused start or a failed write keeps it for the next session.
-        prepared.carryover = carryover.is_some();
+        // The pump records each part after successful completion and deletes the record after
+        // the last, so a refused start or failed turn keeps the document.
+        prepared.carryover = delivery;
         Ok(prepared)
     }
 
@@ -448,6 +483,7 @@ impl SessionManager {
             model_supports_vision,
             allow_host_auth,
             sandbox_plan,
+            outer_sandbox,
             connection_id,
             route_digest,
             oauth_expires_at_ms,
@@ -504,13 +540,20 @@ impl SessionManager {
         })?;
         let mark = SessionMark::new(mark_str.clone())
             .map_err(|_| ApiError::new(ErrorCode::StorageError, "invalid session mark"))?;
-        let launch = org_supervise::runtime::prepare_with_auth(plan, &ctx, env, &auth_env, mark)
-            .map_err(|_| {
-                ApiError::new(
-                    ErrorCode::Unavailable,
-                    "failed to prepare supervised session",
-                )
-            })?;
+        let launch = org_supervise::runtime::prepare_with_auth_and_sandbox(
+            plan,
+            &ctx,
+            env,
+            &auth_env,
+            outer_sandbox.as_ref(),
+            mark,
+        )
+        .map_err(|_| {
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "failed to prepare supervised session",
+            )
+        })?;
         let persisted_stalls = self
             .store
             .read_active_turn(&emp_id)
@@ -554,7 +597,7 @@ impl SessionManager {
         drop(binding_guard);
 
         Ok(PreparedSessionLaunch {
-            carryover: false,
+            carryover: None,
             emp_id,
             run_id,
             session_id,

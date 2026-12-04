@@ -1,4 +1,4 @@
-//! The messaging slice: `msg` (12 verbs), `channel` (6, with the `TASK-99` catch-up ladder) and
+//! The messaging slice: `msg` (13 verbs), `channel` (6, with the `TASK-99` catch-up ladder) and
 //! `status` (2) (B6, `TASK-45`), with handlers and guidance in each file and declarative rows in
 //! `org_command_catalogue::messaging`.
 
@@ -7,7 +7,11 @@ mod msg_ask;
 mod msg_ask_input;
 mod msg_read;
 mod msg_send;
+mod msg_watch;
 mod status;
+
+pub use msg_watch::WatchOptions;
+pub(crate) use msg_watch::{parse_watch_options, stream_msg_watch};
 
 use org_command::{Answer, CommandTable, Request};
 use org_proto::ask::AskStatus;
@@ -23,13 +27,14 @@ pub(crate) const DOMAIN: Domain = Domain {
     commands: org_command_catalogue::messaging::ALL,
     resources: &[
         ("channel", "listing visible channels and what is new in them, joining/leaving manual channels, marking a channel read, or summarizing channel Q&A and catch-ups."),
-        ("msg", "sending DMs or channel posts, asking structured questions, triaging your inbox, or waiting for replies."),
+        ("msg", "sending DMs or channel posts, asking structured questions, triaging your inbox, waiting for replies, or streaming new messages (`msg watch`)."),
         ("status", "setting or clearing your short live status line visible to teammates in the directory."),
     ],
     cues: &[
         msg_send::CUES,
         msg_ask::CUES,
         msg_read::CUES,
+        msg_watch::CUES,
         channel::CUES,
         status::CUES,
     ],
@@ -70,6 +75,7 @@ fn dispatch_msg(
         "defer" => msg_send::write_msg_defer(transport, request),
         "unsnooze" => msg_send::write_msg_unsnooze(transport, request),
         "wait" => msg_read::read_msg_wait(transport, request),
+        "watch" => msg_watch::read_msg_watch(transport, request),
         _ => return None,
     })
 }

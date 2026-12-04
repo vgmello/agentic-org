@@ -1,0 +1,750 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentic-org:cloud-proto:v1",
+  "title": "Agentic Org Cloud HQ linking protocol v1",
+  "$defs": {
+    "EndpointId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "AccountId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "Timestamp": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740
+    },
+    "Seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "PositiveSeconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "GrantId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{21}[AQgw](?![\\s\\S])"
+    },
+    "HttpsUrl": {
+      "type": "string",
+      "pattern": "^https://[!-~]+(?![\\s\\S])",
+      "allOf": [
+        {
+          "pattern": "^https://[^/?#@]+"
+        },
+        {
+          "not": {
+            "pattern": "^https://[^/?#]*@"
+          }
+        }
+      ]
+    },
+    "Limits": {
+      "type": "object",
+      "properties": {
+        "linked_hqs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "office_endpoints": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "enrollment_endpoints": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "registrations_per_day": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "linked_hqs",
+        "office_endpoints",
+        "enrollment_endpoints",
+        "registrations_per_day"
+      ],
+      "additionalProperties": false
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "server_time": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "retry_after": {
+          "$ref": "#/$defs/Seconds"
+        },
+        "limit": {
+          "type": "string",
+          "enum": [
+            "linked_hqs",
+            "office_endpoints",
+            "enrollment_endpoints",
+            "registrations_per_day"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "server_time"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "const": "limit_reached"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "limit"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "limit"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "const": "rate_limited"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "retry_after"
+            ]
+          }
+        }
+      ]
+    },
+    "ParRequest": {
+      "type": "object",
+      "properties": {
+        "hq_endpoint_id": {
+          "$ref": "#/$defs/EndpointId"
+        },
+        "redirect_uri": {
+          "type": "string",
+          "pattern": "^https?://[^/?#@]+/cloud-link/callback(?![\\s\\S])",
+          "allOf": [
+            {
+              "pattern": "^[!-~]+(?![\\s\\S])"
+            }
+          ]
+        },
+        "code_challenge": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048](?![\\s\\S])"
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hq_display_name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "hq_endpoint_id",
+        "redirect_uri",
+        "code_challenge",
+        "state",
+        "nonce"
+      ],
+      "additionalProperties": false
+    },
+    "ParResponse": {
+      "type": "object",
+      "properties": {
+        "request_uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expires_in": {
+          "const": 300
+        },
+        "grant_id": {
+          "$ref": "#/$defs/GrantId"
+        }
+      },
+      "required": [
+        "request_uri",
+        "expires_in",
+        "grant_id"
+      ],
+      "additionalProperties": false
+    },
+    "AuthorizeQuery": {
+      "type": "object",
+      "properties": {
+        "request_uri": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "request_uri"
+      ],
+      "additionalProperties": false
+    },
+    "CallbackQuery": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "TokenRequest": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code_verifier": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._~-]{43,128}(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "code",
+        "code_verifier"
+      ],
+      "additionalProperties": false
+    },
+    "LinkCompleted": {
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/AccountId"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        }
+      },
+      "required": [
+        "account_id",
+        "email",
+        "limits"
+      ],
+      "additionalProperties": false
+    },
+    "RelinkPending": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "relink_pending"
+        },
+        "hold_until": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "status",
+        "hold_until"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceStartRequest": {
+      "type": "object",
+      "properties": {
+        "hq_endpoint_id": {
+          "$ref": "#/$defs/EndpointId"
+        },
+        "hq_display_name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "hq_endpoint_id"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceStartResponse": {
+      "type": "object",
+      "properties": {
+        "device_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "user_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verification_uri": {
+          "$ref": "#/$defs/HttpsUrl"
+        },
+        "verification_uri_complete": {
+          "$ref": "#/$defs/HttpsUrl"
+        },
+        "expires_in": {
+          "$ref": "#/$defs/PositiveSeconds"
+        },
+        "interval": {
+          "$ref": "#/$defs/PositiveSeconds"
+        },
+        "grant_id": {
+          "$ref": "#/$defs/GrantId"
+        }
+      },
+      "required": [
+        "device_code",
+        "user_code",
+        "verification_uri",
+        "verification_uri_complete",
+        "expires_in",
+        "interval",
+        "grant_id"
+      ],
+      "additionalProperties": false
+    },
+    "DevicePollRequest": {
+      "type": "object",
+      "properties": {
+        "device_code": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "device_code"
+      ],
+      "additionalProperties": false
+    },
+    "LinkAttempt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            },
+            "status": {
+              "const": "linked"
+            }
+          },
+          "required": [
+            "grant_id",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            },
+            "status": {
+              "const": "relink_pending"
+            },
+            "hold_until": {
+              "$ref": "#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "grant_id",
+            "status",
+            "hold_until"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            },
+            "status": {
+              "const": "transferred"
+            },
+            "resolved_at": {
+              "$ref": "#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "grant_id",
+            "status",
+            "resolved_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            },
+            "status": {
+              "const": "cancelled"
+            },
+            "resolved_at": {
+              "$ref": "#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "grant_id",
+            "status",
+            "resolved_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            },
+            "status": {
+              "const": "limit_reached"
+            },
+            "resolved_at": {
+              "$ref": "#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "grant_id",
+            "status",
+            "resolved_at"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PreviousHq": {
+      "type": "object",
+      "properties": {
+        "endpoint_id": {
+          "$ref": "#/$defs/EndpointId"
+        },
+        "overlap_expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "endpoint_id",
+        "overlap_expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "LastRotation": {
+      "type": "object",
+      "properties": {
+        "from_endpoint_id": {
+          "$ref": "#/$defs/EndpointId"
+        }
+      },
+      "required": [
+        "from_endpoint_id"
+      ],
+      "additionalProperties": false
+    },
+    "HqStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "linked"
+            },
+            "account_id": {
+              "$ref": "#/$defs/AccountId"
+            },
+            "email": {
+              "type": "string",
+              "minLength": 1
+            },
+            "limits": {
+              "$ref": "#/$defs/Limits"
+            },
+            "linked_at": {
+              "$ref": "#/$defs/Timestamp"
+            },
+            "tier": {
+              "type": "string",
+              "enum": [
+                "free",
+                "paid",
+                "enterprise"
+              ]
+            },
+            "counts": {
+              "$ref": "#/$defs/Counts"
+            },
+            "relay_urls": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HttpsUrl"
+              }
+            },
+            "relay_status": {
+              "type": "string",
+              "enum": [
+                "eligible",
+                "account_disabled",
+                "endpoint_blocked"
+              ]
+            },
+            "previous_hq": {
+              "$ref": "#/$defs/PreviousHq"
+            },
+            "last_rotation": {
+              "$ref": "#/$defs/LastRotation"
+            },
+            "last_link_attempt": {
+              "$ref": "#/$defs/LinkAttempt"
+            }
+          },
+          "required": [
+            "status",
+            "account_id",
+            "email",
+            "limits",
+            "linked_at",
+            "tier",
+            "counts",
+            "relay_urls",
+            "relay_status"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "relay_status": {
+                    "enum": [
+                      "account_disabled",
+                      "endpoint_blocked"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "relay_urls": {
+                    "maxItems": 0
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "unlinked"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not_linked",
+                "link_removed"
+              ]
+            },
+            "last_link_attempt": {
+              "$ref": "#/$defs/LinkAttempt"
+            },
+            "last_rotation": {
+              "$ref": "#/$defs/LastRotation"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "RotateRequest": {
+      "type": "object",
+      "properties": {
+        "new_hq_endpoint_id": {
+          "$ref": "#/$defs/EndpointId"
+        }
+      },
+      "required": [
+        "new_hq_endpoint_id"
+      ],
+      "additionalProperties": false
+    },
+    "RotateResponse": {
+      "type": "object",
+      "properties": {
+        "hq_endpoint_id": {
+          "$ref": "#/$defs/EndpointId"
+        },
+        "previous_hq_endpoint_id": {
+          "$ref": "#/$defs/EndpointId"
+        },
+        "overlap_expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "hq_endpoint_id",
+        "previous_hq_endpoint_id",
+        "overlap_expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "EndpointPath": {
+      "type": "object",
+      "properties": {
+        "endpoint_id": {
+          "$ref": "#/$defs/EndpointId"
+        }
+      },
+      "required": [
+        "endpoint_id"
+      ],
+      "additionalProperties": false
+    },
+    "RegisterEndpoint": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "office",
+            "enrollment"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "active"
+          ]
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "registration_proof": {
+          "$ref": "#/$defs/RegistrationProof"
+        }
+      },
+      "required": [
+        "kind",
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "office"
+              },
+              "state": {
+                "const": "active"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "expires_at"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "expires_at"
+            ]
+          }
+        }
+      ]
+    },
+    "RegistrationProof": {
+      "type": "object",
+      "properties": {
+        "hq_endpoint_id": {
+          "$ref": "#/$defs/EndpointId"
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{85}[AQgw](?![\\s\\S])"
+        }
+      },
+      "required": [
+        "hq_endpoint_id",
+        "signature"
+      ],
+      "additionalProperties": false
+    },
+    "Counts": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Limits"
+        }
+      ],
+      "properties": {
+        "linked_hqs": {
+          "description": "All active HQ links owned by the current account."
+        },
+        "office_endpoints": {
+          "description": "This HQ's active and unexpired pending offices."
+        },
+        "enrollment_endpoints": {
+          "description": "This HQ's unexpired enrollment entries."
+        },
+        "registrations_per_day": {
+          "description": "Committed registrations under this history in the current UTC day."
+        }
+      }
+    }
+  }
+}

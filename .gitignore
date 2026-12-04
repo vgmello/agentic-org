@@ -23,6 +23,6 @@ dist/
 /.agents/agent-memory/
 /.agents/*.local.md
 /.repowise/
-/.gortex/
+/.codegraph/
 # Local UI screenshot captures and generated HTML gallery
 /screenshots/

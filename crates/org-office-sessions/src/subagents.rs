@@ -2,7 +2,6 @@
 //! `SUB-1..5`, `SUB-7`).
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -110,17 +109,28 @@ pub fn build_general_subagent_definition(
 }
 
 /// Writes the office-owned sub-agent definition file under `runtime_dir/agents/general.json`,
-/// overwriting any prior file so user-edited workspace agent files never take precedence (`SUB-1`).
+/// overwriting any prior file atomically without following symlinks (`O_NOFOLLOW`) so neither
+/// user-edited workspace files nor symlink swaps can redirect writes outside `runtime_dir` (`SUB-1`).
 pub fn write_subagent_definition(
     runtime_dir: &Path,
     definition: &SubagentDefinition,
 ) -> io::Result<PathBuf> {
-    let agents_dir = runtime_dir.join("agents");
-    fs::create_dir_all(&agents_dir)?;
-    let path = agents_dir.join(format!("{}.json", definition.name));
+    if definition.name.is_empty()
+        || definition.name.contains(['/', '\\', '\0'])
+        || definition.name == "."
+        || definition.name == ".."
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid sub-agent definition name",
+        ));
+    }
+    let canon_root = runtime_dir.canonicalize()?;
+    org_supervise::runtime::create_runtime_planned_dir(&canon_root, Path::new("agents"))?;
+    let rel = PathBuf::from("agents").join(format!("{}.json", definition.name));
     let json = serde_json::to_vec_pretty(definition).map_err(io::Error::other)?;
-    fs::write(&path, json)?;
-    Ok(path)
+    org_supervise::runtime::write_runtime_planned_file(&canon_root, &rel, &json)?;
+    Ok(canon_root.join(rel))
 }
 
 /// Tracks active and completed background tasks and sub-agents for one agent session,
@@ -263,5 +273,44 @@ impl BackgroundRegistry {
                 ended_at: task.ended_at.clone(),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_subagent_definition_creates_agents_dir_and_refuses_symlink_clobber() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rt = tmp.path().canonicalize().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_dir = outside.path().canonicalize().unwrap();
+        let victim = outside_dir.join("victim.json");
+        std::fs::write(&victim, b"untouched").unwrap();
+
+        let def = build_general_subagent_definition(None, None);
+
+        // Fresh `runtime_dir` without pre-created `agents/` directory succeeds (`SUB-1`).
+        let fresh = write_subagent_definition(&rt, &def).unwrap();
+        assert_eq!(fresh, rt.join("agents/general.json"));
+        assert!(fresh.is_file());
+        std::fs::remove_dir_all(rt.join("agents")).unwrap();
+
+        // Symlinked `agents` directory fails closed without writing outside.
+        std::os::unix::fs::symlink(&outside_dir, rt.join("agents")).unwrap();
+        assert!(write_subagent_definition(&rt, &def).is_err());
+        assert!(!outside_dir.join("general.json").exists());
+        std::fs::remove_file(rt.join("agents")).unwrap();
+
+        // Leaf symlink at `agents/general.json` is atomically replaced without modifying target.
+        org_platform::fs::create_owner_only_dir(&rt.join("agents")).unwrap();
+        std::os::unix::fs::symlink(&victim, rt.join("agents/general.json")).unwrap();
+        let written = write_subagent_definition(&rt, &def).unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+        assert!(!std::fs::symlink_metadata(&written)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }

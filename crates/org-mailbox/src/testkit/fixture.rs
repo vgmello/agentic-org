@@ -51,6 +51,8 @@ pub const NOW_UTC: &str = "2026-11-08T12:00:00.000Z";
 
 fn person(id: &str, name: &str, owner: bool) -> Member {
     Member {
+        session_mode: None,
+        external_session: None,
         id: id.into(),
         kind: MemberKind::Person,
         name: name.into(),
@@ -70,6 +72,8 @@ fn person(id: &str, name: &str, owner: bool) -> Member {
 
 fn agent(id: &str, name: &str, handle: &str, status: AgentStatus, office_id: &str) -> Member {
     Member {
+        session_mode: None,
+        external_session: None,
         id: id.into(),
         kind: MemberKind::Agent,
         name: name.into(),

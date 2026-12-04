@@ -28,6 +28,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 # host::Reply and host request lines: control replies can carry the listener's TLS key.
 zeroize = "=1.9.1"
 sha2.workspace = true
+flate2.workspace = true
 tokio.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true

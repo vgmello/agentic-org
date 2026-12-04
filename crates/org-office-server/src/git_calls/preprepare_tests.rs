@@ -84,14 +84,10 @@ fn hire_sandboxed_agent(
     handle: &str,
     seq_base: u64,
 ) -> (String, String) {
-    let conn_id = test_uuid(seq_base);
-    let prof_id = test_uuid(seq_base + 1);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: test_uuid(seq_base + 2),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: format!("{handle}-conn"),
             name: format!("{handle} conn"),
             provider_type: "anthropic".into(),
@@ -103,13 +99,13 @@ fn hire_sandboxed_agent(
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(owner), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let created = office
+        .dispatch_hiring_rpc(Some(owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap();
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     office
         .provider_binding_set(
             owner,
@@ -309,8 +305,10 @@ impl AgentRuntime for StubSandboxedRuntime {
             host_credential_files: &[],
             uses_host_oauth_token_injection: false,
             uses_mount_mask_sandbox: false,
+            keeps_allow_on_mount_mask_prune: false,
             needs_explicit_sandbox_ro_dirs: false,
             sandbox_settings_file: Some("stub-settings.json"),
+            ..RuntimeHostProfile::default()
         }
     }
     fn capabilities(&self) -> Capabilities {
