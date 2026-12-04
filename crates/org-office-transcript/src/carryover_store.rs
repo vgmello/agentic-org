@@ -70,7 +70,7 @@ struct ProgressRecord {
 }
 
 /// What this office process knows was delivered, per agent: the record's digest and how far.
-type DeliveredCarryovers = std::collections::HashMap<String, (String, Delivered)>;
+type DeliveredCarryovers = std::collections::HashMap<(String, String), Delivered>;
 
 #[derive(Debug)]
 enum Delivered {
@@ -123,9 +123,14 @@ impl CarryoverStore {
     /// Whether `employee_id` has an undelivered carry-over waiting (a cheap `lstat`).
     pub fn has_carryover(&self, employee_id: &str) -> bool {
         let delivered = self.delivered();
-        if let Some((digest, Delivered::All)) = delivered.get(employee_id) {
+        if delivered.iter().any(|((employee, _), state)| {
+            employee == employee_id && matches!(state, Delivered::All)
+        }) {
             if let Ok(Some(record)) = self.read_stored(employee_id) {
-                return record.delivery_id() != *digest;
+                return !matches!(
+                    delivered.get(&(employee_id.to_owned(), record.delivery_id())),
+                    Some(Delivered::All)
+                );
             }
         }
         self.carryover_path(employee_id)
@@ -145,7 +150,7 @@ impl CarryoverStore {
             generation: Some(format!("import:{}", sha256_hex(&nonce))),
         };
         write_atomic_json(&self.carryover_path(&record.employee_id)?, &stored)?;
-        delivered.remove(&record.employee_id);
+        delivered.retain(|(employee, _), _| employee != &record.employee_id);
         let _ = fs::remove_file(self.progress_path(&record.employee_id)?);
         Ok(())
     }
@@ -164,21 +169,27 @@ impl CarryoverStore {
         };
         let digest = stored.delivery_id();
         let record = stored.record;
-        let progress = match delivered.get(employee_id) {
-            Some((known, Delivered::All)) if *known == digest => {
+        let key = (employee_id.to_owned(), digest.clone());
+        delivered
+            .retain(|(employee, generation), _| employee != employee_id || generation == &digest);
+        let progress = match delivered.get(&key) {
+            Some(Delivered::All) => {
                 if self.remove_carryover(employee_id).is_ok() {
-                    delivered.remove(employee_id);
+                    delivered.remove(&key);
                 }
                 return Ok(None);
             }
-            Some((known, Delivered::Upto(progress))) if *known == digest => *progress,
+            Some(Delivered::Upto(progress)) => {
+                self.save_progress(employee_id, &digest, *progress);
+                *progress
+            }
             _ => self.read_progress(employee_id, &digest),
         };
         if record.document.is_empty() || progress.bytes == record.document.len() as u64 {
             if self.remove_carryover(employee_id).is_ok() {
-                delivered.remove(employee_id);
+                delivered.remove(&key);
             } else {
-                delivered.insert(employee_id.to_owned(), (digest, Delivered::All));
+                delivered.insert(key, Delivered::All);
             }
             return Ok(None);
         }
@@ -190,14 +201,22 @@ impl CarryoverStore {
     /// repeats a part while the office runs.
     pub fn advance_carryover(&self, employee_id: &str, digest: &str, progress: CarryoverProgress) {
         let mut delivered = self.delivered();
-        if !matches!(self.read_stored(employee_id), Ok(Some(current)) if current.delivery_id() == digest)
-        {
+        let readable = match self.read_stored(employee_id) {
+            Ok(Some(current)) if current.delivery_id() == digest => true,
+            Ok(_) => return,
+            Err(_) => false,
+        };
+        let key = (employee_id.to_owned(), digest.to_owned());
+        if matches!(delivered.get(&key), Some(Delivered::All)) {
             return;
         }
-        delivered.insert(
-            employee_id.to_owned(),
-            (digest.to_owned(), Delivered::Upto(progress)),
-        );
+        delivered.insert(key, Delivered::Upto(progress));
+        if readable {
+            self.save_progress(employee_id, digest, progress);
+        }
+    }
+
+    fn save_progress(&self, employee_id: &str, digest: &str, progress: CarryoverProgress) {
         let saved = ProgressRecord {
             digest: digest.to_owned(),
             parts: progress.parts,
@@ -213,6 +232,7 @@ impl CarryoverStore {
     /// it is kept. A failed delete is remembered so the record is not delivered twice.
     pub fn clear_delivered_carryover(&self, employee_id: &str, digest: &str) {
         let mut delivered = self.delivered();
+        let key = (employee_id.to_owned(), digest.to_owned());
         let current = self
             .read_stored(employee_id)
             .map(|r| r.map(|r| r.delivery_id()));
@@ -220,10 +240,10 @@ impl CarryoverStore {
             Ok(None) => {}
             Ok(Some(current)) if current != digest => {}
             Ok(Some(_)) if self.remove_carryover(employee_id).is_ok() => {
-                delivered.remove(employee_id);
+                delivered.remove(&key);
             }
             _ => {
-                delivered.insert(employee_id.to_owned(), (digest.to_owned(), Delivered::All));
+                delivered.insert(key, Delivered::All);
             }
         }
     }
@@ -402,6 +422,43 @@ mod tests {
         fs::write(&path, bytes).unwrap();
         assert!(store.has_carryover("emp-1"));
         assert_eq!(store.pending_carryover("emp-1").unwrap().unwrap().0, record);
+    }
+
+    #[test]
+    fn unreadable_import_retains_its_ack_without_overwriting_another_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = root.path().join("sessions");
+        let store = CarryoverStore::new(sessions.clone());
+        let record = CarryoverRecord {
+            version: 1,
+            employee_id: "emp-1".into(),
+            imported_by_name: "Owner".into(),
+            imported_by_handle: None,
+            imported_by_relation: "owner".into(),
+            imported_at: "2026-12-03T00:00:00Z".into(),
+            document: "some text".into(),
+        };
+        store.write_carryover(&record).unwrap();
+        let (_, old, _) = store.pending_carryover("emp-1").unwrap().unwrap();
+        store.write_carryover(&record).unwrap();
+        let (_, current, _) = store.pending_carryover("emp-1").unwrap().unwrap();
+        let path = store.carryover_path("emp-1").unwrap();
+        let bytes = fs::read(&path).unwrap();
+        fs::write(&path, b"invalid json").unwrap();
+        let progress = CarryoverProgress { parts: 1, bytes: 4 };
+        store.advance_carryover("emp-1", &current, progress);
+        store.advance_carryover("emp-1", &old, CarryoverProgress { parts: 2, bytes: 8 });
+        store.clear_delivered_carryover("emp-1", &old);
+        assert!(!store.progress_path("emp-1").unwrap().exists());
+        fs::write(&path, bytes).unwrap();
+        let expected = Some((record, current, progress));
+        assert_eq!(store.pending_carryover("emp-1").unwrap(), expected);
+        assert_eq!(
+            CarryoverStore::new(sessions)
+                .pending_carryover("emp-1")
+                .unwrap(),
+            expected
+        );
     }
 
     #[test]
