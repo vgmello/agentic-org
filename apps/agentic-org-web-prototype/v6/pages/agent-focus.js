@@ -14,7 +14,7 @@ import {
   toggleEntryTrace,
 } from "./agent-profile.js";
 
-/* ---------------------------------------------------------------- Full-Screen Agent Console
+/* ---------------------------------------------------------------- Full-Screen Agent Analysis Mode
    Ball stays anchored left at exact full size (never shrunk) above Total Session Budget & Tech.
    Right workspace separates:
    1. Selectable Agent Strip (Main session + every spawned Subagent — click any to inspect & interact)
@@ -507,7 +507,7 @@ function renderHarnessPaneContent(state) {
   const headEl = document.getElementById("af-har-head");
   if (headEl) {
     headEl.innerHTML = `<div class="af-pane-title-wrap">
-      <h3 class="af-pane-title">Harness &amp; tools</h3>
+      <h3 class="af-pane-title">Console</h3>
       <span class="af-pane-target">${esc(target.name)}</span>
       ${runningCount ? `<span class="af-exec-live-tag">${runningCount} RUNNING</span>` : `<span class="af-pane-sub">IDLE</span>`}
     </div>
@@ -569,18 +569,18 @@ function focusRightColumnHtml(m, avail, state) {
   const notice = avail.active ? "" : `<div class="callout af-notice" role="status">${ic("info", "ic20")}<div><p style="font-weight:600;color:var(--white)">${esc(avail.title)}</p><p style="font-size:0.8125rem">${esc(avail.reason)}</p></div></div>`;
   const view = state.view || "split";
 
-  return `<section class="af-work-col is-view-${esc(view)}" id="af-work-col" aria-label="${esc(m.name)} Console">
-    <header class="af-work-bar" role="toolbar" aria-label="Console view controls">
-      <div class="af-view-seg" role="tablist" aria-label="Console layout">
-        <button type="button" role="tab" aria-selected="${view === "split"}" data-af-view="split">Messages + Harness</button>
+  return `<section class="af-work-col is-view-${esc(view)}" id="af-work-col" aria-label="${esc(m.name)} Analysis Mode">
+    <header class="af-work-bar" role="toolbar" aria-label="Analysis Mode view controls">
+      <div class="af-view-seg" role="tablist" aria-label="Analysis Mode layout">
+        <button type="button" role="tab" aria-selected="${view === "split"}" data-af-view="split">Messages + Console</button>
         <button type="button" role="tab" aria-selected="${view === "messages"}" data-af-view="messages">Messages only</button>
-        <button type="button" role="tab" aria-selected="${view === "harness"}" data-af-view="harness">Harness stream</button>
+        <button type="button" role="tab" aria-selected="${view === "harness"}" data-af-view="harness">Console only</button>
       </div>
       <div class="af-bar-actions">
         <button type="button" class="btn ghost icon sm icon-with-tooltip af-icon-toggle" id="af-trace-toggle" aria-pressed="${!!S.consoleTools}" aria-label="Show inline traces">
           ${iconWithTooltip("Show inline traces", "eye")}
         </button>
-        <button type="button" class="btn outline sm af-exit-btn" id="af-close-btn" aria-label="Exit Console">
+        <button type="button" class="btn outline sm af-exit-btn" id="af-close-btn" aria-label="Exit Analysis Mode">
           ${ic("minimize", "ic14")}<span>Exit</span>
         </button>
       </div>
@@ -848,7 +848,7 @@ function openAgentFocus(aid, triggerEl = null) {
 
   const overlay = document.createElement("div");
   overlay.id = "agent-focus-root";
-  overlay.innerHTML = `<section class="af-shell" role="dialog" aria-modal="true" aria-label="${esc(m.name)} Console" data-agent="${esc(aid)}">
+  overlay.innerHTML = `<section class="af-shell" role="dialog" aria-modal="true" aria-label="${esc(m.name)} Analysis Mode" data-agent="${esc(aid)}">
     <div class="af-stage"><div class="af-body">${focusLeftColumnHtml(m, sess, avail, initialExec)}${focusRightColumnHtml(m, avail, state)}</div></div>
   </section>`;
   (document.getElementById("content") || document.body).appendChild(overlay);
