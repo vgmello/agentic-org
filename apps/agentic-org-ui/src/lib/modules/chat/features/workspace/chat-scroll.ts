@@ -10,13 +10,13 @@ const BOUNDARY_GAP = 8;
 /** Distance (px) from the bottom within which the feed stays pinned to incoming messages. */
 export const PIN_THRESHOLD = 48;
 
-export function distanceFromBottom(
+function distanceFromBottom(
 	el: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>
 ): number {
 	return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
 }
 
-export function isNearBottom(
+function isNearBottom(
 	el: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>,
 	threshold = PIN_THRESHOLD
 ): boolean {
@@ -143,6 +143,7 @@ export interface FeedScrollActionParams {
  */
 export class FeedScrollController {
 	#pinnedToBottom = false;
+	#pendingSnap = false;
 	#active = false;
 	#conversationId: string | undefined;
 	#highlight: string | undefined;
@@ -163,6 +164,13 @@ export class FeedScrollController {
 		return this.#pinnedToBottom;
 	}
 
+	#layoutExpanded(): boolean {
+		return (
+			this.node.scrollHeight > this.#lastScrollHeight ||
+			this.node.clientHeight < this.#lastClientHeight
+		);
+	}
+
 	#recordMetrics(): void {
 		const maxScrollTop = Math.max(0, this.node.scrollHeight - this.node.clientHeight);
 		this.#lastScrollTop = Math.min(this.node.scrollTop, maxScrollTop);
@@ -177,10 +185,14 @@ export class FeedScrollController {
 
 	pinToBottom(): void {
 		this.#pinnedToBottom = true;
-		if (this.#active) this.#snapToBottom();
+		if (this.#active) {
+			this.#pendingSnap = true;
+			this.#snapToBottom();
+		}
 	}
 
 	syncAfterProgrammaticScroll(): void {
+		this.#pendingSnap = false;
 		this.#pinnedToBottom = isNearBottom(this.node, PIN_THRESHOLD);
 		this.#recordMetrics();
 	}
@@ -198,6 +210,7 @@ export class FeedScrollController {
 			this.#latestPendingKey = 0;
 			this.#version = next.version;
 			this.#pinnedToBottom = false;
+			this.#pendingSnap = false;
 			return false;
 		}
 
@@ -211,9 +224,11 @@ export class FeedScrollController {
 			this.#version = next.version;
 			this.#pinnedToBottom = !next.hasDeepLink;
 			if (this.#pinnedToBottom) {
+				this.#pendingSnap = true;
 				this.#snapToBottom();
 				return true;
 			}
+			this.#pendingSnap = false;
 			this.#recordMetrics();
 			return false;
 		}
@@ -221,6 +236,7 @@ export class FeedScrollController {
 		const jumpedToHighlight = Boolean(next.highlight && next.highlight !== this.#highlight);
 		const ownSendAdded = nextPendingKey > this.#latestPendingKey;
 		const versionChanged = next.version !== this.#version;
+		const layoutExpanded = this.#layoutExpanded();
 
 		this.#highlight = next.highlight;
 		this.#latestPendingKey = nextPendingKey;
@@ -228,17 +244,20 @@ export class FeedScrollController {
 
 		if (jumpedToHighlight) {
 			this.#pinnedToBottom = false;
+			this.#pendingSnap = false;
 			this.#recordMetrics();
 			return false;
 		}
 
 		if (ownSendAdded) {
 			this.#pinnedToBottom = true;
+			this.#pendingSnap = true;
 			this.#snapToBottom();
 			return true;
 		}
 
-		if (this.#pinnedToBottom && (versionChanged || distanceFromBottom(this.node) > 1)) {
+		if (this.#pinnedToBottom && (versionChanged || layoutExpanded)) {
+			this.#pendingSnap = true;
 			this.#snapToBottom();
 			return true;
 		}
@@ -255,21 +274,21 @@ export class FeedScrollController {
 	 */
 	onScroll(): boolean {
 		if (!this.#active) return false;
+		const scrolledUp = this.node.scrollTop < this.#lastScrollTop;
+		if (scrolledUp) this.#pendingSnap = false;
 		if (isNearBottom(this.node, PIN_THRESHOLD)) {
 			this.#pinnedToBottom = true;
+			if (distanceFromBottom(this.node) <= 1) this.#pendingSnap = false;
 			this.#recordMetrics();
 			return false;
 		}
-		const layoutExpandedWithoutScrollUp =
-			this.#pinnedToBottom &&
-			this.node.scrollTop >= this.#lastScrollTop &&
-			(this.node.scrollHeight > this.#lastScrollHeight ||
-				this.node.clientHeight < this.#lastClientHeight);
-		if (layoutExpandedWithoutScrollUp) {
+		if (this.#pinnedToBottom && !scrolledUp && this.#layoutExpanded()) {
+			this.#pendingSnap = true;
 			this.#snapToBottom();
 			return true;
 		}
 		this.#pinnedToBottom = false;
+		this.#pendingSnap = false;
 		this.#recordMetrics();
 		return false;
 	}
@@ -280,6 +299,7 @@ export class FeedScrollController {
 	onResize(): boolean {
 		if (!this.#active) return false;
 		if (this.#pinnedToBottom) {
+			this.#pendingSnap = true;
 			this.#snapToBottom();
 			return true;
 		}
@@ -288,12 +308,17 @@ export class FeedScrollController {
 	}
 
 	/**
-	 * Called before computing below-fold state in `requestAnimationFrame` so a pinned feed
-	 * whose layout settled asynchronously stays flush at the bottom.
+	 * Called before computing below-fold state in `requestAnimationFrame` so a pending snap
+	 * or newly expanded layout settles flush at the bottom without yanking user scroll-up.
 	 */
 	syncBeforeMeasure(): boolean {
-		if (!this.#active || !this.#pinnedToBottom) return false;
-		if (distanceFromBottom(this.node) > 1) {
+		if (!this.#active || !this.#pinnedToBottom) {
+			this.#pendingSnap = false;
+			return false;
+		}
+		const shouldSnap = this.#pendingSnap || this.#layoutExpanded();
+		this.#pendingSnap = false;
+		if (shouldSnap && distanceFromBottom(this.node) > 1) {
 			this.#snapToBottom();
 			return true;
 		}

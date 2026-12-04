@@ -532,4 +532,117 @@ describe('trackFeedScroll action', () => {
 		action.destroy();
 		expect(observed.size).toBe(0);
 	});
+
+	it('allows incremental upward scroll (<=48px/frame) and unrelated updates without yanking, syncs programmatic jumps, and cancels pending rAF on destroy', async () => {
+		const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = [];
+		let nextRafId = 0;
+		const cancelRaf = vi.fn((id: number) => {
+			const idx = rafQueue.findIndex((item) => item.id === id);
+			if (idx >= 0) rafQueue.splice(idx, 1);
+		});
+
+		vi.stubGlobal('document', { activeElement: null });
+		vi.stubGlobal('CSS', { escape: (v: string) => v });
+		vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+			const id = ++nextRafId;
+			rafQueue.push({ id, cb });
+			return id;
+		});
+		vi.stubGlobal('cancelAnimationFrame', cancelRaf);
+
+		const flushRaf = () => {
+			const batch = rafQueue.splice(0);
+			for (const { cb } of batch) cb(performance.now());
+		};
+
+		const pinnedTarget = {
+			offsetHeight: 60,
+			getBoundingClientRect: () => rect(-900, -840)
+		};
+		const node = createScrollableNode({ scrollHeight: 1200, clientHeight: 400 });
+		const baseQuerySelector = node.querySelector;
+		node.querySelector = (sel: string) =>
+			sel.includes('m-pin') ? (pinnedTarget as unknown as HTMLElement) : baseQuerySelector(sel);
+
+		const action = trackFeedScroll(node as unknown as HTMLElement, {
+			active: true,
+			conversationId: 'c1',
+			hasDeepLink: false,
+			highlight: 'm-pin',
+			version: 'c1:10:m10:0:0:m-pin',
+			onState: () => {}
+		});
+		flushRaf();
+		expect(node.scrollTop).toBe(800);
+
+		// Multi-frame smooth scroll-up (-20px per frame x3): must NEVER yank back to 800.
+		node.scrollTop = 780;
+		node.dispatchScroll();
+		flushRaf();
+		expect(node.scrollTop).toBe(780);
+
+		// Unrelated update (same version & layout) while 20px above bottom must NOT yank to 800.
+		action.update({
+			active: true,
+			conversationId: 'c1',
+			hasDeepLink: false,
+			highlight: 'm-pin',
+			version: 'c1:10:m10:0:0:m-pin',
+			onState: () => {}
+		});
+		flushRaf();
+		expect(node.scrollTop).toBe(780);
+
+		node.scrollTop = 760;
+		node.dispatchScroll();
+		flushRaf();
+		expect(node.scrollTop).toBe(760);
+
+		// Crosses >48px threshold -> unpins; tall incoming message must NOT yank.
+		node.scrollTop = 740;
+		node.dispatchScroll();
+		flushRaf();
+		expect(node.scrollTop).toBe(740);
+
+		node.scrollHeight = 1600;
+		action.update({
+			active: true,
+			conversationId: 'c1',
+			hasDeepLink: false,
+			highlight: 'm-pin',
+			version: 'c1:11:m11:0:0:m-pin',
+			onState: () => {}
+		});
+		flushRaf();
+		expect(node.scrollTop).toBe(740);
+
+		// Re-pin via Jump to latest, then programmatically re-jump to the already-highlighted pinned message.
+		jumpToLatestMessage(node as unknown as HTMLElement);
+		expect(node.scrollTop).toBe(1200);
+		flushRaf();
+
+		scrollMessageBelowStickyHeader(node as unknown as HTMLElement, 'm-pin');
+		await Promise.resolve();
+		await Promise.resolve();
+		const jumpedTop = node.scrollTop;
+		expect(jumpedTop).toBeLessThan(1150);
+
+		// Tall incoming message after programmatic jump must NOT yank back to bottom.
+		node.scrollHeight = 2000;
+		action.update({
+			active: true,
+			conversationId: 'c1',
+			hasDeepLink: false,
+			highlight: 'm-pin',
+			version: 'c1:12:m12:0:0:m-pin',
+			onState: () => {}
+		});
+		expect(node.scrollTop).toBe(jumpedTop);
+
+		// Destroy while rAF from update() is still queued -> must cancel pending rAF.
+		const pendingId = rafQueue.at(-1)?.id;
+		expect(pendingId).toBeDefined();
+		action.destroy();
+		expect(cancelRaf).toHaveBeenCalledWith(pendingId);
+	});
 });
