@@ -184,10 +184,19 @@ pub fn run(args: &[String]) -> u8 {
         }
         MsgWatchPlan::Stream(opts) => {
             let mut office = auth::env_office();
+            auth::notice::onboard(&office, &mut io::stderr().lock());
             return run_msg_watch_stream(&opts, &mut io::stdout().lock(), &mut office);
         }
     }
-    let output = execute_bound(args, &mut auth::env_office(), env_fmt.as_deref());
+    let mut office = auth::env_office();
+    let effective = prepare_args(args);
+    let notices = auth::notice::eligible(registry::runtime_table(), &effective);
+    let output = execute_bound(args, &mut office, env_fmt.as_deref());
+    if notices && output.exit_code != 2 {
+        let mut stderr = io::stderr().lock();
+        auth::notice::onboard(&office, &mut stderr);
+        auth::notice::unread(&office, &effective, &mut stderr);
+    }
     emit(&mut io::stdout().lock(), &output.stdout, output.exit_code)
 }
 

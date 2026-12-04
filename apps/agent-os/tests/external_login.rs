@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use base64::Engine as _;
+use org_proto::chat::{ChatInbox, ChatInboxResult};
 use org_proto::directory::{Who, WhoResult};
 use org_proto::external_auth::{
     challenge_message, AuthChallenge, AuthChallengeResult, AuthExchange, AuthExchangeResult,
@@ -41,6 +42,7 @@ struct Office {
     /// signed-in office).
     challenge_office: Option<String>,
     exchanges: u32,
+    waiting_messages: Option<u32>,
 }
 
 fn verify(office: &Office, purpose: ChallengePurpose, nonce: &str, sig: &str) -> bool {
@@ -205,7 +207,22 @@ fn answer(req: &Request, office: &mut Office) -> Response {
             "presence": "online", "revision": 1
         }]}))
         .unwrap();
-        Response::ok::<Who>(id, &who).unwrap()
+        let result = Response::ok::<Who>(id, &who).unwrap();
+        match office.waiting_messages {
+            Some(n) => result.with_waiting_messages(n),
+            None => result,
+        }
+    } else if req.is::<ChatInbox>() {
+        Response::ok::<ChatInbox>(
+            id,
+            &ChatInboxResult {
+                items: vec![],
+                snoozed_snapshot: None,
+                next_cursor: None,
+            },
+        )
+        .unwrap()
+        .with_waiting_messages(3)
     } else if req.is::<ProcessEffective>() {
         let effective: ProcessEffectiveResult = serde_json::from_value(serde_json::json!({
             "scope_chain": ["Organization"], "entries": [], "problems": [],
@@ -358,6 +375,7 @@ fn login_whoami_and_logout_keep_owner_only_state_outside_git() {
     let help = |cwd: &Path| {
         let out = agent_os(cwd, &state, &root).arg("--help").output().unwrap();
         assert_eq!(out.status.code(), Some(0));
+        assert!(out.stderr.is_empty(), "help must not emit stderr notices");
         String::from_utf8(out.stdout).unwrap()
     };
     assert!(
@@ -366,6 +384,28 @@ fn login_whoami_and_logout_keep_owner_only_state_outside_git() {
         help(&sub)
     );
     assert!(help(&root).starts_with("Agent quickstart: this shell has no office binding"));
+    let schema = agent_os(&sub, &state, &root)
+        .args(["directory", "list", "--schema"])
+        .output()
+        .unwrap();
+    assert_eq!(schema.status.code(), Some(0));
+    assert!(schema.stderr.is_empty());
+    assert!(!ws.join("notice-session.v1").exists());
+    // Managed env session emits neither onboarding brief nor unread notice even before the
+    // external session marker is written.
+    office.lock().unwrap().waiting_messages = Some(2);
+    let managed_before = agent_os(&sub, &state, &root)
+        .args(["directory", "list"])
+        .env("AGENT_OS_SESSION_TOKEN", "managed-env-token")
+        .env("AGENT_OS_SOCKET", &sock)
+        .env("AGENT_OS_AGENT_ID", ADA)
+        .output()
+        .unwrap();
+    assert_eq!(managed_before.status.code(), Some(0));
+    assert!(managed_before.stderr.is_empty());
+    assert!(!ws.join("notice-session.v1").exists());
+    office.lock().unwrap().waiting_messages = None;
+
     let out = agent_os(&sub, &state, &root)
         .arg("context")
         .output()
@@ -376,6 +416,69 @@ fn login_whoami_and_logout_keep_owner_only_state_outside_git() {
         ctx_env["data"], *login_ctx,
         "login data.context must match `agent-os context`"
     );
+    let brief = String::from_utf8_lossy(&out.stderr);
+    assert!(brief.contains("never auto-woken"), "{brief}");
+    assert!(brief.contains("agent-os resume"));
+    assert!(brief.contains("agent-os msg watch"));
+    assert!(brief.contains("2099-01-01T00:00:00.000Z"), "{brief}");
+    assert_eq!(mode_of(&ws.join("notice-session.v1")), 0o600);
+    // Second external command in the same session suppresses the onboarding brief.
+    let second = agent_os(&sub, &state, &root)
+        .arg("context")
+        .output()
+        .unwrap();
+    assert_eq!(second.status.code(), Some(0));
+    assert!(second.stderr.is_empty());
+
+    for (count, expected) in [
+        (Some(1), "1 unread message"),
+        (Some(3), "3 unread messages"),
+        (Some(0), ""),
+        (None, ""),
+    ] {
+        office.lock().unwrap().waiting_messages = count;
+        let out = agent_os(&sub, &state, &root)
+            .args(["directory", "list"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        let _ = envelope(&out);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if expected.is_empty() {
+            assert!(stderr.is_empty(), "{stderr}");
+        } else {
+            assert_eq!(stderr, format!("{expected} — agent-os msg inbox\n"));
+        }
+    }
+    office.lock().unwrap().waiting_messages = Some(3);
+    for format in ["json", "yaml", "compact"] {
+        let external = agent_os(&sub, &state, &root)
+            .args(["directory", "list", "--format", format])
+            .output()
+            .unwrap();
+        let managed = agent_os(&sub, &state, &root)
+            .args(["directory", "list", "--format", format])
+            .env("AGENT_OS_SESSION_TOKEN", "managed-env-token")
+            .env("AGENT_OS_SOCKET", &sock)
+            .env("AGENT_OS_AGENT_ID", ADA)
+            .output()
+            .unwrap();
+        assert_eq!(external.status.code(), Some(0));
+        assert_eq!(managed.status.code(), Some(0));
+        assert_eq!(external.stdout, managed.stdout);
+        assert!(managed.stderr.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&external.stderr),
+            "3 unread messages — agent-os msg inbox\n"
+        );
+    }
+    let inbox = agent_os(&sub, &state, &root)
+        .args(["msg", "inbox"])
+        .output()
+        .unwrap();
+    assert_eq!(inbox.status.code(), Some(0));
+    assert!(inbox.stderr.is_empty());
+    office.lock().unwrap().waiting_messages = None;
     let legacy = agent_os(&sub, &state, &root).arg("boot").output().unwrap();
     assert_eq!(legacy.status.code(), Some(2), "legacy `boot` must fail");
 
