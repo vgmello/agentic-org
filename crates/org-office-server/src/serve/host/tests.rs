@@ -93,12 +93,15 @@ fn held_poll_worker_answers_panicking_handler_and_serves_next_request() {
     let mut reader = std::io::BufReader::new(reader);
     std::thread::scope(|scope| {
         let mut pool = RequestPool::new("test-held-poll", 1, 1);
+        let reply = |id, response: &Response| {
+            send(&writer, id, response, Timing::default());
+        };
         for id in [7, 8] {
             let request = serde_json::from_value(serde_json::json!({
                 "id": id, "method": "chat.events_poll", "params": {"wait_ms": 1}
             }))
             .unwrap();
-            pool.submit(scope, request, &writer, |request| {
+            pool.submit(scope, request, reply, |request| {
                 assert_ne!(request.id, 7, "injected handler panic");
                 Response::ok::<Hello>(request.id, &context().hello).unwrap()
             })
