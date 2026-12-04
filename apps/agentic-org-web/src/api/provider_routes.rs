@@ -4,7 +4,7 @@
 //!
 //! All mutations use `POST` (`agentic-org-web` ingress policy).
 
-use hyper::{http::request::Parts, StatusCode};
+use hyper::http::request::Parts;
 use org_proto::providers::{
     AgentReadinessGet, AgentReadinessGetParams, ModelProfileCreate, ModelProfileCreateParams,
     ModelProfileModels, ModelProfileModelsParams, ModelProfileUpdate, ModelProfileUpdateParams,
@@ -15,8 +15,6 @@ use org_proto::providers::{
     ProviderQuotaStatusParams,
 };
 use org_proto::runtimes::{ProviderCliRuntimesList, ProviderCliRuntimesListParams};
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
 
 use super::hq_context::{resolve_target_office, revalidate_and_resolve_target_office};
 use super::{failure, invalid, result, unavailable, Call, CallerAuth, Route, SessionApi};
@@ -358,32 +356,10 @@ pub(super) fn prepare(route: ProviderRoute, bytes: &[u8]) -> Result<PreparedCall
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest
-                | WebErrorCode::InvalidName
-                | WebErrorCode::Cycle
-                | WebErrorCode::UnknownRecipient => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => StatusCode::NOT_FOUND,
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::default(),
+    )
 }
 
 async fn run_office<C: org_proto::Call>(
