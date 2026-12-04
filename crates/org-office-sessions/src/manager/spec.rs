@@ -444,6 +444,15 @@ impl super::SessionManager {
             .adapter
             .plan_session(&spec, &ctx)
             .map_err(|err| map_plan_session_error(admitted.adapter.id().as_str(), err))?;
+        let outer_sandbox = self.sandbox_runner.plan_outer_sandbox(
+            &sandbox_plan,
+            host_profile,
+            &spec,
+            &ctx,
+            &workspace.home,
+            allow_host_auth,
+            &mut plan,
+        )?;
         let mut launch_env = assemble_launch_env(
             std::mem::take(&mut admitted.auth_env),
             std::mem::take(&mut admitted.endpoint_env),
@@ -461,6 +470,7 @@ impl super::SessionManager {
             active_effort,
             allow_host_auth,
             sandbox_plan,
+            outer_sandbox,
             workspace_spec: workspace_spec_str,
             dirs,
             spec_hash,
@@ -494,6 +504,7 @@ pub(super) struct RuntimeInvocationPlan {
     active_effort: Option<String>,
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
+    outer_sandbox: Option<org_platform::confinement::OuterSandboxConfig>,
     workspace_spec: String,
     dirs: PreparedLaunchDirs,
     spec_hash: String,
@@ -538,6 +549,7 @@ pub(super) fn assemble_planned_session_launch(
         model_supports_vision: admitted.model_supports_vision,
         allow_host_auth: invocation.allow_host_auth,
         sandbox_plan: invocation.sandbox_plan,
+        outer_sandbox: invocation.outer_sandbox,
         connection_id: admitted.connection_id,
         route_digest: admitted.route_digest_suffix,
         oauth_expires_at_ms: admitted.oauth_expires_at_ms,

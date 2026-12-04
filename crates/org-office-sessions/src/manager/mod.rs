@@ -328,6 +328,7 @@ struct PlannedSessionLaunch {
     model_supports_vision: bool,
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
+    outer_sandbox: Option<org_platform::confinement::OuterSandboxConfig>,
     connection_id: Option<String>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,

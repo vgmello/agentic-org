@@ -49,6 +49,23 @@ pub struct RuntimeHostProfile {
     /// worktree sandbox refreshes can rewrite it atomically without branching on runtime IDs
     /// (`TASK-160`).
     pub sandbox_settings_file: Option<&'static str>,
+    /// Whether this runtime is wrapped in an office-owned outer OS sandbox when host-native
+    /// socket path filtering is unavailable (`T-A681`).
+    pub uses_outer_os_sandbox: bool,
+    /// Vendor CLI flag (e.g. `Some("--sandbox")`) stripped from `LaunchPlan::args` when the
+    /// office-owned outer OS sandbox wraps the runtime process.
+    pub outer_sandbox_superseded_flag: Option<&'static str>,
+    /// Credential file paths relative to `host_config_subdir` that the runtime process itself
+    /// must read (mounted read-only inside the ephemeral config overlay) when host subscription
+    /// auth is active under an outer OS sandbox (remaining denied in tool-approval `policy.deny`).
+    pub outer_sandbox_required_config_files: &'static [&'static str],
+    /// `runtime_dir`-relative state subdirectory shadowed by an ephemeral overlay when running
+    /// under an outer OS sandbox without host subscription auth (e.g. `Some("gemini")`).
+    pub outer_sandbox_isolated_state_rel: Option<&'static str>,
+    /// Subdirectories relative to the runtime state directory persisted inside the agent's own
+    /// `<home>/<host_config_subdir>/` on writable presets (e.g. `brain`, `conversations`) so
+    /// per-agent resume and transcript export work without ever writing to the host config dir.
+    pub outer_sandbox_persist_subdirs: &'static [&'static str],
 }
 
 /// Workspace-relative operator execpolicy folder managed by a runtime adapter (`TASK-80.1`).

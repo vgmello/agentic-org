@@ -372,6 +372,13 @@ mod tests {
 
         let agy = reg.resolve("agy").unwrap();
         assert_eq!(agy.host_profile().host_config_subdir, Some(".gemini"));
+        assert!(agy.host_profile().uses_mount_mask_sandbox);
+        assert!(!agy.host_profile().keeps_allow_on_mount_mask_prune);
+        assert!(agy.host_profile().uses_outer_os_sandbox);
+        assert_eq!(
+            agy.host_profile().outer_sandbox_superseded_flag,
+            Some("--sandbox")
+        );
         assert!(agy.host_profile().needs_explicit_sandbox_ro_dirs);
         assert!(!agy.host_profile().config_credential_files.is_empty());
         assert_eq!(agy.endpoint_env_var(), Some("GOOGLE_GEMINI_BASE_URL"));
