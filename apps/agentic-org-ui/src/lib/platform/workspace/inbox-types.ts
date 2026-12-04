@@ -26,7 +26,14 @@ export type InboxWorkspaceFamiliarity = WorkspaceFamiliarity;
 /** Pending BYOA external-agent sign-in metadata attached to Inbox approval items (`TASK-249`). */
 export type InboxExternalAuthMeta = PendingExternalAuthView;
 
+export interface InboxWorkRef {
+	key: string;
+	title: string;
+}
+
 export interface InboxItem {
+	work_ref?: InboxWorkRef;
+	command_preview?: string;
 	/** The owner-only unified Inbox supplied this item's data. */
 	fromOpenInbox?: true;
 	attachments?: AttachmentMeta[];

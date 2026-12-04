@@ -269,6 +269,8 @@ function inboxToSpotlight(
 		sourceKind: 'inbox',
 		category: item.kind,
 		inboxItem: item,
+		workRef: item.work_ref,
+		commandPreview: item.command_preview,
 		kindLabel: item.source,
 		urgent,
 		badgeText,
