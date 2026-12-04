@@ -367,6 +367,7 @@ impl WatcherFixture {
                 limit: Some(50),
                 has_file: None,
                 has_image: None,
+                exclude_plain_chat: false,
             },
         )
         .unwrap();

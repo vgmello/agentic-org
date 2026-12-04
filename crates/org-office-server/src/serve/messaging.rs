@@ -77,6 +77,35 @@ pub(super) fn handle_msg_wait_request<'scope, 'env>(
     true
 }
 
+/// After a successful `msg.read` / `msg.done`, drops the member's queued wakes for that message
+/// so `meta.waiting_messages` agrees with the inbox (`T-A289`).
+pub(super) fn note_message_seen(
+    shared: &Shared,
+    binding: &Binding,
+    request: &Request,
+    response: &Response,
+) {
+    let (Some(member), Some(seen)) = (binding.member(), &shared.ports.on_message_seen) else {
+        return;
+    };
+    if binding.via_grant() {
+        return;
+    }
+    let org_proto::Outcome::Result(value) = &response.outcome else {
+        return;
+    };
+    let id = if request.is::<org_proto::msg::MsgRead>() {
+        value.pointer("/message/header/id")
+    } else if request.is::<org_proto::msg::MsgDone>() {
+        value.get("id")
+    } else {
+        None
+    };
+    if let Some(id) = id.and_then(|v| v.as_str()) {
+        seen(member, id);
+    }
+}
+
 pub(super) fn attach_waiting_messages_hint(
     shared: &Shared,
     binding: &Binding,

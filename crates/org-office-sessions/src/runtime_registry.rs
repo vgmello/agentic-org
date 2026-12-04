@@ -340,6 +340,7 @@ mod tests {
         let claude = reg.resolve("claude").unwrap();
         assert!(claude.host_profile().uses_host_oauth_token_injection);
         assert!(claude.host_profile().uses_mount_mask_sandbox);
+        assert!(!claude.host_profile().keeps_allow_on_mount_mask_prune);
         assert!(claude.host_profile().host_config_subdir.is_none());
         assert_eq!(claude.endpoint_env_var(), Some("ANTHROPIC_BASE_URL"));
         assert_eq!(
@@ -354,6 +355,8 @@ mod tests {
 
         let codex = reg.resolve("codex").unwrap();
         assert_eq!(codex.host_profile().host_config_subdir, Some(".codex"));
+        assert!(codex.host_profile().uses_mount_mask_sandbox);
+        assert!(codex.host_profile().keeps_allow_on_mount_mask_prune);
         assert!(codex.operator_rules_layout().is_some());
         assert_eq!(codex.endpoint_env_var(), Some("OPENAI_BASE_URL"));
         assert_eq!(codex.auth_env_var(true, "tok"), Some("CODEX_ACCESS_TOKEN"));

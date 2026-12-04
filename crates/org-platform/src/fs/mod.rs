@@ -251,6 +251,11 @@ pub fn open_nofollow_ro(path: &Path) -> io::Result<File> {
     native::open_nofollow_ro(path)
 }
 
+/// Open a directory beneath a trusted root without following intermediate or leaf symlinks.
+pub fn open_directory_beneath(root: &Path, relative: &Path) -> io::Result<File> {
+    native::open_directory_beneath(root, relative)
+}
+
 /// Open a regular file at `relative` beneath canonical directory `root` without following any
 /// intermediate or leaf symbolic link (`openat` with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`) and
 /// verify `S_ISREG` on the opened handle. Every unsupported target fails closed.

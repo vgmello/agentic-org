@@ -1,11 +1,13 @@
-//! `agentic-org domain`: manage the Main HQ local HTTPS domain (`https://agentic-org.internal`,
-//! ADR-0046), plus the hidden PID 1 / privileged internal helpers (`_apply-root`, `_fd-holder`).
+//! `agentic-org domain`: manage the shared machine-wide local HTTPS ingress router and per-HQ
+//! routes (`https://<name>.agentic-org.internal` + `https://agentic-org.internal/__hqs`,
+//! `ADR-0047`), plus the hidden PID 1 / privileged internal helpers (`_apply-root`, `_router`).
 
 mod disable;
 mod doctor;
 mod enable;
 mod internal;
 mod status;
+mod uninstall_router;
 
 use clap::{Args, Subcommand};
 use org_cli_shell::context::ExecutionContext;
@@ -17,9 +19,10 @@ use crate::error::CliError;
 const EXAMPLES: &str = "Examples:
   agentic-org domain status
   agentic-org domain enable
-  sudo agentic-org domain enable
+  agentic-org domain enable --name lab
   agentic-org domain doctor --json
-  agentic-org domain disable";
+  agentic-org domain disable --name lab
+  agentic-org domain uninstall-router";
 
 #[derive(Args, Debug)]
 #[command(after_help = EXAMPLES)]
@@ -35,8 +38,11 @@ const ENABLE_EXAMPLES: &str = "Examples:
 
 const DISABLE_EXAMPLES: &str = "Examples:
   agentic-org domain disable
-  sudo agentic-org domain disable
   agentic-org domain disable --name lab --json";
+
+const UNINSTALL_ROUTER_EXAMPLES: &str = "Examples:
+  agentic-org domain uninstall-router
+  sudo agentic-org domain uninstall-router --user alice";
 
 const STATUS_EXAMPLES: &str = "Examples:
   agentic-org domain status
@@ -47,47 +53,52 @@ const DOCTOR_EXAMPLES: &str = "Examples:
   agentic-org domain doctor --json";
 
 const APPLY_ROOT_EXAMPLES: &str = "Examples:
-  agentic-org domain _apply-root --spec /tmp/local-ingress-spec.json";
+  agentic-org domain _apply-root --spec /path/to/local-ingress-spec.json";
 
-const FD_HOLDER_EXAMPLES: &str = "Examples:
-  agentic-org domain _fd-holder --socket /run/user/1000/agentic-org/local-ingress.sock";
+const ROUTER_EXAMPLES: &str = "Examples:
+  agentic-org domain _router --state-dir /path/to/agentic-org/local-ingress";
 
 #[derive(Subcommand, Debug)]
 enum DomainCommand {
-    /// Enable https://agentic-org.internal local HTTPS domain ingress
-    /// Use when: upgrading this HQ instance to https://agentic-org.internal with trusted local HTTPS and split-DNS.
+    /// Enable https://<name>.agentic-org.internal local HTTPS ingress for an HQ
+    /// Use when: installing the shared machine router once and registering this HQ with trusted local HTTPS.
     #[command(verbatim_doc_comment, after_help = ENABLE_EXAMPLES)]
     Enable(enable::EnableArgs),
-    /// Disable https://agentic-org.internal and revert to Tier-1 loopback HTTP
-    /// Use when: turning off local domain ingress and removing OS split-DNS, socket activation, and Local CA trust.
+    /// Disable local HTTPS ingress for this HQ and revert to Tier-1 loopback HTTP (no admin prompt)
+    /// Use when: unregistering this HQ from the shared machine router without affecting other HQs.
     #[command(verbatim_doc_comment, after_help = DISABLE_EXAMPLES)]
     Disable(disable::DisableArgs),
-    /// Show local HTTPS domain ingress status
-    /// Use when: checking whether https://agentic-org.internal, split-DNS, socket activation, and CA trust are active.
+    /// Uninstall the shared machine-wide local HTTPS router, split-DNS, and Machine Local Root CA
+    /// Use when: removing all OS-level local-domain artifacts from this machine.
+    #[command(name = "uninstall-router", verbatim_doc_comment, after_help = UNINSTALL_ROUTER_EXAMPLES)]
+    UninstallRouter(uninstall_router::UninstallRouterArgs),
+    /// Show local HTTPS domain ingress status for this HQ and the shared machine router
+    /// Use when: checking whether https://<name>.agentic-org.internal and the shared router are active.
     #[command(verbatim_doc_comment, after_help = STATUS_EXAMPLES)]
     Status(status::StatusArgs),
-    /// Run read-only diagnostics for https://agentic-org.internal ingress
-    /// Use when: verifying wildcard :443 conflicts, DNS resolution, CA trust, socket activation, and live TLS handshake.
+    /// Run read-only diagnostics for the shared local HTTPS router and this HQ's route
+    /// Use when: verifying :443 conflicts, DNS resolution, CA trust, router status, and live TLS handshake.
     #[command(verbatim_doc_comment, after_help = DOCTOR_EXAMPLES)]
     Doctor(doctor::DoctorArgs),
     /// Internal privileged helper that applies a validated local-ingress root spec file
     /// Use when: invoked by privilege elevation (`pkexec`/`osascript`) to apply OS local-ingress artifacts.
     #[command(name = "_apply-root", hide = true, verbatim_doc_comment, after_help = APPLY_ROOT_EXAMPLES)]
     ApplyRoot(internal::ApplyRootArgs),
-    /// Internal long-lived PID 1-activated FD holder serving :443 and :80 over SCM_RIGHTS
-    /// Use when: launched by systemd or launchd socket activation to hand :443 and :80 listeners to `org-host`.
-    #[command(name = "_fd-holder", hide = true, verbatim_doc_comment, after_help = FD_HOLDER_EXAMPLES)]
-    FdHolder(internal::FdHolderArgs),
+    /// Internal long-lived PID 1-activated shared machine-wide local HTTPS router
+    /// Use when: launched by systemd or launchd socket activation on 127.0.0.2 (:443, :80, UDP DNS).
+    #[command(name = "_router", hide = true, verbatim_doc_comment, after_help = ROUTER_EXAMPLES)]
+    Router(internal::RouterArgs),
 }
 
 pub(crate) fn run(args: DomainArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
     match args.command {
         DomainCommand::Enable(args) => enable::run(args, ctx),
         DomainCommand::Disable(args) => disable::run(args, ctx),
+        DomainCommand::UninstallRouter(args) => uninstall_router::run(args, ctx),
         DomainCommand::Status(args) => status::run(args, ctx),
         DomainCommand::Doctor(args) => doctor::run(args, ctx),
         DomainCommand::ApplyRoot(args) => internal::apply_root(args),
-        DomainCommand::FdHolder(args) => internal::fd_holder(args),
+        DomainCommand::Router(args) => internal::router(args),
     }
 }
 
@@ -108,33 +119,27 @@ pub(super) fn render_view(
     }
 
     let state = if view.enabled { "enabled" } else { "disabled" };
+    let ip = view.loopback_ip.as_deref().unwrap_or("127.0.0.2");
+    let port = view.dns_port.unwrap_or(15352);
     let mut lines = vec![
         format!("Local domain: {} ({state})", sanitize(&view.origin)),
         format!("Active origin: {}", sanitize(&view.active_origin)),
+        format!("HQ switcher: {}", sanitize(&view.switcher_url)),
         format!(
-            "DNS responder: {}",
-            if view.dns_running {
-                let ip = view.loopback_ip.as_deref().unwrap_or("127.0.0.2");
-                let port = view.dns_port.unwrap_or(15352);
-                format!("running ({}:{port})", sanitize(ip))
+            "Machine router: {} ({}:443, :80, UDP:{port})",
+            if view.router_running {
+                "running"
             } else {
-                "stopped".to_owned()
-            }
+                "stopped"
+            },
+            sanitize(ip)
         ),
-        format!(
-            "HTTP :80 redirect: {}",
-            if view.redirect_http_active {
-                "active (308)"
-            } else {
-                "inactive"
-            }
-        ),
+        format!("HQ route registered: {}", yes_no(view.route_registered)),
         format!("OS split-DNS: {}", yes_no(view.os_dns_configured)),
         format!(
-            "OS socket activation: installed={}, active={}, bridge_socket={}",
+            "OS socket activation: installed={}, active={}",
             yes_no(view.os_socket_activation_installed),
             yes_no(view.os_socket_activation_active),
-            yes_no(view.bridge_socket_present)
         ),
         format!("OS CA trust: {}", yes_no(view.os_ca_trusted)),
     ];
@@ -153,10 +158,10 @@ fn append_optional_view_lines(view: &LocalDomainView, lines: &mut Vec<String>) {
         ));
     }
     if let Some(fp) = &view.ca_fingerprint {
-        lines.push(format!("Local CA fingerprint: {}", sanitize(fp)));
+        lines.push(format!("Machine CA fingerprint: {}", sanitize(fp)));
     }
     if let Some(fp) = &view.leaf_fingerprint {
-        lines.push(format!("Leaf fingerprint: {}", sanitize(fp)));
+        lines.push(format!("Leaf SPKI SHA-256: {}", sanitize(fp)));
     }
     if let Some(err) = &view.last_error {
         lines.push(format!("Last error: {}", sanitize(err)));
@@ -211,6 +216,15 @@ mod tests {
             }))
         ));
 
+        let uninstall = Cli::try_parse_from(["agentic-org", "domain", "uninstall-router"])
+            .expect("domain uninstall-router parses");
+        assert!(matches!(
+            uninstall.command,
+            Some(TopCommand::Domain(DomainArgs {
+                command: DomainCommand::UninstallRouter(_)
+            }))
+        ));
+
         let status =
             Cli::try_parse_from(["agentic-org", "domain", "status"]).expect("domain status parses");
         assert!(matches!(
@@ -244,18 +258,18 @@ mod tests {
             }))
         ));
 
-        let holder = Cli::try_parse_from([
+        let router = Cli::try_parse_from([
             "agentic-org",
             "domain",
-            "_fd-holder",
-            "--socket",
-            "/tmp/local-ingress.sock",
+            "_router",
+            "--state-dir",
+            "/tmp/local-ingress",
         ])
-        .expect("_fd-holder parses");
+        .expect("_router parses");
         assert!(matches!(
-            holder.command,
+            router.command,
             Some(TopCommand::Domain(DomainArgs {
-                command: DomainCommand::FdHolder(_)
+                command: DomainCommand::Router(_)
             }))
         ));
 
@@ -269,11 +283,12 @@ mod tests {
             "internal command must stay hidden: {help}"
         );
         assert!(
-            !help.contains("_fd-holder"),
+            !help.contains("_router"),
             "internal command must stay hidden: {help}"
         );
         assert!(help.contains("enable"), "{help}");
         assert!(help.contains("disable"), "{help}");
+        assert!(help.contains("uninstall-router"), "{help}");
         assert!(help.contains("status"), "{help}");
         assert!(help.contains("doctor"), "{help}");
     }
@@ -282,13 +297,12 @@ mod tests {
     fn render_view_escapes_hostile_strings_and_surfaces_headless_command() {
         let view = LocalDomainView {
             enabled: false,
-            domain: "agentic-org.internal".into(),
-            origin: "https://agentic-org.internal".into(),
+            domain: "app.agentic-org.internal".into(),
+            origin: "https://app.agentic-org.internal".into(),
             active_origin: "http://127.0.0.1:7420".into(),
+            switcher_url: "https://agentic-org.internal/__hqs".into(),
             loopback_ip: Some("127.0.0.2".into()),
             dns_port: Some(15352),
-            dns_running: false,
-            redirect_http_active: false,
             redirect_legacy_port: None,
             ca_fingerprint: None,
             leaf_fingerprint: None,
@@ -296,7 +310,8 @@ mod tests {
             os_socket_activation_installed: false,
             os_socket_activation_active: false,
             os_ca_trusted: false,
-            bridge_socket_present: false,
+            router_running: false,
+            route_registered: false,
             headless_fallback_command: Some("sudo /usr/local/bin/agentic-org domain enable".into()),
             pending: false,
             last_error: None,
@@ -307,6 +322,10 @@ mod tests {
         let text = streams.stdout.text();
         assert!(
             text.contains("sudo /usr/local/bin/agentic-org domain enable"),
+            "{text}"
+        );
+        assert!(
+            text.contains("https://agentic-org.internal/__hqs"),
             "{text}"
         );
         assert!(

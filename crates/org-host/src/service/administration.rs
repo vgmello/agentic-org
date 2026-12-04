@@ -160,6 +160,7 @@ impl Service {
         let answer = match snapshot.scheme() {
             ListenMode::HttpLoopback => TlsFetchResult::HttpLoopback { origin, hsts },
             ListenMode::HttpPublished => TlsFetchResult::HttpPublished { origin, hsts },
+            ListenMode::LocalRouterUnix => TlsFetchResult::LocalRouterUnix { origin, hsts },
             ListenMode::Https => {
                 match self.web_tls().as_deref().map(|tls| tls.fetch_for(&origin)) {
                     Some(Ok((cert, key))) => TlsFetchResult::Https {

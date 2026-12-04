@@ -291,3 +291,50 @@ pub fn fill_entropy(bytes: &mut [u8]) -> io::Result<()> {
 pub fn unix_socket_path_filter_supported() -> bool {
     native::unix_socket_path_filter_supported()
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod mcp;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use mcp::exec_confined_mcp;
+
+#[cfg(any(test, target_os = "linux"))]
+const LINUX_MCP_ROOTS: &[&str] = &["/usr", "/lib", "/lib64", "/bin"];
+
+#[cfg(any(test, target_os = "macos"))]
+const MACOS_MCP_ROOTS: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/System/Library",
+    "/System/Cryptexes",
+    "/opt/homebrew",
+];
+
+/// Host tool directories made visible by the native stdio MCP wrapper.
+pub fn mcp_tool_roots() -> &'static [&'static str] {
+    #[cfg(target_os = "linux")]
+    return LINUX_MCP_ROOTS;
+    #[cfg(target_os = "macos")]
+    return MACOS_MCP_ROOTS;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    return &[];
+}
+
+/// Whether the native stdio MCP isolation mechanism is bubblewrap.
+pub fn mcp_uses_bubblewrap() -> bool {
+    cfg!(target_os = "linux")
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn exec_confined_mcp(_: &[&std::ffi::OsStr]) -> io::Result<i32> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "MCP confinement unavailable",
+    ))
+}
+
+/// Whether the local OS has a supported MCP wrapper installed. A denied namespace
+/// operation still fails closed at process startup.
+pub fn mcp_wrapper_available() -> bool {
+    (cfg!(target_os = "linux") && Path::new("/usr/bin/bwrap").is_file())
+        || (cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file())
+}

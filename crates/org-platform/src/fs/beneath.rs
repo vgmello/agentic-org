@@ -92,6 +92,12 @@ fn walk_beneath(root: &Path, relative: &Path) -> io::Result<(File, CString)> {
     Ok((dir, entry_name(leaf)?))
 }
 
+/// Open a directory beneath a trusted root, refusing symlinks throughout the descent.
+pub(super) fn open_directory_beneath(root: &Path, relative: &Path) -> io::Result<File> {
+    let (parent, leaf) = walk_beneath(root, relative)?;
+    open_dir_component_at(&parent, OsStr::from_bytes(leaf.to_bytes()))
+}
+
 /// Opens a regular file at `relative` beneath canonical directory `root`, walking every
 /// intermediate directory and the leaf with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` and verifying
 /// `S_ISREG` on the opened descriptor so symlinks, FIFOs, devices, sockets and directories are

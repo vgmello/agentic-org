@@ -15,6 +15,19 @@ fn unix_datagram_requires_kind_family_and_cloexec_and_closes_refusals() {
 }
 
 #[test]
+fn unix_listener_requires_unix_stream_listening_and_cloexec_and_closes_refusals() {
+    for case in [
+        "ulist-ok",
+        "ulist-dgram",
+        "ulist-tcp",
+        "ulist-connected",
+        "ulist-no-cloexec",
+    ] {
+        run_typed(case);
+    }
+}
+
+#[test]
 fn tcp_listener_requires_inet_stream_listening_and_cloexec_and_closes_refusals() {
     for case in [
         "tcp-v4",
@@ -83,7 +96,16 @@ fn typed_child() {
         "dgram-inet" | "tcp-dgram" => UdpSocket::bind("127.0.0.1:0").unwrap().into(),
         "tcp-v4" | "tcp-no-cloexec" => TcpListener::bind("127.0.0.1:0").unwrap().into(),
         "tcp-v6" => TcpListener::bind("[::1]:0").unwrap().into(),
-        "tcp-unix" => UnixListener::bind(dir.join("listener")).unwrap().into(),
+        "tcp-unix" | "ulist-ok" | "ulist-no-cloexec" => {
+            UnixListener::bind(dir.join("listener")).unwrap().into()
+        }
+        "ulist-dgram" => UnixDatagram::unbound().unwrap().into(),
+        "ulist-tcp" => TcpListener::bind("127.0.0.1:0").unwrap().into(),
+        "ulist-connected" => {
+            let (socket, peer) = UnixStream::pair().unwrap();
+            stream_peer = Some(peer);
+            socket.into()
+        }
         "tcp-connected" => {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -133,6 +155,25 @@ fn typed_child() {
                 assert_eq!(&bytes[..2], b"in");
             }
             check_flags_and_drop(socket.into(), raw, flags);
+        } else {
+            check_refusal(result, raw, &case);
+        }
+    } else if case.starts_with("ulist-") {
+        let result = unix_listener(descriptor);
+        if case == "ulist-ok" {
+            let listener = result.unwrap();
+            assert_eq!(listener.as_raw_fd(), raw, "must adopt without duplication");
+            let mut client = UnixStream::connect(dir.join("listener")).unwrap();
+            assert!(crate::posix::poll_readable(raw, Duration::from_secs(1)).unwrap());
+            let (mut accepted, _) = listener.accept().unwrap();
+            client.write_all(b"u").unwrap();
+            assert!(
+                crate::posix::poll_readable(accepted.as_raw_fd(), Duration::from_secs(1)).unwrap()
+            );
+            let mut byte = [0];
+            accepted.read_exact(&mut byte).unwrap();
+            assert_eq!(byte, [b'u']);
+            check_flags_and_drop(listener.into(), raw, flags);
         } else {
             check_refusal(result, raw, &case);
         }

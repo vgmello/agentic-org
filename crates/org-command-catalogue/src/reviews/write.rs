@@ -68,6 +68,11 @@ const REVIEW_REQUEST_INPUT: &[Field] = &[
         Type::List(&STRING_TYPE),
         "Acceptance criteria to verify (repeatable)",
     ),
+    Field::optional(
+        "checks",
+        Type::List(&STRING_TYPE),
+        "Local checks that passed (repeatable; code reviews need fmt and clippy)",
+    ),
 ];
 
 const REVIEW_ROUND_OUTPUT: &[Field] = &[

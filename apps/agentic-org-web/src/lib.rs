@@ -25,6 +25,7 @@ pub mod assets;
 pub mod blocking;
 pub mod body;
 mod build_error;
+mod compression;
 mod csp;
 mod event_hub;
 pub mod host;

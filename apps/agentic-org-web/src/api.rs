@@ -97,7 +97,7 @@ impl SessionApi {
         let scheme = origin.scheme().as_str();
         Self {
             listen_scheme: match mode {
-                ListenMode::Https => ListenScheme::Https,
+                ListenMode::Https | ListenMode::LocalRouterUnix => ListenScheme::Https,
                 ListenMode::HttpLoopback => ListenScheme::HttpLoopback,
                 ListenMode::HttpPublished => ListenScheme::HttpPublished,
             },

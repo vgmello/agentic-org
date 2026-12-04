@@ -16,8 +16,9 @@ pub(super) fn verify_active_and_request_scope(
     project_ref: Option<&str>,
     task_ref: Option<&str>,
     repo_ref: Option<&str>,
-) -> Result<(), ApiError> {
+) -> Result<Option<String>, ApiError> {
     let allowed_teams = caller_allowed_teams(office, member)?;
+    let mut resolved_task_id: Option<String> = None;
     let mut effective_project: Option<ProjectRecord> = None;
     if let Some(pref) = project_ref {
         let trimmed = pref.trim();
@@ -37,6 +38,7 @@ pub(super) fn verify_active_and_request_scope(
         let task = office
             .task_inspect(tref)
             .map_err(|_| ApiError::new(ErrorCode::StorageError, "the office could not answer"))??;
+        resolved_task_id = Some(task.task.id.clone());
         match task.task.project_id.as_deref() {
             Some(pid) => {
                 let proj = office.inspect_project(pid).map_err(|_| {
@@ -71,7 +73,7 @@ pub(super) fn verify_active_and_request_scope(
             raw_repo,
         )?;
     }
-    Ok(())
+    Ok(resolved_task_id)
 }
 
 pub(super) fn caller_allowed_teams(

@@ -84,6 +84,7 @@ const RESUME_INBOX_ITEM_FIELDS: &[Field] = &[
             "addressed",
             "thread_reply",
             "mention",
+            "announcement",
             "answer_candidate",
             "unknown",
         ]),

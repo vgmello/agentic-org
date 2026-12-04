@@ -131,6 +131,13 @@ impl LocalListener {
         &self.path
     }
 
+    /// Clones the underlying listening socket descriptor so a host supervisor can hand it to a
+    /// confined child via `SCM_RIGHTS` while [`LocalListener`] retains ownership of unlinking the
+    /// path on drop.
+    pub fn try_clone_raw(&self) -> io::Result<OwnedFd> {
+        Ok(self.listener.try_clone()?.into())
+    }
+
     /// Accepts the next connection whose kernel peer UID equals `expected_uid`.
     ///
     /// Peers with any other UID are closed immediately and ignored. Polls at `poll_interval`
@@ -304,6 +311,27 @@ impl LocalStream {
                 Err(_) => return,
             }
         }
+    }
+}
+
+/// Connects asynchronously to an owner-only Unix stream at `path`, verifying `0700` parent
+/// ownership, `0600` non-symlink socket permissions, and kernel peer UID before wrapping the
+/// nonblocking descriptor in `tokio::net::UnixStream` (`ADR-0047`).
+#[cfg(feature = "tokio")]
+pub fn connect_same_uid_async(
+    path: &Path,
+    expected_uid: u32,
+) -> io::Result<tokio::net::UnixStream> {
+    let local = LocalStream::connect_same_uid(path, expected_uid)?;
+    tokio::net::UnixStream::from_std(local.stream)
+}
+
+impl LocalStream {
+    /// Converts this verified local stream into a Tokio async `UnixStream`.
+    #[cfg(feature = "tokio")]
+    pub fn into_tokio(self) -> io::Result<tokio::net::UnixStream> {
+        self.stream.set_nonblocking(true)?;
+        tokio::net::UnixStream::from_std(self.stream)
     }
 }
 

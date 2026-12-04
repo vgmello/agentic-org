@@ -398,6 +398,18 @@ fn build_resume_port(
     })
 }
 
+fn build_copilot_port(
+    office: &Arc<Office>,
+    session_manager: &Arc<org_office_sessions::SessionManager>,
+) -> serve::HiringFn {
+    let svc = Arc::new(copilot_calls::CopilotService::new_production(
+        Arc::clone(office),
+        Some(Arc::clone(session_manager)),
+        session_manager.runtimes().clone(),
+    ));
+    gate_rpc_port(office, move |member, request| svc.dispatch(member, request))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "composes the office's domain ports, federation handle, and sync wakeups"
@@ -505,6 +517,12 @@ pub(crate) fn build_office_ports(
                 sessions.waiting_messages_counter(member)
             }))
         },
+        on_message_seen: {
+            let sessions = Arc::clone(&session_manager);
+            Some(Box::new(move |member, id| {
+                sessions.on_message_seen(member, id)
+            }))
+        },
         on_agent_stop: Some(session_hooks.on_agent_stop),
         hr_message_guard: {
             let office = Arc::clone(&office);
@@ -564,16 +582,7 @@ pub(crate) fn build_office_ports(
                 search_calls::dispatch_search_rpc(&o, member, request)
             }))
         },
-        copilot: {
-            let svc = Arc::new(copilot_calls::CopilotService::new_production(
-                Arc::clone(&office),
-                Some(Arc::clone(&session_manager)),
-                session_manager.runtimes().clone(),
-            ));
-            Some(gate_rpc_port(&office, move |member, request| {
-                svc.dispatch(member, request)
-            }))
-        },
+        copilot: Some(build_copilot_port(&office, &session_manager)),
         costs: {
             let o = Arc::clone(&office);
             let sessions = Arc::clone(&session_manager);

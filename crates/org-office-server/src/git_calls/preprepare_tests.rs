@@ -309,6 +309,7 @@ impl AgentRuntime for StubSandboxedRuntime {
             host_credential_files: &[],
             uses_host_oauth_token_injection: false,
             uses_mount_mask_sandbox: false,
+            keeps_allow_on_mount_mask_prune: false,
             needs_explicit_sandbox_ro_dirs: false,
             sandbox_settings_file: Some("stub-settings.json"),
         }

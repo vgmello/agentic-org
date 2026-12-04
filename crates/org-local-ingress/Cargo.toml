@@ -1,6 +1,6 @@
 [package]
 name = "org-local-ingress"
-description = "Portable local domain and HTTPS ingress primitives (RFC 1035 responder, constrained local CA/leaf PKI, SCM_RIGHTS FD bridge, redirect policy, bootstrap contract) for ADR-0046."
+description = "Portable shared machine-wide local ingress primitives (RFC 1035 responder, constrained machine CA/leaf PKI, unprivileged route registry, redirect policy, TlsCertProvider seam, bootstrap contract) for ADR-0047."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,8 +20,9 @@ pki = [
 ]
 
 [dependencies]
-org-socket = { path = "../org-socket" }
+org-platform = { path = "../org-platform" }
 serde.workspace = true
+serde_json.workspace = true
 
 org-host-control = { path = "../org-host-control", optional = true }
 org-host-tls = { path = "../org-host-tls", optional = true }

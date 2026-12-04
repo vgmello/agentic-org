@@ -1217,7 +1217,7 @@ fn local_access_and_tls_enable_refused_off_web_and_on_https() {
 fn local_domain_mutations_on_host_sock_require_admitted_peer() {
     use org_host_control::local_domain::{
         LocalDomainDisable, LocalDomainDisableParams, LocalDomainEnable, LocalDomainEnableParams,
-        LocalDomainPrepare, LocalDomainPrepareParams, LocalDomainStatus, LocalDomainStatusParams,
+        LocalDomainStatus, LocalDomainStatusParams,
     };
 
     let by_code = matches!(
@@ -1231,7 +1231,9 @@ fn local_domain_mutations_on_host_sock_require_admitted_peer() {
         let home = tempfile::tempdir().unwrap();
         let controller = Arc::new(crate::local_domain::LocalDomainController::new(
             home.path(),
-            None,
+            home.path().join("local-ingress"),
+            "inst_test".to_owned(),
+            Some("default".to_owned()),
         ));
         let mut svc = service(home.path()).with_authentication(Some(Arc::clone(&authentication)));
         svc.install_local_domain(controller);
@@ -1266,38 +1268,17 @@ fn local_domain_mutations_on_host_sock_require_admitted_peer() {
             .unwrap();
         assert!(!status.enabled);
 
-        // Before admin is installed: Unavailable fail-closed on every OS.
-        // With refusing admin: NotAuthorized on CodeSignature systems (macOS); on UID-identity
-        // systems (Linux), same-user peer passes admit_peer and reaches the controller check
-        // (Unavailable because this minimal fixture has no attached Instance).
         let expected_err = if install_admin && by_code {
             ErrorCode::NotAuthorized
         } else {
             ErrorCode::Unavailable
         };
         assert!(refused(
-            exchange::<LocalDomainPrepare>(&mut peer, 3, &LocalDomainPrepareParams {}),
+            exchange::<LocalDomainEnable>(&mut peer, 4, &LocalDomainEnableParams {}),
             expected_err
         ));
         assert!(refused(
-            exchange::<LocalDomainEnable>(
-                &mut peer,
-                4,
-                &LocalDomainEnableParams {
-                    skip_os_install: true,
-                    expected_ca_fingerprint: None,
-                },
-            ),
-            expected_err
-        ));
-        assert!(refused(
-            exchange::<LocalDomainDisable>(
-                &mut peer,
-                5,
-                &LocalDomainDisableParams {
-                    skip_os_uninstall: true,
-                },
-            ),
+            exchange::<LocalDomainDisable>(&mut peer, 5, &LocalDomainDisableParams {}),
             expected_err
         ));
 

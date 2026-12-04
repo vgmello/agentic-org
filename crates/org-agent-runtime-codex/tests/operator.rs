@@ -62,10 +62,16 @@ fn the_operator_shell_is_on_and_confined() {
         .iter()
         .find(|a| a.starts_with("permissions.office.network="))
         .expect("network");
-    assert_eq!(
-        network,
-        &format!("permissions.office.network={{enabled=true,unix_sockets={{\"{OPERATOR_SOCKET}\"=\"allow\"}}}}")
-    );
+    let expected_network = if org_platform::confinement::unix_socket_path_filter_supported() {
+        format!(
+            "permissions.office.network={{enabled=true,unix_sockets={{\"{OPERATOR_SOCKET}\"=\"allow\"}}}}"
+        )
+    } else {
+        format!(
+            "permissions.office.network={{enabled=true,dangerously_allow_all_unix_sockets=true,unix_sockets={{\"{OPERATOR_SOCKET}\"=\"allow\"}}}}"
+        )
+    };
+    assert_eq!(network, &expected_network);
     assert!(plan.args.contains(&"mcp_servers={}".to_owned()));
     assert!(!plan.args.iter().any(|a| a.starts_with("mcp_servers.")));
     // Never a bypass or an unsandboxed mode.

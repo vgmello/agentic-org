@@ -430,7 +430,6 @@ export function createHttpAgentSetupApi(deps: {
 						model_profile_id: edit.profileId,
 						model_id: edit.modelId,
 						...(existing?.effort ? { effort: existing.effort } : {}),
-						tools_config: existing?.toolsConfig ?? [],
 						...(existing?.permissionPreset ? { permission_preset: existing.permissionPreset } : {}),
 						enabled: existing?.enabled ?? true,
 						system_prompt_markdown: existing?.systemPromptMarkdown ?? ''

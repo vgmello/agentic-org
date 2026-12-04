@@ -197,7 +197,7 @@ pub struct HireProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<ReasoningEffort>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<org_proto::hiring::ExecutionTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt_markdown: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -330,7 +330,7 @@ pub struct AgentExecutionConfig {
     pub employee_id: Id,
     pub model_profile_id: Id,
     pub model_id: String,
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<org_proto::hiring::ExecutionTool>,
     pub permission_preset: PermissionPreset,
     /// `None` keeps the runtime's default; the file then has no `effort` key at all, so a file
     /// written before `TASK-181` reads the same and encodes back to the same bytes.
@@ -392,7 +392,8 @@ pub fn decode_agent_execution(bytes: &[u8]) -> Result<AgentExecutionConfig, Reco
         employee_id: id(&mut reader, "employee_id")?,
         model_profile_id: id(&mut reader, "model_profile_id")?,
         model_id: line(&mut reader, "model_id")?,
-        tools_config: reader.strings("tools_config")?,
+        tools_config: serde_json::from_value(reader.take("tools_config")?)
+            .map_err(|_| reader.error("tools_config", "invalid execution tools"))?,
         permission_preset,
         effort,
         enabled: reader.flag("enabled")?,
