@@ -63,7 +63,7 @@ impl SessionManager {
             let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
             let rendered = crate::transcript::render_agent_conversation(
                 &home,
-                &self.config.runtimes,
+                &self.config.runtimes.transcript_parsers(),
                 params.session_id.as_deref(),
                 live_sid.as_deref(),
                 budget,

@@ -11,8 +11,6 @@ use std::time::UNIX_EPOCH;
 
 use org_agent_runtime::transcript::{TranscriptDiscoveryLayout, TranscriptParser};
 
-use crate::runtime_registry::RuntimeRegistry;
-
 use super::{
     is_safe_session_id, DiscoveredSession, SubagentFile, MAX_META_READ_BYTES,
     MAX_SUBAGENTS_PER_TRANSCRIPT, MAX_TRANSCRIPT_READ_BYTES, MAX_WALK_DEPTH,
@@ -24,14 +22,11 @@ pub(super) const MAX_VISITED_ENTRIES: usize = 4_096;
 
 pub(super) fn discover_sessions(
     canon_home: &Path,
-    runtimes: &RuntimeRegistry,
+    runtimes: &[&dyn TranscriptParser],
 ) -> Vec<DiscoveredSession> {
     let mut out = Vec::new();
     let mut visited = 0usize;
-    for adapter in runtimes.adapters() {
-        let Some(parser) = adapter.transcript_parser() else {
-            continue;
-        };
+    for &parser in runtimes {
         match parser.discovery_layout() {
             TranscriptDiscoveryLayout::RecursiveJsonl {
                 search_roots,

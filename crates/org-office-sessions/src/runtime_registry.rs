@@ -130,6 +130,15 @@ impl RuntimeRegistry {
         self.adapters.values()
     }
 
+    /// Registered transcript parsers in canonical runtime ID order.
+    pub(crate) fn transcript_parsers(
+        &self,
+    ) -> Vec<&dyn org_agent_runtime::transcript::TranscriptParser> {
+        self.adapters()
+            .filter_map(|adapter| adapter.transcript_parser())
+            .collect()
+    }
+
     /// Returns the default adapter (the first adapter registered), or `None` when empty.
     pub fn default_adapter(&self) -> Option<Arc<dyn AgentRuntime>> {
         self.default_id

@@ -5,10 +5,9 @@ use std::io;
 use std::path::Path;
 
 use org_agent_runtime::carryover::render_carryover;
+use org_agent_runtime::transcript::TranscriptParser;
 use org_proto::conversation::{ConversationExportResult, MAX_CARRYOVER_PART_BYTES};
 use org_proto::sessions::TranscriptFormat;
-
-use crate::runtime_registry::RuntimeRegistry;
 
 use super::discover::{discover_sessions, read_tail_utf8};
 use super::{find_parser, format_from_id, select_session};
@@ -32,7 +31,7 @@ pub struct RenderedConversation {
 /// readable transcript.
 pub fn render_agent_conversation(
     private_home: &Path,
-    runtimes: &RuntimeRegistry,
+    runtimes: &[&dyn TranscriptParser],
     requested_session_id: Option<&str>,
     live_runtime_session_id: Option<&str>,
     budget: usize,
@@ -55,7 +54,7 @@ pub fn render_agent_conversation(
     let redact = |text: &str| crate::redact::redact_text(text, active_secrets);
     let carryover = render_carryover(&parsed, parser, budget, &redact);
     Ok(Some(RenderedConversation {
-        digest: crate::sha256_hex(carryover.text.as_bytes()),
+        digest: sha256_hex(carryover.text.as_bytes()),
         document: carryover.text,
         turns: carryover.turns,
         dropped_turns: carryover.dropped,
@@ -88,4 +87,15 @@ impl RenderedConversation {
             format: self.format,
         })
     }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
 }

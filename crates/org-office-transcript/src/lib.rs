@@ -8,6 +8,8 @@
 //! exposed over RPC/HTTP, and vendor-specific JSONL parsing is delegated to each registered
 //! [`org_agent_runtime::AgentRuntime::transcript_parser`].
 
+#![forbid(unsafe_code)]
+
 pub mod redact;
 
 use std::io;
@@ -24,8 +26,7 @@ use org_proto::sessions::{
 };
 use serde_json::Value;
 
-use crate::credentials::format_rfc3339_ms;
-use crate::runtime_registry::RuntimeRegistry;
+use org_office::format_rfc3339_ms;
 
 mod discover;
 mod export;
@@ -109,7 +110,7 @@ pub fn is_safe_session_id(id: &str) -> bool {
 pub fn list_agent_sessions(
     employee_id: &str,
     private_home: &Path,
-    runtimes: &RuntimeRegistry,
+    runtimes: &[&dyn TranscriptParser],
     live_runtime_session_id: Option<&str>,
     limit: Option<u32>,
     active_secrets: &[&str],
@@ -165,7 +166,7 @@ pub fn list_agent_sessions(
 pub fn load_agent_transcript(
     employee_id: &str,
     private_home: &Path,
-    runtimes: &RuntimeRegistry,
+    runtimes: &[&dyn TranscriptParser],
     requested_session_id: Option<&str>,
     live_runtime_session_id: Option<&str>,
     query: TranscriptQuery,
@@ -243,12 +244,12 @@ pub fn load_agent_transcript(
 }
 
 fn find_parser<'a>(
-    runtimes: &'a RuntimeRegistry,
+    runtimes: &'a [&'a dyn TranscriptParser],
     format_id: &str,
 ) -> Option<&'a dyn TranscriptParser> {
     runtimes
-        .adapters()
-        .filter_map(|adapter| adapter.transcript_parser())
+        .iter()
+        .copied()
         .find(|parser| parser.format_id() == format_id)
 }
 
