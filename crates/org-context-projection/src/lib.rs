@@ -31,7 +31,7 @@ use org_office::format_rfc3339_ms;
 mod discover;
 mod export;
 
-pub use export::{render_agent_conversation, RenderedConversation};
+pub use export::{render_agent_conversation, ExportSnapshotCache, RenderedConversation};
 
 use discover::{discover_sessions, read_bounded_utf8_with_limit, read_prefix_utf8};
 

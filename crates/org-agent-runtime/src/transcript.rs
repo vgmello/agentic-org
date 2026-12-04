@@ -253,8 +253,18 @@ pub trait TranscriptParser: Send + Sync {
     fn parse(&self, raw: &str) -> ParsedTranscript;
 
     /// Whether `entry` is the summary the runtime wrote when it compacted the conversation; a
-    /// carry-over starts at the last one (`TASK-391`).
+    /// carry-over starts at the last one (`TASK-391`, `ADR-0048`).
     fn is_compaction_summary(&self, entry: &TranscriptEntry) -> bool {
+        let _ = entry;
+        false
+    }
+
+    /// Whether `entry` is entirely harness-injected boilerplate (system reminders, environment
+    /// wrappers, workspace instruction files, or runtime notices) that must be omitted from
+    /// deterministic context projection (`TASK-433.1`, `ADR-0048`). Entries that mix injected
+    /// blocks with real user text return `false` here and strip those blocks in
+    /// [`Self::conversation_text`].
+    fn is_harness_injected(&self, entry: &TranscriptEntry) -> bool {
         let _ = entry;
         false
     }
