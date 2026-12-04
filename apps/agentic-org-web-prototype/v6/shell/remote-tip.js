@@ -1,10 +1,10 @@
 /* Accessible hover + keyboard-focus tooltip for remote/external hybrid harness members (TASK-436).
-   Mounted once on document.body (position: fixed) so it is never clipped by scrolling rails,
-   overflow: hidden rows, or zoomed Org Chart canvases. */
+   Triggers when hovering or focusing an external member's name or avatar (carrying data-remote-tip="<id>").
+   Mounted once on document.body (position: fixed) so it never clips in rails or zoomed Org Chart canvases. */
 import { M } from "../data.js";
 import { PRES, esc, ic, isRemoteMember, presence } from "../ui.js";
 
-let tipEl = null, activeAnchor = null, hideTimer = 0;
+let tipEl = null, activeAnchor = null, showTimer = 0, hideTimer = 0;
 
 function ensureTip() {
   if (tipEl?.isConnected) return tipEl;
@@ -27,11 +27,11 @@ function renderTipContent(id) {
   const presInfo = p && PRES[p] ? PRES[p] : { label: "Connected", tone: "green" };
   const leaseCls = ext.lease_state === "expiring" ? "is-warn" : ext.lease_state === "expired" ? "is-bad" : "is-ok";
   return `<div class="remote-tip-hd">
-      <span class="remote-tip-title">${ic("remote", "ic14")}<b>External harness</b></span>
+      <span class="remote-tip-title">${ic("remote", "ic14")}<b>External hybrid</b></span>
       <span class="remote-tip-pres t-${presInfo.tone}">${esc(presInfo.label)}</span>
     </div>
     <dl class="remote-tip-dl">
-      <dt>Mode</dt><dd>External hybrid · ${esc(ext.harness)}</dd>
+      <dt>Mode</dt><dd>External · ${esc(ext.harness)}</dd>
       <dt>Host</dt><dd>${esc(ext.host_label)}</dd>
       <dt>Workspace</dt><dd><code>${esc(ext.workspace_label)}</code></dd>
       <dt>Office</dt><dd>Connected to ${esc(ext.connected_office)}</dd>
@@ -45,16 +45,24 @@ function placeTip(anchor, el) {
   el.style.left = "0px";
   el.style.top = "0px";
   const tw = el.offsetWidth, th = el.offsetHeight;
-  let left = r.left + r.width / 2 - tw / 2;
-  left = Math.max(pad, Math.min(window.innerWidth - tw - pad, left));
+  let left = r.left;
+  if (left + tw > window.innerWidth - pad) left = window.innerWidth - tw - pad;
+  left = Math.max(pad, left);
   let top = r.bottom + gap;
   if (top + th > window.innerHeight - pad && r.top - th - gap >= pad) top = r.top - th - gap;
   el.style.left = `${Math.round(left)}px`;
   el.style.top = `${Math.round(top)}px`;
 }
 
+function clearAria(anchor) {
+  if (anchor && anchor.getAttribute("aria-describedby") === "remote-tip-pop") {
+    anchor.removeAttribute("aria-describedby");
+  }
+}
+
 function showTip(anchor, id) {
   if (!isRemoteMember(id)) return;
+  clearTimeout(showTimer);
   clearTimeout(hideTimer);
   const el = ensureTip();
   if (activeAnchor && activeAnchor !== anchor) clearAria(activeAnchor);
@@ -62,17 +70,11 @@ function showTip(anchor, id) {
   el.innerHTML = renderTipContent(id);
   el.hidden = false;
   anchor.setAttribute("aria-describedby", el.id);
-  if (anchor.matches("button[data-remote-tip]")) anchor.setAttribute("aria-expanded", "true");
   placeTip(anchor, el);
 }
 
-function clearAria(anchor) {
-  if (!anchor) return;
-  if (anchor.getAttribute("aria-describedby") === "remote-tip-pop") anchor.removeAttribute("aria-describedby");
-  if (anchor.matches("button[data-remote-tip]")) anchor.setAttribute("aria-expanded", "false");
-}
-
 function hideTip() {
+  clearTimeout(showTimer);
   clearTimeout(hideTimer);
   if (tipEl) tipEl.hidden = true;
   clearAria(activeAnchor);
@@ -80,46 +82,36 @@ function hideTip() {
 }
 
 function scheduleHide() {
+  clearTimeout(showTimer);
   clearTimeout(hideTimer);
-  hideTimer = setTimeout(hideTip, 130);
+  hideTimer = setTimeout(hideTip, 120);
 }
 
 document.addEventListener("pointerover", (e) => {
   const trig = e.target.closest?.("[data-remote-tip]");
-  if (trig) showTip(trig, trig.dataset.remoteTip);
+  if (!trig) return;
+  clearTimeout(hideTimer);
+  clearTimeout(showTimer);
+  const id = trig.dataset.remoteTip;
+  if (activeAnchor === trig && tipEl && !tipEl.hidden) return;
+  showTimer = setTimeout(() => showTip(trig, id), 120);
 });
 
 document.addEventListener("pointerout", (e) => {
   const trig = e.target.closest?.("[data-remote-tip]");
-  if (trig && trig === activeAnchor && !trig.contains(e.relatedTarget)) scheduleHide();
+  if (!trig || trig.contains(e.relatedTarget)) return;
+  clearTimeout(showTimer);
+  if (trig === activeAnchor) scheduleHide();
 });
 
 document.addEventListener("focusin", (e) => {
   const trig = e.target.closest?.("[data-remote-tip]");
-  if (trig) { showTip(trig, trig.dataset.remoteTip); return; }
-  const row = e.target.closest?.("[data-remote-tip-row]");
-  if (row) {
-    const ind = row.querySelector("[data-remote-tip]") || row;
-    showTip(ind, row.dataset.remoteTipRow);
-  }
+  if (trig) showTip(trig, trig.dataset.remoteTip);
 });
 
 document.addEventListener("focusout", (e) => {
   if (!activeAnchor) return;
-  const leaving = e.target.closest?.("[data-remote-tip], [data-remote-tip-row]");
-  if (leaving) hideTip();
-});
-
-document.addEventListener("click", (e) => {
-  const btn = e.target.closest?.("button[data-remote-tip]");
-  if (btn) {
-    e.preventDefault();
-    e.stopPropagation();
-    if (activeAnchor === btn && tipEl && !tipEl.hidden) hideTip();
-    else showTip(btn, btn.dataset.remoteTip);
-    return;
-  }
-  if (activeAnchor && tipEl && !tipEl.contains(e.target)) hideTip();
+  if (e.target.closest?.("[data-remote-tip]")) hideTip();
 });
 
 document.addEventListener("keydown", (e) => {

@@ -878,6 +878,20 @@ html[data-theme="report-dark"] { --card-surface: #1e2939; }
 .avdot { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 99px; box-shadow: 0 0 0 2px var(--gray-800); }
 .av24 .avdot { width: 8px; height: 8px; }
 .av40 .avdot { width: 12px; height: 12px; }
+/* Subtle bottom-left micro PC indicator on avatars of external/hybrid members (never overlaps .avdot or sparkle). */
+.av-remote {
+  position: absolute; left: -3px; bottom: -2px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; border-radius: 99px;
+  background: var(--gray-900); color: var(--gray-300);
+  box-shadow: 0 0 0 1.5px var(--gray-950), inset 0 0 0 1px var(--line2);
+  pointer-events: none;
+}
+.av-remote .ic { width: 9px; height: 9px; stroke-width: 2.2; }
+.av24 .av-remote { left: -3px; bottom: -2px; width: 12px; height: 12px; }
+.av24 .av-remote .ic { width: 8px; height: 8px; }
+.av40 .av-remote { left: -2px; bottom: -2px; width: 16px; height: 16px; }
+.av40 .av-remote .ic { width: 10px; height: 10px; }
 .p-needs { background: var(--tone-warn); }
 .p-withyou { background: var(--tone-accent); }
 .p-working { background: var(--tone-accent); }
@@ -1579,29 +1593,9 @@ body.agent-focus-open #content { overflow: hidden; }
 }
 .scrim { display: none; position: fixed; inset: 0; z-index: 45; background: rgb(16 24 40 / .8); }
 
-/* ---------------------------------------------------------------- remote/external member indicator & tooltip (TASK-436) */
-.remote-ind {
-  position: relative; z-index: 2; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  vertical-align: middle; flex: none; height: 20px; min-width: 20px; padding: 0 4px; margin-inline-start: 4px;
-  border: 0; border-radius: 5px; font: inherit; font-size: 11px; font-weight: 600; line-height: 1;
-  color: var(--tone-accent-ink); background: var(--tone-accent-soft);
-  box-shadow: inset 0 0 0 1px var(--tone-accent-ring);
-  cursor: help; transition: background-color .12s ease, box-shadow .12s ease;
-}
-.remote-ind.has-label { padding: 0 7px; height: 22px; margin-inline-start: 6px; }
-.remote-ind.is-compact { height: 16px; min-width: 16px; padding: 0 3px; border-radius: 4px; margin-inline-start: 5px; }
-.remote-ind.is-warn { color: var(--tone-warn-ink); background: var(--tone-warn-soft); box-shadow: inset 0 0 0 1px var(--tone-warn-ring); }
-button.remote-ind:hover, button.remote-ind:focus-visible {
-  background: color-mix(in srgb, var(--tone-accent) 20%, transparent);
-  box-shadow: inset 0 0 0 1px var(--tone-accent);
-}
-button.remote-ind.is-warn:hover, button.remote-ind.is-warn:focus-visible {
-  background: color-mix(in srgb, var(--tone-warn) 22%, transparent);
-  box-shadow: inset 0 0 0 1px var(--tone-warn);
-}
-button.remote-ind:focus-visible { outline: 2px solid var(--tone-accent); outline-offset: 2px; }
-.org-person-nm, .org-card-nm, .org-insp-nm, .pp-title-row { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; min-width: 0; }
-.chat-titleline .remote-ind { margin-inline-start: 8px; }
+/* ---------------------------------------------------------------- remote/external member tooltip & connection row (TASK-436) */
+.ic12 { width: 12px; height: 12px; }
+.org-person-nm, .org-card-nm { position: relative; z-index: 2; }
 .pp-remote { margin: 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--fs-xs); color: var(--gray-300); line-height: 1.45; }
 .remote-conn-line { display: inline-flex; align-items: flex-start; gap: 6px; color: var(--gray-300); }
 .remote-conn-line > .ic { flex: none; margin-block-start: 2px; color: var(--tone-accent-ink); }

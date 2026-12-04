@@ -39,25 +39,18 @@ function av(id, size = 32, mode = false) {
   const m = M[id]; if (!m) return `<span class="av av${size} empty" aria-hidden="true">${ic("user", "ic16")}</span>`;
   const p = mode ? presence(id) : null;
   const dot = p && p !== "unknown" ? `<span class="avdot p-${p}"></span>` : "";
+  const remote = isRemoteMember(id) ? `<span class="av-remote" aria-hidden="true">${ic("remote", "ic12")}</span>` : "";
   const tip = dot && mode === "tip";
   const person = m.owner ? "" : ` data-person="${esc(id)}"`;
-  return `<span class="av av${size}" style="--av-tint:${TINTS[hash(id) % 7]}" aria-hidden="true"${person}${tip ? ` title="${esc(m.name)} · ${PRES[p].label}"` : ""}>${esc(initials(m.name))}${dot}</span>${tip ? `<span class="sr-only">(${PRES[p].label})</span>` : ""}`;
+  const remoteAttr = isRemoteMember(id) ? ` data-remote-tip="${esc(id)}"` : "";
+  return `<span class="av av${size}" style="--av-tint:${TINTS[hash(id) % 7]}" aria-hidden="true"${person}${remoteAttr}${tip ? ` title="${esc(m.name)} · ${PRES[p].label}"` : ""}>${esc(initials(m.name))}${dot}${remote}</span>${tip ? `<span class="sr-only">(${PRES[p].label})</span>` : ""}`;
 }
 const pill = (text, tone = "gray", icon = null, chip = false) => `<span class="pill t-${tone}${chip ? " chip" : ""}">${icon ? ic(icon, "ic14") : ""}${esc(text)}</span>`;
 const presPill = (id, profile = false) => { const p = presence(id); return p && (p !== "unknown" || profile) ? pill(PRES[p].label, PRES[p].tone, PRES[p].icon) : ""; };
 const presInline = (id) => { const p = presence(id); return p && p !== "unknown" ? `<span class="pin c-${PRES[p].tone}">${ic(PRES[p].icon, "ic14")}${PRES[p].label}</span>` : ""; };
 const kindWord = (id) => (M[id].owner ? "Owner" : M[id].kind === "agent" ? "Agent" : "Person");
 const isRemoteMember = (id) => M[id]?.session_mode === "external" && Boolean(M[id]?.external_session);
-function remoteBadge(id, { interactive = true, compact = false, label = false } = {}) {
-  if (!isRemoteMember(id)) return "";
-  const m = M[id], ext = m.external_session;
-  const warn = ext.lease_state === "expiring" || ext.lease_state === "expired";
-  const cls = `remote-ind${compact ? " is-compact" : ""}${label ? " has-label" : ""}${warn ? " is-warn" : ""}`;
-  const aria = `${m.name}: External harness (${ext.harness} on ${ext.host_label}, ${ext.workspace_label}, ${ext.lease_detail})`;
-  const inner = `${ic("remote", compact ? "ic12" : "ic14")}${label ? `<span>External</span>` : ""}`;
-  if (!interactive) return `<span class="${cls}" data-remote-tip="${esc(id)}" aria-hidden="true">${inner}</span><span class="sr-only">, External harness on ${esc(ext.host_label)}</span>`;
-  return `<button type="button" class="${cls}" data-remote-tip="${esc(id)}" aria-label="${esc(aria)}" aria-expanded="false">${inner}</button>`;
-}
+const remoteTipAttr = (id) => (isRemoteMember(id) ? ` data-remote-tip="${esc(id)}"` : "");
 function remoteConnectionHtml(id) {
   const m = M[id];
   if (!m || m.kind !== "agent") return "";
@@ -69,7 +62,7 @@ function remoteConnectionHtml(id) {
   if (m.builtin) return `<span>Built-in system agent</span>`;
   return `<span>Office-managed</span>`;
 }
-const mlink = (id, cls = "alink") => !M[id] ? "Unassigned" : M[id].owner ? esc(M[id].name) : `<a class="${cls}" href="#/members/${id}" data-person="${esc(id)}">${esc(M[id].name)}</a>`;
+const mlink = (id, cls = "alink") => !M[id] ? "Unassigned" : M[id].owner ? esc(M[id].name) : `<a class="${cls}" href="#/members/${id}" data-person="${esc(id)}"${remoteTipAttr(id)}>${esc(M[id].name)}</a>`;
 const plink = (p) => `<a class="alink" href="#/projects/${p}">${esc(P[p].name)}</a>`;
 const joinSep = (parts) => parts.filter(Boolean).join(SEP);
 
@@ -363,8 +356,8 @@ export {
   projMembers,
   projPill,
   queueHeadline,
-  remoteBadge,
   remoteConnectionHtml,
+  remoteTipAttr,
   itemActions,
   itemActionButtons,
   itemReplyComposer,

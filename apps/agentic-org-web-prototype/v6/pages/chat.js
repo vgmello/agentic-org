@@ -27,7 +27,7 @@ import { VIEW_CLICKS, attachmentNameHit, closeViewer, filesButton, filesPanelHtm
 import { render, route } from "../shell/router.js";
 import { CHAT_SEND_SHORTCUTS, S } from "../state.js";
 import {
-  av, esc, ic, joinSep, kindWord, mlink, moreMenu, plink, plural, presence, remoteBadge, remoteConnectionHtml, statusLine, toast,
+  av, esc, ic, joinSep, kindWord, mlink, moreMenu, plink, plural, presence, remoteConnectionHtml, remoteTipAttr, statusLine, toast,
 } from "../ui.js";
 
 const chatDrafts = new Map();      /* conversation id -> unsent message */
@@ -510,9 +510,9 @@ function description(ch) {
 }
 const headerContext = (ch, chId) => joinSep(contextParts(ch, chId).filter(([k]) => k !== DESCRIPTION_PART[ch.kind]).map(([, v]) => (v ? `<span>${v}</span>` : "")));
 /* "Title | description": a thin divider, then the muted description, which wraps rather than truncating. */
-function titleLine(title, desc, badge = "") {
+function titleLine(title, desc, tipAttr = "") {
   const rest = desc ? `<span class="chat-desc-sep" aria-hidden="true"></span><p class="chat-desc">${esc(desc)}</p>` : "";
-  return `<div class="chat-titleline"><h1 id="ch-title" tabindex="-1">${esc(title)}</h1>${badge}${rest}</div>`;
+  return `<div class="chat-titleline"><h1 id="ch-title" tabindex="-1"${tipAttr}>${esc(title)}</h1>${rest}</div>`;
 }
 /* Plain words for when the full context line would be cut off: no links, so nothing clipped is focusable;
    Details holds the full line with its links. */
@@ -611,7 +611,7 @@ function chatHeaderHtml(id, ch, title) {
     ${listButton(id)}
     <div class="ph-t chat-title">
       ${headerLead(ch)}
-      <div class="chat-heading">${backToAgent(ch)}${titleLine(title, description(ch), ch.kind === "dm" ? remoteBadge(ch.with, { label: true }) : "")}
+      <div class="chat-heading">${backToAgent(ch)}${titleLine(title, description(ch), ch.kind === "dm" ? remoteTipAttr(ch.with) : "")}
         ${context}
       </div>
       ${readAsTag(ch)}${requestsTag(ch, id)}

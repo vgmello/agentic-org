@@ -14,7 +14,7 @@ import { takeDocsTabAction, processTabBody, processTabs, tabCount } from "./proj
 import { featureRef, getFeature, getRelease, projectFeatures, projectReleases, releaseRef } from "../plan-data.js";
 import { render } from "../shell/router.js";
 import { S } from "../state.js";
-import { acts, av, avStack, crumbs, esc, feed, hdr, ic, itemActions, kindWord, leadOf, leadTxt, linkTabs, menuItem, moreMenu, needsCard, pill, plural, presPill, progress, projMembers, projPill, recommendationCallout, remoteBadge, searchRow, searchToggle, sectionHead, sectionTabs, SEP, showMenu, statusLine, toast } from "../ui.js";
+import { acts, av, avStack, crumbs, esc, feed, hdr, ic, itemActions, kindWord, leadOf, leadTxt, linkTabs, menuItem, moreMenu, needsCard, pill, plural, presPill, progress, projMembers, projPill, recommendationCallout, remoteTipAttr, searchRow, searchToggle, sectionHead, sectionTabs, SEP, showMenu, statusLine, toast } from "../ui.js";
 
 /* A star toggles a project in the sidebar's Favorite projects (owner); filled when it is a favorite */
 function favStar(p, cls = "") {
@@ -271,7 +271,7 @@ function memberRows(ids, opts = {}) {
     if (!opts.noTeam) facts.push(`<span>${m.teams.map((t) => esc(TEAMS[t].name)).join(", ")}</span>`);
     if (m.mgr) facts.push(`<span>Reports to ${esc(M[m.mgr].name)}</span>`);
     if (!opts.noTeam && !m.teams.length) facts.splice(1, 1);
-    return `<li class="linked">${av(id, 32, "word")}<div class="grow"><p class="rt"><a class="stretch" href="#/members/${id}" data-person="${esc(id)}">${esc(m.name)}</a>${remoteBadge(id)}<span class="sec">${esc(m.role)}</span></p>
+    return `<li class="linked">${av(id, 32, "word")}<div class="grow"><p class="rt"><a class="stretch" href="#/members/${id}" data-person="${esc(id)}"${remoteTipAttr(id)}>${esc(m.name)}</a><span class="sec">${esc(m.role)}</span></p>
       <div class="meta">${facts.join(SEP)}</div>${line ? `<p class="rowline">${line}</p>` : ""}</div>
       ${presPill(id)}${ic("chev-right", "ic20 chev")}</li>`;
   }).join("")}</ul>`;

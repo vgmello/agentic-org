@@ -2,7 +2,7 @@
    drawer stays the one overlay), and "New message" with a recipient picker. */
 import { CH, M } from "../data.js";
 import { S } from "../state.js";
-import { av, esc, ic, isRemoteMember, kindWord, plural, presence, remoteBadge } from "../ui.js";
+import { av, esc, ic, isRemoteMember, kindWord, plural, presence, remoteTipAttr } from "../ui.js";
 import { chatTitle, findConversations, isClosedDm, matchReason, openAsks, openDirectMessage, recipients, shownConversations } from "./chat-model.js";
 import { closeButton, closeConversation, neighbourFocus } from "./chat-dm-close.js";
 import { openNewChannel } from "./chat-channel-new.js";
@@ -38,11 +38,11 @@ function rowTrail(ch, unread) {
 /* A DM row (outside Find) carries its Close control after the link: a sibling, as a button cannot sit in a link. */
 function chatLinkHtml(k, activeId, why = "", closable = false) {
   const ch = CH[k], unread = ch.unread && k !== activeId, close = closable && ch.kind === "dm" && !isClosedDm(k);
-  const attrs = (k === activeId ? ' aria-current="page"' : "") + (unread ? ' class="is-unread"' : "") + (ch.kind === "dm" && isRemoteMember(ch.with) ? ` data-remote-tip-row="${esc(ch.with)}"` : "");
+  const attrs = (k === activeId ? ' aria-current="page"' : "") + (unread ? ' class="is-unread"' : "") + (ch.kind === "dm" ? remoteTipAttr(ch.with) : "");
   const unreadText = unread ? `<span class="sr-only">, ${plural(ch.unread, "unread message", "unread messages")}</span>` : "";
+  const remoteSr = ch.kind === "dm" && isRemoteMember(ch.with) ? `<span class="sr-only">, External hybrid harness</span>` : "";
   const reason = why ? `<span class="chat-row-why"><span class="sr-only">, </span>${esc(why)}</span>` : "";
-  const remote = ch.kind === "dm" ? remoteBadge(ch.with, { interactive: false, compact: true }) : "";
-  return `<li${close ? ' class="chat-dm-row"' : ""}><a href="#/chat/${k}"${attrs}>${rowLead(ch)}<span class="chat-row-main"><span class="chat-row-name">${esc(ch.kind === "channel" ? ch.name : chatTitle(ch))}${remote}${reason}</span>${rowWord(ch)}</span>${unreadText}${rowTrail(ch, unread)}</a>${close ? closeButton(k) : ""}</li>`;
+  return `<li${close ? ' class="chat-dm-row"' : ""}><a href="#/chat/${k}"${attrs}>${rowLead(ch)}<span class="chat-row-main"><span class="chat-row-name">${esc(ch.kind === "channel" ? ch.name : chatTitle(ch))}${reason}</span>${rowWord(ch)}</span>${remoteSr}${unreadText}${rowTrail(ch, unread)}</a>${close ? closeButton(k) : ""}</li>`;
 }
 /* Outside Find, the Channels heading carries New channel. */
 function groupHead(kind, label, q) {
@@ -86,7 +86,7 @@ function toggleFold(root, id) {
   return "handled";
 }
 function recipientButton(k, act = "chat-to") {
-  return `<li><button class="chat-person" type="button" data-act="${act}" data-id="${esc(k)}">${av(k, 24)}<span class="chat-row-name">${esc(M[k].name)}${remoteBadge(k, { interactive: false, compact: true })}</span><span class="chat-row-word">${esc(kindWord(k))}</span></button></li>`;
+  return `<li><button class="chat-person" type="button" data-act="${act}" data-id="${esc(k)}"${remoteTipAttr(k)}>${av(k, 24)}<span class="chat-row-name">${esc(M[k].name)}</span><span class="chat-row-word">${esc(kindWord(k))}</span></button></li>`;
 }
 /* With no conversation match, people and agents matching the text can be messaged straight away. */
 function noConversation(q) {
