@@ -357,7 +357,7 @@ document.addEventListener("keydown", (e) => {
 
 /* Resizable Docs folder tree sidebar (drag, arrow keys, double-click to reset) */
 const DOC_TREE_KEY = "agentic-org.v6.docs.treeWidth";
-const DOC_TREE_MIN = 220, DOC_TREE_DEFAULT = 336, DOC_TREE_MAX = 480, DOC_TREE_STEP = 16;
+const DOC_TREE_MIN = 288, DOC_TREE_DEFAULT = 336, DOC_TREE_MAX = 480, DOC_TREE_STEP = 16;
 
 function maxTreeWidth(root) {
   const reserve = root.classList.contains("has-insp") ? 740 : 480;

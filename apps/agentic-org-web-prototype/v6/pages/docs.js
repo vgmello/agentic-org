@@ -29,7 +29,7 @@ Object.assign(S, {
 });
 
 const DOC_TREE_KEY = "agentic-org.v6.docs.treeWidth";
-const DOC_TREE_MIN = 220, DOC_TREE_DEFAULT = 336, DOC_TREE_MAX = 480;
+const DOC_TREE_MIN = 288, DOC_TREE_DEFAULT = 336, DOC_TREE_MAX = 480;
 function storedDocTreeWidth() {
   try {
     const n = Number(localStorage.getItem(DOC_TREE_KEY));

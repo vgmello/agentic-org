@@ -320,10 +320,13 @@ code.proc-key { font-family: var(--font-mono); font-size: var(--fs-xs); color: v
 
 /* Split-pane workspace */
 .kw-workspace {
-  display: grid; width: 100%; min-height: calc(100vh - 148px);
+  display: grid; flex: 1 1 auto; width: 100%; min-height: 0;
 }
-.kw-docs-split { grid-template-columns: clamp(220px, var(--kw-tree-w, 336px), 480px) minmax(0, 1fr); }
-.kw-docs-split.has-insp { grid-template-columns: clamp(220px, var(--kw-tree-w, 336px), 440px) minmax(0, 1fr) 300px; }
+.organization-tab-body.is-full-bleed {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+}
+.kw-docs-split { grid-template-columns: clamp(288px, var(--kw-tree-w, 336px), 480px) minmax(0, 1fr); }
+.kw-docs-split.has-insp { grid-template-columns: clamp(288px, var(--kw-tree-w, 336px), 440px) minmax(0, 1fr) 300px; }
 .kw-docs-split.is-resizing { cursor: col-resize; user-select: none; }
 .kw-rules-split { grid-template-columns: 300px minmax(0, 1fr); }
 .kw-rules-split.has-insp { grid-template-columns: 300px minmax(0, 1fr) 296px; }
@@ -331,7 +334,7 @@ code.proc-key { font-family: var(--font-mono); font-size: var(--fs-xs); color: v
 .kw-tree-pane {
   position: relative;
   border-inline-end: 1px solid var(--line); background: var(--sidebar);
-  padding: 12px 10px 24px; display: flex; flex-direction: column; min-width: 0;
+  padding: 12px 10px 14px; display: flex; flex-direction: column; min-width: 0;
 }
 .kw-tree-resize {
   position: absolute; z-index: 4; top: 0; bottom: 0; right: -7px; width: 14px;
@@ -364,8 +367,8 @@ code.proc-key { font-family: var(--font-mono); font-size: var(--fs-xs); color: v
 }
 .kw-tree-resize:is(:hover, :focus-visible) .kw-tree-resize-tip,
 .kw-docs-split.is-resizing .kw-tree-resize-tip { opacity: 1; transition: none; }
-.kw-tree-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 10px; }
-.kw-tree-acts { display: flex; align-items: center; gap: 4px; }
+.kw-tree-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 10px; min-width: 0; }
+.kw-tree-acts { display: flex; align-items: center; gap: 4px; flex: none; }
 .kw-tree-list { flex: 1; min-height: 0; }
 .kw-tree-foot {
   margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line);
