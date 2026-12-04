@@ -29,6 +29,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "flate2",
+ "hyper",
  "libc",
  "org-agent-cli",
  "org-backup",
@@ -1953,6 +1954,9 @@ dependencies = [
 name = "org-host-setup"
 version = "0.0.0"
 dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "libc",
  "org-agent-cli",
  "org-command",
@@ -1976,6 +1980,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "time",
+ "tokio",
+ "tokio-rustls",
  "zeroize",
 ]
 

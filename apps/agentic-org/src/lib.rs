@@ -136,7 +136,7 @@ pub fn run(args: Vec<OsString>) -> u8 {
         dry_run: cli.global.dry_run,
     };
     let mut modes = cli.modes();
-    let Some(top) = cli.command else {
+    let Some(mut top) = cli.command else {
         // `agentic-org` alone: its help, colored as standard output is (`--color always`).
         modes.ignore_env_format = true;
         let mut ctx = ExecutionContext::detect(modes);
@@ -149,6 +149,17 @@ pub fn run(args: Vec<OsString>) -> u8 {
         };
         return write_or_closed(&mut ctx, &text);
     };
+    let mut remote_server = cli.global.server;
+    let mut remote_pin = cli.global.tls_pin;
+    if let TopCommand::SignIn(args) = &mut top {
+        if let Err(error) = args.merge_remote_options(remote_server.take(), remote_pin.take()) {
+            return ExecutionContext::detect(modes).report(&error);
+        }
+    } else if (remote_server.is_some() || remote_pin.is_some()) && top.office_resource().is_none() {
+        return ExecutionContext::detect(modes).report(&CliError::usage(
+            "--server and --tls-pin are valid only for remote sign-in and office commands",
+        ));
+    }
     let (top, explicit, passthrough_meta) = match prepare_modes(top, explicit, &mut modes) {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -180,7 +191,14 @@ pub fn run(args: Vec<OsString>) -> u8 {
     {
         org_cli_shell::terminal::install_interrupt_handler();
     }
-    match dispatch(top, &explicit, passthrough_meta, &mut ctx) {
+    match dispatch(
+        top,
+        &explicit,
+        passthrough_meta,
+        &mut ctx,
+        remote_server,
+        remote_pin,
+    ) {
         Ok(()) => 0,
         Err(error) => ctx.report(&error),
     }
@@ -773,17 +791,21 @@ fn dispatch(
     explicit: &ExplicitOutput,
     passthrough_meta: bool,
     ctx: &mut ExecutionContext,
+    server: Option<String>,
+    tls_pin: Option<String>,
 ) -> Result<(), CliError> {
     use features::*;
     refuse_unsupported_modes(&top, explicit)?;
-    if let TopCommand::Agent(pass) = &top {
-        if let Some(outcome) = agent::try_run(&pass.args, ctx) {
-            return outcome;
+    if server.is_none() && tls_pin.is_none() {
+        if let TopCommand::Agent(pass) = &top {
+            if let Some(outcome) = agent::try_run(&pass.args, ctx) {
+                return outcome;
+            }
         }
-    }
-    if let TopCommand::Repo(pass) = &top {
-        if let Some(outcome) = repo::try_run(&pass.args, ctx) {
-            return outcome;
+        if let TopCommand::Repo(pass) = &top {
+            if let Some(outcome) = repo::try_run(&pass.args, ctx) {
+                return outcome;
+            }
         }
     }
     if let Some((resource, words)) = top.office_resource() {
@@ -791,12 +813,15 @@ fn dispatch(
             .chain(words.iter().cloned())
             .collect();
         let words = apply_office_output_format(words, explicit, passthrough_meta, ctx);
-        return sign_in::office_proxy::run(words, ctx);
+        return sign_in::office_proxy::run_with_server(words, ctx, server, tls_pin);
     }
     match top {
         TopCommand::Serve(pass) => serve::run(pass.args, ctx),
         TopCommand::Setup(pass) => setup::run(&pass.args, ctx),
         TopCommand::SignIn(mut args) => {
+            if args.server.is_some() {
+                return sign_in::run(args, ctx);
+            }
             if let Some(outcome) = agent::try_run_after_sign_in(
                 args.instance_name(),
                 args.office_id(),
@@ -820,6 +845,7 @@ fn dispatch(
             }
             sign_in::run(args, ctx)
         }
+        TopCommand::Logout => sign_in::remote::logout(ctx),
         TopCommand::Context(args) => context::run(args, ctx),
         TopCommand::Admin(args) => admin::run(args, ctx),
         TopCommand::Domain(args) => domain::run(args, ctx),

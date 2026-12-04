@@ -107,24 +107,13 @@ pub(super) async fn deliver_hub_event(
             feed,
             reason,
         } => {
-            let subscribed = subs.iter().any(|sub| {
-                sub.feed == feed
-                    && matches!(
-                        &sub.scope,
-                        Scope::Organization { instance_id: i, org_id: o }
-                            if i == instance_id && o == &org_id
-                    )
-            });
-            if !subscribed {
+            let Some(scope) = matching_scope(subs, instance_id, &org_id, feed) else {
                 return true;
-            }
+            };
             send_frame(
                 tx,
                 &EventFrame::Resync {
-                    scope: ResponseScope::Known(Scope::Organization {
-                        instance_id: instance_id.to_owned(),
-                        org_id,
-                    }),
+                    scope: ResponseScope::Known(scope),
                     feed,
                     reason,
                 },
@@ -182,23 +171,16 @@ pub(super) async fn deliver_scoped_event(
     event: &str,
     data: &Value,
 ) -> Result<(), ()> {
-    let subscribed = subs.iter().any(|sub| {
-        sub.feed == feed
-            && matches!(&sub.scope, Scope::Organization { instance_id: i, org_id: o } if i == instance_id && o == org_id)
-    });
-    if !subscribed {
+    let Some(scope) = matching_scope(subs, instance_id, org_id, feed) else {
         return Ok(());
-    }
+    };
     let Ok(cursor) = ResumeCursor::parse(cursor.to_owned()) else {
         return Ok(());
     };
     send_frame(
         tx,
         &EventFrame::Change {
-            scope: ResponseScope::Known(Scope::Organization {
-                instance_id: instance_id.to_owned(),
-                org_id: org_id.to_owned(),
-            }),
+            scope: ResponseScope::Known(scope),
             feed,
             cursor,
             event: event.to_owned(),
@@ -206,6 +188,23 @@ pub(super) async fn deliver_scoped_event(
         },
     )
     .await
+}
+
+fn matching_scope(
+    subs: &[Subscription],
+    instance_id: &str,
+    org_id: &str,
+    feed: Feed,
+) -> Option<Scope> {
+    if let [sub] = subs {
+        if feed == Feed::Messaging
+            && sub.feed == feed
+            && matches!(&sub.scope, Scope::Office { instance_id: i, org_id: o, .. } if i == instance_id && o == org_id)
+        {
+            return Some(sub.scope.clone());
+        }
+    }
+    subs.iter().find(|sub| sub.feed == feed && matches!(&sub.scope, Scope::Organization { instance_id: i, org_id: o } if i == instance_id && o == org_id)).map(|sub| sub.scope.clone())
 }
 
 pub(super) async fn deliver_slow_consumer(

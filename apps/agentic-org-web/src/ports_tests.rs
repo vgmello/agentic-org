@@ -1013,3 +1013,83 @@ fn presence_route_relays_who_and_keeps_office_refusals() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     });
 }
+
+#[test]
+fn cli_transport_preserves_session_identity_and_permission_denial_on_office_calls() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let pair = Arc::new(Mutex::new(None::<(Value, Value)>));
+        let revoked = Arc::new(AtomicBool::new(false));
+        let host_pair = pair.clone();
+        let host_revoked = revoked.clone();
+        let host = Arc::new(InMemoryControlPlane::new(move |method, params| {
+            let mut session = session_record("S-cli");
+            session["admin"] = json!(false);
+            match method {
+                "session.sign_in" => {
+                    *host_pair.lock().unwrap() = Some((
+                        params["cookie_digest"].clone(),
+                        params["proof_digest"].clone(),
+                    ));
+                    Ok(session)
+                }
+                "session.validate" if !host_revoked.load(Ordering::SeqCst) => Ok(session),
+                "session.validate" => Err(Failure::Denied),
+                _ => Err(Failure::Unavailable),
+            }
+        }));
+        let office_revoked = revoked.clone();
+        let offices = Arc::new(InMemoryOfficeTransport::new(
+            move |auth, office, method, _params, options| {
+                assert_eq!(office, OFFICE_ID);
+                assert!(!auth.local_authless);
+                assert!(!options.retry_on_transport);
+                let (cookie, proof) = pair.lock().unwrap().clone().unwrap();
+                assert_eq!(serde_json::to_value(auth.cookie_digest).unwrap(), cookie);
+                assert_eq!(serde_json::to_value(auth.proof_digest).unwrap(), proof);
+                if office_revoked.load(Ordering::SeqCst) {
+                    return Err(OfficeFailure::BeforeDispatch(Failure::Denied));
+                }
+                if method == "who" {
+                    return Ok(json!({"members": []}));
+                }
+                Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                    org_proto::ErrorCode::NotAuthorized,
+                    "Owner permission required",
+                )))
+            },
+            |_, _, _, _| panic!("unexpected mutation bypass"),
+        ));
+        let gateway = build_gateway(host, offices.clone(), Arc::new(ChannelEventBus::default()));
+        let (cookie, proof) = sign_in_credentials(&gateway).await;
+        let send = |method, params| {
+            http_request(
+                Method::POST,
+                "/api/v1/cli/command",
+                Some((&cookie, &proof)),
+                Some(
+                    json!({"org_id":ORG_ID,"office_id":OFFICE_ID,"method":method,"params":params}),
+                ),
+            )
+        };
+        let (status, _, _) = read_json(gateway.respond(send("who", json!({}))).await).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _, _) = read_json(
+            gateway
+                .respond(send(
+                    "team.create",
+                    json!({"name":"New","command_id":"00000000000000000000000001"}),
+                ))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        revoked.store(true, Ordering::SeqCst);
+        let (status, body, _) = read_json(gateway.respond(send("who", json!({}))).await).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+        assert_eq!(body["error"]["code"], "not_authorized");
+    });
+}

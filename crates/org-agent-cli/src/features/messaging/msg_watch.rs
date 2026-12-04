@@ -217,7 +217,8 @@ pub(crate) fn collect_once_burst<T: OfficeTransport + ?Sized>(
                 advance_cursor(&mut cursor, msg.header.local_seq);
                 items.push(watch_item_value(msg));
             }
-            Ok(None) | Err(_) => break,
+            Ok(None) => break,
+            Err(refusal) => return Err(refusal),
         }
     }
     Ok(items)
@@ -264,8 +265,10 @@ pub(crate) fn stream_msg_watch_with_hold<W: Write, T: OfficeTransport + ?Sized>(
             Ok(None) => {}
             Err(refusal) => {
                 let line = org_command::failure_envelope_json(&refusal, false);
-                let _ = write_line(writer, &line);
-                return 1;
+                return match write_line(writer, &line) {
+                    WriteOutcome::BrokenPipe => 0,
+                    _ => 1,
+                };
             }
         }
     }
