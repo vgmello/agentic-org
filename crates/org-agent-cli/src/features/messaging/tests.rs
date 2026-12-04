@@ -654,6 +654,43 @@ fn msg_send_reply_ask_attach_flags_and_zero_overhead_when_omitted() {
         let reply = t.0.calls.last().unwrap();
         assert_eq!(reply.0, "msg.reply");
         assert_eq!(reply.1["attachment_ids"], json!([STAGED_ID]));
+        assert!(reply.1.get("also_in_channel").is_none());
+
+        let mut t = TransportOffice(AttachMock { calls: vec![] });
+        let out = crate::execute_with_office(
+            "agent-os",
+            &[
+                "msg".into(),
+                "reply".into(),
+                "--id".into(),
+                M0.into(),
+                "--body".into(),
+                "Visible update".into(),
+                "--also-in-channel".into(),
+            ],
+            &mut t,
+        );
+        assert_eq!(out.exit_code, 0, "{}", out.stdout);
+        let reply = t.0.calls.last().unwrap();
+        assert_eq!(reply.0, "msg.reply");
+        assert_eq!(reply.1["also_in_channel"], true);
+
+        let mut t = TransportOffice(AttachMock { calls: vec![] });
+        let out = crate::execute_with_office(
+            "agent-os",
+            &[
+                "msg".into(),
+                "reply".into(),
+                "--id".into(),
+                M0.into(),
+                "--answer".into(),
+                "[]".into(),
+                "--also-in-channel".into(),
+            ],
+            &mut t,
+        );
+        assert_ne!(out.exit_code, 0, "{}", out.stdout);
+        assert!(t.0.calls.is_empty());
 
         // 5. `msg reply --answer` with `--attach`.
         let mut t = TransportOffice(AttachMock { calls: vec![] });

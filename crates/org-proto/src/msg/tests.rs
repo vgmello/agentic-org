@@ -315,6 +315,7 @@ fn reply_params() -> MsgReplyParams {
     MsgReplyParams {
         id: "01M6WR".into(),
         to_id: "01M6WRN71MBX8FHS08MB0Q9Z24".into(),
+        also_in_channel: false,
         priority: None,
         subject: None,
         body: BODY.into(),
@@ -333,6 +334,7 @@ fn reply_wire_shape() {
         }),
     );
     let full = MsgReplyParams {
+        also_in_channel: true,
         priority: Some(MessagePriority::Normal),
         subject: Some("Re: Quick check".into()),
         meta: Meta::new(),
@@ -342,7 +344,7 @@ fn reply_wire_shape() {
         &full,
         json!({
             "id": "01M6WR", "to_id": "01M6WRN71MBX8FHS08MB0Q9Z24", "priority": "normal",
-            "subject": "Re: Quick check", "body": BODY
+            "subject": "Re: Quick check", "body": BODY, "also_in_channel": true
         }),
     );
 }

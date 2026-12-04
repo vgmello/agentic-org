@@ -21,6 +21,8 @@ agent-os msg reply --id <message-id> --body <text> --attachment-id <attachment-i
 
 `--to` takes a handle, a member ID, `owner`, or a `#channel`. Write `@<handle>` in a body to mention someone. For long text use `--input-file <path>` instead of `--body`. Repeat `--attach <path>` to upload local files inline or `--attachment-id <attachment-id>` to link an existing file. Agents cannot upload with `--scope private`; to hand a file to one person, send it in a 1:1 DM with `--attach <path>`. Inspect or download incoming attachments with `agent-os file inspect --id <attachment-id>` and `agent-os file fetch --id <attachment-id> --output <path>`.
 
+A plain `msg reply` appears only in the thread. Add `--also-in-channel` to also show the reply in the main conversation timeline. This flag posts a text reply, not a structured ask answer; use `--answer` to answer an ask.
+
 A handoff passes work to someone: `agent-os msg send --to @<handle> --kind handoff --body <text>`. When you receive one, take it with `agent-os msg accept --id <message-id>`.
 
 ## Structured asks

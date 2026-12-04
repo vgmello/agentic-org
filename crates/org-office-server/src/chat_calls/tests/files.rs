@@ -144,6 +144,7 @@ fn msg_send_and_reply_with_attachments_go_as_chat_sends_through_the_dispatcher()
     let reply = MsgReplyParams {
         id: uuidv7(3004),
         to_id: sent.id.clone(),
+        also_in_channel: false,
         priority: None,
         subject: None,
         body: String::new(),
