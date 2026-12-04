@@ -9,7 +9,7 @@ use org_proto::private_notes::{
 };
 use org_proto::{ApiError, ErrorCode};
 
-use crate::time::{format_rfc3339_ms, parse_rfc3339_ms};
+use org_office_core::time::{format_rfc3339_ms, parse_rfc3339_ms};
 
 use super::PrivateNoteRecord;
 

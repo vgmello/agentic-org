@@ -2101,10 +2101,12 @@ dependencies = [
  "org-budgets",
  "org-docs",
  "org-media",
+ "org-office-core",
  "org-office-launch",
  "org-office-sqlite",
  "org-pki",
  "org-platform",
+ "org-private-notes",
  "org-process",
  "org-proto",
  "org-reviews",
@@ -2116,6 +2118,15 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "tempfile",
+]
+
+[[package]]
+name = "org-office-core"
+version = "0.0.0"
+dependencies = [
+ "org-accounting",
+ "org-budgets",
+ "org-proto",
 ]
 
 [[package]]
@@ -2292,6 +2303,15 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+]
+
+[[package]]
+name = "org-private-notes"
+version = "0.0.0"
+dependencies = [
+ "org-office-core",
+ "org-proto",
+ "org-store",
 ]
 
 [[package]]
