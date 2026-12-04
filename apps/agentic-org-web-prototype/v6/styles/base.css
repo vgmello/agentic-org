@@ -1434,18 +1434,14 @@ body.agent-focus-open #content { overflow: hidden; }
 /* Right column: view bar + selectable agent roster strip + separated Messages & Harness panes */
 .af-work-col { height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; opacity: 0; transform: translateX(18px); transition: opacity 240ms ease 60ms, transform 280ms cubic-bezier(.2, .7, .25, 1) 40ms; }
 .af-shell[data-expanded] .af-work-col { opacity: 1; transform: translateX(0); }
-.af-work-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.af-view-seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); gap: 2px; }
-.af-view-seg button { height: 28px; padding: 0 11px; border: 0; border-radius: 7px; background: transparent; color: var(--gray-400); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; white-space: nowrap; }
-.af-view-seg button:hover { color: var(--white); }
-.af-view-seg button[aria-selected="true"] { background: var(--gray-800); color: var(--white); box-shadow: inset 0 0 0 1px var(--line2); }
-.af-bar-actions { display: inline-flex; align-items: center; gap: 6px; }
+.af-work-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.af-bar-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .af-exit-btn { gap: 5px; }
 
 /* Selectable Agent Roster Strip (Main session + every spawned subagent) */
-.af-roster-bar { flex: none; display: flex; align-items: stretch; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+.af-roster-bar { flex: 1 1 auto; min-width: 0; display: flex; align-items: stretch; gap: 7px; overflow-x: auto; padding-bottom: 2px; }
 .af-roster-sep { width: 1px; align-self: stretch; margin-block: 6px; background: var(--line2); flex: none; }
-.af-roster-card { flex: 0 0 auto; min-width: 164px; max-width: 224px; display: flex; flex-direction: column; gap: 3px; padding: 8px 11px; border-radius: 11px; border: 0; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); color: var(--gray-300); text-align: left; cursor: pointer; transition: background-color .14s ease, box-shadow .14s ease; }
+.af-roster-card { flex: 1 1 0; min-width: 138px; max-width: 210px; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border-radius: 11px; border: 0; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); color: var(--gray-300); text-align: left; cursor: pointer; transition: background-color .14s ease, box-shadow .14s ease; }
 .af-roster-card:hover { color: var(--white); box-shadow: inset 0 0 0 1px var(--line2); }
 .af-roster-card.is-selected { background: color-mix(in srgb, var(--tone-accent-soft) 55%, var(--gray-800)); box-shadow: inset 0 0 0 1.5px var(--tone-accent-ring, var(--tone-accent)); color: var(--white); }
 .af-rc-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -1457,14 +1453,8 @@ body.agent-focus-open #content { overflow: hidden; }
 .af-rc-sub { font-size: 10.5px; color: var(--gray-400); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .af-roster-card.is-selected .af-rc-sub { color: var(--gray-300); }
 
-/* Dual panes: HERO Main Console (wide) + Very Small compact Messages rail (248px) that feeds into Main Console */
-.af-dual-panes { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 248px; gap: 12px; }
-.af-work-col.is-view-console .af-dual-panes { grid-template-columns: minmax(0, 1fr); }
-.af-work-col.is-view-console .af-mini-pane { display: none; }
-
-.af-con-pane, .af-mini-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 16px; background: rgb(255 255 255 / .02); box-shadow: inset 0 0 0 1px var(--line2); overflow: hidden; }
-.af-con-pane { padding: 10px 14px 12px; gap: 8px; }
-.af-mini-pane { padding: 10px 10px 10px; gap: 8px; background: rgb(255 255 255 / .015); }
+/* Full-width Main Console + slim Send bar at bottom */
+.af-con-pane { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 16px; background: rgb(255 255 255 / .02); box-shadow: inset 0 0 0 1px var(--line2); overflow: hidden; padding: 11px 16px 12px; gap: 8px; }
 
 .af-pane-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; padding-inline: 2px; }
 .af-pane-title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -1485,7 +1475,7 @@ body.agent-focus-open #content { overflow: hidden; }
 /* Main Console unified chronological feed */
 .af-con-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
 .af-con-item { flex-shrink: 0; transition: box-shadow .22s ease; }
-.af-con-item.is-flash { box-shadow: 0 0 0 1.5px var(--tone-accent-ring, var(--tone-accent)), inset 0 0 0 1px var(--tone-accent-ring) !important; border-radius: 12px; }
+.af-con-item.is-flash { padding: 10px 13px; border-radius: 12px; background: color-mix(in srgb, var(--tone-accent-soft) 36%, transparent); box-shadow: inset 0 0 0 1px var(--tone-accent-ring) !important; }
 
 .af-notice { margin: 4px 0; }
 .af-empty { padding: 36px 16px; text-align: center; color: var(--gray-400); font-size: var(--fs-sm); }
@@ -1526,30 +1516,12 @@ body.agent-focus-open #content { overflow: hidden; }
 .af-tev.is-running .af-tool-meta { color: var(--tone-ok-ink, #34d399); }
 .af-tev-out { margin: 0; padding: 8px 10px; border-top: 1px solid var(--line); background: rgb(0 0 0 / .24); font-family: var(--font-mono); font-size: 11px; line-height: 1.5; color: var(--gray-300); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow-y: auto; }
 
-/* Very small compact Messages rail (feeds into Main Console) */
-.af-mini-cnt { padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 650; background: var(--hover); color: var(--gray-300); }
-.af-mini-dir { font-size: 10px; font-weight: 600; color: var(--tone-accent-ink); white-space: nowrap; }
-.af-mini-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding-right: 2px; }
-.af-mini-item { flex-shrink: 0; width: 100%; display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 9px; border: 0; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); color: var(--gray-300); text-align: left; cursor: pointer; transition: background-color .12s ease, box-shadow .12s ease; }
-.af-mini-item:hover { color: var(--white); box-shadow: inset 0 0 0 1px var(--line2); }
-.af-mini-item.is-you { box-shadow: inset 2px 0 0 var(--tone-accent), inset 0 0 0 1px var(--line); }
-.af-mini-item.is-active { background: color-mix(in srgb, var(--tone-accent-soft) 50%, var(--hover)); box-shadow: inset 0 0 0 1.5px var(--tone-accent-ring, var(--tone-accent)); }
-.af-mini-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 10.5px; }
-.af-mini-who { font-weight: 650; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.af-mini-top time { flex: none; font-size: 10px; color: var(--gray-500); }
-.af-mini-tx { font-size: 11.5px; line-height: 1.38; color: var(--gray-400); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.af-mini-item.is-active .af-mini-tx { color: var(--gray-300); }
-.af-mini-empty { padding: 18px 8px; text-align: center; font-size: 11.5px; color: var(--gray-400); }
-
-.af-mini-composer { flex: none; display: flex; align-items: center; gap: 5px; padding: 5px 5px 5px 10px; border-radius: 10px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); }
-.af-mini-composer:focus-within { box-shadow: inset 0 0 0 1px var(--tone-accent-ring), 0 0 0 2px var(--tone-accent-soft); }
-.af-mini-input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--white); font-size: 12px; padding: 4px 0; outline: none; }
-.af-mini-input::placeholder { color: var(--gray-400); }
-.af-mini-send { border-radius: 7px; padding-inline: 10px; }
-
-@media (max-width: 1180px) {
-  .af-dual-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 180px; }
-}
+/* Compact Send bar at bottom feeding directly into the Main Console */
+.af-send-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 12px; background: rgb(255 255 255 / .025); box-shadow: inset 0 0 0 1px var(--line2); transition: box-shadow .16s ease; }
+.af-send-bar:focus-within { box-shadow: inset 0 0 0 1px var(--tone-accent-ring), 0 0 0 3px var(--tone-accent-soft); }
+.af-send-input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--white); font-size: var(--fs-sm); line-height: 1.4; padding: 4px 0; outline: none; }
+.af-send-input::placeholder { color: var(--gray-400); }
+.af-send-btn { border-radius: 8px; padding-inline: 16px; }
 @media (max-width: 959px) {
   .af-stage { padding: 14px; }
   .af-body { height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }

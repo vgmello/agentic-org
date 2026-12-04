@@ -18,9 +18,8 @@ import {
    - Left column: full-size 430x430 neural orb (never shrunk) + Total Session Budget & Tech.
    - Right workspace:
      1. Selectable Agent Roster Strip (Main session + every spawned Subagent)
-     2. HERO Main Console (wide live stream of messages, intermediate updates, harness events, and streaming tools)
-     3. Very small compact Messages rail (~252px) that lists only messages (click any to jump in Main Console)
-        and feeds new owner prompts/steers straight into the Main Console. */
+     2. Full-width Main Console with filter chips (All | Messages | Running | Tools | Harness) & Following-live lock
+     3. Clean Send bar at the bottom feeding messages/steers directly into the Main Console. */
 let focusState = null;
 
 function isAgentFocusOpen() {
@@ -533,7 +532,7 @@ function renderMainConsoleContent(state) {
   const headEl = document.getElementById("af-con-head");
   if (headEl) {
     headEl.innerHTML = `<div class="af-pane-title-wrap">
-      <h3 class="af-pane-title">Main console</h3>
+      <h3 class="af-pane-title">Console</h3>
       <span class="af-pane-target">${esc(target.name)}</span>
       ${!target.isMain ? `<span class="af-research-tag" title="Direct subagent steering runtime support is under R&D">Subagent · R&amp;D</span>` : ""}
       ${runningCount ? `<span class="af-exec-live-tag">${runningCount} RUNNING</span>` : `<span class="af-pane-sub">IDLE</span>`}
@@ -618,58 +617,29 @@ function renderMainConsoleContent(state) {
   else streamEl.scrollTop = prevTop;
 }
 
-/* Very small Messages rail: compact digest of messages that feeds directly into the Main Console */
-function renderCompactMessagesRail(state) {
+function syncConsoleComposer(state) {
   const target = selectedAgentModel(state);
   const avail = agentSessionAvailability(state.aid);
-  const msgs = target.compactMsgs;
-
-  const headEl = document.getElementById("af-mini-head");
-  if (headEl) {
-    headEl.innerHTML = `<div class="af-pane-title-wrap">
-      <h3 class="af-pane-title">Messages</h3>
-      <span class="af-mini-cnt tnum">${msgs.length}</span>
-    </div>
-    <span class="af-mini-dir">Feeds Console</span>`;
-  }
-
-  const listEl = document.getElementById("af-mini-list");
-  if (listEl) {
-    listEl.innerHTML = msgs.length
-      ? msgs.map((msg) => `<button type="button" class="af-mini-item is-${esc(msg.kind)}${state.highlightId === msg.id ? " is-active" : ""}" data-af-feed-jump="${esc(msg.id)}" title="Jump to this message in Main Console">
-        <div class="af-mini-top">
-          <span class="af-mini-who">${esc(msg.who)}</span>
-          <time class="mono">${esc(msg.at)}</time>
-        </div>
-        <div class="af-mini-tx">${esc(msg.text)}</div>
-      </button>`).join("")
-      : `<div class="af-mini-empty">No messages yet.</div>`;
-  }
-
   const input = document.getElementById("af-prompt-input");
   const sendBtn = document.getElementById("af-send-btn");
   if (input) {
     input.placeholder = !avail.active
-      ? `${avail.title}`
+      ? `${avail.title} — unavailable`
       : target.isMain
-        ? `Send to ${target.name}…`
-        : `Steer ${target.name}…`;
+        ? `Send message to ${target.name}…`
+        : `Steer ${target.name} (subagent · queues at next turn)…`;
     input.disabled = !avail.active;
   }
   if (sendBtn) sendBtn.disabled = !avail.active;
 }
 
-function focusRightColumnHtml(m, avail, state) {
+function focusRightColumnHtml(m, avail) {
   const disabled = avail.active ? "" : "disabled";
   const notice = avail.active ? "" : `<div class="callout af-notice" role="status">${ic("info", "ic20")}<div><p style="font-weight:600;color:var(--white)">${esc(avail.title)}</p><p style="font-size:0.8125rem">${esc(avail.reason)}</p></div></div>`;
-  const view = state.view || "split";
 
-  return `<section class="af-work-col is-view-${esc(view)}" id="af-work-col" aria-label="${esc(m.name)} Analysis Mode">
-    <header class="af-work-bar" role="toolbar" aria-label="Analysis Mode view controls">
-      <div class="af-view-seg" role="tablist" aria-label="Analysis Mode layout">
-        <button type="button" role="tab" aria-selected="${view === "split"}" data-af-view="split">Console + Messages</button>
-        <button type="button" role="tab" aria-selected="${view === "console"}" data-af-view="console">Console only</button>
-      </div>
+  return `<section class="af-work-col" id="af-work-col" aria-label="${esc(m.name)} Analysis Mode">
+    <header class="af-work-bar" role="toolbar" aria-label="Analysis Mode controls">
+      <div class="af-roster-bar" id="af-roster-bar" role="group" aria-label="Active session and subagents"></div>
       <div class="af-bar-actions">
         <button type="button" class="btn ghost icon sm icon-with-tooltip af-icon-toggle" id="af-trace-toggle" aria-pressed="${!!S.consoleTools}" aria-label="Show inline traces">
           ${iconWithTooltip("Show inline traces", "eye")}
@@ -680,27 +650,19 @@ function focusRightColumnHtml(m, avail, state) {
       </div>
     </header>
 
-    <div class="af-roster-bar" id="af-roster-bar" role="group" aria-label="Active session and subagents"></div>
+    <section class="af-con-pane" aria-label="Main Console live stream">
+      <header class="af-pane-head" id="af-con-head"></header>
+      <div class="af-har-filters" id="af-con-filters" role="group" aria-label="Filter Console"></div>
+      ${notice}
+      <div class="af-con-stream" id="af-con-stream" aria-live="off"></div>
+    </section>
 
-    <div class="af-dual-panes" id="af-dual-panes">
-      <section class="af-con-pane" aria-label="Main Console live stream">
-        <header class="af-pane-head" id="af-con-head"></header>
-        <div class="af-har-filters" id="af-con-filters" role="group" aria-label="Filter Main Console"></div>
-        ${notice}
-        <div class="af-con-stream" id="af-con-stream" aria-live="off"></div>
-      </section>
-
-      <aside class="af-mini-pane" aria-label="Compact messages feeding Main Console">
-        <header class="af-pane-head" id="af-mini-head"></header>
-        <div class="af-mini-list" id="af-mini-list"></div>
-        <form class="af-mini-composer" id="af-prompt-form">
-          <label class="sr-only" for="af-prompt-input">Send message to Main Console</label>
-          <input class="af-mini-input" id="af-prompt-input" placeholder="Send to ${esc(m.name)}…" autocomplete="off" ${disabled}>
-          <button type="button" class="btn outline xs" id="af-composer-stop" hidden>${ic("pause", "ic14")}</button>
-          <button type="submit" class="btn primary xs af-mini-send" id="af-send-btn" ${disabled}>Send</button>
-        </form>
-      </aside>
-    </div>
+    <form class="af-send-bar" id="af-prompt-form">
+      <label class="sr-only" for="af-prompt-input">Send message to Console</label>
+      <input class="af-send-input" id="af-prompt-input" placeholder="Send message to ${esc(m.name)}…" autocomplete="off" ${disabled}>
+      <button type="button" class="btn outline sm" id="af-composer-stop" hidden>${ic("pause", "ic14")}Stop</button>
+      <button type="submit" class="btn primary sm af-send-btn" id="af-send-btn" ${disabled}>Send</button>
+    </form>
   </section>`;
 }
 
@@ -768,7 +730,7 @@ function paintLiveConsoleTick(state) {
 function paintFocusAll(state) {
   paintFocusTelemetry(state);
   paintLiveConsoleTick(state);
-  renderCompactMessagesRail(state);
+  syncConsoleComposer(state);
   const traceBtn = document.getElementById("af-trace-toggle");
   if (traceBtn) traceBtn.setAttribute("aria-pressed", String(!!S.consoleTools));
 }
@@ -806,14 +768,6 @@ function bindFocusEvents(shell, state) {
   }
 
   shell.addEventListener("click", (e) => {
-    const viewBtn = e.target.closest("[data-af-view]");
-    if (viewBtn) {
-      state.view = viewBtn.dataset.afView;
-      const col = document.getElementById("af-work-col");
-      if (col) col.className = `af-work-col is-view-${state.view}`;
-      shell.querySelectorAll("[data-af-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.afView === state.view)));
-      return;
-    }
     const selBtn = e.target.closest("[data-af-select]");
     if (selBtn) {
       state.selectedTarget = selBtn.dataset.afSelect;
@@ -840,19 +794,6 @@ function bindFocusEvents(shell, state) {
       if (state.collapsedLogs.has(id)) state.collapsedLogs.delete(id);
       else state.collapsedLogs.add(id);
       renderMainConsoleContent(state);
-      return;
-    }
-    /* Clicking any compact message feeds/focuses that exact message inside the Main Console */
-    const feedJump = e.target.closest("[data-af-feed-jump]");
-    if (feedJump) {
-      const cid = feedJump.dataset.afFeedJump;
-      state.highlightId = cid;
-      state.followLive = false;
-      if (state.consoleFilter !== "all" && state.consoleFilter !== "messages") state.consoleFilter = "all";
-      renderMainConsoleContent(state);
-      renderCompactMessagesRail(state);
-      const targetEl = shell.querySelector(`[data-con-id="${CSS.escape(cid)}"]`);
-      targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
   });
@@ -949,7 +890,7 @@ function openAgentFocus(aid, triggerEl = null) {
   const overlay = document.createElement("div");
   overlay.id = "agent-focus-root";
   overlay.innerHTML = `<section class="af-shell" role="dialog" aria-modal="true" aria-label="${esc(m.name)} Analysis Mode" data-agent="${esc(aid)}">
-    <div class="af-stage"><div class="af-body">${focusLeftColumnHtml(m, sess, avail, initialExec)}${focusRightColumnHtml(m, avail, state)}</div></div>
+    <div class="af-stage"><div class="af-body">${focusLeftColumnHtml(m, sess, avail, initialExec)}${focusRightColumnHtml(m, avail)}</div></div>
   </section>`;
   (document.getElementById("content") || document.body).appendChild(overlay);
   state.overlay = overlay;

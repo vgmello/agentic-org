@@ -687,15 +687,12 @@ html[data-theme^="report"] .split .list {
 html[data-theme="report"] .af-shell { background: radial-gradient(circle at 18% 42%, rgba(29, 78, 137, .07), transparent 44%), #F8FAFC; color: #0B101B; }
 html[data-theme="report"] .af-session-card,
 html[data-theme="report"] .af-con-pane,
-html[data-theme="report"] .af-mini-pane { background: #FFFFFF; box-shadow: inset 0 0 0 1px #DCE2EC, 0 8px 24px -16px rgba(11, 16, 27, .12); }
+html[data-theme="report"] .af-send-bar { background: #FFFFFF; box-shadow: inset 0 0 0 1px #DCE2EC, 0 8px 24px -16px rgba(11, 16, 27, .12); }
 html[data-theme="report"] .af-roster-card { background: #FFFFFF; box-shadow: inset 0 0 0 1px #DCE2EC; }
 html[data-theme="report"] .af-roster-card.is-selected { background: #EEF4FA; box-shadow: inset 0 0 0 1.5px #2B6CB0; }
 html[data-theme="report"] .af-telemetry { background: #FFFFFF; box-shadow: inset 0 0 0 1px #DCE2EC; }
 html[data-theme="report"] .af-tev-out { background: #F5F7FA; color: #1E293B; }
 html[data-theme="report"] .af-turn-inter { background: #F8FAFC; box-shadow: inset 2px 0 0 #2B6CB0, inset 0 0 0 1px #E2E8F0; }
-html[data-theme="report"] .af-mini-item { background: #F8FAFC; box-shadow: inset 0 0 0 1px #E2E8F0; }
-html[data-theme="report"] .af-mini-composer { background: #F8FAFC; box-shadow: inset 0 0 0 1px #CBD5E1; }
-html[data-theme="report"] .af-view-seg button[aria-selected="true"] { background: #FFFFFF; color: #0B101B; box-shadow: 0 1px 4px rgba(11, 16, 27, .08), inset 0 0 0 1px #DCE2EC; }
 html[data-theme="report"] .c-trace-panel { background: #F4F6F9; box-shadow: inset 0 0 0 1px #E2E7EF; }
 html[data-theme="report"] .af-msg-user.is-you .af-user-bubble { background: #EEF4FA; color: #0B101B; box-shadow: inset 0 0 0 1px #C5D4E6; }
 
