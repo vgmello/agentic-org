@@ -201,6 +201,10 @@ impl Broker {
             .and_then(Weak::upgrade)
             .filter(|e| e.live.load(Ordering::SeqCst))
     }
+    #[cfg(test)]
+    pub(super) fn register_test_endpoint(&self, office: &str, endpoint: &Arc<Endpoint>) {
+        lock(&self.endpoints).insert(office.to_owned(), Arc::downgrade(endpoint));
+    }
     #[expect(
         clippy::too_many_arguments,
         reason = "rendezvous accept passes explicit office, admission, child, handoff secrets, generation, and signal channel"

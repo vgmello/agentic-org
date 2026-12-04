@@ -1229,3 +1229,53 @@ fn an_unregistered_supervisor_spawns_nothing() {
     assert!(keys.has(OFFICE));
     assert!(!keys.calls().iter().any(|(op, _)| *op == Op::Delete));
 }
+
+#[test]
+fn endpoint_is_withheld_until_office_is_active_and_ready_timeout_allows_rebuild() {
+    assert!(Timings::default().ready_timeout >= Duration::from_secs(300));
+    let dir = short_tempdir();
+    let keys = Arc::new(MemoryKeys::default());
+    let supervisor = supervisor(dir.path(), dir.path().join("unused"), &keys);
+    let (endpoint, _slot, _worker, _peer) = channels::Endpoint::for_grant_test();
+    supervisor
+        .spawner
+        .as_ref()
+        .unwrap()
+        .broker
+        .register_test_endpoint(OFFICE, &endpoint);
+
+    // Unsupervised office never exposes an endpoint even if registered in the broker.
+    assert!(supervisor.endpoint(OFFICE).is_none());
+
+    let shared = Arc::new(SharedState::new(
+        OFFICE.to_owned(),
+        OfficeState::starting(),
+        Arc::clone(&supervisor.observer),
+    ));
+    let (signals, _rx) = mpsc::channel();
+    lock(&supervisor.state).offices.insert(
+        OFFICE.to_owned(),
+        Slot {
+            state: Arc::clone(&shared),
+            signals,
+            thread: None,
+        },
+    );
+
+    // Starting / Offline / Unavailable must never hand out a channel endpoint.
+    assert!(supervisor.endpoint(OFFICE).is_none());
+    shared.set(OfficeState::offline(
+        OfficeStatusReason::Crashed,
+        std::time::SystemTime::now() + Duration::from_secs(5),
+    ));
+    assert!(supervisor.endpoint(OFFICE).is_none());
+    shared.set(OfficeState::unavailable(
+        OfficeStatusReason::RestartsExhausted,
+    ));
+    assert!(supervisor.endpoint(OFFICE).is_none());
+
+    // Once the worker reports Ready (`Active`), callers can open channels immediately.
+    shared.set(OfficeState::active());
+    assert!(supervisor.endpoint(OFFICE).is_some());
+    supervisor.shutdown();
+}
