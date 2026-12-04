@@ -442,6 +442,20 @@ function workGroups(items, field, { sortKey = "default", order = "asc" } = {}) {
     return { label, rows: groups.get(key) };
   });
 }
+const collapsedWorkGroups = new Set();
+function toggleWorkGroup(key, triggerEl) {
+  if (!key) return;
+  const wasCollapsed = collapsedWorkGroups.has(key);
+  if (wasCollapsed) collapsedWorkGroups.delete(key);
+  else collapsedWorkGroups.add(key);
+  const groupEl = triggerEl?.closest(".work-group, .work-subgroup");
+  const bodyEl = groupEl?.querySelector(":scope > .work-group-body");
+  if (groupEl && bodyEl) {
+    groupEl.classList.toggle("is-collapsed", !wasCollapsed);
+    bodyEl.hidden = !wasCollapsed;
+    triggerEl.setAttribute("aria-expanded", String(wasCollapsed));
+  }
+}
 function workList(items, { groupBy, subgroupBy, sortKey = "default", order = "asc", emptyText = "No work here yet.", hideOwner = false, filtered = false } = {}) {
   if (!items.length) return `<p class="empty-row">${esc(emptyText)}</p>`;
   const list = (rows) => `<ul class="work-list" role="list">${rows.map((w) => workRow(w, false, hideOwner)).join("")}</ul>`;
@@ -449,10 +463,15 @@ function workList(items, { groupBy, subgroupBy, sortKey = "default", order = "as
   if (!groupBy) return `${open}${list(items)}</div>`;
   const groupOpts = { sortKey, order };
   const sections = workGroups(items, groupBy, groupOpts).map(({ label, rows }) => {
-    const body = subgroupBy ? `<div class="work-subgroups">${workGroups(rows, subgroupBy, groupOpts).map((subgroup) => `
-      <div class="work-subgroup"><h3 class="work-subgroup-title">${esc(subgroup.label)}<span class="cnt">${subgroup.rows.length}</span></h3>
-        ${list(subgroup.rows)}</div>`).join("")}</div>` : list(rows);
-    return `<div class="work-group"><h2 class="work-group-title">${esc(label)}<span class="cnt">${rows.length}</span></h2>${body}</div>`;
+    const gKey = `${groupBy}:${label}`;
+    const gClosed = collapsedWorkGroups.has(gKey);
+    const body = subgroupBy ? `<div class="work-subgroups">${workGroups(rows, subgroupBy, groupOpts).map((subgroup) => {
+      const sKey = `${gKey}/${subgroupBy}:${subgroup.label}`;
+      const sClosed = collapsedWorkGroups.has(sKey);
+      return `<div class="work-subgroup${sClosed ? " is-collapsed" : ""}"><h3 class="work-subgroup-title is-collapsible"><button type="button" class="work-group-toggle" data-act="work-toggle-group" data-v="${esc(sKey)}" aria-expanded="${!sClosed}">${ic("chev-down", "ic14 work-group-chev")}<span>${esc(subgroup.label)}</span><span class="cnt">${subgroup.rows.length}</span></button></h3>
+        <div class="work-group-body"${sClosed ? " hidden" : ""}>${list(subgroup.rows)}</div></div>`;
+    }).join("")}</div>` : list(rows);
+    return `<div class="work-group${gClosed ? " is-collapsed" : ""}"><h2 class="work-group-title is-collapsible"><button type="button" class="work-group-toggle" data-act="work-toggle-group" data-v="${esc(gKey)}" aria-expanded="${!gClosed}">${ic("chev-down", "ic14 work-group-chev")}<span>${esc(label)}</span><span class="cnt">${rows.length}</span></button></h2><div class="work-group-body"${gClosed ? " hidden" : ""}>${body}</div></div>`;
   });
   return `${open}${sections.join("")}</div>`;
 }
@@ -1945,6 +1964,7 @@ export {
   setWorkPanelExpanded,
   showSidePanel,
   teamWork,
+  toggleWorkGroup,
   visibleWorkItems,
   workCommentPrefix,
   workDetail,

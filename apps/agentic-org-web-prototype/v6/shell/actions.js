@@ -11,7 +11,7 @@ import { detailCommentDrafts, inboxCommentPrefix, inboxItems, postDetailComment,
 import { updateProjectInsights } from "../pages/insights.js";
 import { removeTeam } from "../pages/projects.js";
 import { reopenFilterMenu, showFilterPanel, toggleFacetValue } from "../pages/work-filter.js";
-import { addIdeationComment, boardPlace, clearWorkFilterState, changeWorkCriterion, focusRevealedWork, shownWorkIds, closeWorkPanel, createWorkTask, fitTextarea, jumpToBoardLane, normalizeScopedWorkState, openWorkTask, publishDraftTask, refreshScopedWorkResults, refreshWorkResults, scopedWorkQueries, scopedWorkType, scopedWorkView, selectWorkView, setDoneHistory, setWorkPanelExpanded, workCommentPrefix, workItemHref, workSelection } from "../pages/work.js";
+import { addIdeationComment, boardPlace, clearWorkFilterState, changeWorkCriterion, focusRevealedWork, shownWorkIds, closeWorkPanel, createWorkTask, fitTextarea, jumpToBoardLane, normalizeScopedWorkState, openWorkTask, publishDraftTask, refreshScopedWorkResults, refreshWorkResults, scopedWorkQueries, scopedWorkType, scopedWorkView, selectWorkView, setDoneHistory, setWorkPanelExpanded, toggleWorkGroup, workCommentPrefix, workItemHref, workSelection } from "../pages/work.js";
 import { openSmartTaskComposer } from "../pages/task-composer.js";
 import { CMDK, askInCmdk, closeCmdk, closeNarrowSearch, closeSearch, endSearch, goSearch, narrowSearch, openCmdk, renderCmdk, runCmdkItem, setCmdkMode } from "./cmdk.js";
 import { rememberBoardExit, returnToBoard } from "./board-return.js";
@@ -352,6 +352,7 @@ const CLICK_ACTIONS = {
   "work-close-detail": () => closeWorkPanel(),
   "work-new-task": (_e, t, id) => openSmartTaskComposer(t, { agentId: id || undefined }),
   "work-publish-draft": (_e, _t, id) => { publishDraftTask(id); render(false); },
+  "work-toggle-group": (_e, t, _id, v) => toggleWorkGroup(v, t),
   "work-toggle-ideation": (_e, _t, id) => { S.openIdeation[id] = !S.openIdeation[id]; render(false); },
   "work-cancel-task": (_e, t) => t.closest("dialog").close(),
   run: (_e, _t, id) => { S.openRuns[id] = !S.openRuns[id]; render(false); document.querySelector(`[data-act="run"][data-id="${id}"]`)?.focus(); },
