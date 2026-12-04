@@ -395,7 +395,9 @@ fn collector_bounds_source_text_before_returning_it() {
             row.options = Some(vec![
                 InboxOption {
                     id: "id".into(),
-                    label: "\\".repeat(128)
+                    label: "\\".repeat(128),
+                    description: Some("\n".repeat(512)),
+                    is_default: false,
                 };
                 9
             ]);

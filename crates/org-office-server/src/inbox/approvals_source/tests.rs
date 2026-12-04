@@ -491,14 +491,10 @@ impl Drop for ApprovalInboxFixture {
 }
 
 fn hire_agent(office: &Office, owner_id: &str, team_id: &str, handle: &str) -> String {
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: format!("{handle}-conn"),
             name: format!("{handle} conn"),
             provider_type: "anthropic".into(),
@@ -510,13 +506,13 @@ fn hire_agent(office: &Office, owner_id: &str, team_id: &str, handle: &str) -> S
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(owner_id), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let created = office
+        .dispatch_hiring_rpc(Some(owner_id), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap();
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     office
         .provider_binding_set(
             owner_id,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
 import InboxDetailDecisionActions from './InboxDetailDecisionActions.svelte';
+import InboxDetailRequestFields from './InboxDetailRequestFields.svelte';
+import DecisionSpotlight from '$lib/modules/home/features/DecisionSpotlight.svelte';
 import type { OrgSnapshot, WorkItemSummary } from '$lib/proto';
 import type { InboxItem } from '../../types';
 import {
@@ -737,5 +739,62 @@ describe('tool approval cards', () => {
 		expect(byId.get('b')?.decision?.risk).toBeUndefined();
 		expect(byId.get('a')?.decision?.recRiskLabel).toBeUndefined();
 		expect(byId.get('a')?.decision?.auditChecks.join(' ')).not.toContain(UNKNOWN_TEAM);
+	});
+
+	it('keeps optional work and command context on approval detail and spotlight', () => {
+		const work_ref = { key: 'T-A12', title: 'Run checks' };
+		const command_preview = 'cargo test --locked';
+		const context = { work_ref, command_preview };
+		const items = deriveTriageItems(
+			[],
+			SNAPSHOT,
+			'owner',
+			[
+				{ ...approval('a', 'platform'), ...context },
+				approval('b', 'platform'),
+				{ ...approval('c', 'platform', 'handled'), ...context }
+			],
+			NOW
+		);
+		const byId = new Map(items.map((item) => [item.id, item]));
+		for (const id of ['a', 'c']) {
+			expect(byId.get(id)).toMatchObject({
+				workRef: 'T-A12',
+				workRefDisplay: 'T-A12 · Run checks',
+				commandPreview: command_preview
+			});
+		}
+		expect(byId.get('a')?.decision).toMatchObject({
+			workRef: work_ref,
+			commandPreview: command_preview
+		});
+		expect(byId.get('b')?.commandPreview).toBeUndefined();
+		expect(byId.get('b')?.decision?.workRef).toBeUndefined();
+		expect(byId.get('b')?.decision?.commandPreview).toBeUndefined();
+		for (const id of ['a', 'b']) {
+			const item = byId.get(id)!;
+			const { body: detail } = render(InboxDetailRequestFields, {
+				props: { item, isAskReplyCutoff: false, onCopyWorkRef: () => {} }
+			});
+			const { body: spotlight } = render(DecisionSpotlight, {
+				props: {
+					spotlight: [item.decision!],
+					organizationId: 'org-1',
+					snapshot: SNAPSHOT,
+					isDayOne: false,
+					onRefresh: async () => {}
+				}
+			});
+			for (const body of [detail, spotlight]) {
+				if (id === 'a') {
+					expect(body).toContain('T-A12 · Run checks');
+					expect(body).toContain('Command preview');
+					expect(body).toContain(command_preview);
+				} else {
+					expect(body).not.toContain('Command preview');
+					expect(body).not.toContain('T-A12 · Run checks');
+				}
+			}
+		}
 	});
 });

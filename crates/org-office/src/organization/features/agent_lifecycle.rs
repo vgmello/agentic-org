@@ -7,17 +7,17 @@
 //! - `CreateProviderConnection` & `CreateModelProfile`
 
 use org_store::{Actor, Change, Engine, Id, OfficeIdentity, Refusal, UnitOfWork};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     authority::{
         admit_active_employee, check_team_capacity, is_owner, is_person_ancestor_lead,
         may_manage_employee, CapacityOp,
     },
-    changed, invalid,
+    changed, invalid, reply,
     shared::{
-        admit, check_revision, id_in_use, led_by, named, profile_file, reject, team_file, touched,
-        TOO_DEEP,
+        admit, check_revision, id_in_use, led_by, named, profile_file, reject, reject_field,
+        team_file, touched, TOO_DEEP,
     },
     stable, Feature, Op, RejectCode, NOT_AUTHORIZED,
 };
@@ -582,7 +582,11 @@ impl Feature for UpsertAgentExecution {
 /// (`doc-88` §4: "Connection creation is one idempotent organization transaction").
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct CreateProviderConnection {
+    /// Minted by the office outside the retry fingerprint: a retry answers the first IDs.
+    #[serde(skip_serializing)]
     pub id: Id,
+    /// Minted by the office outside the retry fingerprint: a retry answers the first IDs.
+    #[serde(skip_serializing)]
     pub default_profile_id: Id,
     pub key: String,
     pub name: String,
@@ -592,6 +596,16 @@ pub struct CreateProviderConnection {
     pub runtime_driver: String,
     pub endpoint_url: Option<String>,
     pub max_concurrent_turns: u64,
+}
+
+/// Stored reply of [`CreateProviderConnection`], replayed identically on idempotent retries.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConnectionCreated {
+    pub connection_id: Id,
+    pub default_profile_id: Id,
+    pub revision: u64,
+    pub generation: u64,
 }
 
 impl Feature for CreateProviderConnection {
@@ -641,7 +655,12 @@ impl Feature for CreateProviderConnection {
             connection_ids: vec![self.id.clone()],
             meta,
         };
-        let reply = changed(&conn.id, conn.meta.revision, admitted.generation);
+        let reply = reply(&ProviderConnectionCreated {
+            connection_id: conn.id.clone(),
+            default_profile_id: profile.id.clone(),
+            revision: conn.meta.revision,
+            generation: admitted.generation,
+        });
         Ok(Change::new(Op::CreateProviderConnection.ack())
             .put(
                 records::provider_connection_path(&conn.id),
@@ -655,22 +674,46 @@ impl Feature for CreateProviderConnection {
     }
 }
 
+/// Validates provider connection create fields and attributes each refusal to its wire `field`.
+///
+/// Key pattern rule (single source of truth): `key` is validated here with [`records::is_line`]
+/// (trimmed single line, 1..=200 chars, no control or invisible/break characters), matching
+/// `doc-88` §4 ("organization-unique readable strings") and `records::decode_provider_connection`
+/// on disk; organization-wide uniqueness across provider connections and model profiles is
+/// enforced in [`validate_provider_connection`].
 fn check_provider_fields(cmd: &CreateProviderConnection) -> Result<(), Refusal> {
-    if !records::is_line(&cmd.key) || !records::is_line(&cmd.name) {
-        return reject(
+    if !records::is_line(&cmd.key) {
+        return reject_field(
             RejectCode::InvalidName,
-            "key and name are single lines of text",
+            "key",
+            "key must be a single line of text",
         );
     }
-    if !records::is_line(&cmd.provider_type) || !records::is_line(&cmd.runtime_driver) {
-        return reject(
+    if !records::is_line(&cmd.name) {
+        return reject_field(
+            RejectCode::InvalidName,
+            "name",
+            "name must be a single line of text",
+        );
+    }
+    if !records::is_line(&cmd.provider_type) {
+        return reject_field(
             RejectCode::InvalidRequest,
-            "provider_type and runtime_driver are required",
+            "provider_type",
+            "provider_type is required",
+        );
+    }
+    if !records::is_line(&cmd.runtime_driver) {
+        return reject_field(
+            RejectCode::InvalidRequest,
+            "runtime_driver",
+            "runtime_driver is required",
         );
     }
     if !(1..=1000).contains(&cmd.max_concurrent_turns) {
-        return reject(
+        return reject_field(
             RejectCode::InvalidRequest,
+            "max_concurrent_turns",
             "max_concurrent_turns must be between 1 and 1000",
         );
     }
@@ -681,8 +724,9 @@ fn check_provider_fields(cmd: &CreateProviderConnection) -> Result<(), Refusal> 
         || (cmd.auth_mode == ProviderAuthMode::SubscriptionCli
             && cmd.subscription_identity.is_none());
     if bad_sub {
-        return reject(
+        return reject_field(
             RejectCode::InvalidRequest,
+            "subscription_identity",
             "subscription_identity must be a valid line and is required for subscription_cli",
         );
     }
@@ -691,8 +735,9 @@ fn check_provider_fields(cmd: &CreateProviderConnection) -> Result<(), Refusal> 
         .as_deref()
         .is_some_and(|u| !super::provider_pools::validate_endpoint_url(u))
     {
-        return reject(
+        return reject_field(
             RejectCode::InvalidRequest,
+            "endpoint_url",
             "endpoint_url must be a valid https:// or loopback http:// URL without credentials",
         );
     }
@@ -709,8 +754,9 @@ fn validate_provider_connection(
     if conns.iter().any(|c| c.key == cmd.key)
         || view.model_profiles()?.iter().any(|p| p.key == cmd.key)
     {
-        return reject(
+        return reject_field(
             RejectCode::AlreadyExists,
+            "key",
             "a provider connection or model profile with that key already exists",
         );
     }
@@ -720,7 +766,11 @@ fn validate_provider_connection(
         })
     });
     if sub_taken {
-        return reject(RejectCode::AlreadyExists, "SUBSCRIPTION_ALREADY_REGISTERED");
+        return reject_field(
+            RejectCode::AlreadyExists,
+            "subscription_identity",
+            "SUBSCRIPTION_ALREADY_REGISTERED",
+        );
     }
     if id_in_use(view, organization, &cmd.id)?
         || id_in_use(view, organization, &cmd.default_profile_id)?

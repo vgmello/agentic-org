@@ -714,13 +714,10 @@ fn unconfigured_agent_transcript_redacts_raw_vault_secrets() {
         .clone();
     assert!(office.load_agent_execution(&hr_agent_id).unwrap().is_none());
 
-    let conn_id = new_uuid_v7();
     let req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: new_uuid_v7(),
             key: "claude-redact".into(),
             name: "Claude Redact".into(),
             provider_type: "anthropic".into(),
@@ -732,13 +729,12 @@ fn unconfigured_agent_transcript_redacts_raw_vault_secrets() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner_id), &req)
-            .unwrap()
-            .outcome,
-        org_proto::Outcome::Result(_)
-    ));
+    let conn_id = office
+        .dispatch_hiring_rpc(Some(&owner_id), &req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .connection_id;
 
     let raw_secret = "opaque-vault-value-778899";
     let home = office.ensure_private_home(&hr_agent_id).unwrap();

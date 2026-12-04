@@ -174,7 +174,9 @@ fn a_maximal_page_of_escaped_control_characters_fits_the_frame_with_its_envelope
     row.options = Some(vec![
         InboxOption {
             id: "stable-id".into(),
-            label: "\u{4}".repeat(128)
+            label: "\u{4}".repeat(128),
+            description: Some("\u{5}".repeat(512)),
+            is_default: true,
         };
         9
     ]);
@@ -192,6 +194,10 @@ fn a_maximal_page_of_escaped_control_characters_fits_the_frame_with_its_envelope
         assert_eq!(option.id, "stable-id");
         assert!(crate::msg::json_string_len(&option.label) <= 128);
         assert!(option.label.ends_with('…'));
+        let desc = option.description.as_ref().unwrap();
+        assert!(crate::msg::json_string_len(desc) <= 512);
+        assert!(desc.ends_with('…'));
+        assert!(option.is_default);
     }
     let page = InboxListResult {
         items: (0..100)
@@ -352,5 +358,48 @@ fn structured_question_display_text_is_bounded_but_identifiers_are_preserved() {
     }
     let wire = serde_json::to_value(&row).unwrap();
     assert_eq!(wire["questions"][0]["options"][0]["id"], "not-the-label");
+    assert_eq!(serde_json::from_value::<InboxItem>(wire).unwrap(), row);
+}
+
+#[test]
+fn inbox_option_carries_structured_fields_omits_defaults_and_bounds_call_labels() {
+    let mut row: InboxItem = serde_json::from_value(item()).unwrap();
+    row.options = Some(vec![
+        InboxOption {
+            id: "opt-default".into(),
+            label: "é".repeat(128),
+            description: Some("\n".repeat(512)),
+            is_default: true,
+        },
+        InboxOption {
+            id: "opt-plain".into(),
+            label: "Plain".into(),
+            description: None,
+            is_default: false,
+        },
+    ]);
+    row.actions.push(Action::Call {
+        label: "é".repeat(128),
+        op: "chat.answer".into(),
+        params: serde_json::Map::new(),
+        fresh: Vec::new(),
+        input: None,
+    });
+    row.bound_text();
+    let opts = row.options.as_ref().unwrap();
+    assert_eq!(opts[0].id, "opt-default");
+    assert!(opts[0].label.ends_with('…') && crate::msg::json_string_len(&opts[0].label) <= 128);
+    let desc = opts[0].description.as_ref().unwrap();
+    assert!(desc.ends_with('…') && crate::msg::json_string_len(desc) <= 512);
+    assert!(opts[0].is_default);
+    if let Action::Call { label, .. } = &row.actions[1] {
+        assert!(label.ends_with('…') && crate::msg::json_string_len(label) <= 128);
+    } else {
+        panic!("expected Call action");
+    }
+    let wire = serde_json::to_value(&row).unwrap();
+    assert_eq!(wire["options"][0]["is_default"], json!(true));
+    assert!(wire["options"][1].get("description").is_none());
+    assert!(wire["options"][1].get("is_default").is_none());
     assert_eq!(serde_json::from_value::<InboxItem>(wire).unwrap(), row);
 }

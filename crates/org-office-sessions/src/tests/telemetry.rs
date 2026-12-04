@@ -41,14 +41,10 @@ fn office_metrics_rpc_enforces_owner_only_and_aggregates_telemetry() {
         .unwrap();
 
     // Hire an agent.
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "claude-metrics".into(),
             name: "Claude Metrics".into(),
             provider_type: "anthropic".into(),
@@ -60,13 +56,12 @@ fn office_metrics_rpc_enforces_owner_only_and_aggregates_telemetry() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
 
     let agent_id = new_uuid_v7();
     let hire_req = Request::new::<HrHire>(

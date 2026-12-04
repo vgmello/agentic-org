@@ -113,18 +113,20 @@ function resolveWorkLinks(input: {
 	openLabel: string | undefined;
 	title: string;
 	explicitWork?: WorkItemSummary;
+	inboxWorkRef?: InboxItem['work_ref'];
 	explicitProjectId?: string;
 	workByRef: ReadonlyMap<string, WorkItemSummary>;
 }) {
-	const workRef = extractWorkRef(
-		input.rawOpenPath,
-		input.openLabel,
-		input.title,
-		input.explicitWork
-	);
+	const workRef =
+		input.inboxWorkRef?.key ??
+		extractWorkRef(input.rawOpenPath, input.openLabel, input.title, input.explicitWork);
 	const matchedWork =
 		input.explicitWork ?? (workRef ? input.workByRef.get(workRef.toUpperCase()) : undefined);
-	const workRefDisplay = matchedWork ? `${matchedWork.short_id} · ${matchedWork.title}` : workRef;
+	const workRefDisplay = input.inboxWorkRef
+		? `${input.inboxWorkRef.key} · ${input.inboxWorkRef.title}`
+		: matchedWork
+			? `${matchedWork.short_id} · ${matchedWork.title}`
+			: workRef;
 	const resolvedProjectId = input.explicitProjectId ?? matchedWork?.project_id;
 	const workHref = workRef ? safeWorkListHref(resolvedProjectId) : undefined;
 	const openHref = sanitizeOpenHref(input.rawOpenPath, resolvedProjectId);
@@ -188,6 +190,7 @@ function mapOpenDecision(decision: SpotlightDecision, maps: LookupMaps, nowMs: n
 		openLabel: inbox?.open?.label,
 		title: decision.title,
 		explicitWork: work,
+		inboxWorkRef: inbox?.work_ref,
 		explicitProjectId: inbox?.project?.id ?? decision.projectId,
 		workByRef: maps.workByRef
 	});
@@ -239,6 +242,7 @@ function mapOpenDecision(decision: SpotlightDecision, maps: LookupMaps, nowMs: n
 		clearsLabel: resolveClearsLabel(decision),
 		workRef: links.workRef,
 		workRefDisplay: links.workRefDisplay,
+		commandPreview: inbox?.command_preview,
 		workHref: links.workHref,
 		openHref: links.openHref,
 		relatedHref: links.relatedHref,
@@ -290,6 +294,7 @@ function mapNonOpenInboxItem(
 		rawOpenPath: item.open?.path,
 		openLabel: item.open?.label,
 		title: item.title,
+		inboxWorkRef: item.work_ref,
 		explicitProjectId: item.project?.id,
 		workByRef: maps.workByRef
 	});
@@ -327,6 +332,7 @@ function mapNonOpenInboxItem(
 			: 'Returns to Inbox when due, or un-snooze early',
 		workRef: links.workRef,
 		workRefDisplay: links.workRefDisplay,
+		commandPreview: item.command_preview,
 		workHref: links.workHref,
 		openHref: links.openHref,
 		relatedHref: links.relatedHref,

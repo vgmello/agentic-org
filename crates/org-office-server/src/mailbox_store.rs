@@ -384,26 +384,52 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
     } else {
         InboxKind::Question
     };
-    let options = (!card.options.is_empty()).then(|| {
-        card.options
-            .iter()
-            .map(|o| InboxOption {
-                id: o.id.clone(),
-                label: o.label.clone(),
-            })
-            .collect()
-    });
+    let single = match card.questions.as_slice() {
+        [question] => Some(question),
+        _ => None,
+    };
+    let single_default = single
+        .and_then(|q| q.default_value.as_deref())
+        .or(card.default_option.as_deref());
+    let options = if !card.options.is_empty() {
+        Some(
+            card.options
+                .iter()
+                .map(|o| InboxOption {
+                    id: o.id.clone(),
+                    label: o.label.clone(),
+                    description: o.description.clone(),
+                    is_default: single_default == Some(o.id.as_str()),
+                })
+                .collect(),
+        )
+    } else if let Some(question) = single
+        .filter(|q| !card.approval && q.question_type == org_proto::ask::AskQuestionType::YesNo)
+    {
+        let default_val = question.default_value.as_deref();
+        Some(vec![
+            InboxOption {
+                id: "yes".into(),
+                label: "Yes".into(),
+                description: None,
+                is_default: default_val == Some("yes"),
+            },
+            InboxOption {
+                id: "no".into(),
+                label: "No".into(),
+                description: None,
+                is_default: default_val == Some("no"),
+            },
+        ])
+    } else {
+        None
+    };
     let summary = header
         .subject
         .clone()
         .or_else(|| card.questions.first().map(|q| q.prompt.clone()))
         .unwrap_or_else(|| format!("Ask from {}", header.from_display_name));
-    let recommendation = card.default_option.map(|id| {
-        card.options
-            .iter()
-            .find(|option| option.id == id)
-            .map_or(id, |option| option.label.clone())
-    });
+    let recommendation = card.recommendation;
     InboxItem {
         reference: format!("{office_id}:msg:{}", header.id),
         source: if card.approval {

@@ -3,7 +3,7 @@
 
 use org_proto::ask::{
     AskDefaultEntry, AskQuestion, AskQuestionType, AskStatus, ChatAskParams, ChatWaitAskResult,
-    DEFAULT_ASK_WAIT_MS, MAX_ASK_WAIT_MS, REQUIRED_ASK_WIND_DOWN_NOTICE,
+    DEFAULT_ASK_WAIT_MS, MAX_ASK_WAIT_MS, MAX_RECOMMENDATION_BYTES, REQUIRED_ASK_WIND_DOWN_NOTICE,
 };
 use org_proto::chat::ConversationKind;
 use org_proto::msg::{
@@ -55,6 +55,16 @@ pub(super) fn validate_ask_inputs(
     {
         return Err(refusal(ErrorCode::TooLarge, "subject exceeds size limit"));
     }
+    if params
+        .recommendation
+        .as_deref()
+        .is_some_and(|s| json_string_len(s) > MAX_RECOMMENDATION_BYTES)
+    {
+        return Err(refusal(
+            ErrorCode::TooLarge,
+            "recommendation exceeds 1024 byte limit",
+        ));
+    }
     let meta_bytes = serde_json::to_vec(&params.meta)
         .map_err(|_| refusal(ErrorCode::InvalidRequest, "invalid meta"))?
         .len();
@@ -66,13 +76,12 @@ pub(super) fn validate_ask_inputs(
 
 pub(super) fn build_ask_card(
     questions: Vec<AskQuestion>,
-    required: bool,
     wait_ms: u64,
     wait_until: String,
     addressed_to: Option<Id>,
-    blocks: Option<String>,
-    approval: bool,
+    params: &ChatAskParams,
 ) -> AskCard {
+    let required = params.required;
     let has_defaults = questions.iter().any(|q| q.default_value.is_some());
     // ADR-0020 decision 14: defaults NEVER stand in for a required ask.
     let default_at = (!required && has_defaults).then(|| wait_until.clone());
@@ -94,15 +103,23 @@ pub(super) fn build_ask_card(
         wait_until,
         default_at,
         addressed_to: addressed_to.map(|id| id.as_str().to_owned()),
-        blocks: normalize_blocks(blocks.as_deref()),
-        approval,
+        blocks: normalize_blocks(params.blocks.as_deref()),
+        approval: params.approval,
         options: legacy_opts,
         default_option: legacy_default,
+        recommendation: normalize_recommendation(params.recommendation.as_deref()),
     }
 }
 
 pub(super) fn normalize_blocks(blocks: Option<&str>) -> Option<String> {
     blocks
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+pub(super) fn normalize_recommendation(recommendation: Option<&str>) -> Option<String> {
+    recommendation
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
