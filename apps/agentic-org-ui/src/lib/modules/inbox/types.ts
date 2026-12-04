@@ -5,6 +5,7 @@ export {
 	type InboxKind,
 	type InboxPerson
 } from '$lib/platform/workspace/inbox-types';
+import type { QuestionAnswer } from '$lib/platform/http/ask-questions';
 
 /** Recipient-state observations from the authorized Snoozed Chat Inbox. */
 export interface SnoozedChatCoverage {
@@ -19,6 +20,7 @@ export type InboxRequest =
 	| { type: 'deny'; reason: string }
 	| { type: 'reply'; text: string }
 	| { type: 'choose'; choice: string }
+	| { type: 'answer'; answers: QuestionAnswer[] }
 	| { type: 'dismiss' };
 
 export type InboxTab =

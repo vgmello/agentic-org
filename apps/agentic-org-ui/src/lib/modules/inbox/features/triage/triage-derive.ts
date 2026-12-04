@@ -3,6 +3,7 @@ import { familiarityInfo } from '$lib/platform/workspace/external-auth';
 import type { Area, Member, OrgSnapshot, Team, WorkItemSummary } from '$lib/proto';
 import {
 	deriveDecisionSpotlight,
+	optionRecommendation,
 	resolveDisplayLabel,
 	type SpotlightDecision
 } from '../../spotlight';
@@ -87,7 +88,7 @@ function resolveRecommendationTone(
 	urgent: boolean
 ): 'ok' | 'warn' | 'bad' | 'neutral' {
 	if (category === 'problem') return 'bad';
-	if (category === 'decision') return 'warn';
+	if (category === 'decision') return 'neutral';
 	if (category === 'approval') return 'ok';
 	if (category === 'work' && urgent) return 'warn';
 	return 'neutral';
@@ -193,7 +194,7 @@ function mapOpenDecision(decision: SpotlightDecision, maps: LookupMaps, nowMs: n
 	const createdIso = inbox?.created_at ?? work?.updated_at;
 	const openedIso = inbox?.created_at ?? work?.created_at ?? work?.updated_at;
 	const recommendation = inbox
-		? inbox.recommendation
+		? optionRecommendation(inbox)
 		: decision.recommendation !== decision.backgroundContext
 			? decision.recommendation
 			: undefined;
@@ -229,7 +230,7 @@ function mapOpenDecision(decision: SpotlightDecision, maps: LookupMaps, nowMs: n
 		hasProject: Boolean(links.resolvedProjectId),
 		why: decision.backgroundContext,
 		recommendation,
-		recommendationTone: inbox?.external_auth
+		recommendationTone: inbox
 			? decision.recTone
 			: resolveRecommendationTone(category, decision.urgent),
 		urgent: decision.urgent,
@@ -317,8 +318,8 @@ function mapNonOpenInboxItem(
 		projectName: refLabel(item.project, maps.projectNames),
 		hasProject: Boolean(links.resolvedProjectId),
 		why: item.why,
-		recommendation: item.recommendation,
-		recommendationTone: isHandled ? 'ok' : resolveRecommendationTone(item.kind, false),
+		recommendation: optionRecommendation(item),
+		recommendationTone: 'neutral',
 		urgent: false,
 		...(isHandled ? {} : { expiresAtIso: item.expires_at }),
 		clearsLabel: isHandled

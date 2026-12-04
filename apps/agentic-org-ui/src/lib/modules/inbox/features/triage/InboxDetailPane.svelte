@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { InboxRequest } from '../../types';
 	import { onDestroy, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
@@ -36,8 +37,7 @@
 		onSecondaryAction,
 		onArmDeny,
 		onCancelDeny,
-		onChoose,
-		onReply,
+		onInboxRequest,
 		onDefer,
 		onOpenCustomSnooze,
 		onUnsnooze
@@ -63,8 +63,7 @@
 		onSecondaryAction: (item: TriageItem) => void;
 		onArmDeny: (id: string) => void;
 		onCancelDeny: () => void;
-		onChoose: (item: TriageItem, choiceId: string, choiceLabel: string) => void;
-		onReply: (item: TriageItem, text: string) => void;
+		onInboxRequest: (item: TriageItem, request: InboxRequest) => void;
 		onDefer: (item: TriageItem, untilIso: string, note?: string) => void;
 		onOpenCustomSnooze: (item: TriageItem, from: HTMLElement | null) => void;
 		onUnsnooze: (item: TriageItem) => void;
@@ -354,6 +353,7 @@
 			/>
 
 			<InboxDetailDecisionActions
+				{highlighted}
 				{item}
 				{isBusy}
 				{controlsDisabled}
@@ -372,8 +372,7 @@
 				{onSecondaryAction}
 				{onArmDeny}
 				{onCancelDeny}
-				{onChoose}
-				{onReply}
+				{onInboxRequest}
 				{onDefer}
 				{onOpenCustomSnooze}
 				{onUnsnooze}
