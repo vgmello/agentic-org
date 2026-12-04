@@ -2,6 +2,7 @@ import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
 import { isRawUuid, resolveActorDisplayName } from '$lib/format';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
+import { decodeDeliveredBecause } from '$lib/platform/http/delivery-reason';
 import type { InboxItem, InboxKind, SnoozedChatCoverage } from './types';
 
 const PAGE_LIMIT = 100;
@@ -81,6 +82,8 @@ function mapSnoozedChatInboxItem(
 	existing?: InboxItem
 ): { item: InboxItem; rawSource?: string } {
 	const rawKind = asStr(r.kind) ?? 'msg';
+	const deliveredBecause =
+		decodeDeliveredBecause(r.delivered_because) ?? existing?.delivered_because;
 	const kind: InboxKind = existing?.kind ?? 'question';
 	const fromId = asStr(r.from_member_id) ?? 'unknown';
 	const rawDisplayName = asStr(r.from_display_name)?.trim();
@@ -130,7 +133,11 @@ function mapSnoozedChatInboxItem(
 			...(existing?.fromOpenInbox ? { fromOpenInbox: true } : {}),
 			snoozedChatMessageId: id,
 			kind,
-			source: existing?.source ?? (rawKind === 'request' ? 'Chat ask' : 'Chat message'),
+			source:
+				deliveredBecause === 'announcement' || rawKind === 'announcement'
+					? 'Chat announcement'
+					: (existing?.source ?? (rawKind === 'request' ? 'Chat ask' : 'Chat message')),
+			...(deliveredBecause ? { delivered_because: deliveredBecause } : {}),
 			title,
 			who,
 			team: existing?.team,
