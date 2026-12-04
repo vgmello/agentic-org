@@ -27,7 +27,6 @@
 <link rel="stylesheet" href="./v6/styles/updates.css">
 <link rel="stylesheet" href="./v6/styles/model-setup.css">
 <link rel="stylesheet" href="./v6/styles/organization.css">
-<link rel="stylesheet" href="./v6/styles/control-center.css">
 </head>
 <body>
 <div class="cozy-room" aria-hidden="true">
@@ -160,18 +159,6 @@
       </button>
   </section>
   <div class="foot">
-    <div class="cc-triggers" role="group" aria-label="Notifications and Control Center">
-      <button class="cc-trig" id="cc-notif-btn" type="button" data-cc-open="notifications" aria-expanded="false" aria-controls="cc-sheet" title="Notification Center (⇧⌘N)">
-        <svg class="ic ic16" aria-hidden="true"><use href="#i-bell"/></svg>
-        <span class="cc-trig-lbl">Alerts</span>
-        <span class="cc-trig-badge" id="cc-notif-badge" hidden>0</span>
-      </button>
-      <button class="cc-trig" id="cc-ctrl-btn" type="button" data-cc-open="control" aria-expanded="false" aria-controls="cc-sheet" title="Control Center (⇧⌘C)">
-        <svg class="ic ic16" aria-hidden="true"><use href="#i-adjustments"/></svg>
-        <span class="cc-trig-lbl">Control</span>
-        <span class="cc-trig-dot" id="cc-ctrl-dot" aria-hidden="true"></span>
-      </button>
-    </div>
     <div class="menu-wrap">
       <button class="acct" type="button" data-act="menu" data-id="acct" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-acct" aria-label="You · Owner, account menu" title="You · Owner">
         <span class="av av32" style="color:var(--tone-accent-ink)" aria-hidden="true">Y</span>
@@ -215,8 +202,6 @@
 </p>
 
 <div id="overlay-root"></div>
-<div class="cc-scrim" id="cc-scrim" hidden></div>
-<aside class="cc-sheet" id="cc-sheet" role="dialog" aria-modal="true" aria-label="Control Center and Notifications" hidden></aside>
 <div class="tess-panel-scrim" id="tess-panel-scrim" data-act="tess-close" hidden></div>
 <aside class="tess-panel" id="tess-panel" aria-label="Tess assistant" hidden></aside>
 <div class="cmdk-backdrop" id="cmdk-root" hidden>
