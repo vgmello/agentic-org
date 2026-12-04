@@ -1369,7 +1369,7 @@ table.tbl { width: 100%; border-collapse: collapse; text-align: left; }
 .c-trace-empty { color: var(--gray-400); }
 .c-trace-panel .c-steps { padding: 0; border-top: 0; gap: 6px; }
 
-/* Full-Screen Agent Analysis Mode (ball stays full size, shifted left; live execution + chat on right) */
+/* Full-Screen Agent Console (ball stays full size, shifted left; live execution + chat on right) */
 body.agent-focus-open #content { overflow: hidden; }
 .af-shell {
   --af-full-width: calc(100% - var(--content-start, 0px));

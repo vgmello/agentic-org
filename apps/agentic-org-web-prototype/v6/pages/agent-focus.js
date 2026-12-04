@@ -14,7 +14,7 @@ import {
   toggleEntryTrace,
 } from "./agent-profile.js";
 
-/* ---------------------------------------------------------------- Full-Screen Agent Analysis Mode
+/* ---------------------------------------------------------------- Full-Screen Agent Console
    Ball stays anchored on the left at full size (never shrunk); right pane shows live execution across
    Main Session, spawned Subagents, running Tools, plus Direct Session Chat, with Total Session Budget & Tech. */
 let focusState = null;
@@ -389,8 +389,8 @@ function focusRightColumnHtml(m, avail, state) {
   const view = state.view || "split";
 
   return `<section class="af-work-col is-view-${esc(view)}" id="af-work-col" aria-label="${esc(m.name)} live execution and session chat">
-    <header class="af-work-bar" role="toolbar" aria-label="Analysis Mode view controls">
-      <div class="af-view-seg" role="tablist" aria-label="Analysis layout">
+    <header class="af-work-bar" role="toolbar" aria-label="Console view controls">
+      <div class="af-view-seg" role="tablist" aria-label="Console layout">
         <button type="button" role="tab" aria-selected="${view === "split"}" data-af-view="split">Split view</button>
         <button type="button" role="tab" aria-selected="${view === "exec"}" data-af-view="exec">Execution only</button>
         <button type="button" role="tab" aria-selected="${view === "chat"}" data-af-view="chat">Chat only</button>
@@ -399,7 +399,7 @@ function focusRightColumnHtml(m, avail, state) {
         <button type="button" class="btn ghost icon sm icon-with-tooltip af-icon-toggle" id="af-trace-toggle" aria-pressed="${!!S.consoleTools}" aria-label="Show all traces">
           ${iconWithTooltip("Show all traces", "eye")}
         </button>
-        <button type="button" class="btn outline sm af-exit-btn" id="af-close-btn" aria-label="Exit Analysis Mode">
+        <button type="button" class="btn outline sm af-exit-btn" id="af-close-btn" aria-label="Exit Console">
           ${ic("minimize", "ic14")}<span>Exit</span>
         </button>
       </div>
@@ -629,7 +629,7 @@ function openAgentFocus(aid, triggerEl = null) {
 
   const overlay = document.createElement("div");
   overlay.id = "agent-focus-root";
-  overlay.innerHTML = `<section class="af-shell" role="dialog" aria-modal="true" aria-label="${esc(m.name)} Analysis Mode" data-agent="${esc(aid)}">
+  overlay.innerHTML = `<section class="af-shell" role="dialog" aria-modal="true" aria-label="${esc(m.name)} Console" data-agent="${esc(aid)}">
     <div class="af-stage"><div class="af-body">${focusLeftColumnHtml(m, sess, avail, initialExec)}${focusRightColumnHtml(m, avail, state)}</div></div>
   </section>`;
   (document.getElementById("content") || document.body).appendChild(overlay);
