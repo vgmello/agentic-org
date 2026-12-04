@@ -273,6 +273,7 @@ fn tess_is_never_offboarded_or_moved_and_never_sets_her_own_hiring() {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(11),
+                slug: None,
                 name: "Platform".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
@@ -339,6 +340,7 @@ fn tess_hires_into_any_team_only_while_the_owner_leaves_may_hire_on() {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(20),
+                slug: None,
                 name: "Platform".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),

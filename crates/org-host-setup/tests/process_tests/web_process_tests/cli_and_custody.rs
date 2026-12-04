@@ -341,7 +341,7 @@ fn exercise_people_agent_project_and_archive(
             "move",
             "--member",
             &person_id,
-            "--to-team-id",
+            "--to-team",
             root_team,
             "--if-match",
             "2",

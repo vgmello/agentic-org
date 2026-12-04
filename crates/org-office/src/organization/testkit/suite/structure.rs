@@ -23,6 +23,7 @@ fn create<E: ProjectsEngine, G>(bench: &Bench<E, G>, op: u64, command: &CreateTe
 fn named(team: u64, parent: Option<u64>, name: &str) -> CreateTeam {
     CreateTeam {
         id: id(team),
+        slug: None,
         name: name.into(),
         parent: parent.map(id),
     }
@@ -48,7 +49,7 @@ fn manager(
     manager: u64,
 ) -> UpdatePerson {
     UpdatePerson {
-        manager: Edit::Set(id(manager)),
+        manager: Edit::Set(id(manager).to_string()),
         ..UpdatePerson::new(id(person), bench.employee(person).meta.revision)
     }
 }
@@ -290,6 +291,19 @@ pub fn sibling_team_names_clash_ignoring_case_but_not_across_parents<E: Projects
     );
     // Under another parent the same name is fine.
     create(&bench, 4, &named(0x22, Some(0x21), "core"));
+    assert_eq!(bench.team(0x21).slug, "core");
+    assert_eq!(bench.team(0x22).slug, "core-2");
+    let mut duplicate = named(0x25, Some(TEAM), "Another team");
+    duplicate.slug = Some("core".into());
+    assert_eq!(
+        bench.refused(50, &duplicate).code,
+        RejectCode::AlreadyExists
+    );
+    duplicate.slug = Some("TEAM-12".into());
+    assert_eq!(
+        bench.refused(51, &duplicate).code,
+        RejectCode::InvalidRequest
+    );
     // Lines and lengths.
     let long = "x".repeat(201);
     for (op, name) in [(5, ""), (6, " Core"), (7, "two\nlines"), (8, long.as_str())] {
@@ -313,6 +327,22 @@ pub fn sibling_team_names_clash_ignoring_case_but_not_across_parents<E: Projects
     bench.done(15, &bench.archive(0x22));
     bench.done(16, &bench.archive(0x21));
     create(&bench, 17, &named(0x24, Some(TEAM), "core"));
+    // The reserved TEAM-number namespace must not block generated collision suffixes.
+    create(&bench, 52, &named(0x26, Some(TEAM), "Team"));
+    create(&bench, 53, &named(0x27, Some(0x23), "Team"));
+    create(&bench, 54, &named(0x28, Some(0x24), "東京"));
+    for n in [0x26, 0x27, 0x28] {
+        let slug = bench.team(n).slug;
+        bench.read(|snapshot| {
+            assert_eq!(
+                crate::organization::ops::team_ref(snapshot, &slug)
+                    .expect("slug resolves")
+                    .id,
+                id(n)
+            );
+            Ok(())
+        });
+    }
 }
 
 /// R7: an archived team takes no new team, move or person, and is not changed again.
@@ -823,22 +853,30 @@ pub fn only_the_owner_changes_structure<E: ProjectsEngine, G>(open: &dyn Fn() ->
             ..person_command(0x33, 0x21)
         },
     );
-    bench.unrecorded(
-        203,
-        &owner,
-        &UpdatePerson {
-            manager: Edit::Set(bad.clone()),
-            ..UpdatePerson::new(id(0x32), 1)
-        },
+    assert_eq!(
+        bench
+            .refused(
+                203,
+                &UpdatePerson {
+                    manager: Edit::Set(bad.to_string()),
+                    ..UpdatePerson::new(id(0x32), 1)
+                }
+            )
+            .code,
+        RejectCode::NotFound
     );
-    bench.unrecorded(
-        204,
-        &owner,
-        &MovePerson {
-            id: bad.clone(),
-            expected_revision: 1,
-            home_team: id(0x22),
-        },
+    assert_eq!(
+        bench
+            .refused(
+                204,
+                &MovePerson {
+                    id: bad.to_string(),
+                    expected_revision: 1,
+                    home_team: id(0x22).to_string(),
+                }
+            )
+            .code,
+        RejectCode::NotFound
     );
     bench.unrecorded(
         205,

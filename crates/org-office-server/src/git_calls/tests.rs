@@ -68,6 +68,7 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(200),
+                slug: None,
                 name: "Platform".into(),
                 owner_team_id: Some(root_team.clone()),
             }),
@@ -81,6 +82,7 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(208),
+                slug: None,
                 name: "Design".into(),
                 owner_team_id: Some(root_team.clone()),
             }),

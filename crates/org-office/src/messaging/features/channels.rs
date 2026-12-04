@@ -43,7 +43,7 @@ where
     }
     let all = all_conversations_including_auto(uow.view(), now_utc)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to list channels"))?;
-    if find_channel(&all, &slug).is_some() {
+    if !matches!(find_channel(&all, &slug), Ok(None)) {
         return Err(refusal(
             ErrorCode::AlreadyExists,
             format!("channel #{slug} already exists"),
@@ -142,7 +142,9 @@ where
 {
     let all = all_conversations_including_auto(uow.view(), now_utc)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to list channels"))?;
-    let Some(mut conv) = find_channel(&all, &params.channel) else {
+    let Some(mut conv) =
+        find_channel(&all, &params.channel).map_err(|e| refusal(e.code, e.message))?
+    else {
         return Err(refusal(ErrorCode::NotFound, "channel not found"));
     };
     if conv.archived {

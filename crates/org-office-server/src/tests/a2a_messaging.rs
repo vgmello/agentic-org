@@ -2263,6 +2263,7 @@ fn task140_persistent_mtls_low_latency_and_task143_hq_session_proxy_end_to_end()
         501,
         &org_proto::org::TeamCreateParams {
             command_id: hq.mint_id().to_string(),
+            slug: None,
             name: "InstantPush".into(),
             owner_team_id: Some(team_id.clone()),
         },

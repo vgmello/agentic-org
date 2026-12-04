@@ -73,7 +73,7 @@ pub const ORG_COMMANDS: &[Command] = &[Command {
     errors: READ_ERRORS,
     example: Example {
         input: "{}",
-        output: r#"{"position":{"epoch":1,"seq":2},"teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core","version":1}],"members":[{"id":"0193a5c0-0000-7000-8000-000000000002","kind":"person","name":"Owner","handle":"owner","home_team_id":"0193a5c0-0000-7000-8000-000000000001","owner":true,"version":1}]}"#,
+        output: r#"{"position":{"epoch":1,"seq":2},"teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core","slug":"core","version":1}],"members":[{"id":"0193a5c0-0000-7000-8000-000000000002","kind":"person","name":"Owner","handle":"owner","home_team_id":"0193a5c0-0000-7000-8000-000000000001","owner":true,"version":1}]}"#,
     },
 }];
 

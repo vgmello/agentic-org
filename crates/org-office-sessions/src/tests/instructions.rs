@@ -443,6 +443,7 @@ fn session_new_system_prompt(mut session: Box<dyn org_agent_runtime::Session>) -
 fn team(id: &str, name: &str, parent: Option<&str>, lead: Option<&str>) -> Team {
     Team {
         id: id.to_owned(),
+        slug: name.to_ascii_lowercase().replace(' ', "-"),
         name: name.to_owned(),
         owner_team_id: parent.map(str::to_owned),
         lead_member_id: lead.map(str::to_owned),

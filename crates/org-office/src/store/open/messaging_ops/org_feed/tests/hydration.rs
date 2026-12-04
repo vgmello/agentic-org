@@ -65,6 +65,7 @@ fn page_entities_match_snapshot_fields_and_preserve_deletions_owner_and_placemen
     for (n, status) in [(10, TeamStatus::Active), (11, TeamStatus::Archived)] {
         tx.put_team(&Team {
             id: id(n),
+            slug: format!("sample-team-{n}"),
             name: format!("Team {n}"),
             number: n,
             parent_team_id: None,

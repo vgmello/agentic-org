@@ -193,6 +193,7 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
                 &owner,
                 org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                     command_id: team_cmd_id,
+                    slug: None,
                     name: "Replicated Engineering".into(),
                     owner_team_id: None,
                 }),

@@ -56,6 +56,7 @@ fn project_task(fx: &WakeFixture, name: &str) -> ProjectTask {
             &fx.owner_id,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_id(),
+                slug: None,
                 name: format!("{name} Owners"),
                 owner_team_id: Some(root),
             }),

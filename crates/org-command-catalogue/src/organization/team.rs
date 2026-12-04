@@ -14,6 +14,7 @@ const TEAM_INSPECT_INPUT: &[Field] = &[Field::required(
 const TEAM_INSPECT_OUTPUT: &[Field] = &[
     Field::required("id", Type::String, "Team ID"),
     Field::required("name", Type::String, "Team name"),
+    Field::required("slug", Type::String, "Team slug"),
     Field::optional("owner_team_id", Type::String, "Parent team ID"),
     Field::optional("lead_member_id", Type::String, "Lead employee ID"),
     Field::required("version", Type::Integer, "Record revision"),
@@ -26,6 +27,7 @@ const TEAM_INSPECT_OUTPUT: &[Field] = &[
 
 const TEAM_CREATE_INPUT: &[Field] = &[
     Field::required("name", Type::String, "New team name"),
+    Field::optional("slug", Type::String, "Unique slug; derived when omitted"),
     Field::optional("parent_team_id", Type::String, "Parent team UUIDv7"),
 ];
 
@@ -146,7 +148,7 @@ pub const TEAM_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: "{}",
-            output: r#"[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core","version":1}]"#,
+            output: r#"[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core","slug":"core","version":1}]"#,
         },
     },
     Command {
@@ -161,7 +163,7 @@ pub const TEAM_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: r#"{"team":"Core"}"#,
-            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core","version":1,"members":[{"id":"0193a5c0-0000-7000-8000-000000000002","name":"Owner","handle":"owner","kind":"person","owner":true,"presence":"offline","revision":1,"teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}]}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core","slug":"core","version":1,"members":[{"id":"0193a5c0-0000-7000-8000-000000000002","name":"Owner","handle":"owner","kind":"person","owner":true,"presence":"offline","revision":1,"teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}]}"#,
         },
     },
     Command {

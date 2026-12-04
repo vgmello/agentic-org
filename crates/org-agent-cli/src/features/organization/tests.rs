@@ -39,7 +39,7 @@ impl OfficeTransport for Stub {
         Ok(match method {
             "org.snapshot" => json!({
                 "position": {"epoch": 1, "seq": 2},
-                "teams": [{"id": CORE, "name": "Core", "version": 7}],
+                "teams": [{"id": CORE, "name": "Core", "slug": "core", "version": 7}],
                 "members": [{"id": ADA, "kind": "person", "name": "Ada", "owner": false, "version": 3}]
             }),
             "who" => json!({"members": [card("Ada", "person")]}),

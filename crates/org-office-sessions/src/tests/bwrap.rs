@@ -55,6 +55,7 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
                 &me,
                 org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                     command_id: new_uuid_v7(),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(root_team_id.clone()),
                 }),

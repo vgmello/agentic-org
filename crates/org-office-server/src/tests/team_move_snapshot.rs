@@ -89,6 +89,7 @@ fn org(office: &Office, owner: &str, command: OrgCommand) -> Option<String> {
 fn create_team(office: &Office, owner: &str, name: &str, parent: &str) -> String {
     let params = TeamCreateParams {
         command_id: office.mint_id().to_string(),
+        slug: None,
         name: name.into(),
         owner_team_id: Some(parent.into()),
     };

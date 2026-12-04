@@ -285,6 +285,43 @@ pub fn is_slug(text: &str) -> bool {
     text.len() <= 64 && parts_ok
 }
 
+/// Team slugs cannot occupy the stable UUID or numbered TEAM-key namespaces.
+pub(crate) fn is_team_slug(text: &str) -> bool {
+    is_slug(text)
+        && !is_stable_id(text)
+        && !text
+            .strip_prefix("team-")
+            .is_some_and(|n| n.parse::<u64>().is_ok())
+}
+
+pub fn derive_slug(name: &str, fallback: &str) -> String {
+    let mut out = String::new();
+    let mut prev_hyphen = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_hyphen = false;
+        } else if !out.is_empty() && !prev_hyphen {
+            out.push('-');
+            prev_hyphen = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.len() > 56 {
+        out.truncate(56);
+        while out.ends_with('-') {
+            out.pop();
+        }
+    }
+    if out.is_empty() {
+        fallback.to_owned()
+    } else {
+        out
+    }
+}
+
 /// The characters and length every handle has, whoever checks it: 1 to
 /// [`MAX_HANDLE_BYTES`] ASCII letters, digits, `-`, `_` and `.`, starting with a letter or
 /// digit. The one copy of that rule; [`is_handle`] and the office's check of an agent's

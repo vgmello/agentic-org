@@ -851,6 +851,7 @@ fn snapshot_and_changes_round_trip_and_unknown_changes_are_tolerated() {
         position: Position { epoch: 1, seq: 7 },
         teams: vec![Team {
             id: "t1".into(),
+            slug: "product".into(),
             name: "Product".into(),
             owner_team_id: None,
             lead_member_id: Some("a1".into()),
@@ -1431,6 +1432,7 @@ fn the_changes_of_a_member_move_that_leaves_a_led_team_have_these_wire_shapes() 
             OrgChange::TeamUpserted {
                 team: Team {
                     id: "t1".into(),
+                    slug: "platform".into(),
                     name: "Platform".into(),
                     owner_team_id: None,
                     lead_member_id: None,
@@ -1450,7 +1452,7 @@ fn the_changes_of_a_member_move_that_leaves_a_led_team_have_these_wire_shapes() 
                     "id": "a1", "kind": "agent", "name": "Ada", "handle": "ada",
                     "home_team_id": "t2", "version": 2}},
                 {"type": "team_upserted", "team": {
-                    "id": "t1", "name": "Platform", "version": 3}},
+                    "id": "t1", "slug": "platform", "name": "Platform", "version": 3}},
             ],
         })
     );

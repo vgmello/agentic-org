@@ -1004,7 +1004,7 @@ fn org_preflight_checks_the_call_apply_sends() {
             .unwrap_or_else(|e| panic!("{command}: {e:?}"))
             .call
     };
-    let manager = serde_json::json!({ "member": person, "reports_to_member_id": fx.owner });
+    let manager = serde_json::json!({ "member": person, "reports_to": fx.owner });
     assert_eq!(
         preflight("person update", manager, Some(1)),
         "member.set_reports_to"
@@ -1016,6 +1016,7 @@ fn org_preflight_checks_the_call_apply_sends() {
             &fx.owner,
             org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                 command_id: test_uuid(901),
+                slug: None,
                 name: "Design".into(),
                 owner_team_id: Some(fx.team_id.clone()),
             }),
@@ -1024,7 +1025,7 @@ fn org_preflight_checks_the_call_apply_sends() {
         .unwrap()
         .id
         .unwrap();
-    let moved = serde_json::json!({ "member": person, "to_team_id": other_team });
+    let moved = serde_json::json!({ "member": person, "to_team": other_team });
     assert_eq!(preflight("person move", moved, Some(1)), "member.move");
 }
 

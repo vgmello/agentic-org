@@ -780,6 +780,7 @@ fn p1_2_p2_5_p2_7_preflight_blocks_hire_bypass_owner_drift_cross_dm_builtins_and
             &h.owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_id(),
+                slug: None,
                 name: "Beta".into(),
                 owner_team_id: None,
             }),
@@ -1784,6 +1785,7 @@ fn pass3_non_tess_dm_fails_closed_and_builtin_move_status_rejected() {
             &h.owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_id(),
+                slug: None,
                 name: "TargetTeam".into(),
                 owner_team_id: None,
             }),

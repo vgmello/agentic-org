@@ -583,24 +583,14 @@ fn format_parsing_rejects_bogus_format_and_mismatched_office() {
         assert!(transport.calls.is_empty(), "{bad:?}");
     }
 
-    // 4. `--office-id <sat>` mismatching targeted office fails exit 2 BEFORE hiring with hint.
+    // 4. `--office <sat>` mismatching targeted office fails exit 2 BEFORE hiring with hint.
     for target_office in [None, Some("hq-1")] {
         let mut transport = HireAndBindTransport::new();
         let (mut ctx, _) = captured(Modes::default(), Terminal::piped(), &[]);
         let err = execute_hire_and_bind(
             words(&[
-                "hr",
-                "hire",
-                "--team",
-                "T1",
-                "--name",
-                "Ada",
-                "--handle",
-                "ada",
-                "--reason",
-                "r",
-                "--office-id",
-                "sat-1",
+                "hr", "hire", "--team", "T1", "--name", "Ada", "--handle", "ada", "--reason", "r",
+                "--office", "sat-1",
             ]),
             HireBindOptions {
                 workspace: &ws,
@@ -619,14 +609,14 @@ fn format_parsing_rejects_bogus_format_and_mismatched_office() {
             "must never leave an orphan hire"
         );
         let help = err.help().unwrap();
-        assert!(help.contains("hr hire --office-id sat-1"), "{help}");
+        assert!(help.contains("hr hire --office sat-1"), "{help}");
         assert!(
             help.contains("agent bind --member <employee-id> --office sat-1 --workspace '"),
             "{help}"
         );
     }
 
-    // Matching `--office-id` and `target_office` proceeds cleanly.
+    // Matching `--office` and `target_office` proceeds cleanly.
     let mut transport = HireAndBindTransport::new();
     let (mut ctx, _) = captured(Modes::default(), Terminal::piped(), &[]);
     execute_hire_and_bind(
@@ -641,7 +631,7 @@ fn format_parsing_rejects_bogus_format_and_mismatched_office() {
             "ada",
             "--reason",
             "same office",
-            "--office-id",
+            "--office",
             "0193a5c0-0000-7000-8000-000000000009",
         ]),
         HireBindOptions {

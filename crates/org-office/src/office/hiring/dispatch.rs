@@ -102,7 +102,7 @@ impl Office {
         route_calls!(self, request, member, handle_write, {
             HrHireDraft => |actor, p| self.run_hire_feature(&p.command_id, actor, DraftHire {
                 id: parse_id(&p.request_id, "request_id")?,
-                home_team: parse_id(&p.home_team_id, "home_team_id")?,
+                home_team: p.home_team_id,
                 role: opt_id(p.role_id.as_deref(), "role_id")?,
                 proposal: proposal_from_wire(p.proposal)?,
                 reason: p.reason,
@@ -116,7 +116,7 @@ impl Office {
             HrHire => |actor, p| self.run_hire_feature(&p.command_id, actor, HireAgent {
                 request_id: parse_id(&p.request_id, "request_id")?,
                 employee_id: parse_id(&p.employee_id, "employee_id")?,
-                home_team: parse_id(&p.home_team_id, "home_team_id")?,
+                home_team: p.home_team_id,
                 role: opt_id(p.role_id.as_deref(), "role_id")?,
                 proposal: proposal_from_wire(p.proposal)?,
                 reason: p.reason,

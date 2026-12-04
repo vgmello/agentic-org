@@ -33,6 +33,7 @@ fn team(office: &Office, owner: &str, name: &str, parent: &str) -> String {
             owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(9_000 + u64::from(name.len() as u32)),
+                slug: None,
                 name: name.into(),
                 owner_team_id: Some(parent.into()),
             }),

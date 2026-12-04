@@ -781,6 +781,7 @@ fn team_create(
 ) -> Result<org_proto::org::CommandAccepted, org_client::ClientError> {
     client.call::<org_proto::org::TeamCreate>(&org_proto::org::TeamCreateParams {
         command_id: command.into(),
+        slug: None,
         name: name.into(),
         owner_team_id: Some(TOP_TEAM.into()),
     })

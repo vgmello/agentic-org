@@ -30,6 +30,7 @@ pub(super) fn team_map(team: &Team) -> Map<String, Value> {
     let mut map = Map::new();
     map.insert("id".into(), json!(team.id));
     map.insert("name".into(), json!(team.name));
+    map.insert("slug".into(), json!(team.slug));
     if let Some(parent) = &team.owner_team_id {
         map.insert("owner_team_id".into(), json!(parent));
     }
