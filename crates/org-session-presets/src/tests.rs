@@ -84,11 +84,11 @@ fn operator_shell_accepts_literal_quoted_arguments_and_denies_other_commands() {
     let ws = SpecPath::try_from("/tmp/preset-ws").unwrap();
     let preset = PermissionPreset::OperatorSandboxed;
     let cfg = build_session_policy(preset, true, &ws, None, &[], 1).unwrap();
-    let decide = |command: &str| {
+    let decide = |command: &str, escalation| {
         let mut req = ApprovalRequest::new(
             ApprovalId::new("operator-shell"),
             ApprovalKind::Command,
-            Escalation::None,
+            escalation,
             "run_command",
             json!({ "CommandLine": command }),
         );
@@ -109,7 +109,7 @@ fn operator_shell_accepts_literal_quoted_arguments_and_denies_other_commands() {
         r#"agent-os msg reply --body "a; b & c | d < e > f""#,
     ] {
         assert_eq!(
-            decide(command),
+            decide(command, Escalation::None),
             EscalationDisposition::AllowByPolicy,
             "{command:?}"
         );
@@ -134,9 +134,21 @@ fn operator_shell_accepts_literal_quoted_arguments_and_denies_other_commands() {
         "agent-os inbox 'unclosed",
         "agent-os inbox \"unclosed",
     ] {
-        assert!(
-            matches!(decide(command), EscalationDisposition::AutoDeny { reason } if reason.contains("agent-os")),
-            "{command:?}"
-        );
+        for escalation in [
+            Escalation::None,
+            Escalation::PermissionChange,
+            Escalation::Unknown,
+        ] {
+            assert!(
+                matches!(decide(command, escalation), EscalationDisposition::AutoDeny { reason } if reason.contains("agent-os")),
+                "{command:?}, {escalation:?}"
+            );
+        }
+    }
+    for escalation in [Escalation::PermissionChange, Escalation::Unknown] {
+        assert!(matches!(
+            decide("agent-os task list", escalation),
+            EscalationDisposition::EscalateToOwner { .. }
+        ));
     }
 }
