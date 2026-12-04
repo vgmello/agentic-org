@@ -89,9 +89,9 @@ pub struct CredentialMetadata {
 
 /// Redacts active secrets and every known secret shape (`ENROLL-3`). Kept for callers of the
 /// public credentials API; it is the crate's single redaction choke-point,
-/// [`crate::redact::redact_text`], and nothing else.
+/// [`org_redact::redact_text`], and nothing else.
 pub fn redact_secrets(text: &str, active_secrets: &[&str]) -> String {
-    crate::redact::redact_text(text, active_secrets)
+    org_redact::redact_text(text, active_secrets)
 }
 
 /// Validates a pasted callback/auth code from the browser (`ENROLL-2`): strictly printable ASCII,
@@ -114,7 +114,7 @@ pub fn validate_pasted_code(code: &str) -> Result<&str, EnrollmentVaultError> {
     Ok(trimmed)
 }
 
-pub(crate) fn is_safe_id(id: &str) -> bool {
+pub fn is_safe_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -122,7 +122,7 @@ pub(crate) fn is_safe_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-pub(crate) fn random_hex(num_bytes: usize) -> Result<String, EnrollmentVaultError> {
+pub fn random_hex(num_bytes: usize) -> Result<String, EnrollmentVaultError> {
     let mut bytes = vec![0u8; num_bytes];
     SystemRandom::new()
         .fill(&mut bytes)
@@ -134,18 +134,18 @@ pub(crate) fn random_hex(num_bytes: usize) -> Result<String, EnrollmentVaultErro
     Ok(out)
 }
 
-pub(crate) fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
-pub(crate) fn rfc3339_now() -> String {
+pub fn rfc3339_now() -> String {
     format_rfc3339_ms(now_ms())
 }
 
-pub(crate) fn format_rfc3339_ms(ms: u64) -> String {
+pub fn format_rfc3339_ms(ms: u64) -> String {
     let secs = ms / 1000;
     let millis = ms % 1000;
     let days = (secs / 86_400) as i64;

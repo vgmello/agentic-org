@@ -2197,13 +2197,14 @@ dependencies = [
  "org-observability",
  "org-office",
  "org-office-sqlite",
- "org-pki",
  "org-platform",
  "org-process",
  "org-proto",
  "org-redact",
+ "org-session-auth",
  "org-session-instructions",
  "org-session-presets",
+ "org-session-telemetry",
  "org-subscription-usage",
  "org-supervise",
  "org-turn-attachments",
@@ -2339,6 +2340,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "org-session-auth"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "org-agent-runtime",
+ "org-agent-runtime-acp",
+ "org-agent-runtime-claude",
+ "org-agent-runtime-codex",
+ "org-office",
+ "org-pki",
+ "org-platform",
+ "org-proto",
+ "org-redact",
+ "org-subscription-usage",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "org-session-instructions"
 version = "0.0.0"
 dependencies = [
@@ -2358,6 +2381,18 @@ dependencies = [
  "org-office",
  "org-platform",
  "org-proto",
+ "serde_json",
+]
+
+[[package]]
+name = "org-session-telemetry"
+version = "0.0.0"
+dependencies = [
+ "org-agent-runtime",
+ "org-platform",
+ "org-proto",
+ "org-redact",
+ "ring",
  "serde_json",
 ]
 

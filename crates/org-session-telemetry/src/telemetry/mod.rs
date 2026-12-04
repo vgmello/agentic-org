@@ -11,10 +11,17 @@ use std::time::Instant;
 use org_agent_runtime::{Usage, UsageScope};
 use org_proto::telemetry::TurnTelemetrySample;
 
-use crate::credentials::now_ms;
-use crate::redact::redact_text;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) mod denials;
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+use org_redact::redact_text;
+
+mod denials;
 #[cfg(test)]
 mod tests;
 
@@ -598,7 +605,7 @@ impl TelemetryCollector {
 /// Lightweight pump-owned handle recording turn latency, tokens, RSS, and sandbox denials
 /// without ever holding coarse locks across OS process inspection (`TASK-136`).
 #[derive(Clone)]
-pub(crate) struct PumpTelemetry {
+pub struct PumpTelemetry {
     pub collector: Arc<TelemetryCollector>,
     pub sample_rss: Arc<dyn Fn(u32) -> Option<u64> + Send + Sync>,
     pub child_pid: Option<u32>,
@@ -607,7 +614,7 @@ pub(crate) struct PumpTelemetry {
 }
 
 impl PumpTelemetry {
-    pub(crate) fn on_turn_started(&self, emp_id: &str) {
+    pub fn on_turn_started(&self, emp_id: &str) {
         self.collector.record_turn_started(
             emp_id,
             self.active_model.as_deref(),
@@ -616,11 +623,11 @@ impl PumpTelemetry {
         );
     }
 
-    pub(crate) fn on_usage(&self, emp_id: &str, run_id: &str, usage: &Usage) {
+    pub fn on_usage(&self, emp_id: &str, run_id: &str, usage: &Usage) {
         self.collector.record_usage(emp_id, run_id, usage);
     }
 
-    pub(crate) fn on_auto_deny(
+    pub fn on_auto_deny(
         &self,
         emp_id: &str,
         tool: &str,
@@ -631,7 +638,7 @@ impl PumpTelemetry {
             .record_auto_deny(emp_id, tool, tool_use_id, reason);
     }
 
-    pub(crate) fn on_action_denied(
+    pub fn on_action_denied(
         &self,
         emp_id: &str,
         tool: &str,
@@ -642,12 +649,12 @@ impl PumpTelemetry {
             .record_action_denied(emp_id, tool, tool_use_id, message);
     }
 
-    pub(crate) fn on_notice(&self, emp_id: &str, text: &str) {
+    pub fn on_notice(&self, emp_id: &str, text: &str) {
         self.collector.record_denial_notice(emp_id, text);
     }
 
     /// Samples child process-tree RSS unlocked and finalizes the completed turn telemetry record.
-    pub(crate) fn on_turn_ended(&self, emp_id: &str, succeeded: bool, errors: &[String]) {
+    pub fn on_turn_ended(&self, emp_id: &str, succeeded: bool, errors: &[String]) {
         self.collector.record_turn_end_denial_errors(emp_id, errors);
         let rss_bytes = self.child_pid.and_then(|pid| (self.sample_rss)(pid));
         self.collector
