@@ -24,7 +24,7 @@
 #main .chat > .chmain { grid-column: 2; grid-row: 2; }
 /* The shared interior header (operations.css) is a grid; Chat names its areas so the list button,
    drawer button, title and actions keep their places at every width. */
-#main .chat > .chhead { grid-column: 2 / -1; grid-row: 1; padding-inline: 24px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions"; align-items: start; column-gap: 12px; }
+#main .chat > .chhead { grid-column: 2 / -1; grid-row: 1; padding: 8px 24px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions"; align-items: center; column-gap: 12px; }
 #main .chat:not(.list-overlay)::before {
   content: "";
   grid-column: 1 / -1;
@@ -118,17 +118,17 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 /* "Back to Kai" above an agents' conversation's title: the way back to the agent page it was opened from. */
 .chat .chat-back { display: inline-flex; align-items: center; gap: 2px; justify-self: start; min-height: 24px; margin-inline-start: -4px; padding-inline: 2px 6px; border-radius: var(--radius-md); font-size: var(--fs-sm); font-weight: 500; color: var(--gray-300); text-decoration: none; }
 .chat .chat-back:hover { color: var(--white); background: var(--hover); }
-.chat .chat-heading h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.3; }
+#main .chat .chat-heading h1 { font-size: clamp(1.2rem, 1.75vw, 1.45rem); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.25; }
 /* Title line: "#agentic-org-v1 | Shipping the first release". The description is muted, regular weight, centred on
    the title, takes the width up to the header actions and wraps (never truncates). The divider matches the other
    page headers: a 1 px muted line about 0.9em of the title tall, with 12 px either side. */
 .chat .chat-heading { flex: 1 1 auto; }
 .chat .chat-titleline { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
 .chat .chat-titleline > h1 { flex: 0 1 auto; max-width: 100%; }
-.chat .chat-desc-sep { flex: none; align-self: center; width: 1px; height: 18px; margin-inline: 12px; background: var(--toolbar-divider-color); }
+.chat .chat-desc-sep { flex: none; align-self: center; width: 1px; height: 15px; margin-inline: 12px; background: var(--toolbar-divider-color); }
 /* Beside the title while it fits there in at most two lines; otherwise it goes under the title, full width, without
    the divider (.desc-below, measured). */
-.chat .chat-desc { flex: 1 1 8rem; min-width: 0; font-size: var(--fs-base); font-weight: 400; line-height: 1.4; color: var(--gray-400); overflow-wrap: anywhere; }
+.chat .chat-desc { flex: 1 1 8rem; min-width: 0; font-size: var(--fs-sm); font-weight: 400; line-height: 1.4; color: var(--gray-400); overflow-wrap: anywhere; }
 #main .chat.desc-below .chat-desc-sep { display: none; }
 #main .chat.desc-below .chat-desc { flex-basis: 100%; padding-block: 2px; }
 /* Topic, project and members stay on one line under the title. When that line would be cut off (.ctx-overflow,
