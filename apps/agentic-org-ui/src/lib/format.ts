@@ -1,7 +1,16 @@
 import type { WorkItemSummary } from '$lib/proto';
 
+const RAW_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Names supplied by the wire may actually be unresolved identifiers. */
+export function isDisplayName(name: string | undefined, id?: string): name is string {
+	const trimmed = name?.trim();
+	return Boolean(trimmed && trimmed !== id && !RAW_UUID_RE.test(trimmed));
+}
+
 /** Up to two capital letters for an avatar: the first letters of the first and last word. */
 export function initialsOf(name: string): string {
+	if (!isDisplayName(name)) return '?';
 	const parts = name.trim().split(/\s+/).filter(Boolean);
 	if (parts.length === 0) return '?';
 	const first = [...parts[0]][0];
@@ -11,6 +20,7 @@ export function initialsOf(name: string): string {
 
 /** Two-letter badge initials: first two letters for single-word names, first+last for multi-word names. */
 export function badgeInitials(name: string): string {
+	if (!isDisplayName(name)) return '?';
 	const parts = name.trim().split(/\s+/).filter(Boolean);
 	if (parts.length === 0) return '?';
 	if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();

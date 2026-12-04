@@ -6,6 +6,7 @@ import {
 import { asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
 import { normalizeOptions, normalizeQuestions } from '$lib/platform/http/ask-questions';
 import { chatThreadRootId } from '$lib/proto-chat';
+import { isDisplayName } from '$lib/format';
 import { decodeMessageAttachments } from './http-wire-attachments';
 import {
 	ANNOUNCEMENT_REASONS,
@@ -327,7 +328,7 @@ function resolveSender(r: Rec): { from: string; entry?: DirectoryEntry } {
 		senderKind === 'office' || senderKind === 'system'
 			? 'office'
 			: (senderId ?? senderName ?? 'unknown');
-	if (!senderId || !senderName || !isMemberSenderKind(senderKind)) {
+	if (!senderId || !isDisplayName(senderName, senderId) || !isMemberSenderKind(senderKind)) {
 		return { from };
 	}
 	return {
@@ -361,7 +362,10 @@ export function mapMessage(
 	const rawKind = asStr(r.kind) ?? 'msg';
 	const kind: MessageKind = MSG_KINDS.has(rawKind) ? (rawKind as MessageKind) : 'unknown';
 	const { from, entry: sender } = resolveSender(r);
-	const senderDisplayName = asStr(r.sender_display_name);
+	const rawSenderDisplayName = asStr(r.sender_display_name);
+	const senderDisplayName = isDisplayName(rawSenderDisplayName, asStr(r.sender_employee_id))
+		? rawSenderDisplayName
+		: undefined;
 	const rawBody = asStr(r.body);
 	const message: ChatMessage = {
 		id,

@@ -285,6 +285,8 @@ function mapNonOpenInboxItem(
 	nowMs: number
 ): TriageItem {
 	const member = maps.memberMap.get(item.who.id);
+	const actorName =
+		resolveDisplayLabel(item.who.name, item.who.id, member?.name) ?? 'Unknown member';
 	const isAgent = item.who.kind === 'agent';
 	const links = resolveWorkLinks({
 		rawOpenPath: item.open?.path,
@@ -308,8 +310,8 @@ function mapNonOpenInboxItem(
 		kindDisplay: `${KIND_WORD[item.kind]} · ${item.source}`,
 		typeLabel: item.source,
 		actorId: item.who.id,
-		actorName: item.who.name,
-		actorInitials: initialsOf(item.who.name),
+		actorName,
+		actorInitials: initialsOf(actorName),
 		actorRole: resolveMemberRole(member, isAgent, teamLabel(item.team, maps)),
 		isAgent,
 		teamId: item.team?.id,

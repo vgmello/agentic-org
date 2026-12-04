@@ -1,4 +1,4 @@
-import { badgeInitials, relativeAge } from '$lib/format';
+import { badgeInitials, isDisplayName, relativeAge } from '$lib/format';
 import { memberById } from '$lib/modules/organization/model';
 import {
 	familiarityInfo,
@@ -53,28 +53,20 @@ function formatExpiryBadge(iso: string, nowMs: number, source?: string): string 
 	return replyCutoff ? 'Reply cutoff tomorrow' : 'Expires tomorrow';
 }
 
-const RAW_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function looksLikeRawId(name: string | undefined, id: string | undefined): boolean {
-	const trimmed = name?.trim() ?? '';
-	if (!trimmed) return true;
-	if (id && trimmed === id) return true;
-	return RAW_UUID_RE.test(trimmed);
-}
-
 /** A wire name, or the snapshot's name when the wire sent only an id; never a raw id. */
 export function resolveDisplayLabel(
 	rawName: string | undefined,
 	rawId: string | undefined,
 	resolvedName: string | undefined
 ): string | undefined {
-	return looksLikeRawId(rawName, rawId) ? resolvedName : rawName;
+	if (isDisplayName(rawName, rawId)) return rawName;
+	return isDisplayName(resolvedName, rawId) ? resolvedName : undefined;
 }
 
 function resolveInboxEntityNames(item: InboxItem, snapshot: OrgSnapshot) {
 	const resolvedMember = memberById(snapshot, item.who.id);
 	const actorName =
-		resolveDisplayLabel(item.who.name, item.who.id, resolvedMember?.name) ?? item.who.name;
+		resolveDisplayLabel(item.who.name, item.who.id, resolvedMember?.name) ?? 'Unknown member';
 	const resolvedProject = item.project?.id
 		? (snapshot.projects ?? []).find((p) => p.id === item.project!.id)
 		: undefined;

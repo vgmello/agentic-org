@@ -1,4 +1,5 @@
 import { KIND_WORD, type InboxItem, type InboxScope, type InboxTab } from './types';
+import { isDisplayName } from '$lib/format';
 
 /** The most urgent first: items that lapse soonest, then the newest. */
 export function sortOpen(items: InboxItem[]): InboxItem[] {
@@ -85,6 +86,12 @@ export function neighbour(list: InboxItem[], id: string): InboxItem | undefined 
 
 /** "Kai Lindqvist · Platform · Atlas": who, then where. */
 export const whoLine = (item: InboxItem): string =>
-	[item.who.name, item.team?.name, item.project?.name].filter(Boolean).join(' · ');
+	[
+		isDisplayName(item.who.name, item.who.id) ? item.who.name : 'Unknown member',
+		item.team?.name,
+		item.project?.name
+	]
+		.filter(Boolean)
+		.join(' · ');
 
 export const kindLabel = (item: InboxItem): string => `${KIND_WORD[item.kind]} · ${item.source}`;

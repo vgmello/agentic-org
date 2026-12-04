@@ -222,6 +222,35 @@ describe('highlightSegments', () => {
 });
 
 describe('triage model derivation, filtering, grouping and neighbour selection', () => {
+	it('resolves historical actors from persisted names, never UUIDs', () => {
+		const id = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const snapshot = {
+			...SNAPSHOT,
+			members: SNAPSHOT.members.map((member) =>
+				member.id === 'ada' && member.agent
+					? {
+							...member,
+							id,
+							name: 'Former Agent',
+							agent: { ...member.agent, status: 'offboarded' as const }
+						}
+					: member
+			)
+		};
+		for (const state of ['open', 'handled', 'snoozed'] as const) {
+			const item: InboxItem = {
+				...INBOX_ITEMS[0],
+				state,
+				who: { id, name: id, kind: 'agent' }
+			};
+			const [resolved] = deriveTriageItems([], snapshot, 'owner', [item], NOW);
+			expect(resolved?.actorName).toBe('Former Agent');
+			expect(resolved?.actorInitials).toBe('FA');
+			const [unknown] = deriveTriageItems([], SNAPSHOT, 'owner', [item], NOW);
+			expect(unknown?.actorName).toBe('Unknown member');
+			expect(unknown?.actorInitials).toBe('UM');
+		}
+	});
 	it('renders structured approval questions and Dismiss together after the reply cutoff', () => {
 		const [item] = deriveTriageItems(
 			[],

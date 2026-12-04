@@ -1,4 +1,4 @@
-import { badgeInitials, relativeAge } from '$lib/format';
+import { badgeInitials, isDisplayName, relativeAge } from '$lib/format';
 import { memberById } from '$lib/modules/organization/model';
 import type { Member, OrgSnapshot, WorkItemSummary } from '$lib/proto';
 import type { InboxItem } from './types';
@@ -221,7 +221,7 @@ export function workItemToSpotlight(
 ): SpotlightDecision {
 	const actor: Member | undefined =
 		memberById(snapshot, item.assignee_id) ?? memberById(snapshot, item.created_by);
-	const actorName = actor?.name ?? 'Team member';
+	const actorName = isDisplayName(actor?.name, actor?.id) ? actor.name : 'Team member';
 	const projectName =
 		(item.project_id ? projects.get(item.project_id)?.name : undefined) ?? 'Organization';
 	const kind = classifyWorkSpotlightKind(item);

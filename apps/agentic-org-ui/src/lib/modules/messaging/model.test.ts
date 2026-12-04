@@ -13,6 +13,8 @@ import {
 	org
 } from './testkit';
 import { tick } from './testing/chat-engine';
+import { mapMessage } from './http-wire';
+import { chatContext, nameOf } from './model-sidebar';
 import {
 	acceptedWords,
 	activityRows,
@@ -47,6 +49,35 @@ import {
 	PRESENCE_WORD,
 	waitingFor
 } from './model';
+
+it('does not allow an unresolved wire sender label to replace a former member name', () => {
+	const id = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+	const decoded = mapMessage(
+		{ id: 'historical', sender_employee_id: id, sender_display_name: id, sender_kind: 'agent' },
+		'c-1',
+		new Set()
+	);
+	expect(decoded?.message.from).toBe(id);
+	expect(decoded?.sender).toBeUndefined();
+	expect(decoded?.senderDisplayName).toBeUndefined();
+	const snapshot = {
+		...org,
+		members: org.members.map((member) =>
+			member.id === 'sam' && member.agent
+				? {
+						...member,
+						id,
+						name: 'Former Agent',
+						agent: { ...member.agent, status: 'offboarded' as const }
+					}
+				: member
+		)
+	};
+	const context = chatContext(snapshot, { now: NOW });
+	expect(nameOf(context, id)).toBe('Former Agent');
+	expect(context.members.find((member) => member.id === id)?.former).toBe(true);
+	expect(nameOf(ctxAs(), id)).toBe('Someone');
+});
 
 const ctx = ctxAs();
 
