@@ -223,9 +223,11 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .msgs {
   --chat-sticky-bg: #FFFFFF;
+  background: #FFFFFF !important;
 }
 #main .chat[data-chat-surface="light"] > .thread .msgs {
   --chat-sticky-bg: #FAFBFD;
+  background: #FAFBFD !important;
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) :is(.btn.primary, .compose button[type="submit"].primary) {
   background: #1D4ED8;
@@ -235,6 +237,13 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) :is(.btn.primary, .compose button[type="submit"].primary):hover {
   background: #1E40AF;
   color: #FFFFFF;
+}
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .btn.ghost {
+  color: #334155 !important;
+}
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .btn.ghost:hover {
+  background: rgba(29, 28, 29, 0.06) !important;
+  color: #1D1C1D !important;
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .btn.outline {
   background: #FFFFFF;
@@ -315,9 +324,9 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 .chat .chlist { display: flex; flex-direction: column; gap: 4px; padding: 12px; }
 .chat .chlist nav h2 { padding: 16px 8px 4px; }
 .chat .chlist ul { display: grid; gap: 2px; }
-.chat .chlist a { min-height: 36px; padding: 6px 8px; gap: 8px; color: color-mix(in srgb, var(--gray-300) 76%, var(--white)); font-weight: 400; }
-.chat .chlist a .ic16 { flex: none; color: color-mix(in srgb, var(--gray-400) 70%, var(--gray-300)); }
-.chat .chlist a:is(:hover, .is-unread, [aria-current="page"]) .ic16 { color: var(--white); }
+#main .chat .chlist a { min-height: 36px; padding: 6px 8px; gap: 8px; color: color-mix(in srgb, var(--gray-300) 76%, var(--white)); font-weight: 400; }
+#main .chat .chlist a .ic16 { flex: none; color: color-mix(in srgb, var(--gray-400) 70%, var(--gray-300)); }
+#main .chat .chlist a:is(:hover, .is-unread, [aria-current="page"]) .ic16 { color: var(--white); }
 .chat .chlist .av { flex: none; }
 .chat-row-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 /* Name and presence word share the line while both fit; a longer word ("Waiting on you") wraps under the name,
@@ -331,8 +340,8 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 .chat-row-attn:empty { display: none; }
 .chat-row-dot { display: inline-grid; flex: none; place-items: center; width: 8px; }
 .chat .chlist .chat-row-dot .chat-unread, .chat .chlist .chat-row-attn .chat-attn { margin-inline-start: 0; }
-.chat .chlist a.is-unread { color: var(--white); font-weight: 900; }
-.chat .chlist a[aria-current="page"] { color: var(--white); font-weight: 700; box-shadow: inset 3px 0 0 var(--tone-accent); }
+#main .chat .chlist a.is-unread { color: var(--white); font-weight: 900; }
+#main .chat .chlist a[aria-current="page"] { color: var(--white); font-weight: 700; box-shadow: inset 3px 0 0 var(--tone-accent); }
 .chat .chlist a[aria-current="page"] .chat-row-word { color: var(--gray-300); }
 /* Mentions and Threads sit above the sections. */
 .chat .chlist .chat-views { padding-block: 8px 4px; border-block-end: 1px solid var(--line2); margin-block-end: 4px; }
