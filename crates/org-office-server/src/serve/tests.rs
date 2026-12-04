@@ -1326,6 +1326,7 @@ fn an_answer_too_large_for_a_frame_is_an_error_not_a_dropped_connection() {
             let teams = (0..30_000)
                 .map(|n| org_proto::org::Team {
                     id: format!("team-{n}"),
+                    slug: format!("team-{n}"),
                     name: "x".repeat(60),
                     owner_team_id: None,
                     lead_member_id: None,
@@ -1611,6 +1612,7 @@ impl Client {
                 id,
                 &TeamCreateParams {
                     command_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+                    slug: None,
                     name: "Platform".into(),
                     owner_team_id: None,
                 },

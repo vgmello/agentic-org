@@ -73,6 +73,7 @@ fn add_team(office: &Office, n: u32, name: &str) -> String {
         office,
         OrgCommand::TeamCreate(TeamCreateParams {
             command_id: cmd_id(n),
+            slug: None,
             name: name.into(),
             owner_team_id: Some(TOP_TEAM.into()),
         }),

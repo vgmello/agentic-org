@@ -35,6 +35,7 @@
     "teams": [
       {
         "id": "eng",
+        "slug": "engineering",
         "name": "Engineering",
         "lead_member_id": "sam",
         "version": 2

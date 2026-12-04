@@ -587,9 +587,9 @@ mod suite {
             self.counted(move |uow: &mut UnitOfWork<'_, E>, here| {
                 let revision = uow.view().employee(&person)?.map_or(1, |e| e.meta.revision);
                 let command = MovePerson {
-                    id: person.clone(),
+                    id: person.clone().to_string(),
                     expected_revision: revision,
-                    home_team: team.clone(),
+                    home_team: team.clone().to_string(),
                 };
                 command.decide(uow, here, &id(CREATOR), &Actor::Employee(id(CREATOR)))
             })
@@ -775,7 +775,7 @@ mod suite {
         /// The owner names `manager` as the one `person` reports to, or clears it (`None`).
         fn set_manager(&self, op: u64, person: u64, manager: Option<u64>) -> Changed {
             let command = UpdatePerson {
-                manager: manager.map_or(Edit::Clear, |m| Edit::Set(id(m))),
+                manager: manager.map_or(Edit::Clear, |m| Edit::Set(id(m).to_string())),
                 ..UpdatePerson::new(id(person), self.employee(person).meta.revision)
             };
             self.done(op, &command)
@@ -791,9 +791,9 @@ mod suite {
 
         fn move_person(&self, person: u64, team: u64) -> MovePerson {
             MovePerson {
-                id: id(person),
+                id: id(person).to_string(),
                 expected_revision: self.employee(person).meta.revision,
-                home_team: id(team),
+                home_team: id(team).to_string(),
             }
         }
 
@@ -902,6 +902,7 @@ mod suite {
     fn team_command(team: u64, parent: u64) -> CreateTeam {
         CreateTeam {
             id: id(team),
+            slug: None,
             name: format!("Team {team:x}"),
             parent: Some(id(parent)),
         }

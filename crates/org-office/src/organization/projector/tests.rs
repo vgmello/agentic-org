@@ -31,6 +31,7 @@ fn meta() -> Meta {
 fn team(n: u64, number: u64, parent: Option<u64>, lead: Option<u64>) -> Team {
     Team {
         id: id(n),
+        slug: format!("team-{n}"),
         name: format!("Team {n}"),
         number,
         parent_team_id: parent.map(id),

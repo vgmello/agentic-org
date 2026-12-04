@@ -326,3 +326,105 @@ pub(crate) fn checked_dod_items(items: Option<&[String]>) -> Result<Option<Vec<S
         Err(error) => invalid(&error.message),
     }
 }
+
+pub(crate) fn allocate_team_slug(
+    view: &impl OrganizationRead,
+    explicit: Option<&str>,
+    name: &str,
+) -> Result<String, Refusal> {
+    let reserved = |slug: &str| {
+        records::is_stable_id(slug)
+            || slug
+                .strip_prefix("team-")
+                .is_some_and(|n| n.parse::<u64>().is_ok())
+    };
+    let used: std::collections::HashSet<_> = view.teams()?.into_iter().map(|t| t.slug).collect();
+    let available = |slug: &str| !reserved(slug) && !used.contains(slug);
+    if let Some(slug) = explicit {
+        if !records::is_slug(slug) || reserved(slug) {
+            return reject(RejectCode::InvalidRequest, "invalid or reserved team slug");
+        }
+        if !available(slug) {
+            return reject(
+                RejectCode::AlreadyExists,
+                "a team with that slug already exists",
+            );
+        }
+        return Ok(slug.to_owned());
+    }
+    let base = records::derive_slug(name, "team");
+    if available(&base) {
+        return Ok(base);
+    }
+    (2..=used.len() + 2)
+        .map(|n| format!("{base}-{n}"))
+        .find(|slug| available(slug) && records::is_slug(slug))
+        .ok_or_else(|| Refusal::invalid("could not allocate a unique team slug"))
+}
+
+/// Resolve only candidates from the caller's existing scope; never choose an ambiguous name.
+pub(crate) fn unique_ref<T>(
+    mut matches: impl Iterator<Item = T>,
+    kind: &str,
+) -> Result<T, Refusal> {
+    match (matches.next(), matches.next()) {
+        (Some(value), None) => Ok(value),
+        (None, _) => reject(RejectCode::NotFound, format!("no such {kind}")),
+        _ => reject_with_hint(
+            RejectCode::InvalidRequest,
+            format!("ambiguous {kind} reference"),
+            "Use the exact UUIDv7.",
+        ),
+    }
+}
+
+pub(crate) fn team_ref(view: &impl OrganizationRead, raw: &str) -> Result<records::Team, Refusal> {
+    let key = raw.trim().to_ascii_lowercase();
+    unique_ref(
+        view.teams()?.into_iter().filter(|t| {
+            t.id.as_str() == raw
+                || t.slug == key
+                || records::team_key(t.number).eq_ignore_ascii_case(&key)
+        }),
+        "team",
+    )
+}
+
+pub(crate) fn employee_ref(
+    view: &impl OrganizationRead,
+    raw: &str,
+    actor: &Id,
+) -> Result<records::Employee, Refusal> {
+    let raw = if raw == "me" { actor.as_str() } else { raw };
+    let handle = raw.trim().strip_prefix('@').unwrap_or(raw.trim());
+    unique_ref(
+        view.employees()?
+            .into_iter()
+            .filter(|e| e.id.as_str() == raw || e.handle.eq_ignore_ascii_case(handle)),
+        "member",
+    )
+}
+
+pub(crate) fn office_ref(
+    view: &impl OrganizationRead,
+    raw: &str,
+) -> Result<records::Office, Refusal> {
+    unique_ref(
+        view.offices()?
+            .into_iter()
+            .filter(|o| o.id.as_str() == raw || o.slug.eq_ignore_ascii_case(raw)),
+        "office",
+    )
+}
+
+pub(crate) fn profile_ref(
+    view: &impl OrganizationRead,
+    raw: &str,
+) -> Result<records::ModelProfile, Refusal> {
+    unique_ref(
+        view.model_profiles()?
+            .into_iter()
+            .filter(|p| p.id.as_str() == raw || p.key.eq_ignore_ascii_case(raw)),
+        "model profile",
+    )
+}

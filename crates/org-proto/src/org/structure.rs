@@ -18,6 +18,7 @@ pub struct Position {
 pub struct Team {
     pub id: String,
     pub name: String,
+    pub slug: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_team_id: Option<String>,
     /// Optional; an agent or a person who's a member of this team. Also leads its projects.

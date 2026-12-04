@@ -155,7 +155,7 @@ def seed_organization(connection, organization="org"):
     insert(connection, "repositories", **common, id="org-repository", kind="remote",
            remote_url="https://example.com/organization.git")
     for team in ("payments", "platform", "consulting"):
-        insert(connection, "teams", **common, id=team, name=team)
+        insert(connection, "teams", **common, id=team, name=team, slug=team)
     # Two offices whose only job in the fixtures is to own the task-number codes A and B. They are
     # satellites so that tests which create their own HQ office are unaffected.
     for office, code, role in (("numbering-a", "A", "satellite"), ("numbering-b", "B", "satellite")):
@@ -530,7 +530,7 @@ class DraftSchemaTests(unittest.TestCase):
     def test_cross_organization_assignment_is_rejected(self):
         seed_organization(self.db, "other-org")
         insert(self.db, "teams", organization_id="other-org", id="foreign-team",
-               schema_version=1, revision=1, name="Other organization team")
+               schema_version=1, revision=1, name="Other organization team", slug="foreign-team")
         self.db.commit()
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE tasks SET assigned_team_id='foreign-team'")
@@ -710,13 +710,13 @@ class DraftSchemaTests(unittest.TestCase):
     def test_team_tree_has_no_cycle_on_insert_or_update(self):
         self.db.execute("UPDATE teams SET parent_team_id='platform' WHERE id='payments'")
         insert(self.db, "teams", organization_id="org", id="child", schema_version=1, revision=1,
-               name="Child", parent_team_id="payments")
+               name="Child", slug="child", parent_team_id="payments")
         self.db.commit()
         assert_refused(self, self.db, "team cycle", "UPDATE teams SET parent_team_id='child' WHERE id='platform'")
-        insert(self.db, "teams", organization_id="org", id="x", schema_version=1, revision=1, name="X",
+        insert(self.db, "teams", organization_id="org", id="x", schema_version=1, revision=1, name="X", slug="x",
                parent_team_id="y")  # the parent is written later in the same transaction
         assert_refused(self, self.db, "team cycle", lambda: insert(
-            self.db, "teams", organization_id="org", id="y", schema_version=1, revision=1, name="Y",
+            self.db, "teams", organization_id="org", id="y", schema_version=1, revision=1, name="Y", slug="y",
             parent_team_id="x"))
 
     def test_task_dependencies_have_no_cycle_on_insert_or_update(self):

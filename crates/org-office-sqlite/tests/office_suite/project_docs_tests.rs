@@ -90,6 +90,7 @@ fn team(office: &Office, owner: &str, name: &str, parent: &str) -> String {
             owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
+                slug: None,
                 name: name.into(),
                 owner_team_id: Some(parent.into()),
             }),

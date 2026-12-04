@@ -18,6 +18,7 @@ use super::{
     stable, Feature, Op, RejectCode,
 };
 use crate::organization::{
+    ops::{employee_ref, office_ref, profile_ref, team_ref},
     ports::{OrganizationRead, TeamDependents},
     records::{
         self, AgentExecutionConfig, By, Employee, EmployeeKind, EmployeeStatus, HireProposal,
@@ -46,6 +47,24 @@ fn hire_reply(req: &HireRequest, generation: u64) -> Vec<u8> {
         revision: req.revision,
         generation,
     })
+}
+
+// Persist IDs, not mutable handles, so a confirmed draft targets the same records.
+fn resolve_proposal(
+    view: &impl OrganizationRead,
+    actor: &Id,
+    p: &mut HireProposal,
+) -> Result<(), Refusal> {
+    if let Some(raw) = &p.reports_to_employee_id {
+        p.reports_to_employee_id = Some(employee_ref(view, raw, actor)?.id.to_string());
+    }
+    if let Some(raw) = &p.office_id {
+        p.office_id = Some(office_ref(view, raw)?.id.to_string());
+    }
+    if let Some(raw) = &p.model_profile_id {
+        p.model_profile_id = Some(profile_ref(view, raw)?.id.to_string());
+    }
+    Ok(())
 }
 
 /// Validates a `HireProposal`'s textual fields, handle, reporting line, and optional execution
@@ -134,7 +153,7 @@ fn validate_proposal(
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct DraftHire {
     pub id: Id,
-    pub home_team: Id,
+    pub home_team: String,
     pub role: Option<Id>,
     pub proposal: HireProposal,
     pub reason: String,
@@ -154,18 +173,15 @@ impl Feature for DraftHire {
         E::Tx: TeamDependents,
     {
         stable(&self.id, "the hire request's ID")?;
-        stable(&self.home_team, "the home team's ID")?;
         if let Some(role) = &self.role {
             stable(role, "the role's ID")?;
         }
         let admitted = admit_active_employee(uow, here, by)?;
         let view = uow.view();
-        if !may_hire_into(view, owner, &admitted.actor, &self.home_team)? {
+        let team = team_ref(view, &self.home_team)?;
+        if !may_hire_into(view, owner, &admitted.actor, &team.id)? {
             return invalid(HIRE_DENIED);
         }
-        let Some(team) = view.team(&self.home_team)? else {
-            return reject(RejectCode::NotFound, "no such team");
-        };
         if !team.is_active() {
             return reject(RejectCode::InvalidRequest, "the team is archived");
         }
@@ -178,7 +194,9 @@ impl Feature for DraftHire {
         if !self.proposal.tools_config.is_empty() && !is_owner(owner, &admitted.actor) {
             return invalid(super::NOT_AUTHORIZED);
         }
-        validate_proposal(view, &self.proposal, &self.reason)?;
+        let mut proposal = self.proposal.clone();
+        resolve_proposal(view, &admitted.actor.id, &mut proposal)?;
+        validate_proposal(view, &proposal, &self.reason)?;
         if id_in_use(view, &admitted.organization, &self.id)? {
             return reject(RejectCode::AlreadyExists, "the hire request ID is in use");
         }
@@ -193,7 +211,7 @@ impl Feature for DraftHire {
             requested_by_employee_id: admitted.actor.id,
             home_team_id: team.id,
             role_id: self.role.clone(),
-            proposal: self.proposal.clone(),
+            proposal,
             reason: self.reason.clone(),
             confirmed_at: None,
             closed_reason: None,
@@ -330,7 +348,7 @@ impl Feature for ConfirmHire {
 pub struct HireAgent {
     pub request_id: Id,
     pub employee_id: Id,
-    pub home_team: Id,
+    pub home_team: String,
     pub role: Option<Id>,
     pub proposal: HireProposal,
     pub reason: String,
@@ -351,7 +369,6 @@ impl Feature for HireAgent {
     {
         stable(&self.request_id, "the hire request's ID")?;
         stable(&self.employee_id, "the new agent's ID")?;
-        stable(&self.home_team, "the home team's ID")?;
         if self.request_id == self.employee_id {
             return invalid("request_id and employee_id must be distinct");
         }
@@ -360,12 +377,10 @@ impl Feature for HireAgent {
         }
         let admitted = admit_active_employee(uow, here, by)?;
         let view = uow.view();
-        if !may_hire_into(view, owner, &admitted.actor, &self.home_team)? {
+        let team = team_ref(view, &self.home_team)?;
+        if !may_hire_into(view, owner, &admitted.actor, &team.id)? {
             return invalid(HIRE_DENIED);
         }
-        let Some(team) = view.team(&self.home_team)? else {
-            return reject(RejectCode::NotFound, "no such team");
-        };
         if !team.is_active() {
             return reject(RejectCode::InvalidRequest, "the team is archived");
         }
@@ -378,7 +393,9 @@ impl Feature for HireAgent {
         if !self.proposal.tools_config.is_empty() && !is_owner(owner, &admitted.actor) {
             return invalid(super::NOT_AUTHORIZED);
         }
-        validate_proposal(view, &self.proposal, &self.reason)?;
+        let mut proposal = self.proposal.clone();
+        resolve_proposal(view, &admitted.actor.id, &mut proposal)?;
+        validate_proposal(view, &proposal, &self.reason)?;
         if id_in_use(view, &admitted.organization, &self.request_id)? {
             return reject(RejectCode::AlreadyExists, "the hire request ID is in use");
         }
@@ -396,7 +413,7 @@ impl Feature for HireAgent {
             requested_by_employee_id: admitted.actor.id,
             home_team_id: team.id,
             role_id: self.role.clone(),
-            proposal: self.proposal.clone(),
+            proposal,
             reason: self.reason.clone(),
             confirmed_at: Some(now_text.clone()),
             closed_reason: None,

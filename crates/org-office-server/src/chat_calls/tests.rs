@@ -219,6 +219,7 @@ fn assert_subscribe_org_changes_and_replay(
         10,
         &TeamCreateParams {
             command_id: cmd_id.clone(),
+            slug: None,
             name: "Platform".into(),
             owner_team_id: Some(snap.teams[0].id.clone()),
         },
@@ -540,6 +541,7 @@ fn a_change_after_the_first_load_replays_from_its_org_position() {
             2,
             &TeamCreateParams {
                 command_id: cmd_id.clone(),
+                slug: None,
                 name: "Platform".into(),
                 owner_team_id: Some(top_team),
             },
@@ -2209,6 +2211,7 @@ fn task140_chat_events_poll_wakes_immediately_on_commit_and_respects_timeout() {
         913,
         &TeamCreateParams {
             command_id: uuidv7(91),
+            slug: None,
             name: "PushWakeTeam".into(),
             owner_team_id: Some(root_team),
         },
@@ -2317,6 +2320,7 @@ fn task98_member_events_poll_resyncs_without_replaying_owner_changes() {
             TeamCreate::METHOD,
             serde_json::to_value(TeamCreateParams {
                 command_id: command_id.clone(),
+                slug: None,
                 name: "Files access test".into(),
                 owner_team_id: Some(root_team),
             })

@@ -80,7 +80,7 @@ impl ProjectFeature for CreateProject {
 }
 
 fn is_reserved_project_slug(slug: &str) -> bool {
-    if matches!(slug, "add-team" | "remove-team") {
+    if org_records::is_stable_id(slug) || matches!(slug, "add-team" | "remove-team") {
         return true;
     }
     if let Some(rest) = slug.strip_prefix("p-") {
@@ -250,6 +250,7 @@ fn create_default_owner_team(
     let team = Team {
         id: team_id.clone(),
         name: name.to_owned(),
+        slug: crate::organization::ops::allocate_team_slug(view, None, name)?,
         number: team_number,
         parent_team_id: parent_id,
         lead_employee_id: None,

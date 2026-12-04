@@ -164,6 +164,7 @@ fn seed_fixture(engine: EngineChoice) -> ProcessFixture {
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
+                slug: None,
                 name: "Platform".into(),
                 owner_team_id: Some(root_team.clone()),
             }),
@@ -178,6 +179,7 @@ fn seed_fixture(engine: EngineChoice) -> ProcessFixture {
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
+                slug: None,
                 name: "Platform Core".into(),
                 owner_team_id: Some(owning_team.clone()),
             }),
@@ -192,6 +194,7 @@ fn seed_fixture(engine: EngineChoice) -> ProcessFixture {
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
+                slug: None,
                 name: "Design Ops".into(),
                 owner_team_id: Some(root_team.clone()),
             }),
@@ -810,6 +813,7 @@ fn projectless_task_resolves_accountable_team_and_archived_team_refuses_writes()
             &fx.owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
+                slug: None,
                 name: "Temp Team".into(),
                 owner_team_id: Some(fx.root_team.clone()),
             }),

@@ -580,6 +580,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(30),
+                slug: None,
                 name: "Platform".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
@@ -590,6 +591,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(31),
+                slug: None,
                 name: "Data".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
@@ -806,6 +808,7 @@ fn setup_three_teams(office: &Office) -> [String; 3] {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(n),
+                slug: None,
                 name: name.into(),
                 owner_team_id: Some(parent.into()),
             }),
@@ -1433,6 +1436,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: cmd_id(n),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(parent.into()),
                 }),
@@ -1849,6 +1853,7 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: cmd_id(n),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(parent.into()),
                 }),
@@ -2040,6 +2045,7 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: cmd_id(n),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),

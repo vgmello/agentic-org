@@ -13,6 +13,7 @@ fn meta() -> Meta {
 fn team() -> Team {
     Team {
         id: id(4),
+        slug: "core".into(),
         name: "Core".into(),
         number: 1,
         parent_team_id: None,
@@ -74,6 +75,7 @@ fn a_team_file_has_every_field_once_in_byte_order_and_reads_back() {
          parent_team_id: null\n\
          revision: 1\n\
          schema_version: 1\n\
+         slug: \"core\"\n\
          status: \"active\"\n\
          updated_at: \"2023-11-14T22:13:20.000Z\"\n\
          updated_by_id: \"01900000-0000-7000-8000-000000000009\"\n\

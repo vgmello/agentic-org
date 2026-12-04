@@ -130,6 +130,7 @@ fn try_consume_selector<'a, I: Iterator<Item = &'a String>>(
     scanned: &mut Selectors,
 ) -> Result<bool, String> {
     let name_is_command_flag = command_accepts_flag(&scanned.forwarded, "name");
+    let office_is_command_flag = command_accepts_flag(&scanned.forwarded, "office");
     if let Some(val) = arg.strip_prefix("--instance=") {
         set_selector(&mut scanned.instance, "--instance", val)?;
         return Ok(true);
@@ -140,9 +141,11 @@ fn try_consume_selector<'a, I: Iterator<Item = &'a String>>(
             return Ok(true);
         }
     }
-    if let Some(val) = arg.strip_prefix("--office=") {
-        set_selector(&mut scanned.office, "--office", val)?;
-        return Ok(true);
+    if !office_is_command_flag {
+        if let Some(val) = arg.strip_prefix("--office=") {
+            set_selector(&mut scanned.office, "--office", val)?;
+            return Ok(true);
+        }
     }
     if let Some(val) = arg.strip_prefix("--color=") {
         scanned.color = Some(val.to_owned());
@@ -158,7 +161,8 @@ fn try_consume_selector<'a, I: Iterator<Item = &'a String>>(
                 .ok_or_else(|| "--color needs a value".to_owned())?;
             scanned.color = Some(value.clone());
         }
-        "--instance" | "--office" => take_value(arg, iter, scanned)?,
+        "--instance" => take_value(arg, iter, scanned)?,
+        "--office" if !office_is_command_flag => take_value(arg, iter, scanned)?,
         "--name" if !name_is_command_flag => take_value(arg, iter, scanned)?,
         _ => return Ok(false),
     }
@@ -275,6 +279,16 @@ mod tests {
         assert_eq!(scanned.instance.as_deref(), Some("lab"));
         assert!(scanned.quiet);
         assert_eq!(scanned.color.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn a_hire_office_flag_stays_with_the_command() {
+        let scanned = split(&words(&["hr", "--office", "hq", "hire", "--office", "sat"])).unwrap();
+        assert_eq!(scanned.office.as_deref(), Some("hq"));
+        assert_eq!(scanned.forwarded, words(&["hr", "hire", "--office", "sat"]));
+        let scanned = split(&words(&["hr", "hire", "--office=sat"])).unwrap();
+        assert!(scanned.office.is_none());
+        assert_eq!(scanned.forwarded, words(&["hr", "hire", "--office=sat"]));
     }
 
     #[test]

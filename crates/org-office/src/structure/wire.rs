@@ -168,6 +168,7 @@ pub fn team_create_request(
         command: CreateTeam {
             id: team,
             name: params.name.clone(),
+            slug: params.slug.clone(),
             parent,
         },
     })
@@ -288,7 +289,7 @@ fn update_person_request(
     if params.contact.is_some() && params.clear_contact {
         return Err(invalid("contact and clear_contact cannot both be set"));
     }
-    let id = require_id(&params.member_id, "member_id")?;
+    let id = params.member_id.clone();
     let mut command = UpdatePerson::new(id, params.expected_version);
     command.name = params.name.clone();
     command.contact = if params.clear_contact {
@@ -310,10 +311,10 @@ fn set_reports_to_request(
     params: &MemberSetReportsToParams,
 ) -> Result<StructureRequest<UpdatePerson>, ApiError> {
     let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let id = require_id(&params.member_id, "member_id")?;
+    let id = params.member_id.clone();
     let mut command = UpdatePerson::new(id, params.expected_version);
     command.manager = match &params.reports_to_member_id {
-        Some(manager) => Edit::Set(require_id(manager, "reports_to_member_id")?),
+        Some(manager) => Edit::Set(manager.clone()),
         None => Edit::Clear,
     };
     Ok(StructureRequest {
@@ -328,7 +329,7 @@ fn set_title_request(
     params: &TeamSetTitleParams,
 ) -> Result<StructureRequest<UpdatePerson>, ApiError> {
     let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let id = require_id(&params.membership_id, "membership_id")?;
+    let id = params.membership_id.clone();
     let mut command = UpdatePerson::new(id, params.expected_version);
     command.title_in_team = match &params.title_in_team {
         Some(title) => Edit::Set(title.clone()),
@@ -351,8 +352,8 @@ fn move_person_request(
             "title_in_team cannot be changed by member.move; use team.set_title",
         ));
     }
-    let id = require_id(&params.membership_id, "membership_id")?;
-    let home_team = require_id(&params.to_team_id, "to_team_id")?;
+    let id = params.membership_id.clone();
+    let home_team = params.to_team_id.clone();
     Ok(StructureRequest {
         operation_id,
         by,

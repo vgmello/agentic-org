@@ -160,7 +160,7 @@ const ORGANIZATION: &str =
 const REPOSITORY: &str = "id, key, kind, remote_url";
 const OFFICE: &str = "id, slug, name, role";
 const ROLE: &str = "id, key, name, body_markdown";
-const TEAM: &str = "id, name, number, parent_team_id, lead_employee_id, status, max_members";
+const TEAM: &str = "id, name, number, parent_team_id, lead_employee_id, status, max_members, slug";
 const EMPLOYEE: &str = "id, handle, kind, name, home_team_id, role_id, reports_to_employee_id, \
                         status, contact, title, focus, role_text, title_in_team, offboarded_at, \
                         may_hire, builtin_key, body_markdown";

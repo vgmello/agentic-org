@@ -142,6 +142,7 @@ fn seed_team_and_project(
             owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
+                slug: None,
                 name: team_name.into(),
                 owner_team_id: Some(root_team.into()),
             }),

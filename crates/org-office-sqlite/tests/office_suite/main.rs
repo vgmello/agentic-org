@@ -194,6 +194,7 @@ pub(crate) fn creation_id() -> Id {
 pub(crate) fn team_create(n: u64, parent: &str) -> OrgCommand {
     OrgCommand::TeamCreate(TeamCreateParams {
         command_id: format!("018bce27-f800-7000-8000-{n:012x}"),
+        slug: None,
         name: format!("Team {n}"),
         owner_team_id: Some(parent.into()),
     })

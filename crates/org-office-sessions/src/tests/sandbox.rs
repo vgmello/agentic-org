@@ -325,6 +325,7 @@ fn task126_nested_team_hierarchy_and_readonly_preset_enforce_strict_isolation() 
             &owner_id,
             org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                 command_id: new_uuid_v7(),
+                slug: None,
                 name: "Sub Team".into(),
                 owner_team_id: Some(parent_team_id.clone()),
             }),

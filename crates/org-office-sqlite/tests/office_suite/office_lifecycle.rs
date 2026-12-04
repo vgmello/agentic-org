@@ -438,6 +438,7 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: String::new(),
+                    slug: None,
                     name: "Dry Team".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -454,6 +455,7 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: expired_id.clone(),
+                    slug: None,
                     name: "Too Old".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -476,6 +478,7 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: committed_id.clone(),
+                    slug: None,
                     name: "Platform".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -505,6 +508,7 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: rejected_id.clone(),
+                    slug: None,
                     name: "   ".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),

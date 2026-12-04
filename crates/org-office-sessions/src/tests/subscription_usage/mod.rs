@@ -130,6 +130,7 @@ impl SubUsageFixture {
                 &owner,
                 org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: next_uuid(),
+                    slug: None,
                     name: "Core".into(),
                     owner_team_id: Some(root_team),
                 }),

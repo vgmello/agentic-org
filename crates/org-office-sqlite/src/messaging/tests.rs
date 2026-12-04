@@ -51,9 +51,9 @@ fn automatic_channel_summaries_use_a_fixed_number_of_statements() {
              VALUES ('{ORG}', 'org', 1, 1, 'Org', '{REPO}', 'org/state');
              INSERT INTO repositories (organization_id, id, schema_version, revision, kind, remote_url)
              VALUES ('{ORG}', '{REPO}', 1, 1, 'remote', 'https://example.test/seed.git');
-             INSERT INTO teams (organization_id, id, number, schema_version, revision, name)
-             VALUES ('{ORG}', '{OWNER_TEAM}', 1, 1, 1, 'Owning'),
-                    ('{ORG}', '{CONTRIBUTOR_TEAM}', 2, 1, 1, 'Contributing');
+             INSERT INTO teams (organization_id, id, number, schema_version, revision, name, slug)
+             VALUES ('{ORG}', '{OWNER_TEAM}', 1, 1, 1, 'Owning', 'owning'),
+                    ('{ORG}', '{CONTRIBUTOR_TEAM}', 2, 1, 1, 'Contributing', 'contributing');
              INSERT INTO employees (organization_id, id, handle, schema_version, revision, kind,
                  name, status, home_team_id)
              VALUES ('{ORG}', '{VIEWER}', 'owner', 1, 1, 'person',

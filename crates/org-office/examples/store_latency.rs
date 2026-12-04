@@ -242,6 +242,7 @@ fn bench_durable_writes(store: &OfficeStore, n: usize) -> Stats {
                 by: Actor::Employee(id(CREATOR)),
                 command: CreateTeam {
                     id: id(seq),
+                    slug: None,
                     name: format!("Bench Team {i}"),
                     parent: Some(id(TOP_TEAM)),
                 },
