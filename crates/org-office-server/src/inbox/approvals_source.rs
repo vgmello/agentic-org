@@ -194,7 +194,10 @@ fn build_approval_inbox_item(
     } else {
         safe_tool.as_str()
     };
-    let safe_name = sanitize_single_line_display(member.map_or("Agent", |m| m.name.as_str()));
+    let safe_name = sanitize_single_line_display(&org_redact::redact_text(
+        member.map_or("Agent", |m| m.name.as_str()),
+        &[],
+    ));
     let employee_name = if safe_name.is_empty() {
         "Agent"
     } else {
@@ -221,12 +224,14 @@ fn build_approval_inbox_item(
         source: "tool_approval".into(),
         kind: InboxKind::Approval,
         member: Some(approval.employee_id.clone()),
+        member_name: member.map(|_| safe_name).filter(|s| !s.is_empty()),
         project: None,
         team: member.and_then(|m| m.home_team_id.clone()),
         summary,
         context,
         recommendation: None,
         options: None,
+        questions: None,
         created_at_ms: org_office::parse_rfc3339_ms(&approval.requested_at),
         expires_at_ms: None,
         state: InboxState::Open,

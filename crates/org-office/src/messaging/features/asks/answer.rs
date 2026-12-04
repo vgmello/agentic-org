@@ -79,7 +79,15 @@ fn validate_one_answer(q: &AskQuestion, ans: &QuestionAnswer) -> Result<Question
                 if !valid {
                     return Err(refusal(
                         ErrorCode::InvalidRequest,
-                        format!("unknown option `{oid}` for question `{}`", q.id),
+                        format!(
+                            "unknown option `{oid}` for question `{}`. Valid option IDs: {}",
+                            q.id,
+                            q.options
+                                .iter()
+                                .map(|option| option.id.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
                     ));
                 }
                 if dedup.insert(oid.clone()) {

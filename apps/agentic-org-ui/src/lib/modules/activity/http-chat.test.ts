@@ -169,3 +169,34 @@ it('places each message in its Office thread: thread_id wins over reply_to', asy
 		'unknown-field': undefined
 	});
 });
+
+it('preserves empty string body for attachment-only messages while keeping omitted body undefined', async () => {
+	const attachment = {
+		id: 'att-1',
+		filename: 'spec.png',
+		mime_type: 'image/png',
+		byte_count: 128
+	};
+	const feed = await readChatFeed(
+		{
+			read: async () => ({ status: 200, body: { result: { conversations: [{ id: 'c-1' }] } } }),
+			submit: async () => ({
+				status: 200,
+				body: {
+					result: {
+						messages: [
+							{ id: 'att-only', conversation_id: 'c-1', body: '', attachments: [attachment] },
+							{ id: 'redacted', conversation_id: 'c-1' }
+						]
+					}
+				}
+			})
+		},
+		'org-a',
+		{}
+	);
+	const byId = new Map(feed.messages.map((m) => [m.id, m]));
+	expect(byId.get('att-only')?.body).toBe('');
+	expect(byId.get('att-only')?.attachments).toHaveLength(1);
+	expect(byId.get('redacted')?.body).toBeUndefined();
+});

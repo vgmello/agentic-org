@@ -403,6 +403,7 @@ fn actual_release_hint_reads_unread_without_claiming_it() {
                 timeout_ms: 1,
                 from: None,
                 urgent_only: false,
+                after_seq: None,
             },
             Instant::now() + Duration::from_secs(1),
             &cancellation,

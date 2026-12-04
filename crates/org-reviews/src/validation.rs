@@ -115,6 +115,15 @@ pub fn require_project_scope<C: ReviewContextRead>(
     Ok(proj)
 }
 
+pub(crate) fn is_leads_member<C: ReviewContextRead>(
+    ctx: &C,
+    caller: &ReviewActorInfo,
+) -> Result<bool, Refusal> {
+    let leads = ctx.leads_team().map_err(storage_refusal)?;
+    Ok(leads
+        .is_some_and(|(id, lead)| caller.home_team_id == id || lead.as_ref() == Some(&caller.id)))
+}
+
 pub fn may_see_review<C: ReviewContextRead>(
     ctx: &C,
     caller: &ReviewActorInfo,
@@ -125,6 +134,7 @@ pub fn may_see_review<C: ReviewContextRead>(
         return Ok(true);
     };
     if caller.is_person
+        || is_leads_member(ctx, caller)?
         || r.created_by == caller.id
         || rrs.iter().any(|rr| {
             rr.round_number == r.current_round && !rr.removed && rr.reviewer_id == caller.id

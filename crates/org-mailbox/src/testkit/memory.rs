@@ -217,6 +217,7 @@ impl MessageStore for InMemoryStore {
         member: &str,
         from: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now: &str,
     ) -> Result<PeekUnreadOutcome, StoreError> {
         let data = lock(&self.0);
@@ -240,7 +241,10 @@ impl MessageStore for InMemoryStore {
             .collect();
         let message = matching
             .into_iter()
-            .find(|stored| !expired(&stored.message.header, now))
+            .find(|stored| {
+                !expired(&stored.message.header, now)
+                    && after_seq.is_none_or(|seq| stored.message.header.local_seq > seq)
+            })
             .cloned();
         Ok(PeekUnreadOutcome {
             message,

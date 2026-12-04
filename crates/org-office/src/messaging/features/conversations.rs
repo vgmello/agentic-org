@@ -16,6 +16,7 @@ use crate::messaging::{
     ports::{ConversationActivity, MessagingRead},
     records::ConversationRecord,
 };
+use crate::organization::records::Employee;
 use crate::projects::records::Project;
 
 pub(super) fn summarize_conversation(
@@ -25,6 +26,8 @@ pub(super) fn summarize_conversation(
     owner: &Id,
 ) -> Result<ConversationSummary, EngineError> {
     let mut activity = read.conversation_activity(std::slice::from_ref(&conv.id), viewer)?;
+    let employees = read.employees()?;
+    let employees_by_id: BTreeMap<&Id, &Employee> = employees.iter().map(|e| (&e.id, e)).collect();
     let effective = if conv.auto_scope.is_some() {
         effective_auto_members(read, conv, owner)?
     } else {
@@ -35,7 +38,29 @@ pub(super) fn summarize_conversation(
         viewer,
         effective,
         activity.remove(&conv.id).unwrap_or_default(),
+        &employees_by_id,
     ))
+}
+
+fn membership_view(
+    employee_id: &Id,
+    joined_at: String,
+    left_at: Option<String>,
+    employees: &BTreeMap<&Id, &Employee>,
+) -> ConversationMembershipView {
+    let employee = employees.get(employee_id).copied();
+    let display_name = employee
+        .map(|e| e.name.trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    let former = employee.is_some_and(|e| !is_addressable_employee(e));
+    ConversationMembershipView {
+        employee_id: employee_id.as_str().to_owned(),
+        display_name,
+        former,
+        joined_at,
+        left_at,
+    }
 }
 
 fn summary(
@@ -43,26 +68,31 @@ fn summary(
     viewer: &Id,
     effective: Vec<Id>,
     activity: ConversationActivity,
+    employees: &BTreeMap<&Id, &Employee>,
 ) -> ConversationSummary {
     let is_member = effective.contains(viewer) || active_member(conv, viewer);
 
     let mut members: Vec<ConversationMembershipView> = conv
         .memberships
         .iter()
-        .map(|m| ConversationMembershipView {
-            employee_id: m.employee_id.as_str().to_owned(),
-            joined_at: m.joined_at.clone(),
-            left_at: m.left_at.clone(),
+        .map(|m| {
+            membership_view(
+                &m.employee_id,
+                m.joined_at.clone(),
+                m.left_at.clone(),
+                employees,
+            )
         })
         .collect();
     if conv.auto_scope.is_some() {
         for eid in effective {
             if !members.iter().any(|m| m.employee_id == eid.as_str()) {
-                members.push(ConversationMembershipView {
-                    employee_id: eid.as_str().to_owned(),
-                    joined_at: conv.created_at.clone(),
-                    left_at: None,
-                });
+                members.push(membership_view(
+                    &eid,
+                    conv.created_at.clone(),
+                    None,
+                    employees,
+                ));
             }
         }
     }
@@ -115,11 +145,12 @@ fn summaries(
         });
     }
     read.load_conversation_children(&mut conversations)?;
-    let employees = if conversations.iter().any(|c| c.auto_scope.is_some()) {
+    let employees = if !conversations.is_empty() {
         read.employees()?
     } else {
         Vec::new()
     };
+    let employees_by_id: BTreeMap<&Id, &Employee> = employees.iter().map(|e| (&e.id, e)).collect();
     let active: Vec<_> = employees
         .iter()
         .filter(|e| is_addressable_employee(e))
@@ -145,6 +176,7 @@ fn summaries(
                 viewer,
                 effective,
                 activity.remove(&conv.id).unwrap_or_default(),
+                &employees_by_id,
             )
         })
         .collect())

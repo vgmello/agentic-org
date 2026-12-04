@@ -1057,6 +1057,7 @@ fn b7_structured_asks_all_question_types_defaults_required_withdraw_and_rebuild(
                     to: "owner".into(),
                     body: None,
                     subject: None,
+                    recommendation: None,
                     questions: vec![AskQuestion {
                         id: "q1".into(),
                         question_type: AskQuestionType::YesNo,
@@ -1155,6 +1156,7 @@ fn b7_structured_asks_all_question_types_defaults_required_withdraw_and_rebuild(
                     to: "owner".into(),
                     body: Some("Release configuration".into()),
                     subject: Some("Release config".into()),
+                    recommendation: None,
                     questions,
                     required: false,
                     wait_ms: Some(10_000),
@@ -1268,6 +1270,7 @@ fn b7_structured_asks_all_question_types_defaults_required_withdraw_and_rebuild(
                     to: "owner".into(),
                     body: None,
                     subject: Some("Required confirmation".into()),
+                    recommendation: None,
                     questions: vec![AskQuestion {
                         id: "ok".into(),
                         question_type: AskQuestionType::YesNo,
@@ -1625,6 +1628,7 @@ fn send_snooze_fixtures(
                 to: "owner".into(),
                 body: None,
                 subject: Some("Timed ask".into()),
+                recommendation: None,
                 questions: vec![org_proto::ask::AskQuestion {
                     id: "q1".into(),
                     question_type: org_proto::ask::AskQuestionType::YesNo,

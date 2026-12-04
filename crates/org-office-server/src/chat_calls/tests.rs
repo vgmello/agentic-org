@@ -1164,6 +1164,7 @@ fn sample_yes_no_ask(id: String, to: &str, hold_ms: u64, addressed_to: Option<St
             id,
             to: to.into(),
             subject: Some("Ask check".into()),
+            recommendation: None,
             body: None,
             questions: vec![org_proto::ask::AskQuestion {
                 id: "q1".into(),
@@ -1185,6 +1186,98 @@ fn sample_yes_no_ask(id: String, to: &str, hold_ms: u64, addressed_to: Option<St
         },
     )
     .unwrap()
+}
+
+#[test]
+fn agent_reads_choice_ids_and_answers_ask() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    let id = "0190a5d2-7c3e-7a01-8b2c-3d4e5f607903";
+    let params = serde_json::from_value(json!({
+        "id": id, "to": "hr", "hold_ms": 0, "required": true,
+        "questions": [{"id":"route", "question_type":"choice", "prompt":"Which route?",
+            "options":[{"id":"east","label":"East"},{"id":"west","label":"West"}],
+            "default_value":"west"}]
+    }))
+    .unwrap();
+    let req = Request::new::<org_proto::ask::ChatAsk>(301, &params).unwrap();
+    let result = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+    assert!(matches!(result.outcome, Outcome::Result(_)), "{result:?}");
+    let binding = fx.issue_binding_for(&fx.hr_id);
+    let cli = |args: &[&str]| {
+        let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        let output = org_agent_cli::execute(&args, binding.clone());
+        serde_json::from_str::<Value>(&output.stdout).unwrap()
+    };
+    let read = cli(&["msg", "read", "--id", id]);
+    let ask = &read["data"]["ask"];
+    assert_eq!(ask["status"], "unanswered", "{read}");
+    assert_eq!(ask["required"], true);
+    assert!(ask["wait_until"].is_string());
+    let question = &ask["questions"][0];
+    assert_eq!(question["default_value"], "west");
+    assert_eq!(question["options"][0]["label"], "East");
+    let reply = |option: &str| {
+        let answer = json!([{"question_id":question["id"], "option_ids":[option]}]);
+        cli(&["msg", "reply", "--id", id, "--answer", &answer.to_string()])
+    };
+    let invalid = reply("up");
+    assert!(
+        invalid["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("east, west"),
+        "{invalid}"
+    );
+    let valid = reply(question["options"][0]["id"].as_str().unwrap());
+    assert_eq!(valid["ok"], true, "{valid}");
+    assert_eq!(
+        cli(&["msg", "read", "--id", id])["data"]["ask"]["status"],
+        "answered"
+    );
+    let expired_id = uuidv7(304);
+    let mut expired_params = params.clone();
+    expired_params.id = expired_id.clone();
+    expired_params.required = false;
+    expired_params.wait_ms = Some(10);
+    let req = Request::new::<org_proto::ask::ChatAsk>(304, &expired_params).unwrap();
+    let result = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+    assert!(matches!(result.outcome, Outcome::Result(_)), "{result:?}");
+    // TestOffice dates the ask in the past, so the live mailbox clock sees it as due.
+    for _ in 0..2 {
+        let read = cli(&["msg", "read", "--id", &expired_id]);
+        assert_eq!(read["ok"], true, "{read}");
+        assert_eq!(read["data"]["ask"]["status"], "expired");
+        assert_eq!(read["data"]["ask"]["questions"], ask["questions"]);
+    }
+
+    let notice = fx
+        .office
+        .mailbox_find_reply_for_ask(&expired_id, &fx.hr_id)
+        .unwrap()
+        .expect("expiry notice");
+    assert_eq!(
+        notice.message.header.kind,
+        org_proto::msg::KIND_DELIVERY_FAILED
+    );
+    assert_eq!(notice.message.header.to_member_id, fx.owner_id);
+
+    let withdrawn_id = uuidv7(305);
+    let req = sample_yes_no_ask(withdrawn_id.clone(), "hr", 0, None);
+    let result = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+    assert!(matches!(result.outcome, Outcome::Result(_)), "{result:?}");
+    let req = Request::new::<org_proto::ask::MsgWithdraw>(
+        306,
+        &org_proto::ask::MsgWithdrawParams {
+            ask_id: withdrawn_id.clone(),
+            reason: None,
+        },
+    )
+    .unwrap();
+    let result = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+    assert!(matches!(result.outcome, Outcome::Result(_)), "{result:?}");
+    let read = cli(&["msg", "read", "--id", &withdrawn_id]);
+    assert_eq!(read["data"]["ask"]["status"], "withdrawn", "{read}");
 }
 
 #[test]
@@ -1296,6 +1389,7 @@ fn free_text_ask_req(id: &str, to: &str, body: Option<&str>, prompt: String) -> 
             id: id.into(),
             to: to.into(),
             subject: None,
+            recommendation: None,
             body: body.map(str::to_owned),
             questions: vec![org_proto::ask::AskQuestion {
                 id: "q1".into(),

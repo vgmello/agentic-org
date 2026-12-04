@@ -24,9 +24,10 @@ use crate::organization::records::Employee;
 use crate::time;
 
 use super::card::{
-    build_ask_card, compute_wait_outcome, resolve_addressed_to, validate_ask_inputs,
+    build_ask_card, compute_wait_outcome, normalize_blocks, normalize_recommendation,
+    resolve_addressed_to, validate_ask_inputs,
 };
-use super::{optional_trimmed_text, parse_ask_card, AskCard, AskCommitted, NON_REQUIRED_EXPIRE_MS};
+use super::{parse_ask_card, AskCard, AskCommitted, NON_REQUIRED_EXPIRE_MS};
 
 fn non_card_meta(meta: &BTreeMap<String, serde_json::Value>) -> BTreeMap<&str, &serde_json::Value> {
     meta.iter()
@@ -71,7 +72,9 @@ fn ask_replay_matches(
                 && c.required == expected.params.required
                 && c.approval == expected.params.approval
                 && c.wait_ms == expected.wait_ms
-                && c.blocks == optional_trimmed_text(expected.params.blocks.as_deref())
+                && c.blocks == normalize_blocks(expected.params.blocks.as_deref())
+                && c.recommendation
+                    == normalize_recommendation(expected.params.recommendation.as_deref())
                 && c.addressed_to.as_deref() == addressed_str
         })
 }
@@ -284,15 +287,7 @@ where
     })?;
 
     let wait_until = time::format_rfc3339_ms(now_ms.saturating_add(wait_ms));
-    let card = build_ask_card(
-        questions,
-        params.required,
-        wait_ms,
-        wait_until.clone(),
-        addressed,
-        params.blocks.clone(),
-        params.approval,
-    );
+    let card = build_ask_card(questions, wait_ms, wait_until.clone(), addressed, params);
     commit_ask_record(
         uow.view(),
         here,

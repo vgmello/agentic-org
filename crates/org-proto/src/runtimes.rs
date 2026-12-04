@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::call::Call;
+
 /// Static metadata for one supported local agent CLI runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KnownCliRuntime {
@@ -108,9 +110,66 @@ pub struct DetectedCliRuntime {
     pub binary_path: Option<String>,
 }
 
+/// Office RPC listing detected local CLI runtimes on the target office host (`TASK-418`).
+pub struct ProviderCliRuntimesList;
+
+/// Request parameters for `provider.cli_runtimes.list`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderCliRuntimesListParams {
+    /// When `true`, return only runtimes whose executable is currently installed on this office.
+    #[serde(default)]
+    pub installed_only: bool,
+}
+
+/// Response payload for `provider.cli_runtimes.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCliRuntimesListResult {
+    /// Office whose host environment was probed.
+    pub office_id: String,
+    /// Detected CLI runtime records in canonical [`KNOWN_CLI_RUNTIMES`] order.
+    pub runtimes: Vec<DetectedCliRuntime>,
+}
+
+impl Call for ProviderCliRuntimesList {
+    const METHOD: &'static str = "provider.cli_runtimes.list";
+    type Params = ProviderCliRuntimesListParams;
+    type Result = ProviderCliRuntimesListResult;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_cli_runtimes_list_contract_roundtrips_and_rejects_unknown_fields() {
+        assert_eq!(
+            ProviderCliRuntimesList::METHOD,
+            "provider.cli_runtimes.list"
+        );
+        let empty: ProviderCliRuntimesListParams = serde_json::from_str("{}").unwrap();
+        assert!(!empty.installed_only);
+        let filtered: ProviderCliRuntimesListParams =
+            serde_json::from_str(r#"{"installed_only":true}"#).unwrap();
+        assert!(filtered.installed_only);
+        assert!(serde_json::from_str::<ProviderCliRuntimesListParams>(r#"{"unknown":1}"#).is_err());
+
+        let result = ProviderCliRuntimesListResult {
+            office_id: "0193a5c0-0000-7000-8000-000000000002".into(),
+            runtimes: vec![DetectedCliRuntime {
+                runtime_id: "claude".into(),
+                display_name: "Claude Code".into(),
+                binary_name: "claude".into(),
+                protocol: "stream_json".into(),
+                provider_type: "anthropic".into(),
+                installed: true,
+                binary_path: Some("/usr/local/bin/claude".into()),
+            }],
+        };
+        let encoded = serde_json::to_string(&result).unwrap();
+        let decoded: ProviderCliRuntimesListResult = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, result);
+    }
 
     #[test]
     fn known_cli_runtimes_cover_top_six_with_unique_ids_and_binaries() {

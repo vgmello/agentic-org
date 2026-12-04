@@ -4,8 +4,8 @@
 use org_store::{DurablePath, Id, Refusal, StoreError};
 
 pub(crate) use super::super::ops::{
-    admit, check_revision, checked_dod_items, id_in_use, reject, reject_with_hint, sibling_named,
-    team_file, touched, RejectCode, TOO_DEEP,
+    admit, check_revision, checked_dod_items, id_in_use, reject, reject_field, reject_with_hint,
+    sibling_named, team_file, touched, RejectCode, TOO_DEEP,
 };
 use super::invalid;
 use crate::organization::{

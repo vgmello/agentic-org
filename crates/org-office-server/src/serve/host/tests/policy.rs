@@ -242,7 +242,7 @@ impl authority::Checks for NoChecks {
 fn binding_trio_precedes_principal_and_authority_refusals_are_fixed_and_echo_ids() {
     let shared = shared();
     let ctx = context();
-    for method in ["msg.bind", "msg.wait", "status.set"] {
+    for method in ["msg.bind", "status.set"] {
         for principal in [
             None,
             Some(Value::Null),
@@ -1184,6 +1184,117 @@ fn copilot_features_offloads_off_host_channel_loop_without_hol_blocking() {
 
     drop(reader);
     srv.join().unwrap();
+}
+
+#[test]
+fn msg_wait_serves_over_host_channel_with_after_seq_and_cancels_on_close() {
+    use org_mailbox::testkit::fixture::PAT_ID;
+    let shared = Arc::new(shared());
+    let ctx = context();
+
+    // Unauthenticated `msg.wait` is refused with `not_authorized`.
+    let unauth = Request {
+        id: 71,
+        method: "msg.wait".into(),
+        params: json!({"timeout_ms": 0}),
+        principal: None,
+    };
+    refused(answer(&shared, &ctx, &unauth), "not_authorized");
+
+    // Pre-seed one message (`local_seq = 1`) so `after_seq = 1` must wait for the next message.
+    let first_sent = shared
+        .ports
+        .mailbox
+        .as_ref()
+        .unwrap()
+        .send(
+            PAT_ID,
+            serde_json::from_value(json!({
+                "id": "01ARZ3NDEKTSV4RRFFQ69G5FB1",
+                "to": OWNER_ID,
+                "kind": "msg",
+                "body": "already seen"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(first_sent.local_seq, 1);
+
+    let (socket, peer) = UnixStream::pair().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let srv_shared = Arc::clone(&shared);
+    let srv = std::thread::spawn(move || {
+        serve(socket, &srv_shared, ctx, &Default::default());
+    });
+    let mut reader = std::io::BufReader::new(peer);
+    let hello = exchange(&mut reader, "hello", json!({"api": {"min": 2, "max": 2}}));
+    assert_eq!(hello["result"]["api_version"], 2);
+
+    // 1. Hold `msg.wait` with `after_seq: 1` (timeout 30s); verify `who` answers immediately
+    //    without head-of-line blocking behind the held wait.
+    let mut wait_req = signed(
+        &shared,
+        "msg.wait",
+        json!({"timeout_ms": 30_000, "after_seq": 1}),
+    );
+    wait_req.id = 301;
+    let mut who_req = signed(&shared, "who", json!({}));
+    who_req.id = 302;
+    frame::write_message(reader.get_mut(), &wait_req).unwrap();
+    frame::write_message(reader.get_mut(), &who_req).unwrap();
+    let who_resp: Value = frame::read_message(&mut reader).unwrap().unwrap();
+    assert_eq!(
+        who_resp["id"], 302,
+        "who must not HoL-block behind held msg.wait: {who_resp}"
+    );
+
+    // 2. Deliver message 2 (`local_seq = 2`); held `msg.wait` wakes immediately with message 2.
+    shared
+        .ports
+        .mailbox
+        .as_ref()
+        .unwrap()
+        .send(
+            PAT_ID,
+            serde_json::from_value(json!({
+                "id": "01ARZ3NDEKTSV4RRFFQ69G5FB2",
+                "to": OWNER_ID,
+                "kind": "msg",
+                "body": "push over host channel"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let wait_resp: Value = frame::read_message(&mut reader).unwrap().unwrap();
+    assert_eq!(wait_resp["id"], 301, "{wait_resp}");
+    assert_eq!(
+        wait_resp["result"]["message"]["header"]["id"],
+        "01ARZ3NDEKTSV4RRFFQ69G5FB2"
+    );
+    assert_eq!(wait_resp["result"]["message"]["header"]["local_seq"], 2);
+    assert_eq!(
+        wait_resp["result"]["message"]["body"],
+        "push over host channel"
+    );
+
+    // 3. Start a 90s held `msg.wait` (`after_seq: 2`) and drop the peer; server cancels and exits
+    //    promptly rather than blocking for 90s.
+    let mut hold_req = signed(
+        &shared,
+        "msg.wait",
+        json!({"timeout_ms": 90_000, "after_seq": 2}),
+    );
+    hold_req.id = 303;
+    frame::write_message(reader.get_mut(), &hold_req).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let closing = std::time::Instant::now();
+    drop(reader);
+    srv.join().unwrap();
+    assert!(
+        closing.elapsed() < Duration::from_secs(2),
+        "closing HostChannel must cancel held msg.wait promptly, took {:?}",
+        closing.elapsed()
+    );
 }
 
 #[path = "inventory.rs"]
