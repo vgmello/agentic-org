@@ -117,14 +117,6 @@ pub(super) fn flush_outbox(
                     }
                 }
             }
-            Pending::CarryoverSent(digest, _, true) => {
-                ctx.store
-                    .clear_delivered_carryover(&ctx.employee_id, &digest);
-            }
-            Pending::CarryoverSent(digest, progress, false) => {
-                ctx.store
-                    .advance_carryover(&ctx.employee_id, &digest, progress);
-            }
             Pending::Line(_) | Pending::Close => {}
         }
     }
@@ -537,6 +529,37 @@ pub(super) fn handle_turn_ended(
     let failover_blocked_recovery = !interrupted
         && !retried_text_only
         && evaluate_turn_failover(state, loop_state, ctx, outcome, errors);
+    if let Some((digest, progress, last)) = loop_state.in_flight_carryover.take() {
+        if !interrupted
+            && !retried_text_only
+            && !failover_blocked_recovery
+            && loop_state.failover_pending.is_none()
+            && errors.is_empty()
+            && matches!(outcome, org_agent_runtime::TurnOutcome::Completed)
+        {
+            if last {
+                ctx.store
+                    .carryover()
+                    .clear_delivered_carryover(&ctx.employee_id, &digest);
+            } else {
+                ctx.store
+                    .carryover()
+                    .advance_carryover(&ctx.employee_id, &digest, progress);
+            }
+        } else if !last && loop_state.failover_pending.is_none() && !failover_blocked_recovery {
+            // Do not send later parts across a gap. Keep the record and release the folded
+            // launch payload as an ordinary turn, as on a rejected dispatch.
+            let (objective, attachment_ids) = loop_state.take_carryover_launch_payload(state);
+            if !objective.is_empty() || !attachment_ids.is_empty() {
+                loop_state.pending_turns.insert(
+                    0,
+                    QueuedTurn::new(objective, attachment_ids).for_task(ctx.task_ref.as_deref()),
+                );
+                state.queued_turns = state.queued_turns.saturating_add(1);
+                loop_state.front_is_steer = false;
+            }
+        }
+    }
     // No tool approval outlives its turn (`TASK-102` P1-2): clear unconditionally and restore
     // `WaitingApproval -> Running` before settling idle while leaving `RecoveryRequired` /
     // `StallLocked` intact.

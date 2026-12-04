@@ -211,9 +211,9 @@ fn start(f: &Fixture, text: &str) -> String {
             },
         )
         .expect("session started");
-    // The pump deletes the carry-over once the opening turn is fully written to the runtime.
+    // The pump deletes the carry-over once the opening turn completes successfully.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while f.manager.store().has_carryover(&f.agent) && Instant::now() < deadline {
+    while f.manager.store().carryover().has_carryover(&f.agent) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
     // What the runtime was sent as the session's first turn.
@@ -255,7 +255,7 @@ fn imported_conversation_opens_the_next_fresh_session_once_and_only_managers_imp
     }
     assert!(first.contains("kind=\"previous_conversation\""), "{first}");
     assert!(!first.contains("turn before compaction"), "{first}");
-    assert!(!f.manager.store().has_carryover(&f.agent));
+    assert!(!f.manager.store().carryover().has_carryover(&f.agent));
 
     let second = start(&f, "again");
     assert!(!second.contains("ship carry-over"), "{second}");
@@ -345,24 +345,47 @@ fn a_delivered_carryover_is_cleared_exactly_once_and_a_newer_import_survives() {
         imported_at: "2026-12-03T00:00:00Z".into(),
         document: document.into(),
     };
-    store.write_carryover(&record("first")).unwrap();
-    let (_, delivered, _) = store.pending_carryover("emp-1").unwrap().unwrap();
+    store.carryover().write_carryover(&record("first")).unwrap();
+    let (_, delivered, _) = store
+        .carryover()
+        .pending_carryover("emp-1")
+        .unwrap()
+        .unwrap();
 
     // An import committed after the start read the record is not cleared by that delivery.
-    store.write_carryover(&record("second")).unwrap();
-    store.clear_delivered_carryover("emp-1", &delivered);
-    let (kept, second, _) = store.pending_carryover("emp-1").unwrap().unwrap();
+    store
+        .carryover()
+        .write_carryover(&record("second"))
+        .unwrap();
+    store
+        .carryover()
+        .clear_delivered_carryover("emp-1", &delivered);
+    let (kept, second, _) = store
+        .carryover()
+        .pending_carryover("emp-1")
+        .unwrap()
+        .unwrap();
     assert_eq!(kept.document, "second");
 
     // A delete that fails is never delivered again, and is deleted on the next look.
     let emp_dir = store.employee_dir("emp-1").unwrap();
     fs::set_permissions(&emp_dir, fs::Permissions::from_mode(0o500)).unwrap();
-    store.clear_delivered_carryover("emp-1", &second);
-    assert!(!store.has_carryover("emp-1"));
-    assert!(store.pending_carryover("emp-1").unwrap().is_none());
+    store
+        .carryover()
+        .clear_delivered_carryover("emp-1", &second);
+    assert!(!store.carryover().has_carryover("emp-1"));
+    assert!(store
+        .carryover()
+        .pending_carryover("emp-1")
+        .unwrap()
+        .is_none());
     fs::set_permissions(&emp_dir, fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(store.pending_carryover("emp-1").unwrap().is_none());
-    assert!(!store.carryover_path("emp-1").unwrap().exists());
+    assert!(store
+        .carryover()
+        .pending_carryover("emp-1")
+        .unwrap()
+        .is_none());
+    assert!(!store.carryover().carryover_path("emp-1").unwrap().exists());
 }
 
 #[test]
@@ -497,7 +520,9 @@ done
             )
             .expect("session started");
         let deadline = Instant::now() + Duration::from_secs(30);
-        while !fs::read_to_string(&received).is_ok_and(|t| t.contains(text)) {
+        while f.manager.store().carryover().has_carryover(&f.agent)
+            || !fs::read_to_string(&received).is_ok_and(|t| t.contains(text))
+        {
             assert!(
                 Instant::now() < deadline,
                 "{text} never arrived: {:?}",
@@ -516,7 +541,11 @@ done
 
     let first = document("a");
     assert!(first.len() > 600 * 1024);
-    f.manager.store().write_carryover(&record(first)).unwrap();
+    f.manager
+        .store()
+        .carryover()
+        .write_carryover(&record(first))
+        .unwrap();
     run("final-instruction-391");
     let sent = turns();
     let n = sent.len();
@@ -543,17 +572,19 @@ done
         })
         .collect();
     assert!(order.windows(2).all(|w| w[0] <= w[1]));
-    assert!(!f.manager.store().has_carryover(&f.agent));
+    assert!(!f.manager.store().carryover().has_carryover(&f.agent));
 
     // A restart after two parts: the progress on disk, read by a fresh store, resumes the next.
     let second = document("b");
     let resume_at = second.find("### user\nb-turn-04").unwrap();
     f.manager
         .store()
+        .carryover()
         .write_carryover(&record(second.clone()))
         .unwrap();
     let digest = crate::sha256_hex(second.as_bytes());
     crate::recovery::SessionStore::new(f.office.durable_root(), &f.office.info().office_id)
+        .carryover()
         .advance_carryover(
             &f.agent,
             &digest,
@@ -597,7 +628,7 @@ fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progres
     // carryover parts stay bounded by frame overhead and the launch turn is left to queue next.
     let huge_objective = "O".repeat(agy_limit + 16 * 1024);
     let atts = vec!["att-huge".to_owned()];
-    let (delivery, folded) = SessionManager::carryover_delivery(
+    let (delivery, folded) = org_office_transcript::delivery::carryover_delivery(
         make_record(doc.clone()),
         crate::sha256_hex(doc.as_bytes()),
         crate::recovery::CarryoverProgress::default(),
@@ -625,7 +656,7 @@ fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progres
     }
 
     // A small objective + attachments + task_ref folds cleanly onto the last part only.
-    let (delivery, folded) = SessionManager::carryover_delivery(
+    let (delivery, folded) = org_office_transcript::delivery::carryover_delivery(
         make_record(doc.clone()),
         crate::sha256_hex(doc.as_bytes()),
         crate::recovery::CarryoverProgress::default(),
@@ -656,7 +687,7 @@ fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progres
         parts: 6,
         bytes: doc.len() as u64,
     };
-    assert!(SessionManager::carryover_delivery(
+    assert!(org_office_transcript::delivery::carryover_delivery(
         make_record(doc.clone()),
         crate::sha256_hex(doc.as_bytes()),
         exhausted,
@@ -671,11 +702,17 @@ fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progres
     let store = crate::recovery::SessionStore::new(dir.path(), "office-1");
     let rec = make_record(doc.clone());
     let digest = crate::sha256_hex(doc.as_bytes());
-    store.write_carryover(&rec).unwrap();
-    store.advance_carryover("emp-1", &digest, exhausted);
-    assert!(store.pending_carryover("emp-1").unwrap().is_none());
-    assert!(!store.has_carryover("emp-1"));
-    assert!(!store.carryover_path("emp-1").unwrap().exists());
+    store.carryover().write_carryover(&rec).unwrap();
+    store
+        .carryover()
+        .advance_carryover("emp-1", &digest, exhausted);
+    assert!(store
+        .carryover()
+        .pending_carryover("emp-1")
+        .unwrap()
+        .is_none());
+    assert!(!store.carryover().has_carryover("emp-1"));
+    assert!(!store.carryover().carryover_path("emp-1").unwrap().exists());
 }
 
 struct RecordingAttachmentResolver {
@@ -788,6 +825,7 @@ done
     // attachment manifest, no detached empty-text turn, and serving_task reports Running.
     manager
         .store()
+        .carryover()
         .write_carryover(&make_record("### summary\nsmall-carryover".into()))
         .unwrap();
     assert_eq!(
@@ -860,6 +898,7 @@ done
     );
     manager
         .store()
+        .carryover()
         .write_carryover(&make_record(big_doc))
         .unwrap();
     assert_eq!(
@@ -923,6 +962,108 @@ done
     assert!(sent[1].contains("work-queued-next"));
     assert!(sent[1].contains("att-queued.txt"));
     assert_eq!(*resolved_ids.lock().unwrap(), vec!["att-queued".to_owned()]);
-    assert!(!manager.store().has_carryover(&agent));
+    assert!(!manager.store().carryover().has_carryover(&agent));
     manager.shutdown("done");
+}
+
+#[test]
+fn import_conflicts_discard_staged_parts() {
+    let f = fixture(&[]);
+    let send = |offset, part: &str, digest: Option<String>| {
+        call::<MemberConversationImport>(
+            &f,
+            &f.owner,
+            &MemberConversationImportParams {
+                command_id: new_uuid_v7(),
+                employee_id: f.agent.clone(),
+                offset,
+                part: part.into(),
+                digest,
+            },
+        )
+    };
+    let path = f
+        .manager
+        .store()
+        .carryover()
+        .carryover_part_path(&f.agent)
+        .unwrap();
+    assert!(!send(0, "first", None).unwrap().committed);
+    assert!(path.exists());
+    assert_eq!(
+        send(9, "second", None).unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    assert!(!path.exists());
+    assert!(!send(0, "first", None).unwrap().committed);
+    assert_eq!(
+        send(5, "second", Some("0".repeat(64))).unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    assert!(!path.exists());
+    assert!(!f.manager.store().carryover().has_carryover(&f.agent));
+}
+
+#[test]
+fn fresh_failover_restarts_carryover_from_first_part_and_keeps_launch() {
+    for reason in ["warm_route_stale", "resume_failed"] {
+        let f = fixture(&[]);
+        let store = f.manager.store().carryover();
+        let record = crate::recovery::CarryoverRecord {
+            version: 1,
+            employee_id: f.agent.clone(),
+            imported_by_name: "Owner".into(),
+            imported_by_handle: None,
+            imported_by_relation: "owner".into(),
+            imported_at: "2026-12-03T00:00:00Z".into(),
+            document: "### summary\noriginal-summary\n\n### user\nsecond-part".into(),
+        };
+        store.write_carryover(&record).unwrap();
+        let (_, digest, _) = store.pending_carryover(&f.agent).unwrap().unwrap();
+        store.advance_carryover(
+            &f.agent,
+            &digest,
+            crate::recovery::CarryoverProgress {
+                parts: 1,
+                bytes: record.document.find("### user").unwrap() as u64,
+            },
+        );
+        crate::manager::run_failover_relaunch(
+            &f.manager,
+            crate::pump::FailoverRequest {
+                employee_id: f.agent.clone(),
+                failed_run_id: "gone".into(),
+                failed_connection_id: f.conn.clone(),
+                objective: "preserved-launch".into(),
+                attachment_ids: Vec::new(),
+                workspace: None,
+                task_ref: None,
+                tried_connections: Vec::new(),
+                oauth_refresh_attempted: false,
+                oauth_token_fp: None,
+                reason,
+                rate_limit_resets_at: None,
+                stop_epoch: 0,
+                partition: None,
+                turn_override: Default::default(),
+            },
+        );
+        let opening = f._dirs.0.path().join("opening.log");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while store.has_carryover(&f.agent) {
+            assert!(
+                Instant::now() < deadline,
+                "{reason}: carryover was not completed"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = fs::read_to_string(opening).unwrap();
+        assert!(
+            text.contains("original-summary")
+                && text.contains("second-part")
+                && text.contains("preserved-launch"),
+            "{reason}: {text}"
+        );
+        let _ = f.manager.stop_session(&f.agent, "next");
+    }
 }

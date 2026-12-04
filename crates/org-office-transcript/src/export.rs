@@ -89,7 +89,7 @@ impl RenderedConversation {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     ring::digest::digest(&ring::digest::SHA256, bytes)
         .as_ref()

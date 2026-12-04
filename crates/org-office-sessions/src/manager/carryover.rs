@@ -6,7 +6,6 @@
 //! again at import with the live vault secrets, sanitized, and fenced as untrusted data when it
 //! is delivered. Its body is never logged.
 
-use org_agent_runtime::carryover::split_document;
 use org_office::organization_family::records::BuiltinKey;
 use org_proto::conversation::{
     ConversationExportResult, ConversationImportResult, MemberConversationExportParams,
@@ -15,13 +14,11 @@ use org_proto::conversation::{
 use org_proto::sessions::SessionState;
 use org_proto::{ApiError, ErrorCode};
 use org_redact::sanitize::sanitize_untrusted_body;
-use org_session_instructions::{compose_turn_objective, TurnSender, TurnTrigger};
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::credentials::rfc3339_now;
-use crate::pump::{CarryoverDelivery, CarryoverPart};
 use crate::recovery::{CarryoverProgress, CarryoverRecord};
 
 use super::SessionManager;
@@ -145,9 +142,9 @@ impl SessionManager {
             ));
         }
         let staged = self
-            .store
+            .store.carryover()
             .append_carryover_part(emp_id, params.offset, params.part.as_bytes())
-            .inspect_err(|_| self.store.discard_carryover_part(emp_id))
+            .inspect_err(|_| self.store.carryover().discard_carryover_part(emp_id))
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::InvalidInput => ApiError::new(
                     ErrorCode::Conflict,
@@ -167,6 +164,7 @@ impl SessionManager {
         let storage = || ApiError::new(ErrorCode::StorageError, "could not store the conversation");
         let bytes = self
             .store
+            .carryover()
             .take_carryover_part(emp_id)
             .map_err(|_| storage())?;
         if crate::sha256_hex(&bytes) != digest.to_ascii_lowercase() {
@@ -195,7 +193,10 @@ impl SessionManager {
             imported_at: rfc3339_now(),
             document,
         };
-        self.store.write_carryover(&record).map_err(|_| storage())?;
+        self.store
+            .carryover()
+            .write_carryover(&record)
+            .map_err(|_| storage())?;
         Ok(ConversationImportResult {
             employee_id: emp_id.to_owned(),
             bytes: record.document.len() as u64,
@@ -209,119 +210,15 @@ impl SessionManager {
         &self,
         emp_id: &str,
     ) -> Result<Option<(CarryoverRecord, String, CarryoverProgress)>, ApiError> {
-        self.store.pending_carryover(emp_id).map_err(|_| {
-            ApiError::new(
-                ErrorCode::StorageError,
-                "could not read the imported conversation; import it again",
-            )
-        })
-    }
-
-    /// The opening turns of a session that carries `record`, resuming after `done`: the rest of
-    /// the document in parts that each fit the runtime's opening limit, in order (`TASK-391.1`).
-    ///
-    /// Parts are sized from the carry-over frame overhead only (never subtracting `objective.len()`).
-    /// When the launch turn (`objective`, `attachment_ids`, `task_ref`) fits on the last part
-    /// within `max_opening_bytes`, it is folded onto that part and the returned `bool` is `true`;
-    /// otherwise the caller keeps `objective` and `attachment_ids` to queue as the next turn.
-    /// Returns `None` when nothing is left to send.
-    pub(crate) fn carryover_delivery(
-        record: CarryoverRecord,
-        digest: String,
-        done: CarryoverProgress,
-        objective: &str,
-        attachment_ids: &[String],
-        task_ref: Option<&str>,
-        max_opening_bytes: Option<usize>,
-    ) -> Option<(CarryoverDelivery, bool)> {
-        if record.document.is_empty() || done.bytes == record.document.len() as u64 {
-            return None;
-        }
-        let sender = TurnSender {
-            name: record.imported_by_name,
-            handle: record.imported_by_handle,
-            relation: record.imported_by_relation,
-        };
-        let compose = |document: &str, part: u32, parts: u32| {
-            compose_turn_objective(&TurnTrigger::CarryOver {
-                imported_by: sender.clone(),
-                document: document.to_owned(),
-                part,
-                parts,
+        self.store
+            .carryover()
+            .pending_carryover(emp_id)
+            .map_err(|_| {
+                ApiError::new(
+                    ErrorCode::StorageError,
+                    "could not read the imported conversation; import it again",
+                )
             })
-        };
-        // A progress that does not fit this document resends it whole rather than skip any.
-        let start = usize::try_from(done.bytes)
-            .ok()
-            .filter(|&at| at < record.document.len() && record.document.is_char_boundary(at))
-            .unwrap_or(0);
-        let done = if start == 0 {
-            CarryoverProgress::default()
-        } else {
-            done
-        };
-        // Size parts from the carry-over frame overhead only (with room for long part numbers and
-        // framing), never subtracting `objective.len()`.
-        let frame_overhead = compose("", u32::MAX, u32::MAX)
-            .len()
-            .max(compose("", u32::MAX - 1, u32::MAX).len())
-            + 1024;
-        let max = max_opening_bytes.map_or(usize::MAX, |max| max.saturating_sub(frame_overhead));
-        let pieces = split_document(&record.document[start..], max);
-        if pieces.is_empty() {
-            return None;
-        }
-        let total_parts = done.parts + pieces.len() as u32;
-        let mut bytes = done.bytes;
-        let has_launch_turn = !objective.is_empty() || !attachment_ids.is_empty();
-        let mut folded_launch_turn = false;
-        let parts = pieces
-            .into_iter()
-            .zip(done.parts + 1..)
-            .map(|(piece, part)| {
-                bytes += piece.len() as u64;
-                let last = part == total_parts;
-                let base_text = compose(piece, part, total_parts);
-                let fits_launch = last
-                    && has_launch_turn
-                    && max_opening_bytes.is_none_or(|limit| {
-                        let sep_and_obj = if objective.is_empty() {
-                            0
-                        } else {
-                            2 + objective.len()
-                        };
-                        base_text.len().saturating_add(sep_and_obj) <= limit
-                    });
-                if fits_launch {
-                    folded_launch_turn = true;
-                    let text = if objective.is_empty() {
-                        base_text
-                    } else {
-                        format!("{base_text}\n\n{objective}")
-                    };
-                    CarryoverPart {
-                        text,
-                        objective: objective.to_owned(),
-                        attachment_ids: attachment_ids.to_vec(),
-                        task_id: task_ref.map(str::to_owned),
-                        progress: CarryoverProgress { parts: part, bytes },
-                        last,
-                    }
-                } else {
-                    CarryoverPart {
-                        text: base_text,
-                        objective: String::new(),
-                        attachment_ids: Vec::new(),
-                        task_id: (last && !has_launch_turn)
-                            .then(|| task_ref.map(str::to_owned))
-                            .flatten(),
-                        progress: CarryoverProgress { parts: part, bytes },
-                        last,
-                    }
-                }
-            })
-            .collect::<std::collections::VecDeque<_>>();
-        Some((CarryoverDelivery { digest, parts }, folded_launch_turn))
     }
 
     fn turn_in_progress(&self, emp_id: &str) -> bool {

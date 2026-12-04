@@ -14,8 +14,7 @@ use crate::turn_attachments::{
 
 use super::build_stale_failover_request;
 use super::commands::{release_active_permit, take_pending_turns};
-use super::events::{apply_outputs, flush_outbox};
-use super::outbox::Pending;
+use super::events::apply_outputs;
 use super::queue::{dedup_attachment_ids, merge_queued_turns, QueuedTurn};
 use super::{persist_turn_update, MidTurnStageOutcome, PumpContext, PumpLoopState};
 
@@ -224,7 +223,7 @@ pub(super) fn dispatch_next_turn(
         PermitCheck::StaleWarm => {
             let (mut objective, queued_attachments) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
-            // The failover start resumes the carry-over from its recorded progress; the
+            // The fresh failover start replays the carry-over from the beginning; the
             // launch's objective and attachments its last part carried go first.
             let (first, mut attachment_ids) = {
                 let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -312,13 +311,8 @@ pub(super) fn dispatch_next_turn(
                 rec.attachment_ids = attachment_ids_for_disk;
                 rec.active = true;
             });
+            loop_state.in_flight_carryover = carryover;
             apply_outputs(outs, stdin, ctx, loop_state, session);
-            if let Some((digest, progress, last)) = carryover {
-                loop_state
-                    .outbox
-                    .push(Pending::CarryoverSent(digest, progress, last));
-                flush_outbox(stdin, ctx, loop_state, session);
-            }
         }
         Err(err) => {
             if let Some(tid) = loop_state.current_turn_staged_id.take() {

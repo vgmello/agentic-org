@@ -14,8 +14,12 @@ org-proto = { path = "../org-proto" }
 org-redact = { path = "../org-redact" }
 ring = "=0.17.14"
 serde_json.workspace = true
+serde.workspace = true
+libc.workspace = true
+org-session-instructions = { path = "../org-session-instructions" }
 
 [dev-dependencies]
+tempfile.workspace = true
 org-agent-runtime-acp = { path = "../org-agent-runtime-acp" }
 org-agent-runtime-claude = { path = "../org-agent-runtime-claude" }
 org-agent-runtime-codex = { path = "../org-agent-runtime-codex" }

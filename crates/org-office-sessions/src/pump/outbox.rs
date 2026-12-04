@@ -2,7 +2,7 @@
 //!
 //! A line larger than the pipe buffer is written across loop passes: the pump keeps the
 //! unwritten tail and retries as the runtime drains. Markers queued behind a line (a mid-turn
-//! delivery, the carry-over's opening turn) settle only once every byte before them is written.
+//! delivery) settle only once every byte before them is written.
 
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Write};
@@ -14,8 +14,6 @@ pub(super) enum Pending {
     Close,
     /// A `MidTurnDelivered` event: recorded only after the bytes before it are written.
     Delivered(SessionEvent),
-    /// A carry-over part is fully written: (record digest, progress after it, whether last).
-    CarryoverSent(String, crate::recovery::CarryoverProgress, bool),
 }
 
 /// Unwritten output in order. Once a write fails, later bytes are dropped (the stream is
@@ -33,7 +31,7 @@ pub(super) struct Outbox {
 impl Outbox {
     pub(super) fn push(&mut self, item: Pending) {
         match item {
-            Pending::Line(_) | Pending::CarryoverSent(..) if self.failed => {}
+            Pending::Line(_) if self.failed => {}
             Pending::Line(line) => {
                 self.bytes += line.as_bytes().len();
                 self.items.push_back(Pending::Line(line));

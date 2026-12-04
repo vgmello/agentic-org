@@ -14,14 +14,14 @@ use serde::{Deserialize, Serialize};
 use crate::credentials::{is_safe_id, rfc3339_now};
 
 mod affinity_store;
-mod carryover_store;
 mod external_store;
 mod startup;
 mod usage_store;
 mod wake_store;
 
 pub use affinity_store::{SessionAffinityEntry, SessionAffinityRecord};
-pub use carryover_store::{CarryoverProgress, CarryoverRecord};
+use org_office_transcript::carryover_store::CarryoverStore;
+pub use org_office_transcript::carryover_store::{CarryoverProgress, CarryoverRecord};
 pub use usage_store::{
     DeferredUsageEntry, RejectedUsageEntry, UsageCaptureState, UsageWatermarkRecord,
 };
@@ -259,20 +259,25 @@ pub struct SessionStore {
     >,
     /// Serializes carry-over writes, reads and deletes, and remembers the digest of each
     /// delivered carry-over whose delete failed (`TASK-391.1`).
-    carryover_delivered: Arc<Mutex<carryover_store::DeliveredCarryovers>>,
+    carryover: CarryoverStore,
 }
 
 impl SessionStore {
     pub fn new(durable_root: &Path, office_id: &str) -> Self {
+        let sessions_root = durable_root
+            .join("local")
+            .join("offices")
+            .join(office_id)
+            .join("sessions");
         Self {
-            sessions_root: durable_root
-                .join("local")
-                .join("offices")
-                .join(office_id)
-                .join("sessions"),
+            carryover: CarryoverStore::new(sessions_root.clone()),
+            sessions_root,
             lock: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
-            carryover_delivered: Arc::default(),
         }
+    }
+
+    pub fn carryover(&self) -> &CarryoverStore {
+        &self.carryover
     }
 
     pub fn employee_dir(&self, employee_id: &str) -> io::Result<PathBuf> {

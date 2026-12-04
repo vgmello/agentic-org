@@ -199,10 +199,10 @@ fn a_carryover_whose_opening_turn_fails_to_write_is_kept() {
         imported_at: "2026-12-03T00:00:00Z".into(),
         document: "earlier conversation".into(),
     };
-    store.write_carryover(&record).unwrap();
+    store.carryover().write_carryover(&record).unwrap();
     // The runtime closes its stdin without reading, so the opening turn's write fails.
     run_big_turn(dir.path(), "exec <&-; sleep 0.5", true, || {});
-    assert!(store.has_carryover("emp-1"));
+    assert!(store.carryover().has_carryover("emp-1"));
     assert!(!delivered_recorded(dir.path()));
 }
 

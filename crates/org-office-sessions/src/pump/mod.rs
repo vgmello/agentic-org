@@ -337,32 +337,9 @@ pub(crate) struct PumpContext {
     pub carryover: Option<CarryoverDelivery>,
 }
 
-/// An imported conversation a run delivers as its opening turns, one part each, before any
-/// other turn (`TASK-391.1`).
-#[derive(Debug, Clone)]
-pub struct CarryoverDelivery {
-    /// SHA-256 of the record's document: only that record advances or is cleared.
-    pub digest: String,
-    /// The parts still to send, in order; the last one carries the launch's objective.
-    pub parts: std::collections::VecDeque<CarryoverPart>,
-}
-
-#[derive(Debug, Clone)]
-pub struct CarryoverPart {
-    /// The whole turn input.
-    pub text: String,
-    /// The objective this turn carries for replay and failover: the launch's on the last part
-    /// when it fits, none on the others, so the document itself is never replayed.
-    pub objective: String,
-    /// Lightweight bound attachment IDs carried with the launch objective when folded onto this
-    /// part (`TASK-391.1`).
-    pub attachment_ids: Vec<String>,
-    /// The task key this turn serves when the launch turn is folded onto this part.
-    pub task_id: Option<String>,
-    /// The record's progress once this part is written.
-    pub progress: crate::recovery::CarryoverProgress,
-    pub last: bool,
-}
+pub use org_office_transcript::delivery::CarryoverDelivery;
+#[cfg(test)]
+use org_office_transcript::delivery::CarryoverPart;
 
 impl PumpContext {
     /// The partition this run serves, for a [`FailoverRequest`].
@@ -383,6 +360,7 @@ struct PumpLoopState {
     /// Carry-over parts not yet dispatched: they run before every queued turn, and no steer or
     /// mid-turn wake enters them.
     carryover: Option<CarryoverDelivery>,
+    in_flight_carryover: Option<(String, crate::recovery::CarryoverProgress, bool)>,
     out_framer: LineFramer,
     err_framer: LineFramer,
     pending_turns: Vec<QueuedTurn>,
@@ -435,6 +413,7 @@ impl PumpLoopState {
         Self {
             outbox: outbox::Outbox::default(),
             carryover: None,
+            in_flight_carryover: None,
             out_framer: LineFramer::new(),
             err_framer: LineFramer::new(),
             pending_turns: Vec::new(),

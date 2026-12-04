@@ -1,17 +1,19 @@
 //! The pending conversation carry-over of one agent (`TASK-391`): `carryover.v1.json` (0600,
 //! atomic, written only when an import commits) and the staged import parts, `carryover.part`
 //! (0600), in the agent's session folder, which the sandbox denies to managed agents. The next
-//! start opens a fresh session with it and deletes it once the spawn succeeded.
+//! start opens a fresh session with it and deletes it after the final part succeeds.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use org_proto::conversation::MAX_CARRYOVER_BYTES;
 use serde::{Deserialize, Serialize};
 
-use super::{ensure_owner_dirs_synced, write_atomic_json, SessionStore};
+use super::export::sha256_hex;
+use org_office::private_fs::{private_dir, private_dir_synced, sync_dir, write_private_atomic};
 
 /// Largest record read: the document (sanitized, so at most twice its size escaped) and a few
 /// short fields.
@@ -35,7 +37,7 @@ pub struct CarryoverRecord {
 /// How much of a carry-over its parts already delivered (`TASK-391.1`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CarryoverProgress {
-    /// Parts written to a runtime.
+    /// Parts completed by a runtime.
     pub parts: u32,
     /// Document bytes those parts covered.
     pub bytes: u64,
@@ -51,16 +53,48 @@ struct ProgressRecord {
 }
 
 /// What this office process knows was delivered, per agent: the record's digest and how far.
-pub(super) type DeliveredCarryovers = std::collections::HashMap<String, (String, Delivered)>;
+type DeliveredCarryovers = std::collections::HashMap<String, (String, Delivered)>;
 
 #[derive(Debug)]
-pub(super) enum Delivered {
+enum Delivered {
     Upto(CarryoverProgress),
     /// Every part was delivered but the record could not be deleted.
     All,
 }
 
-impl SessionStore {
+#[derive(Debug, Clone)]
+pub struct CarryoverStore {
+    sessions_root: PathBuf,
+    carryover_delivered: Arc<Mutex<DeliveredCarryovers>>,
+}
+
+impl CarryoverStore {
+    pub fn new(sessions_root: PathBuf) -> Self {
+        Self {
+            sessions_root,
+            carryover_delivered: Arc::default(),
+        }
+    }
+
+    fn employee_dir(&self, employee_id: &str) -> io::Result<PathBuf> {
+        if employee_id.is_empty()
+            || employee_id.len() > 128
+            || !employee_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid employee_id for carryover store",
+            ));
+        }
+        Ok(self.sessions_root.join(employee_id))
+    }
+
+    fn employee_file(&self, employee_id: &str, name: &str) -> io::Result<PathBuf> {
+        Ok(self.employee_dir(employee_id)?.join(name))
+    }
+
     pub fn carryover_path(&self, employee_id: &str) -> io::Result<PathBuf> {
         self.employee_file(employee_id, "carryover.v1.json")
     }
@@ -100,7 +134,7 @@ impl SessionStore {
         let Some(record) = self.read_carryover(employee_id)? else {
             return Ok(None);
         };
-        let digest = crate::sha256_hex(record.document.as_bytes());
+        let digest = sha256_hex(record.document.as_bytes());
         let progress = match delivered.get(employee_id) {
             Some((known, Delivered::All)) if *known == digest => {
                 if self.remove_carryover(employee_id).is_ok() {
@@ -148,7 +182,7 @@ impl SessionStore {
         let mut delivered = self.delivered();
         let current = self
             .read_carryover(employee_id)
-            .map(|r| r.map(|r| crate::sha256_hex(r.document.as_bytes())));
+            .map(|r| r.map(|r| sha256_hex(r.document.as_bytes())));
         match current {
             Ok(None) => {}
             Ok(Some(current)) if current != digest => {}
@@ -278,10 +312,50 @@ impl SessionStore {
     }
 
     fn remove_carryover(&self, employee_id: &str) -> io::Result<()> {
-        let _ = fs::remove_file(self.progress_path(employee_id)?);
         match fs::remove_file(self.carryover_path(employee_id)?) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
+            _ => {
+                let _ = fs::remove_file(self.progress_path(employee_id)?);
+                Ok(())
+            }
         }
+    }
+}
+
+fn ensure_owner_dirs_synced(root: &Path, dir: &Path) -> io::Result<()> {
+    private_dir(root)?;
+    if let Some(parent) = root.parent() {
+        sync_dir(parent)?;
+    }
+    private_dir_synced(root, dir)
+}
+
+fn write_atomic_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
+    write_private_atomic(path, &bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abandoned_import_is_discarded_after_ttl() {
+        let root = tempfile::tempdir().unwrap();
+        let store = CarryoverStore::new(root.path().join("sessions"));
+        store.append_carryover_part("emp-1", 0, b"first").unwrap();
+        let path = store.carryover_part_path("emp-1").unwrap();
+        assert!(store.pending_carryover("emp-1").unwrap().is_none());
+        assert!(path.exists());
+        let past =
+            std::time::SystemTime::now() - STAGED_PART_TTL - std::time::Duration::from_secs(1);
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(past))
+            .unwrap();
+        assert!(store.pending_carryover("emp-1").unwrap().is_none());
+        assert!(!path.exists());
     }
 }

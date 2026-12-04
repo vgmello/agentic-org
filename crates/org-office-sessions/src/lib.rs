@@ -39,7 +39,7 @@ pub mod stream_hub;
 pub mod subagents;
 pub(crate) use org_subscription_usage as subscription_usage;
 pub mod telemetry;
-pub use org_office_transcript as transcript;
+pub(crate) use org_office_transcript as transcript;
 pub(crate) use org_turn_attachments as turn_attachments;
 mod turn_attachments_adapter;
 pub mod wake;

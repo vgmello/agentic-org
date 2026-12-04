@@ -111,7 +111,7 @@ impl SessionManager {
         let emp_id = employee.id.as_str();
         // An imported conversation opens a fresh session, never a warm or resumed one (`TASK-391`).
         let control = match control {
-            WarmReuseControl::Default if self.store.has_carryover(emp_id) => {
+            WarmReuseControl::Default if self.store.carryover().has_carryover(emp_id) => {
                 WarmReuseControl::FreshWhenIdle
             }
             control => control,
@@ -360,30 +360,34 @@ impl SessionManager {
         let planned = self.plan_session_launch(employee, params, opts)?;
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
         let (delivery, objective, attachment_ids) = match carryover {
-            Some((record, digest, done)) => match Self::carryover_delivery(
-                record,
-                digest.clone(),
-                done,
-                &objective,
-                &attachment_ids,
-                planned.task_ref.as_deref(),
-                planned.runtime.max_opening_bytes(),
-            ) {
-                // Launch objective, attachments and task_ref are folded onto the last part.
-                Some((delivery, true)) => (Some(delivery), String::new(), Vec::new()),
-                // Launch turn did not fit on the last part (or was empty); queue it after carryover.
-                Some((delivery, false)) => (Some(delivery), objective, attachment_ids),
-                // Progress was already exhausted; clear the record so it is never stuck on disk.
-                None => {
-                    self.store.clear_delivered_carryover(emp_id, &digest);
-                    (None, objective, attachment_ids)
+            Some((record, digest, done)) => {
+                match org_office_transcript::delivery::carryover_delivery(
+                    record,
+                    digest.clone(),
+                    done,
+                    &objective,
+                    &attachment_ids,
+                    planned.task_ref.as_deref(),
+                    planned.runtime.max_opening_bytes(),
+                ) {
+                    // Launch objective, attachments and task_ref are folded onto the last part.
+                    Some((delivery, true)) => (Some(delivery), String::new(), Vec::new()),
+                    // Launch turn did not fit on the last part (or was empty); queue it after carryover.
+                    Some((delivery, false)) => (Some(delivery), objective, attachment_ids),
+                    // Progress was already exhausted; clear the record so it is never stuck on disk.
+                    None => {
+                        self.store
+                            .carryover()
+                            .clear_delivered_carryover(emp_id, &digest);
+                        (None, objective, attachment_ids)
+                    }
                 }
-            },
+            }
             None => (None, objective, attachment_ids),
         };
         let mut prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
-        // The pump records each part once fully written to the runtime and deletes the record
-        // after the last, so a refused start or a failed write resumes in the next session.
+        // The pump records each part after successful completion and deletes the record after
+        // the last, so a refused start or failed turn keeps the document.
         prepared.carryover = delivery;
         Ok(prepared)
     }
