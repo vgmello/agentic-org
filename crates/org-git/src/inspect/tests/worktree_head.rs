@@ -145,7 +145,10 @@ fn tampered_worktree_links_are_refused_before_status_runs() {
         format!("{}\n", decoy.display()),
     )
     .unwrap();
-    assert!(matches!(crate::resolve_worktree_head(&fx.cache(), &fx.admin, &fx.worktree), Err(crate::GitError::SecurityViolation(_))));
+    assert!(matches!(
+        crate::resolve_worktree_head(&fx.cache(), &fx.admin, &fx.worktree),
+        Err(crate::GitError::SecurityViolation(_))
+    ));
 }
 
 #[test]

@@ -607,7 +607,7 @@ fn task135_assign_and_self_claim_auto_preprepare_worktrees_and_allow_real_git_wo
         .expect("assigning repo-linked task must auto-pre-prepare worktree in git-state.json");
     assert_eq!(rec.state, "active");
     let wt_path = PathBuf::from(&rec.worktree_path);
-    assert!(wt_path.join(".git").is_file());
+    assert!(wt_path.join(".git").is_dir());
     verify_real_git_workflow(&wt_path, "preprepared.txt");
 
     // 2. Unassigned task does NOT pre-prepare; self-claiming via `tasks.assign` DOES!
@@ -980,20 +980,18 @@ fn assert_midturn_settings_isolation(h: &TestHarness, self_task_id: &str, peer_a
             &h.self_agent,
         ))
         .unwrap()
-        .admin_dir_name
+        .worktree_path
         .clone();
     assert_ne!(self_admin, peer_admin);
-    let self_suffix = format!("/worktrees/{self_admin}");
-    let peer_suffix = format!("/worktrees/{peer_admin}");
+    let self_suffix = self_admin;
+    let peer_suffix = peer_admin.to_owned();
     assert!(allow_write.iter().any(|p| p.ends_with(&self_suffix)));
     assert!(!allow_write.iter().any(|p| p.ends_with("/worktrees")));
     assert!(!allow_write
         .iter()
         .any(|p| p.ends_with(&peer_suffix) || p.contains(&h.peer_agent)));
     assert!(!allow_write.iter().any(|p| p.contains(&h.repo2_id)));
-    assert!(deny_read
-        .iter()
-        .any(|p| p.ends_with(&peer_suffix) || p.ends_with(&format!("{peer_suffix}/**"))));
+    assert!(deny_read.iter().any(|p| p.contains(&h.peer_agent)));
     assert!(deny_read.iter().any(|p| p.contains(&h.repo2_id)));
     assert!(!deny_read
         .iter()
@@ -1057,7 +1055,7 @@ fn setup_midturn_peer_and_untargeted_repo(h: &TestHarness) -> String {
         .values()
         .find(|w| w.employee_id == h.peer_agent)
         .unwrap()
-        .admin_dir_name
+        .worktree_path
         .clone()
 }
 

@@ -135,7 +135,10 @@ pub(super) fn collect_digest_peer_admins(
     let mut peers = std::collections::BTreeSet::new();
     for ws in git_state.workspaces.values() {
         if targeted_repos.contains(ws.repository_id.as_str()) && !ws.admin_dir_name.is_empty() {
-            peers.insert(format!("{}:{}", ws.repository_id, ws.admin_dir_name));
+            peers.insert(format!(
+                "{}:{}:{}",
+                ws.repository_id, ws.worktree_path, ws.state
+            ));
         }
     }
     for rid in targeted_repos {

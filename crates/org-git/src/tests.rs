@@ -24,7 +24,7 @@ fn git_raw(dir: &Path, args: &[&str]) -> String {
         .output()
         .expect("git invocation");
     assert!(
-        out.status.success(),
+        out.status.success() && !String::from_utf8_lossy(&out.stderr).contains("packed-refs.lock"),
         "git {:?} failed: {}",
         args,
         String::from_utf8_lossy(&out.stderr)
@@ -145,6 +145,13 @@ fn symlink_tampering_on_cache_config_and_worktree_dot_git_is_refused() {
         fs::remove_file(path).unwrap();
     }
     fs::rename(wt_dir.join(".git"), wt_dir.join("original-git")).unwrap();
+    let pointer = "gitdir: /legacy/worktrees/task";
+    fs::write(wt_dir.join(".git"), pointer).unwrap();
+    let error = crate::sanitize_worktree_links(&cache_dir, "task", &wt_dir).unwrap_err();
+    assert!(error.to_string().contains("preserved untouched"));
+    assert!(error.to_string().contains(wt_dir.to_str().unwrap()));
+    assert_eq!(fs::read_to_string(wt_dir.join(".git")).unwrap(), pointer);
+    fs::remove_file(wt_dir.join(".git")).unwrap();
     symlink(&target, wt_dir.join(".git")).unwrap();
     assert!(matches!(
         crate::sanitize_worktree_links(&cache_dir, &created.admin_dir_name, &wt_dir),
@@ -263,12 +270,29 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
     fs::write(wt_dir.join("feature.rs"), "pub fn ok() -> bool { true }\n").unwrap();
     fs::write(wt_dir.join(".gitignore"), "/target/\n").unwrap();
     git_raw(&wt_dir, &["add", "feature.rs", ".gitignore"]);
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o500)).unwrap();
     git_raw(&wt_dir, &["commit", "-m", "Implement fix"]);
+    git_raw(&wt_dir, &["tag", "workspace-only"]);
+    git_raw(&wt_dir, &["pack-refs", "--all"]);
+    git_raw(&wt_dir, &["reset", "--hard", "HEAD"]);
+    assert_eq!(git_raw(&wt_dir, &["rev-parse", "origin/main"]), base_sha);
+    assert!(git_raw(&cache_dir, &["tag", "--list", "workspace-only"]).is_empty());
+    assert!(wt_dir.join(".git/packed-refs").is_file());
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let head_sha = git_raw(&wt_dir, &["rev-parse", "HEAD"]);
 
     let forbidden = BTreeSet::from(["main".to_owned()]);
     assert!(matches!(
-        push_task_branch(&runner, (&cache_dir, &wt_dir), &remote, "main", &base_sha, &forbidden, false),
+        push_task_branch(
+            &runner,
+            (&cache_dir, &wt_dir),
+            &remote,
+            "main",
+            &base_sha,
+            &forbidden,
+            false
+        ),
         Err(GitError::SecurityViolation(_))
     ));
     let pushed = push_task_branch(
@@ -534,7 +558,7 @@ fn task135_https_token_scopes_to_exact_repo_url_never_writes_config_and_redacts_
     )
     .unwrap();
     let cache_cfg = fs::read_to_string(cache_dir.join("config")).unwrap();
-    let wt_git = fs::read_to_string(wt_dir.join(".git")).unwrap();
+    let wt_git = fs::read_to_string(wt_dir.join(".git/config")).unwrap();
     assert!(!cache_cfg.contains("extraHeader") && !cache_cfg.contains("credential"));
     assert!(!wt_git.contains("extraHeader") && !wt_git.contains(secret));
 }

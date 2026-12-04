@@ -371,6 +371,9 @@ impl SessionManager {
                         "shallow",
                     ] {
                         push_exact_pattern(&mut write_denies, &dot_git.join(name));
+                        if matches!(name, "info" | "objects/info" | "hooks" | "refs/replace") {
+                            push_glob_pattern(&mut write_denies, &dot_git.join(name));
+                        }
                     }
                     writable.push(spec);
                 }

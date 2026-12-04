@@ -27,12 +27,9 @@ impl Host {
         Self { _dir: dir, data }
     }
 
-    /// Short `/tmp` path so Unix domain sockets stay below macOS `SUN_LEN` (104 bytes).
+    /// Short temporary path so Unix domain sockets stay below macOS `SUN_LEN` (104 bytes).
     fn new_short() -> Self {
-        let dir = tempfile::Builder::new()
-            .prefix("om")
-            .tempdir_in("/tmp")
-            .unwrap();
+        let dir = tempfile::Builder::new().prefix("om").tempdir().unwrap();
         let data = dir.path().canonicalize().unwrap().join("d");
         std::fs::create_dir_all(&data).unwrap();
         Self { _dir: dir, data }

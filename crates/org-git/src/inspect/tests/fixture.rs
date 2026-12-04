@@ -103,8 +103,22 @@ impl Fixture {
         }
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "-m", message]);
+        self.push()
+    }
+
+    pub(super) fn push(&self) -> String {
         let remote = RemoteSpec::local(&self.tmp.path().join("origin.git")).unwrap();
-        crate::push_task_branch(&self.runner, (&self.cache_dir, &self.worktree), &remote, BRANCH, &self.base, &Default::default(), false).unwrap().commit
+        crate::push_task_branch(
+            &self.runner,
+            (&self.cache_dir, &self.worktree),
+            &remote,
+            BRANCH,
+            &self.base,
+            &Default::default(),
+            false,
+        )
+        .unwrap()
+        .commit
     }
 
     pub(super) fn admin_dir(&self) -> PathBuf {

@@ -110,7 +110,11 @@ pub fn verify_cache_integrity(cache_dir: &Path, shared_group: bool) -> Result<()
             ));
         }
     }
-    let packed = cache_dir.join("packed-refs");
+    verify_packed_refs(cache_dir)
+}
+
+pub(crate) fn verify_packed_refs(dir: &Path) -> Result<(), GitError> {
+    let packed = dir.join("packed-refs");
     if let Ok(pmeta) = fs::symlink_metadata(&packed) {
         if pmeta.file_type().is_symlink() {
             return Err(GitError::SecurityViolation(
@@ -238,5 +242,5 @@ pub fn fetch_cache(
     if out.status != 0 {
         return Err(GitError::RemoteUnavailable(out.stderr.trim().to_owned()));
     }
-    Ok(())
+    crate::tracking::publish(runner, cache_dir)
 }

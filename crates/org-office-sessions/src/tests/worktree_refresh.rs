@@ -130,14 +130,7 @@ fn seed_worktree_record(
         .join("repositories")
         .join(repo_id);
     fs::create_dir_all(&wt_path).unwrap();
-    fs::write(
-        wt_path.join(".git"),
-        format!(
-            "gitdir: {}\n",
-            cache_dir.join("worktrees").join(admin_dir_name).display()
-        ),
-    )
-    .unwrap();
+    fs::create_dir_all(wt_path.join(".git")).unwrap();
     let mut state = OfficeGitState::load(office.runtime_root(), &office_id).unwrap_or_default();
     state.workspaces.insert(
         OfficeGitState::workspace_key(task_id, repo_id, employee_id),
@@ -202,16 +195,10 @@ fn assert_settings_grant_self_and_deny_peer_and_r2(
         "allowWrite must cover self worktree `{}`: {allow_write:?}",
         wt_canon.display()
     );
-    assert!(
-        allow_write
-            .iter()
-            .any(|p| p.ends_with(&format!("/worktrees/{self_admin}"))),
-        "allowWrite must include concrete self bare-cache admin dir: {allow_write:?}"
-    );
-    assert!(
-        allow_write.iter().any(|p| p.ends_with("/objects")),
-        "allowWrite must include targeted bare-cache objects dir: {allow_write:?}"
-    );
+    assert!(allow_write.iter().any(|p| Path::new(p) == wt_canon));
+    assert!(!allow_write
+        .iter()
+        .any(|p| p.ends_with("/objects") || p.ends_with(&format!("/worktrees/{self_admin}"))));
     assert!(
         !allow_write.iter().any(|p| p.ends_with("/worktrees")),
         "parent <bare>/worktrees must NEVER be writable: {allow_write:?}"
@@ -565,8 +552,8 @@ fi
         assert!(
             st.writable_roots
                 .iter()
-                .any(|p| p.as_str().ends_with("/worktrees/self-admin-160")),
-            "live approval writable_roots must include new self admin dir"
+                .any(|p| Path::new(p.as_str()) == self_wt),
+            "live approval writable_roots must include the new task clone"
         );
         assert!(
             !st.writable_roots

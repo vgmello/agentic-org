@@ -160,10 +160,23 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
 
     let (wt_writable, wt_write_denies) = mgr.worktree_sandbox_grants(&self_emp_id, false);
     let writable_strs: Vec<String> = wt_writable.iter().map(|p| p.as_str().to_owned()).collect();
-    assert_eq!(writable_strs, [self_wt.canonicalize().unwrap().to_string_lossy()]);
-    for path in ["config", "config.worktree", "hooks", "info", "objects/info", "refs/replace", "commondir"] {
+    assert_eq!(
+        writable_strs,
+        [self_wt.canonicalize().unwrap().to_string_lossy()]
+    );
+    for path in [
+        "config",
+        "config.worktree",
+        "hooks",
+        "info",
+        "objects/info",
+        "refs/replace",
+        "commondir",
+    ] {
         let expected = self_wt.join(".git").join(path);
-        assert!(wt_write_denies.iter().any(|deny| std::path::Path::new(deny.as_str()) == expected));
+        assert!(wt_write_denies
+            .iter()
+            .any(|deny| std::path::Path::new(deny.as_str()) == expected));
     }
 
     // Verify Codex adapter compiles the resulting policy without downgrading self worktree root.
@@ -330,7 +343,7 @@ fn task126_nested_team_hierarchy_and_readonly_preset_enforce_strict_isolation() 
 
     // Verify ReadOnly preset with apply_worktree_sandbox_rules never adds writable_roots for Codex or Claude.
     let (wt_writable, wt_write_denies) = mgr.worktree_sandbox_grants(&child_agent, false);
-    assert!(!wt_writable.is_empty());
+    assert!(wt_writable.is_empty());
     let ws_dir = tempfile::tempdir().unwrap();
     let rt_dir = tempfile::tempdir().unwrap();
     let tmp_dir = tempfile::tempdir().unwrap();
@@ -894,6 +907,7 @@ fn task135_concurrent_offline_cargo_check_with_readonly_host_cache() {
             cmd.args(["test", "--quiet"])
                 .current_dir(&crate_dir)
                 .env_clear()
+                .env("TMPDIR", std::env::temp_dir())
                 .env("PATH", std::env::var_os("PATH").unwrap_or_default());
             for (k, v) in env {
                 cmd.env(k, v);

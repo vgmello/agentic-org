@@ -215,7 +215,25 @@ pub fn create_worktree(
         let alternate = git_dir.join("objects/info/alternates");
         fs::write(&alternate, alternate_contents(cache_dir)?)
             .map_err(|e| GitError::io(alternate, e))?;
+        crate::tracking::attach(cache_dir, &git_dir)?;
         sanitize_worktree_links(cache_dir, &admin_dir_name, worktree_dir)?;
+        let tags = runner.run_checked(
+            Some(cache_dir),
+            None,
+            AllowedProtocol::None,
+            &GitCredential::None,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/tags",
+            ],
+        )?;
+        for tag in tags.lines() {
+            let (name, oid) = tag
+                .split_once(' ')
+                .ok_or_else(|| GitError::InvalidInput("malformed cached tag".into()))?;
+            run(&["update-ref", name, oid])?;
+        }
         run(&["reset", "--hard", base_commit])?;
         Ok(())
     };
@@ -256,12 +274,13 @@ pub fn sanitize_worktree_links(
     admin_dir_name: &str,
     worktree_dir: &Path,
 ) -> Result<(), GitError> {
-    if admin_dir_name != ".git" {
-        return Err(GitError::SecurityViolation(
-            "unexpected Git directory".into(),
-        ));
-    }
     let git = worktree_dir.join(".git");
+    if admin_dir_name != ".git" || fs::symlink_metadata(&git).is_ok_and(|meta| meta.is_file()) {
+        return Err(GitError::Conflict(format!(
+            "legacy linked worktree at {} was preserved untouched. Use the previous office version to push and archive it before preparing an isolated clone.",
+            worktree_dir.display()
+        )));
+    }
     for dir in [
         worktree_dir.to_owned(),
         git.clone(),
@@ -279,6 +298,8 @@ pub fn sanitize_worktree_links(
             )));
         }
     }
+    crate::cache::verify_packed_refs(&git)?;
+    crate::tracking::verify(cache_dir, &git)?;
     let alternate = alternate_contents(cache_dir)?;
     for (name, expected) in [
         ("config", LOCAL_CONFIG),
@@ -317,6 +338,37 @@ pub fn sanitize_worktree_links(
     Ok(())
 }
 
+/// Import an exact workspace commit into the office cache without publishing a ref.
+pub fn import_workspace_commit(
+    runner: &GitRunner,
+    cache_dir: &Path,
+    worktree_dir: &Path,
+    head_oid: &str,
+) -> Result<(), GitError> {
+    sanitize_worktree_links(cache_dir, ".git", worktree_dir)?;
+    validate_commit_oid(head_oid)?;
+    let source_path = worktree_dir.join(".git");
+    let source = source_path
+        .to_str()
+        .ok_or_else(|| GitError::InvalidInput("non-UTF8 Git directory".into()))?;
+    runner.run_checked(
+        Some(cache_dir),
+        None,
+        AllowedProtocol::File,
+        &GitCredential::None,
+        &[
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--",
+            source,
+            head_oid,
+        ],
+    )?;
+    Ok(())
+}
+
 /// Pushes a recorded task branch by commit OID (never force-push, never default/integration
 /// branch, verifies `base_commit` ancestry, updates `refs/remotes/origin/<branch>`) (`doc-35`).
 pub fn push_task_branch(
@@ -346,13 +398,9 @@ pub fn push_task_branch(
 
     sanitize_worktree_links(cache_dir, ".git", worktree_dir)?;
     let source = worktree_dir.join(".git");
-    let source = source.to_str().ok_or_else(|| GitError::InvalidInput("non-UTF8 Git directory".into()))?;
-    runner.run_checked(Some(cache_dir), None, AllowedProtocol::File, &GitCredential::None, &[
-        "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", source, &format!("+{full_ref}:{full_ref}")
-    ])?;
     let head_oid = runner
         .run_checked(
-            Some(cache_dir),
+            Some(&source),
             None,
             AllowedProtocol::None,
             &GitCredential::None,
@@ -366,6 +414,7 @@ pub fn push_task_branch(
         .trim()
         .to_owned();
 
+    import_workspace_commit(runner, cache_dir, worktree_dir, &head_oid)?;
     // Verify head descends from recorded base_commit (`doc-35` §Pushing step 3).
     let anc = runner.run(
         Some(cache_dir),
@@ -399,6 +448,13 @@ pub fn push_task_branch(
         return Err(GitError::RemoteUnavailable(stderr));
     }
 
+    runner.run_checked(
+        Some(cache_dir),
+        None,
+        AllowedProtocol::None,
+        &GitCredential::None,
+        &["update-ref", &full_ref, &head_oid],
+    )?;
     // Record pushed head under `refs/remotes/origin/<branch>`.
     runner.run_checked(
         Some(cache_dir),
@@ -412,6 +468,7 @@ pub fn push_task_branch(
         ],
     )?;
 
+    crate::tracking::publish(runner, cache_dir)?;
     Ok(PushResult {
         branch: branch.to_owned(),
         commit: head_oid,
@@ -431,7 +488,12 @@ fn verify_cleanup_head_and_status(
         Some(worktree_dir),
         AllowedProtocol::None,
         &GitCredential::None,
-        &["--no-optional-locks", "status", "--porcelain", "--ignore-submodules=dirty"],
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--ignore-submodules=dirty",
+        ],
     )?;
     if !status_out.trim().is_empty() {
         return Err(GitError::Conflict(
