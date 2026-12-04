@@ -4,7 +4,7 @@
       "type": "stdio",
       "command": "node",
       "args": [
-        "./apps/agentic-org-ui/node_modules/@sveltejs/mcp/dist/index.mjs"
+        "./apps/agentic-org-ui/scripts/svelte-mcp.mjs"
       ]
     }
   }
