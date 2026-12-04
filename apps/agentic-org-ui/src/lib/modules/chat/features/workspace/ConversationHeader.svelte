@@ -4,12 +4,16 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import type { Conversation } from '$lib/modules/messaging';
+	import { ChatAvatar } from '$lib/modules/messaging/ui';
+	import type { PresenceId } from '$lib/platform/workspace/presence';
+	import type { LeaseState } from '$lib/proto';
 	import InteriorSearchBar from '$lib/components/shell/InteriorSearchBar.svelte';
 
 	let {
 		viewTitle,
 		subtitle,
 		conversation,
+		dmPeer,
 		searching,
 		sample,
 		sidebarInline,
@@ -30,6 +34,11 @@
 		viewTitle: string;
 		subtitle: string;
 		conversation?: Conversation;
+		dmPeer?: {
+			member: { id: string; name: string; kind: 'agent' | 'person' };
+			presence?: PresenceId;
+			remote?: LeaseState;
+		};
 		searching: boolean;
 		sample: boolean;
 		sidebarInline: boolean;
@@ -73,9 +82,37 @@
 						>{/if}
 				</Button>
 			{/if}
+			{#if dmPeer && !searching}
+				{#if dmPeer.remote}
+					<button
+						type="button"
+						data-remote-tip={dmPeer.member.id}
+						aria-label="External hybrid session details for {dmPeer.member.name}"
+						class="inline-flex shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+					>
+						<ChatAvatar
+							name={dmPeer.member.name}
+							kind={dmPeer.member.kind}
+							presence={dmPeer.presence}
+							remote={dmPeer.remote}
+							size="sm"
+						/>
+					</button>
+				{:else}
+					<span class="inline-flex shrink-0" aria-hidden="true">
+						<ChatAvatar
+							name={dmPeer.member.name}
+							kind={dmPeer.member.kind}
+							presence={dmPeer.presence}
+							size="sm"
+						/>
+					</span>
+				{/if}
+			{/if}
 			<h2
 				bind:this={heading}
 				tabindex="-1"
+				data-remote-tip={dmPeer?.remote && !searching ? dmPeer.member.id : undefined}
 				class="min-w-0 max-w-full whitespace-normal {conversation && !searching
 					? '[overflow-wrap:anywhere]'
 					: ''} text-base/7 font-semibold text-fg focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"

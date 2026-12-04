@@ -1,7 +1,7 @@
 // Chat as ADR-0003 section 6 sketches it (amended 2026-11-08: chat, proposed) and docs/specs/chat-ux.md specifies it. A mirror
 // to build against until the Rust types land in crates/org-proto; replace it with the real shapes then.
 // Unknown enum values from a newer office decode as 'unknown' and are never written.
-import type { PresenceId } from '$lib/platform/workspace/presence';
+import type { ExternalSessionSummary, PresenceId } from '$lib/platform/workspace/presence';
 import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import type { AttachmentMeta } from '$lib/platform/http/attachments';
 import type { AskOption, AskQuestion, QuestionAnswer } from '$lib/platform/http/ask-questions';
@@ -196,6 +196,8 @@ export interface ChatState {
 	/** The owner's read marker per conversation (RFC 3339). */
 	read_at: Record<string, string>;
 	presence: Record<string, Presence>;
+	/** Validated external (BYOA) session summaries by member id, overlaid from live presence. */
+	external_sessions?: Readonly<Record<string, ExternalSessionSummary>>;
 	typing: Typing[];
 	/** Change ids already applied, oldest first: a repeated call changes nothing. */
 	applied: Record<string, ChatAccepted>;
