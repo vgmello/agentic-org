@@ -91,10 +91,10 @@ impl SessionManager {
         let part = rendered
             .part(offset)
             .map_err(|_| invalid("offset is not a part boundary"))?;
-        // Later parts come from this snapshot, so a busy agent's export stays one document.
+        // Retain even after the final part: other readers and final-page retries share this digest.
         let mut snapshots = self.export_snapshots();
         snapshots.retain(|(emp, doc)| !(emp == emp_id && doc.digest == rendered.digest));
-        if part.next_offset.is_some() {
+        if offset != 0 || part.next_offset.is_some() {
             if snapshots.len() == MAX_EXPORT_SNAPSHOTS {
                 snapshots.pop_front();
             }

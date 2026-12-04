@@ -368,6 +368,12 @@ fn exporting_a_busy_agent_pages_one_snapshot() {
         .unwrap()
     };
     let first = page(0, None);
+    // A second reader starts while the same transcript is still unchanged.
+    let second = page(0, None);
+    assert_eq!(second.digest, first.digest);
+    let second_offset = second.next_offset.unwrap();
+    let second_page = page(second_offset, Some(second.digest.clone()));
+    let mut final_page = None;
     let mut document = first.part.clone();
     let mut next = first.next_offset;
     // The agent keeps writing its transcript while the export is paged.
@@ -390,7 +396,24 @@ fn exporting_a_busy_agent_pages_one_snapshot() {
         assert_eq!(part.digest, first.digest);
         document.push_str(&part.part);
         next = part.next_offset;
+        if next.is_none() {
+            final_page = Some((offset, part.part));
+        }
     }
+    let (final_offset, final_text) = final_page.unwrap();
+    // A lost final answer may be retried; the second reader may still be paging.
+    let retry = page(final_offset, Some(first.digest.clone()));
+    assert_eq!(retry.part, final_text);
+    assert!(retry.next_offset.is_none());
+    let mut second_document = second.part;
+    second_document.push_str(&second_page.part);
+    let mut second_next = second_page.next_offset;
+    while let Some(offset) = second_next {
+        let part = page(offset, Some(second.digest.clone()));
+        second_document.push_str(&part.part);
+        second_next = part.next_offset;
+    }
+    assert_eq!(second_document, document);
     assert!(document.len() > 1024 * 1024);
     assert_eq!(crate::sha256_hex(document.as_bytes()), first.digest);
     assert!(!document.contains("written meanwhile"));
