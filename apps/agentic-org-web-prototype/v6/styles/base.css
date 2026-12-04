@@ -1457,8 +1457,8 @@ body.agent-focus-open #content { overflow: hidden; }
 .af-rc-sub { font-size: 10.5px; color: var(--gray-400); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .af-roster-card.is-selected .af-rc-sub { color: var(--gray-300); }
 
-/* Separated dual panes: Agent Messages (left) | Live Harness & Tools Stream (right) */
-.af-dual-panes { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr); gap: 12px; }
+/* Separated dual panes: Hero Messages (~63%) | Quiet Live Console Stream (~37%) */
+.af-dual-panes { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(270px, 0.88fr); gap: 12px; }
 .af-work-col.is-view-messages .af-dual-panes { grid-template-columns: minmax(0, 1fr); }
 .af-work-col.is-view-messages .af-har-pane { display: none; }
 .af-work-col.is-view-harness .af-dual-panes { grid-template-columns: minmax(0, 1fr); }
@@ -1485,6 +1485,28 @@ body.agent-focus-open #content { overflow: hidden; }
 .af-sys-note { font-size: 11.5px; color: var(--gray-400); padding: 6px 10px; border-radius: 8px; background: var(--hover); line-height: 1.45; }
 .af-sub-reply-hd { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; color: var(--gray-400); }
 .af-sub-reply-hd b { color: var(--white); font-weight: 600; }
+
+/* Intermediate agent/harness updates inside the hero Messages stream */
+.af-turn-inter { padding: 10px 13px; border-radius: 12px; background: rgb(255 255 255 / .022); box-shadow: inset 2px 0 0 var(--tone-accent-ring, var(--line2)), inset 0 0 0 1px var(--line); gap: 6px; }
+.af-inter-strip { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--gray-400); }
+.af-inter-pill { padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--tone-accent-ink); background: var(--tone-accent-soft); box-shadow: inset 0 0 0 1px var(--tone-accent-ring); }
+.af-inter-trig { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-inter-strip time { margin-left: auto; flex: none; font-size: 10.5px; color: var(--gray-500); }
+.af-inter-trace-btn { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border-radius: 7px; border: 0; background: var(--hover); font-family: var(--font-mono); font-size: 11px; color: var(--gray-400); text-align: left; cursor: pointer; }
+.af-inter-trace-btn:hover { background: var(--line2); color: var(--white); }
+.af-inter-thought { flex: none; color: var(--gray-300); }
+.af-inter-tools { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-inter-link { flex: none; color: var(--tone-accent-ink); font-family: var(--font-sans); font-weight: 600; }
+
+/* Live active-tool bar at the bottom of Messages card (always visible even when Console is closed) */
+.af-msg-live-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-top: 1px solid var(--line); background: rgb(255 255 255 / .02); font-size: 11.5px; color: var(--gray-300); }
+.af-msg-live-bar[hidden] { display: none; }
+.af-live-pill-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--tone-ok-icon, #34d399); box-shadow: 0 0 0 3px var(--tone-ok-soft); }
+.af-live-pill-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gray-300); }
+.af-live-pill-txt b { color: var(--tone-accent-ink); font-weight: 650; }
+.af-live-pill-sec { flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--tone-ok-ink, #34d399); }
+.af-live-pill-btn { flex: none; padding: 2px 8px; border-radius: 6px; border: 0; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); font-size: 11px; font-weight: 600; color: var(--white); cursor: pointer; }
+.af-live-pill-btn:hover { background: var(--line2); }
 .af-turn { display: flex; flex-direction: column; gap: 7px; }
 .af-msg-user { display: flex; flex-direction: column; align-items: flex-end; }
 .af-user-bubble { max-width: 88%; padding: 8px 13px; border-radius: 13px; border-bottom-right-radius: 4px; background: var(--tone-accent-soft); box-shadow: inset 0 0 0 1px var(--tone-accent-ring); color: var(--white); font-size: 0.875rem; line-height: 1.48; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -52,6 +52,23 @@ const AGENT_EXEC_SEED = {
     branch: "v1-poc · T-A112",
     capUsd: 12.0,
     mainCost: 1.12,
+    mainMessages: [
+      {
+        id: "hm-1", from: "intermediate", trigger: "Session wake · HQ (EU)", at: "06:44",
+        thought: "Thought 8s", toolsSummary: "Ran 2 tools (context, read_file AGENTS.md)", jumpEvent: "m-ev-3",
+        text: "Bound external session on HQ (EU) and loaded T-A112 scope. Splitting IA v2 re-sequencing across 3 parallel subagents: Nav Route Auditor, Slice Dependency Planner, and CSP Fixture Verifier.",
+      },
+      {
+        id: "hm-2", from: "intermediate", trigger: "Subagent done · CSP Fixture Verifier", at: "06:46",
+        thought: "Thought 5s", toolsSummary: "Ran 1 check (bun test csp-gates · 14 pass)", jumpEvent: "m-ev-2",
+        text: "CSP Fixture Verifier finished green — all 14 CSP assertions passed across Graphite, Ocean, Report Light, Report Night, and Classic with zero inline-script violations.",
+      },
+      {
+        id: "hm-3", from: "intermediate", trigger: "In progress · waiting on 2 subagents", at: "06:48",
+        thought: "Thought 11s", toolsSummary: "Running grep_search (navWorkspace · 18 files left)", jumpEvent: "m-ev-4",
+        text: "Scanning navWorkspace references across apps/agentic-org-ui now before locking the final slice order. Nav Route Auditor and Slice Dependency Planner are still running and will fold in next.",
+      },
+    ],
     mainEvents: [
       { id: "m-ev-1", kind: "harness", time: "06:44:12", title: "Session bound", detail: "External Claude Code · HQ (EU) · lease 38m remaining" },
       { id: "m-ev-2", kind: "harness", time: "06:45:03", title: "Spawned 3 subagents", detail: "Nav Route Auditor (research), Slice Dependency Planner (planner), CSP Fixture Verifier (verifier)" },
@@ -134,6 +151,18 @@ const AGENT_EXEC_SEED = {
     branch: "feat/codec-2a32b · T-A121",
     capUsd: 10.0,
     mainCost: 0.86,
+    mainMessages: [
+      {
+        id: "km-1", from: "intermediate", trigger: "Worktree wake · feat/codec-2a32b", at: "06:45",
+        thought: "Thought 12s", toolsSummary: "Edited 1 file (decode.rs) · Spawned 2 subagents", jumpEvent: "k-ev-2",
+        text: "Split decode_envelope_v1() into crates/org-proto/src/codec/decode.rs. Running affected unit tests while Encoder Wire Diff verifies zero wire-byte drift.",
+      },
+      {
+        id: "km-2", from: "intermediate", trigger: "Subagent done · Fixture Compat Check", at: "06:46",
+        thought: "Thought 4s", toolsSummary: "Ran 1 command (cargo nextest wire_compat · 32 pass)", jumpEvent: "k-ev-3",
+        text: "Fixture Compat Check passed 32/32 wire_compat tests in 2.11s. Waiting on org-sync unit tests to finish before requesting review from Tomas.",
+      },
+    ],
     mainEvents: [
       { id: "k-ev-1", kind: "harness", time: "06:42:10", title: "Session woke", detail: "Codex (gpt-6.1-sol) · Office HQ · worktree feat/codec-2a32b" },
       { id: "k-ev-2", kind: "tool", tool: "edit_file", arg: "crates/org-proto/src/codec/decode.rs", status: "done", dur: "0.4s", tokens: 1940, time: "06:46:18", stream: ["Split decode_envelope_v1() into dedicated decoder module (+68/-54)"] },
@@ -243,6 +272,16 @@ function buildExecutionModel(aid, m, sess, avail) {
       },
     ];
 
+  const mainMessages = seed?.mainMessages
+    ? seed.mainMessages.map((msg) => ({ ...msg }))
+    : [
+      {
+        id: `hm-${aid}-1`, from: "intermediate", trigger: `Session active · ${m.setup?.runtime || "Office"}`, at: "06:46",
+        thought: "Thought 9s", toolsSummary: "Ran 2 tools (context, task inspect)", jumpEvent: "m-t-live",
+        text: `Working on "${m.task || "active queue"}". ${m.goal || "Intermediate progress and subagent handoffs stream here while raw tool output stays in Console."}`,
+      },
+    ];
+
   const mainEvents = seed
     ? seed.mainEvents.map((ev) => ({
       ...ev,
@@ -275,6 +314,7 @@ function buildExecutionModel(aid, m, sess, avail) {
     capUsd,
     totalTokens,
     officeName,
+    mainMessages,
     mainEvents,
     subagents,
   };
@@ -304,6 +344,7 @@ function selectedAgentInfo(state) {
       subtitle: `Main session · ${m.task || m.role}`,
       model: m.setup?.model || "Claude Opus",
       status: st.state,
+      harnessMessages: exec.mainMessages || [],
       events: [...stepEvents, ...exec.mainEvents],
       activeTool: exec.mainEvents.find((e) => e.status === "running") || null,
     };
@@ -466,14 +507,45 @@ function renderMessagesPaneContent(state) {
   }
   if (sendBtn) sendBtn.disabled = !avail.active;
 
+  const liveEl = document.getElementById("af-msg-live-bar");
+  if (liveEl) {
+    const rt = target.activeTool;
+    if (rt) {
+      const sec = (rt.baseSec || 1) + (state.tick || 0);
+      liveEl.hidden = false;
+      liveEl.innerHTML = `<span class="af-live-pill-dot" aria-hidden="true"></span>
+        <span class="af-live-pill-txt mono"><b>${esc(rt.tool)}</b> ${esc(rt.arg)}</span>
+        <span class="af-live-pill-sec tnum">${sec}s</span>
+        ${state.view === "messages" ? `<button type="button" class="af-live-pill-btn" data-af-view="split">Show Console</button>` : ""}`;
+    } else {
+      liveEl.hidden = true;
+      liveEl.innerHTML = "";
+    }
+  }
+
   const thread = document.getElementById("af-thread");
   if (!thread) return;
 
   if (target.isMain) {
     const chatEntries = state.sess.entries.filter((en) => en.from === "you");
     const shown = chatEntries.length ? chatEntries : state.sess.entries;
-    thread.innerHTML = shown.length
-      ? shown.map((en) => focusTurnHtml(en)).join("")
+    const userTurns = shown.map((en) => focusTurnHtml(en)).join("");
+    const intermediateTurns = (target.harnessMessages || []).map((hm) => `<article class="af-turn af-turn-inter">
+      <div class="af-inter-strip">
+        <span class="af-inter-pill">Intermediate</span>
+        <span class="af-inter-trig">${esc(hm.trigger)}</span>
+        <time class="mono">${esc(hm.at)}</time>
+      </div>
+      <button type="button" class="af-inter-trace-btn" data-af-jump-ev="${esc(hm.jumpEvent || "")}" title="Inspect tool output in Console">
+        <span class="af-inter-thought">${esc(hm.thought)}</span>
+        <span aria-hidden="true">·</span>
+        <span class="af-inter-tools">${esc(hm.toolsSummary)}</span>
+        <span class="af-inter-link">Console ▸</span>
+      </button>
+      <div class="af-reply-text">${esc(hm.text)}</div>
+    </article>`).join("");
+    thread.innerHTML = (userTurns || intermediateTurns)
+      ? `${userTurns}${intermediateTurns}`
       : `<div class="af-empty"><p>Start a conversation with ${esc(target.name)}.</p></div>`;
   } else {
     const msgs = target.subagent.messages || [];
@@ -596,6 +668,7 @@ function focusRightColumnHtml(m, avail, state) {
           <div class="af-messages" id="af-messages">
             <div class="af-thread" id="af-thread"></div>
           </div>
+          <div class="af-msg-live-bar" id="af-msg-live-bar" hidden></div>
         </div>
         <form class="af-composer-pill" id="af-prompt-form">
           <label class="sr-only" for="af-prompt-input">Message selected agent</label>
@@ -680,6 +753,12 @@ function paintRosterAndStreams(state) {
   const roster = document.getElementById("af-roster-bar");
   if (roster) roster.innerHTML = renderRosterStripHtml(state);
   renderHarnessPaneContent(state);
+  const target = selectedAgentInfo(state);
+  const liveEl = document.getElementById("af-msg-live-bar");
+  if (liveEl && target.activeTool) {
+    const secEl = liveEl.querySelector(".af-live-pill-sec");
+    if (secEl) secEl.textContent = `${(target.activeTool.baseSec || 1) + (state.tick || 0)}s`;
+  }
 }
 
 function paintFocusAll(state, forceScroll = false) {
@@ -725,6 +804,7 @@ function bindFocusEvents(shell, state) {
       const col = document.getElementById("af-work-col");
       if (col) col.className = `af-work-col is-view-${state.view}`;
       shell.querySelectorAll("[data-af-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.afView === state.view)));
+      renderMessagesPaneContent(state);
       return;
     }
     const selBtn = e.target.closest("[data-af-select]");
@@ -752,6 +832,23 @@ function bindFocusEvents(shell, state) {
       if (state.collapsedLogs.has(id)) state.collapsedLogs.delete(id);
       else state.collapsedLogs.add(id);
       renderHarnessPaneContent(state);
+      return;
+    }
+    const jumpEvBtn = e.target.closest("[data-af-jump-ev]");
+    if (jumpEvBtn) {
+      const evId = jumpEvBtn.dataset.afJumpEv;
+      if (state.view === "messages") {
+        state.view = "split";
+        const col = document.getElementById("af-work-col");
+        if (col) col.className = "af-work-col is-view-split";
+        shell.querySelectorAll("[data-af-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.afView === "split")));
+      }
+      state.harnessFilter = "all";
+      state.followLive = false;
+      if (evId) state.collapsedLogs.delete(evId);
+      renderHarnessPaneContent(state);
+      const targetEl = evId ? shell.querySelector(`[data-af-log="${CSS.escape(evId)}"]`) : null;
+      targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
   });
