@@ -2656,3 +2656,75 @@ fn project_doc_routes_check_session_path_query_and_body_before_reaching_hq() {
     }
     assert!(calls.methods().contains(&"organization.list".to_owned()));
 }
+
+#[test]
+fn cli_route_checks_session_and_exact_office_scope_before_dispatch() {
+    const OFFICE: &str = "0193a5c0-0000-7000-8000-000000000002";
+    let (gateway, calls) = gateway(organization_script(|method, _| match method {
+        "session.sign_in" | "session.validate" => {
+            let mut linked = record(1);
+            linked["orgs"] =
+                json!([{"org_id": ORG, "employee_id": "person", "office_ids": [OFFICE]}]);
+            Some(vec![json!({"result": linked})])
+        }
+        _ => None,
+    }));
+    let pair = sign_in(&gateway).pair();
+    let post = |office, method, principal| {
+        json!({"org_id": ORG, "office_id": office, "method": method, "params": principal})
+            .to_string()
+    };
+    let path = "/api/v1/cli/command";
+    assert_eq!(
+        send(
+            &gateway,
+            Method::POST,
+            path,
+            &post(OFFICE, "who", json!({})),
+            None,
+            &[]
+        )
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(
+            &gateway,
+            Method::POST,
+            path,
+            &post("other-office", "who", json!({})),
+            Some(&pair),
+            &[]
+        )
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(
+            &gateway,
+            Method::POST,
+            path,
+            &post(OFFICE, "chat.events_poll", json!({})),
+            Some(&pair),
+            &[]
+        )
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        send(
+            &gateway,
+            Method::POST,
+            path,
+            &post(OFFICE, "who", json!({"principal":"owner"})),
+            Some(&pair),
+            &[]
+        )
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert!(!calls
+        .methods()
+        .iter()
+        .any(|method| method == "browser.open_channel"));
+}

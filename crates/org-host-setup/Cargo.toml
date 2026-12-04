@@ -12,6 +12,11 @@ test-support = ["org-host/test-support", "dep:org-host-sqlite", "org-host-sqlite
 
 [dependencies]
 libc.workspace = true
+hyper = { workspace = true, features = ["client"] }
+hyper-util.workspace = true
+http-body-util.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
 org-host = { path = "../org-host" }
 org-host-control = { path = "../org-host-control" }
 org-host-sqlite = { path = "../org-host-sqlite", optional = true }
