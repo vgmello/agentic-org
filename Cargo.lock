@@ -1796,6 +1796,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "org-context-projection"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "org-agent-runtime",
+ "org-agent-runtime-acp",
+ "org-agent-runtime-claude",
+ "org-agent-runtime-codex",
+ "org-office",
+ "org-platform",
+ "org-proto",
+ "org-redact",
+ "org-session-instructions",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "org-copilot"
 version = "0.0.0"
 dependencies = [
@@ -2194,10 +2214,10 @@ dependencies = [
  "org-agent-runtime-codex",
  "org-command",
  "org-command-catalogue",
+ "org-context-projection",
  "org-observability",
  "org-office",
  "org-office-sqlite",
- "org-office-transcript",
  "org-platform",
  "org-process",
  "org-proto",
@@ -2237,26 +2257,6 @@ dependencies = [
  "org-sync",
  "org-sync-proto",
  "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "org-office-transcript"
-version = "0.0.0"
-dependencies = [
- "libc",
- "org-agent-runtime",
- "org-agent-runtime-acp",
- "org-agent-runtime-claude",
- "org-agent-runtime-codex",
- "org-office",
- "org-platform",
- "org-proto",
- "org-redact",
- "org-session-instructions",
- "ring",
  "serde",
  "serde_json",
  "tempfile",

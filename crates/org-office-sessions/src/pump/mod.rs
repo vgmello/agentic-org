@@ -346,9 +346,9 @@ pub(crate) struct PumpContext {
     pub carryover: Option<CarryoverDelivery>,
 }
 
-pub use org_office_transcript::delivery::CarryoverDelivery;
+pub use org_context_projection::delivery::CarryoverDelivery;
 #[cfg(test)]
-use org_office_transcript::delivery::CarryoverPart;
+use org_context_projection::delivery::CarryoverPart;
 
 impl PumpContext {
     /// The partition this run serves, for a [`FailoverRequest`].

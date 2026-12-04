@@ -361,7 +361,7 @@ impl SessionManager {
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
         let (delivery, objective, attachment_ids) = match carryover {
             Some((record, digest, done)) => {
-                match org_office_transcript::delivery::carryover_delivery(
+                match org_context_projection::delivery::carryover_delivery(
                     record,
                     digest.clone(),
                     done,
