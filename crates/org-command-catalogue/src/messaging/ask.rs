@@ -49,6 +49,26 @@ const ASK_QUESTION_FIELDS: &[Field] = &[
 
 const ASK_QUESTION_TYPE: Type = Type::Object(ASK_QUESTION_FIELDS);
 
+pub(super) const ASK_FIELD: Field = Field::optional(
+    "ask",
+    Type::Object(&[
+        Field::required(
+            "questions",
+            Type::List(&ASK_QUESTION_TYPE),
+            "Structured ask questions",
+        ),
+        Field::optional(
+            "required",
+            Type::Boolean,
+            "Whether the ask requires a reply",
+        ),
+        Field::optional("wait_until", Type::String, "Wait deadline"),
+        Field::optional("default_at", Type::String, "Default answer deadline"),
+        Field::optional("status", Type::String, "Current ask status"),
+    ]),
+    "Structured request details",
+);
+
 const MSG_ASK_INPUT: &[Field] = &[
     Field::required(
         "to",

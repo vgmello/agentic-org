@@ -478,11 +478,31 @@ impl StoreOp for ClaimMailboxReadOp {
                     change,
                 )?;
             }
-            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(Some(stored_from_records(
-                &row.message,
-                Some(&st),
-                row.local_seq,
-            )));
+            let mut stored = stored_from_records(&row.message, Some(&st), row.local_seq);
+            if row.message.kind == org_proto::msg::KIND_REQUEST
+                && row.message.metadata.contains_key("card")
+            {
+                let file = uow
+                    .view()
+                    .answer_for_message(&row.message.id)
+                    .map_err(|_| storage_refusal("read ask answer"))?;
+                let (answer, withdrawal) = file
+                    .as_ref()
+                    .map(crate::messaging::ask_card::decode_ask_answer_file)
+                    .unwrap_or_default();
+                let status = if answer.is_some() {
+                    "answered"
+                } else if withdrawal.is_some() {
+                    "withdrawn"
+                } else {
+                    "unanswered"
+                };
+                stored
+                    .message
+                    .meta
+                    .insert("ask_answer_status".into(), status.into());
+            }
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(Some(stored));
             Ok(change)
         });
         unwrap_reply(reply, out)

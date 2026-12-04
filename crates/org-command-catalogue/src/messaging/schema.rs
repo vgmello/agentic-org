@@ -250,6 +250,7 @@ pub(super) const MSG_READ_INPUT: &[Field] = &[Field::optional(
 )];
 
 pub(super) const MSG_READ_OUTPUT: &[Field] = &[
+    super::ask::ASK_FIELD,
     Field::optional(
         "id",
         Type::String,
@@ -309,6 +310,7 @@ pub(super) const MSG_LIST_INPUT: &[Field] = &[
 ];
 
 pub(super) const MSG_LIST_ITEM_FIELDS: &[Field] = &[
+    super::ask::ASK_FIELD,
     Field::required("id", Type::String, "Message ID"),
     Field::required("thread_id", Type::String, "Thread root ID"),
     Field::optional("reply_to", Type::String, "Replied-to message ID"),

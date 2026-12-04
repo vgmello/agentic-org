@@ -1162,6 +1162,55 @@ fn sample_yes_no_ask(id: String, to: &str, hold_ms: u64, addressed_to: Option<St
 }
 
 #[test]
+fn agent_reads_choice_ids_and_answers_ask() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    let id = "0190a5d2-7c3e-7a01-8b2c-3d4e5f607903";
+    let params = serde_json::from_value(json!({
+        "id": id, "to": "hr", "hold_ms": 0, "required": true,
+        "questions": [{"id":"route", "question_type":"choice", "prompt":"Which route?",
+            "options":[{"id":"east","label":"East"},{"id":"west","label":"West"}],
+            "default_value":"west"}]
+    }))
+    .unwrap();
+    let req = Request::new::<org_proto::ask::ChatAsk>(301, &params).unwrap();
+    let result = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+    assert!(matches!(result.outcome, Outcome::Result(_)), "{result:?}");
+    let binding = fx.issue_binding_for(&fx.hr_id);
+    let cli = |args: &[&str]| {
+        let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        let output = org_agent_cli::execute(&args, binding.clone());
+        serde_json::from_str::<Value>(&output.stdout).unwrap()
+    };
+    let read = cli(&["msg", "read", "--id", id]);
+    let ask = &read["data"]["ask"];
+    assert_eq!(ask["status"], "unanswered", "{read}");
+    assert_eq!(ask["required"], true);
+    assert!(ask["wait_until"].is_string());
+    let question = &ask["questions"][0];
+    assert_eq!(question["default_value"], "west");
+    assert_eq!(question["options"][0]["label"], "East");
+    let reply = |option: &str| {
+        let answer = json!([{"question_id":question["id"], "option_ids":[option]}]);
+        cli(&["msg", "reply", "--id", id, "--answer", &answer.to_string()])
+    };
+    let invalid = reply("up");
+    assert!(
+        invalid["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("east, west"),
+        "{invalid}"
+    );
+    let valid = reply(question["options"][0]["id"].as_str().unwrap());
+    assert_eq!(valid["ok"], true, "{valid}");
+    assert_eq!(
+        cli(&["msg", "read", "--id", id])["data"]["ask"]["status"],
+        "answered"
+    );
+}
+
+#[test]
 fn b7_ask_refuses_self_addressed_and_never_blocks_host_channel() {
     let _spawn = crate::transfer::tests::without_process_spawn();
     let fx = LiveOfficeFixture::start();
