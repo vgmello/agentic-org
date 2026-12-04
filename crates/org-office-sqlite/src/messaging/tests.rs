@@ -16,7 +16,7 @@ use org_proto::{
 use org_store::{testkit::engine_suite::cursor, Engine, Id};
 use rusqlite::{params, params_from_iter, trace::TraceEventCodes, Connection, StatementStatus};
 
-use super::{activity, create_messaging_schema, history, inbox, mailbox, snoozed, watcher};
+use super::{activity, create_messaging_schema, history, inbox, mailbox, snoozed, unread, watcher};
 
 const ORG: &str = "01900000-0000-7000-8000-000000000001";
 const OFFICE: &str = "01900000-0000-7000-8000-000000000002";
@@ -1147,14 +1147,52 @@ fn passive_announcements_are_not_wait_candidates() {
         4
     );
     let peek = |owner| {
-        inbox::peek(&db, ORG, &viewer, owner, None, false, NOW)
-            .unwrap()
-            .current
-            .unwrap()
-            .local_seq
+        inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner,
+                from: None,
+                urgent_only: false,
+                after_seq: None,
+                now_utc: NOW,
+            },
+        )
+        .unwrap()
+        .current
+        .unwrap()
+        .local_seq
     };
     assert_eq!(peek(&viewer), 4);
     assert_eq!(peek(&sender), 2);
+}
+
+#[test]
+fn peek_after_seq_skips_seen_unread_and_returns_strictly_newer() {
+    let (db, _dir) = fixture(4);
+    let viewer = Id::parse(VIEWER).unwrap();
+    let peek = |after_seq| {
+        inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq,
+                now_utc: NOW,
+            },
+        )
+        .unwrap()
+        .current
+        .map(|row| row.local_seq)
+    };
+    assert_eq!(peek(None), Some(1));
+    assert_eq!(peek(Some(1)), Some(2));
+    assert_eq!(peek(Some(3)), Some(4));
+    assert_eq!(peek(Some(4)), None);
 }
 
 #[test]
@@ -2703,7 +2741,21 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         )
         .unwrap();
         let steps = profile_steps(&mut db);
-        let peek = |now| inbox::peek(&db, ORG, &viewer, &viewer, Some(SENDER), false, now).unwrap();
+        let peek = |now| {
+            inbox::peek(
+                &db,
+                &unread::UnreadPeekQuery {
+                    scope: ORG,
+                    employee: &viewer,
+                    owner: &viewer,
+                    from: Some(SENDER),
+                    urgent_only: false,
+                    after_seq: None,
+                    now_utc: now,
+                },
+            )
+            .unwrap()
+        };
         let first = peek("2026-12-01T00:00:01.000Z");
         assert!(first.expired_ids.is_empty());
         assert_eq!(first.current.unwrap().local_seq, 1);
@@ -2787,12 +2839,15 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         .unwrap();
         let filtered = inbox::peek(
             &db,
-            ORG,
-            &viewer,
-            &viewer,
-            Some(VIEWER),
-            true,
-            "2026-12-01T00:00:02.000Z",
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: Some(VIEWER),
+                urgent_only: true,
+                after_seq: None,
+                now_utc: "2026-12-01T00:00:02.000Z",
+            },
         )
         .unwrap();
         assert!(filtered.current.is_none());
@@ -3137,10 +3192,21 @@ fn page_statement_counts_do_not_grow_with_message_history() {
             20
         );
         let inbox_count = counter.swap(0, Ordering::Relaxed);
-        assert!(inbox::peek(&db, ORG, &viewer, &viewer, None, false, NOW)
-            .unwrap()
-            .current
-            .is_some());
+        assert!(inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq: None,
+                now_utc: NOW,
+            },
+        )
+        .unwrap()
+        .current
+        .is_some());
         let peek_count = counter.swap(0, Ordering::Relaxed);
         assert_eq!(inbox::owner_page(&db, ORG, &viewer, 20).unwrap().len(), 20);
         let owner_count = counter.swap(0, Ordering::Relaxed);

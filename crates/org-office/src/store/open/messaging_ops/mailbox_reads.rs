@@ -34,6 +34,7 @@ pub struct PeekUnreadRead {
     pub owner: Id,
     pub from_member_id: Option<String>,
     pub urgent_only: bool,
+    pub after_seq: Option<u64>,
     pub now_utc: String,
 }
 
@@ -45,6 +46,7 @@ impl ReadOp for PeekUnreadRead {
             &self.owner,
             self.from_member_id.as_deref(),
             self.urgent_only,
+            self.after_seq,
             &self.now_utc,
         )?;
         Ok(PeekUnreadOut {

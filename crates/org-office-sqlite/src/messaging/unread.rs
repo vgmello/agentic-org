@@ -125,13 +125,21 @@ fn blocks(now: Option<i64>, bounds: Option<(i64, i64)>, expired: bool) -> Vec<(i
     blocks
 }
 
+pub(super) struct UnreadPeekQuery<'a> {
+    pub(super) scope: &'a str,
+    pub(super) employee: &'a Id,
+    pub(super) owner: &'a Id,
+    pub(super) from: Option<&'a str>,
+    pub(super) urgent_only: bool,
+    pub(super) after_seq: Option<u64>,
+    pub(super) now_utc: &'a str,
+}
+
 fn keys(
     db: &Connection,
     mut args: Vec<Value>,
     blocks: Vec<(i64, i64)>,
-    from: Option<&str>,
-    owner: &Id,
-    urgent_only: bool,
+    query: &UnreadPeekQuery<'_>,
     expired: bool,
 ) -> Result<Vec<(i64, String)>, EngineError> {
     let limit = if expired { 100 } else { 1 };
@@ -140,14 +148,26 @@ fn keys(
         text(&serde_json::json!(blocks).to_string()),
         Value::Integer(limit),
     ]);
-    args.push(text(owner.as_str()));
-    let (index, sender_filter) = if let Some(from) = from {
+    args.push(text(query.owner.as_str()));
+    let (index, sender_filter) = if let Some(from) = query.from {
         args.push(text(from));
-        (SENDER_INDEX, " AND e.sender = ?8")
+        (SENDER_INDEX, format!(" AND e.sender = ?{}", args.len()))
     } else {
-        (ORIGIN_INDEX, "")
+        (ORIGIN_INDEX, String::new())
     };
-    let urgency = if urgent_only {
+    let after_filter = if let Some(seq) = query.after_seq.filter(|_| !expired) {
+        let seq_i64 = i64::try_from(seq).unwrap_or(i64::MAX);
+        args.push(Value::Integer(seq_i64));
+        format!(
+            " AND EXISTS (SELECT 1 FROM messaging_history_order h \
+              WHERE h.organization_id = e.organization_id AND h.message_id = e.message_id \
+                AND h.wire_seq > ?{})",
+            args.len()
+        )
+    } else {
+        String::new()
+    };
+    let urgency = if query.urgent_only {
         "(VALUES (1))"
     } else {
         "(VALUES (0), (1))"
@@ -163,7 +183,7 @@ fn keys(
                     WHERE e.organization_id = ?1 AND e.employee_id = ?2
                       AND e.shift = json_extract(bounds.value, '$[0]')
                       AND e.bucket = json_extract(bounds.value, '$[1]')
-                      AND e.is_urgent = urgency.column1{sender_filter}
+                      AND e.is_urgent = urgency.column1{sender_filter}{after_filter}
                       AND (e.is_announcement = 0 OR e.sender = ?7)
                       AND CASE WHEN e.shift = -1 AND e.bucket = 1 THEN coalesce((
                            SELECT ?3 >= rfc3339_ms(m.expires_at) + min(coalesce(m.ttl_ms, 0) / 4, 2000)
@@ -188,12 +208,7 @@ pub(super) struct UnreadKeys {
 
 pub(super) fn select(
     db: &Connection,
-    scope: &str,
-    employee: &Id,
-    owner: &Id,
-    from: Option<&str>,
-    urgent_only: bool,
-    now_utc: &str,
+    query: &UnreadPeekQuery<'_>,
 ) -> Result<UnreadKeys, EngineError> {
     let (now, first, last): (Option<i64>, Option<i64>, Option<i64>) = one(
         db,
@@ -206,38 +221,26 @@ pub(super) fn select(
                 WHERE e.organization_id = ?1 AND e.employee_id = ?2 AND e.shift = 0
                 ORDER BY e.bucket DESC LIMIT 1)"
         ),
-        vec![text(scope), text(employee.as_str()), text(now_utc)],
+        vec![
+            text(query.scope),
+            text(query.employee.as_str()),
+            text(query.now_utc),
+        ],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?
     .unwrap_or_default();
     let bounds = first.zip(last);
     let args = vec![
-        text(scope),
-        text(employee.as_str()),
+        text(query.scope),
+        text(query.employee.as_str()),
         now.map_or(Value::Null, Value::Integer),
     ];
-    let current = keys(
-        db,
-        args.clone(),
-        blocks(now, bounds, false),
-        from,
-        owner,
-        urgent_only,
-        false,
-    )?
-    .pop()
-    .map(|(_, id)| id);
-    let expired = keys(
-        db,
-        args,
-        blocks(now, bounds, true),
-        from,
-        owner,
-        urgent_only,
-        true,
-    )?
-    .into_iter()
-    .map(|(_, id)| id)
-    .collect();
+    let current = keys(db, args.clone(), blocks(now, bounds, false), query, false)?
+        .pop()
+        .map(|(_, id)| id);
+    let expired = keys(db, args, blocks(now, bounds, true), query, true)?
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
     Ok(UnreadKeys { current, expired })
 }

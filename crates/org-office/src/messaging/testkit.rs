@@ -107,6 +107,7 @@ impl MessagingTables {
         owner: &Id,
         from: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> super::ports::UnreadPeek {
         use org_proto::msg::{is_urgent, OFFICE_SENDER};
@@ -148,7 +149,7 @@ impl MessagingTables {
                 if result.expired_ids.len() < 100 {
                     result.expired_ids.push(row.message.id);
                 }
-            } else if result.current.is_none() {
+            } else if result.current.is_none() && after_seq.is_none_or(|seq| row.local_seq > seq) {
                 result.current = Some(row);
             }
         }
@@ -842,9 +843,12 @@ macro_rules! memory_messaging_read {
                 owner: &Id,
                 from: Option<&str>,
                 urgent_only: bool,
+                after_seq: Option<u64>,
                 now_utc: &str,
             ) -> Result<super::ports::UnreadPeek, EngineError> {
-                read(self.table(), |t| t.peek_unread(employee_id, owner, from, urgent_only, now_utc))
+                read(self.table(), |t| {
+                    t.peek_unread(employee_id, owner, from, urgent_only, after_seq, now_utc)
+                })
             }
 
             fn read_marker(

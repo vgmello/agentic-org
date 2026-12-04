@@ -113,11 +113,18 @@ impl MessageStore for OfficeMailboxStore {
         to_member_id: &str,
         from_member_id: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<PeekUnreadOutcome, StoreError> {
         let out = self
             .office
-            .mailbox_peek_unread(to_member_id, from_member_id, urgent_only, now_utc)
+            .mailbox_peek_unread(
+                to_member_id,
+                from_member_id,
+                urgent_only,
+                after_seq,
+                now_utc,
+            )
             .map_err(StoreError::new)?;
         Ok(PeekUnreadOutcome {
             message: out.message.map(to_stored),

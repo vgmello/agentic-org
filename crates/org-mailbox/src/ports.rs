@@ -97,6 +97,7 @@ pub trait MessageStore {
         to_member_id: &str,
         from_member_id: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<PeekUnreadOutcome, StoreError>;
     /// Like every read here, from a fresh snapshot.

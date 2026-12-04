@@ -134,10 +134,16 @@ impl MessageStore for RacingStore {
         to_member_id: &str,
         from_member_id: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<crate::PeekUnreadOutcome, StoreError> {
-        self.inner
-            .peek_next_unread(to_member_id, from_member_id, urgent_only, now_utc)
+        self.inner.peek_next_unread(
+            to_member_id,
+            from_member_id,
+            urgent_only,
+            after_seq,
+            now_utc,
+        )
     }
     fn get_message(&self, id: &str) -> Result<Option<StoredMessage>, StoreError> {
         self.inner.get_message(id)
