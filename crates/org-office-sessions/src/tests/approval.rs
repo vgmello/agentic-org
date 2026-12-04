@@ -1120,7 +1120,7 @@ read user_line
 echo '{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000056","permissionMode":"default"}'
 echo '{"type":"control_request","request_id":"apr-stall-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"hang-forever"}}}'
 read decision_line
-sleep 30
+exec sleep 30
 "#,
     );
 

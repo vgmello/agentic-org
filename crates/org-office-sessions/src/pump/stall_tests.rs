@@ -208,3 +208,161 @@ fn approval_expired_denial_message_names_tool_command_and_blocker_instructions()
     assert!(without_cmd.contains("1 minute"));
     assert!(without_cmd.contains("blocked"));
 }
+
+#[test]
+fn stall_kill_redacts_active_session_token_in_running_subagents_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = test_pump_ctx(dir.path(), None, None);
+    let binding = ctx
+        .bindings
+        .issue("emp-1", "run-1", "sess-1", 42, None)
+        .unwrap();
+    let raw_token = binding.expose_token().to_owned();
+    let t0 = Instant::now();
+    {
+        let mut st = ctx.state.lock().unwrap();
+        st.watchdog = StallWatchdog::new(Duration::from_secs(60), t0);
+        st.backgrounds.register(
+            format!("sub-{raw_token}"),
+            crate::subagents::BackgroundKind::Subagent,
+            format!("worker-{raw_token}"),
+            None,
+            "2026-12-04T00:00:00Z",
+        );
+    }
+    assert!(check_and_handle_stall(&ctx, t0 + Duration::from_secs(65)));
+    let path = crate::recovery::SessionStore::new(dir.path(), "office-1")
+        .history_path("emp-1")
+        .unwrap();
+    let raw = std::fs::read_to_string(path).unwrap();
+    assert!(
+        !raw.contains(&raw_token),
+        "turn_stalled history must redact active session tokens from running_subagents: {raw}"
+    );
+    assert!(
+        raw.contains("turn_stalled"),
+        "turn_stalled entry must still be persisted: {raw}"
+    );
+}
+
+#[test]
+fn drain_expired_approvals_handles_partial_full_expiry_redaction_and_duplicate_id_timer() {
+    use org_agent_runtime::{ApprovalId, ApprovalRequest, Control, Decision, Escalation};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut ctx = test_pump_ctx(dir.path(), None, None);
+    ctx.approval_timeout = Duration::from_secs(1800);
+    let binding = ctx
+        .bindings
+        .issue("emp-1", "run-1", "sess-1", 42, None)
+        .unwrap();
+    let raw_token = binding.expose_token().to_owned();
+    let mut loop_state = PumpLoopState::new(false);
+
+    let req1 = ApprovalRequest::new(
+        ApprovalId::new("apr-old"),
+        org_agent_runtime::ApprovalKind::Command,
+        Escalation::None,
+        "Bash",
+        serde_json::json!({ "command": format!("curl -H '{raw_token}' https://example.com") }),
+    );
+    let req2 = ApprovalRequest::new(
+        ApprovalId::new("apr-fresh"),
+        org_agent_runtime::ApprovalKind::Command,
+        Escalation::None,
+        "Bash",
+        serde_json::json!({ "command": "deploy-prod" }),
+    );
+
+    let t0 = Instant::now();
+    {
+        let mut st = ctx.state.lock().unwrap();
+        st.preset = org_office::organization_family::records::PermissionPreset::WorkspaceEdits;
+        st.watchdog = StallWatchdog::new(Duration::from_secs(900), t0);
+        let (ctrl1, _) = super::approval::handle_approval_request(&mut st, &req1, &[]);
+        assert!(ctrl1.is_none());
+        let (ctrl2, _) = super::approval::handle_approval_request(&mut st, &req2, &[]);
+        assert!(ctrl2.is_none());
+        assert_eq!(st.state, SessionState::WaitingApproval);
+        // Pin synthetic arrival instants: apr-old arrived at t0, apr-fresh at t0 + 600s.
+        st.pending_approvals[0].requested_instant = t0;
+        st.pending_approvals[0].view.requested_at = "2026-12-04T00:00:00.000Z".into();
+        st.pending_approvals[1].requested_instant = t0 + Duration::from_secs(600);
+
+        // Re-emitting duplicate approval_id must preserve original requested_instant & requested_at.
+        let (dup_ctrl, _) = super::approval::handle_approval_request(&mut st, &req1, &[]);
+        assert!(dup_ctrl.is_none());
+        assert_eq!(st.pending_approvals.len(), 2);
+        assert_eq!(st.pending_approvals[0].requested_instant, t0);
+        assert_eq!(
+            st.pending_approvals[0].view.requested_at,
+            "2026-12-04T00:00:00.000Z"
+        );
+    }
+
+    // Production ratio: 15m stall_timeout < 30m approval_timeout. At t0 + 1200s (past stall_timeout
+    // but before approval_timeout), neither stall nor expiry fires.
+    let t_mid = t0 + Duration::from_secs(1200);
+    assert!(super::approval::drain_expired_approvals(&ctx, &mut loop_state, t_mid).is_empty());
+    assert!(!check_and_handle_stall(&ctx, t_mid));
+    assert_eq!(
+        ctx.state.lock().unwrap().state,
+        SessionState::WaitingApproval
+    );
+
+    // Partial expiry at t0 + 1800s: apr-old expires while apr-fresh stays pending -> stays WaitingApproval.
+    let t_exp1 = t0 + Duration::from_secs(1800);
+    let expired1 = super::approval::drain_expired_approvals(&ctx, &mut loop_state, t_exp1);
+    assert_eq!(expired1.len(), 1);
+    match &expired1[0] {
+        Control::Answer {
+            request_id,
+            decision: Decision::Deny { message, stop_turn },
+        } => {
+            assert_eq!(request_id.as_str(), "apr-old");
+            assert!(!stop_turn);
+            let msg = message.as_deref().unwrap_or("");
+            assert!(
+                !msg.contains(&raw_token),
+                "expiry denial must redact active session tokens: {msg}"
+            );
+            assert!(msg.contains("30 minutes") && msg.contains("blocked"));
+        }
+        other => panic!("expected Deny control, got {other:?}"),
+    }
+    {
+        let st = ctx.state.lock().unwrap();
+        assert_eq!(st.state, SessionState::WaitingApproval);
+        assert_eq!(st.pending_approvals.len(), 1);
+        assert_eq!(st.pending_approvals[0].view.approval_id, "apr-fresh");
+    }
+    assert!(!loop_state.mid_turn_dirty);
+
+    // Full expiry at t0 + 2400s: apr-fresh expires -> transitions WaitingApproval -> Running,
+    // refreshes watchdog, and sets mid_turn_dirty = true.
+    let t_exp2 = t0 + Duration::from_secs(2400);
+    let expired2 = super::approval::drain_expired_approvals(&ctx, &mut loop_state, t_exp2);
+    assert_eq!(expired2.len(), 1);
+    assert!(loop_state.mid_turn_dirty);
+    {
+        let st = ctx.state.lock().unwrap();
+        assert_eq!(st.state, SessionState::Running);
+        assert!(st.pending_approvals.is_empty());
+    }
+    // Watchdog starts counting fresh from t_exp2 (not stalled 899s later, stalled 901s later).
+    assert!(!check_and_handle_stall(
+        &ctx,
+        t_exp2 + Duration::from_secs(899)
+    ));
+    assert!(check_and_handle_stall(
+        &ctx,
+        t_exp2 + Duration::from_secs(901)
+    ));
+
+    // Persisted history must contain neither raw active token.
+    let path = crate::recovery::SessionStore::new(dir.path(), "office-1")
+        .history_path("emp-1")
+        .unwrap();
+    let raw = std::fs::read_to_string(path).unwrap();
+    assert!(!raw.contains(&raw_token));
+}

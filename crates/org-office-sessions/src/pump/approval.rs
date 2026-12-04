@@ -216,8 +216,10 @@ pub(super) fn handle_approval_request(
                 .find(|p| p.view.approval_id == entry.view.approval_id)
             {
                 let original_instant = existing.requested_instant;
+                let original_requested_at = existing.view.requested_at.clone();
                 *existing = entry;
                 existing.requested_instant = original_instant;
+                existing.view.requested_at = original_requested_at;
             } else {
                 state.pending_approvals.push(entry);
             }
@@ -394,13 +396,14 @@ pub(super) fn drain_expired_approvals(
             ),
             &token_refs,
         );
+        let timeout_ms = u64::try_from(ctx.approval_timeout.as_millis()).unwrap_or(u64::MAX);
         let note = serde_json::json!({
             "type": "approval_expired",
             "run_id": ctx.run_id,
             "approval_id": entry.view.approval_id,
             "tool": entry.view.tool,
             "reason": "approval_expired",
-            "timeout_ms": ctx.approval_timeout.as_millis() as u64,
+            "timeout_ms": timeout_ms,
             "at": rfc3339_now(),
         });
         let _ = ctx
@@ -458,6 +461,8 @@ struct StallRecord {
 }
 
 fn emit_turn_stalled(ctx: &PumpContext, rec: &StallRecord) {
+    let tokens = ctx.bindings.active_tokens();
+    let token_refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
     let note = serde_json::json!({
         "type": "turn_stalled",
         "run_id": ctx.run_id,
@@ -471,7 +476,9 @@ fn emit_turn_stalled(ctx: &PumpContext, rec: &StallRecord) {
         "running_subagents": rec.running_subagents,
         "at": rfc3339_now(),
     });
-    let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
+    let _ = ctx
+        .store
+        .append_history(&ctx.employee_id, &note, &token_refs);
     org_observability::emit(
         org_observability::Event::TurnStalled,
         &ctx.employee_id,
@@ -501,7 +508,7 @@ pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
         }
         return false;
     }
-    let silent_ms = state.watchdog.silent_for(now).as_millis() as u64;
+    let silent_ms = u64::try_from(state.watchdog.silent_for(now).as_millis()).unwrap_or(u64::MAX);
     let runtime_id = state.runtime_id.clone();
     let activity_phase = state.activity.phase;
     let active_tool = state.activity.active_tool_name.clone();
