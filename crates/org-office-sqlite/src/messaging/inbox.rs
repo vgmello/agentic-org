@@ -806,6 +806,7 @@ pub(super) fn filtered_wire_page_keys(
             "addressed",
             "mention",
             "thread_reply",
+            "announcement",
             "answer_candidate"
         ]),
     };
