@@ -160,7 +160,7 @@
   {"method":"msg.send","policy":"serve"},
   {"method":"msg.threads","policy":"unserved"},
   {"method":"msg.unsnooze","policy":"serve"},
-  {"method":"msg.wait","policy":"invalid_request"},
+  {"method":"msg.wait","policy":"serve"},
   {"method":"msg.withdraw","policy":"serve"},
   {"method":"office.directory","policy":"serve"},
   {"method":"office.invitation.approve","policy":"serve"},

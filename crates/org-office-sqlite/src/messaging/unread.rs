@@ -190,9 +190,10 @@ fn keys(
 }
 
 /// Seeks the earliest live unread delivery strictly after `after_seq` in ascending `wire_seq`
-/// (`local_seq`) order using `messaging_history_by_wire_sequence` so cursored `msg.wait` /
-/// `msg watch` callers stay O(log N) past old unreads and never skip multi-office messages whose
-/// `origin_sequence` differs from `wire_seq`.
+/// (`local_seq`) order using `messaging_recipient_order` (`messaging_recipient_state_wire` or
+/// `messaging_recipient_unread_sender_wire`) so cursored `msg.wait` / `msg watch` callers stay
+/// O(log N) even on `after_seq = 0` with an empty or sparse inbox in a large organization, and
+/// never skip multi-office messages whose `origin_sequence` differs from `wire_seq`.
 fn select_current_after_seq(
     db: &Connection,
     query: &UnreadPeekQuery<'_>,
@@ -202,49 +203,56 @@ fn select_current_after_seq(
     let seq_i64 = i64::try_from(after_seq).unwrap_or(i64::MAX);
     let mut args = vec![
         text(query.scope),
-        Value::Integer(seq_i64),
         text(query.employee.as_str()),
+        Value::Integer(seq_i64),
         text(query.owner.as_str()),
         now.map_or(Value::Null, Value::Integer),
     ];
-    let sender_filter = if let Some(from) = query.from {
-        args.push(text(from));
-        format!(
-            " AND coalesce(m.sender_employee_id, 'office') = ?{}",
-            args.len()
+    let (index, sender_filter) = if let Some(from) = query.from {
+        // `messaging_recipient_order.sender_employee_id` stores `''` for office-sent messages
+        // (coalesced from `messages.sender_employee_id`), whereas `query.from` uses `"office"`.
+        let sender_key = if from == org_proto::msg::OFFICE_SENDER {
+            ""
+        } else {
+            from
+        };
+        args.push(text(sender_key));
+        (
+            "messaging_recipient_unread_sender_wire",
+            format!(" AND r.sender_employee_id = ?{}", args.len()),
         )
     } else {
-        String::new()
+        ("messaging_recipient_state_wire", String::new())
     };
     let urgent_filter = if query.urgent_only {
-        " AND (m.kind = 'request' OR m.priority IN ('high', 'urgent'))"
+        " AND r.notify_urgent = 1"
     } else {
         ""
     };
     one(
         db,
         &format!(
-            "SELECT h.message_id
-               FROM messaging_history_order h INDEXED BY messaging_history_by_wire_sequence
+            "SELECT r.message_id
+               FROM messaging_recipient_order r INDEXED BY {index}
                JOIN message_recipient_states s
-                 ON s.organization_id = h.organization_id
-                AND s.message_id = h.message_id
-                AND s.employee_id = ?3
+                 ON s.organization_id = r.organization_id
+                AND s.message_id = r.message_id
+                AND s.employee_id = r.employee_id
                JOIN messages m
-                 ON m.organization_id = h.organization_id
-                AND m.id = h.message_id
-              WHERE h.organization_id = ?1
-                AND h.wire_seq > ?2
-                AND s.state = 'unread'
-                AND (s.delivered_because IS NOT 'announcement'
+                 ON m.organization_id = r.organization_id
+                AND m.id = r.message_id
+              WHERE r.organization_id = ?1
+                AND r.employee_id = ?2
+                AND r.state = 'unread'{sender_filter}
+                AND r.wire_seq > ?3{urgent_filter}
+                AND (r.delivered_because IS NOT 'announcement'
                      OR (m.priority = 'urgent' AND coalesce(m.sender_employee_id, 'office') = ?4))
-                {sender_filter}{urgent_filter}
                 AND (s.expired_waiting_person != 0
                      OR m.expires_at IS NULL
                      OR (?5 IS NOT NULL
                          AND rfc3339_ms(m.expires_at) IS NOT NULL
                          AND ?5 < rfc3339_ms(m.expires_at) + min(coalesce(m.ttl_ms, 0) / 4, 2000)))
-              ORDER BY h.wire_seq ASC, h.message_id ASC
+              ORDER BY r.wire_seq ASC, r.message_id ASC
               LIMIT 1"
         ),
         args,

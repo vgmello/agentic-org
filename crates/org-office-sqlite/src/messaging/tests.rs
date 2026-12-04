@@ -3363,35 +3363,168 @@ fn unread_peek_after_seq_orders_by_wire_seq_and_uses_wire_sequence_index() {
     // Advancing the cursor to 200 returns None.
     assert!(peek(Some(200)).current.is_none());
 
-    // Confirm EXPLAIN QUERY PLAN seeks `messaging_history_by_wire_sequence` with no temp sort.
+    // Office-sent messages (`sender_employee_id IS NULL`) match `from: Some("office")` via
+    // `messaging_recipient_unread_sender_wire`.
+    db.execute(
+        "UPDATE messages SET sender_kind = 'office', sender_office_id = ?2, sender_employee_id = NULL
+          WHERE organization_id = ?1 AND id = ?3",
+        params![ORG, OFFICE, id1],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 200
+          WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, id1],
+    )
+    .unwrap();
+    let office_msg = inbox::peek(
+        &db,
+        &unread::UnreadPeekQuery {
+            scope: ORG,
+            employee: &viewer,
+            owner: &viewer,
+            from: Some(org_proto::msg::OFFICE_SENDER),
+            urgent_only: false,
+            after_seq: Some(0),
+            now_utc: NOW,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        office_msg.current.as_ref().map(|d| d.message.id.as_str()),
+        Some(id1.as_str())
+    );
+
+    // Confirm EXPLAIN QUERY PLAN seeks `messaging_recipient_state_wire` (and
+    // `messaging_recipient_unread_sender_wire` with `--from`) with no table SCAN or temp sort.
     let plan: Vec<String> = db
         .prepare(
             "EXPLAIN QUERY PLAN
-             SELECT h.message_id
-               FROM messaging_history_order h INDEXED BY messaging_history_by_wire_sequence
+             SELECT r.message_id
+               FROM messaging_recipient_order r INDEXED BY messaging_recipient_state_wire
                JOIN message_recipient_states s
-                 ON s.organization_id = h.organization_id
-                AND s.message_id = h.message_id
-                AND s.employee_id = ?3
+                 ON s.organization_id = r.organization_id
+                AND s.message_id = r.message_id
+                AND s.employee_id = r.employee_id
                JOIN messages m
-                 ON m.organization_id = h.organization_id
-                AND m.id = h.message_id
-              WHERE h.organization_id = ?1
-                AND h.wire_seq > ?2
-                AND s.state = 'unread'
-              ORDER BY h.wire_seq ASC, h.message_id ASC
+                 ON m.organization_id = r.organization_id
+                AND m.id = r.message_id
+              WHERE r.organization_id = ?1
+                AND r.employee_id = ?2
+                AND r.state = 'unread'
+                AND r.wire_seq > ?3
+              ORDER BY r.wire_seq ASC, r.message_id ASC
               LIMIT 1",
         )
         .unwrap()
-        .query_map(params![ORG, 150_i64, VIEWER], |row| row.get(3))
+        .query_map(params![ORG, VIEWER, 150_i64], |row| row.get(3))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
     let joined = plan.join(" | ");
     assert!(
-        joined.contains("messaging_history_by_wire_sequence"),
+        joined.contains("messaging_recipient_state_wire"),
         "{joined}"
     );
     assert!(!joined.contains("TEMP B-TREE"), "{joined}");
     assert!(!joined.contains("SCAN "), "{joined}");
+
+    let sender_plan: Vec<String> = db
+        .prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT r.message_id
+               FROM messaging_recipient_order r INDEXED BY messaging_recipient_unread_sender_wire
+               JOIN message_recipient_states s
+                 ON s.organization_id = r.organization_id
+                AND s.message_id = r.message_id
+                AND s.employee_id = r.employee_id
+               JOIN messages m
+                 ON m.organization_id = r.organization_id
+                AND m.id = r.message_id
+              WHERE r.organization_id = ?1
+                AND r.employee_id = ?2
+                AND r.state = 'unread'
+                AND r.sender_employee_id = ?4
+                AND r.wire_seq > ?3
+              ORDER BY r.wire_seq ASC, r.message_id ASC
+              LIMIT 1",
+        )
+        .unwrap()
+        .query_map(params![ORG, VIEWER, 0_i64, ""], |row| row.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let sender_joined = sender_plan.join(" | ");
+    assert!(
+        sender_joined.contains("messaging_recipient_unread_sender_wire"),
+        "{sender_joined}"
+    );
+    assert!(!sender_joined.contains("TEMP B-TREE"), "{sender_joined}");
+    assert!(!sender_joined.contains("SCAN "), "{sender_joined}");
+}
+
+#[test]
+fn unread_peek_after_seq_zero_seeks_recipient_index_at_scale() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let mut empty_costs = Vec::new();
+    let mut tail_costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'read'
+              WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let empty = inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq: Some(0),
+                now_utc: NOW,
+            },
+        )
+        .unwrap();
+        assert!(empty.current.is_none());
+        empty_costs.push(steps.swap(0, Ordering::Relaxed));
+
+        // Mark only the very last message unread and seek from `after_seq = Some(0)`.
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'unread'
+              WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence = ?3",
+            params![ORG, VIEWER, size],
+        )
+        .unwrap();
+        let tail = inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq: Some(0),
+                now_utc: NOW,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            tail.current.as_ref().map(|d| d.local_seq),
+            Some(u64::try_from(size).unwrap())
+        );
+        tail_costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(
+        empty_costs[0] > 0 && empty_costs[1] < empty_costs[0] + 500,
+        "empty inbox after_seq=0 must stay O(log N): {empty_costs:?}"
+    );
+    assert!(
+        tail_costs[0] > 0 && tail_costs[1] < tail_costs[0] + 500,
+        "sparse tail unread after_seq=0 must stay O(log N): {tail_costs:?}"
+    );
 }

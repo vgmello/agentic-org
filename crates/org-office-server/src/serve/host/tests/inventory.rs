@@ -393,7 +393,7 @@ fn raw_parser_literals_are_probed_without_a_method_grammar() {
 fn expected_policy(method: &str, served: bool) -> HostPolicy {
     match method {
         "hello" => HostPolicy::Hello,
-        "msg.bind" | "msg.wait" | "status.set" => HostPolicy::InvalidRequest,
+        "msg.bind" | "status.set" => HostPolicy::InvalidRequest,
         "subscribe" | "member.set_run_mode" => HostPolicy::Refuse,
         // External-agent sign-in is answered only on the office socket, before a bind
         // (`TASK-137`): a host channel never serves it.

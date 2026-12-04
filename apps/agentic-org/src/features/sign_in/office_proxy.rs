@@ -107,6 +107,17 @@ impl OfficeTransport for LazyGrantTransport {
             .call_method(method, params)
             .map_err(org_agent_cli::api_refusal)
     }
+
+    fn call_method_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, Refusal> {
+        self.channel_mut()?
+            .call_method_with_timeout(method, params, Some(timeout))
+            .map_err(org_agent_cli::api_refusal)
+    }
 }
 
 /// How the answer is shown.

@@ -174,17 +174,44 @@ impl BoundOffice {
         };
         Ok(self.client.insert(client))
     }
+    fn call_with_workspace_refresh<F>(&mut self, mut call: F) -> Result<Value, Refusal>
+    where
+        F: FnMut(&mut Client) -> Result<org_client::CallOutcome<Value>, org_client::ClientError>,
+    {
+        self.waiting_messages = None;
+        let first = {
+            let client = self.client()?;
+            call(client).map_err(map_client_error)
+        };
+        match first {
+            Ok(outcome) => {
+                self.waiting_messages = outcome.meta.waiting_messages;
+                Ok(outcome.value)
+            }
+            Err(refusal)
+                if matches!(refusal.code, ErrorCode::NotAuthorized | ErrorCode::NotBound)
+                    && self.binding.external_state.is_some()
+                    && self.workspace.is_some() =>
+            {
+                // Long-lived external commands (e.g. `msg watch`) outlive the 1h fast session
+                // token while the 24h-7d Ed25519 external lease remains valid. Drop the cached
+                // connection and re-establish via `connect_workspace` (which refreshes via
+                // challenge-response and fails closed if the lease is expired, revoked, or logged
+                // out), then retry the RPC once.
+                self.client = None;
+                let client = self.client()?;
+                let outcome = call(client).map_err(map_client_error)?;
+                self.waiting_messages = outcome.meta.waiting_messages;
+                Ok(outcome.value)
+            }
+            Err(refusal) => Err(refusal),
+        }
+    }
 }
 
 impl OfficeTransport for BoundOffice {
     fn call_method(&mut self, method: &str, params: Value) -> Result<Value, Refusal> {
-        self.waiting_messages = None;
-        let outcome = self
-            .client()?
-            .call_raw_with_meta(method, params)
-            .map_err(map_client_error)?;
-        self.waiting_messages = outcome.meta.waiting_messages;
-        Ok(outcome.value)
+        self.call_with_workspace_refresh(|client| client.call_raw_with_meta(method, params.clone()))
     }
 
     fn call_method_with_timeout(
@@ -193,13 +220,9 @@ impl OfficeTransport for BoundOffice {
         params: Value,
         timeout: std::time::Duration,
     ) -> Result<Value, Refusal> {
-        self.waiting_messages = None;
-        let outcome = self
-            .client()?
-            .call_raw_with_timeout_and_meta(method, params, timeout)
-            .map_err(map_client_error)?;
-        self.waiting_messages = outcome.meta.waiting_messages;
-        Ok(outcome.value)
+        self.call_with_workspace_refresh(|client| {
+            client.call_raw_with_timeout_and_meta(method, params.clone(), timeout)
+        })
     }
 
     fn is_bound(&self) -> bool {
