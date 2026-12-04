@@ -46,7 +46,7 @@ describe('MEM-2 cold row presentation', () => {
 	}
 	const details: [string, Partial<typeof base>, string][] = [
 		['attachment', { message: { ...message, attachments: ['design.txt'] } }, 'design.txt'],
-		['reaction', { message: { ...message, reactions: { seen: ['owner'] } } }, 'aria-label="Seen, 1"'],
+		['reaction', { message: { ...message, reactions: { seen: ['owner'] } } }, 'aria-label="OK, 1"'],
 		['replies', { rowData: { ...base.rowData, replies: [{ ...message, id: 'reply', thread_root_id: message.id }] }, onthread: () => undefined }, 'data-testid="replies-link"'],
 		['navigation', { onopen: () => undefined }, 'Open in conversation'],
 		['sending', { delivery: { status: 'sending' } }, 'Sending…'],

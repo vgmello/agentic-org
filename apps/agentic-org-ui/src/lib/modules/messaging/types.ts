@@ -96,7 +96,7 @@ export interface QuestionAnswer {
 
 export type Reaction = 'seen' | 'looking';
 export const REACTIONS: { id: Reaction; label: string }[] = [
-	{ id: 'seen', label: 'Seen' },
+	{ id: 'seen', label: 'OK' },
 	{ id: 'looking', label: 'Looking' }
 ];
 
