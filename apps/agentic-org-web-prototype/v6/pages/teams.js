@@ -10,6 +10,7 @@ import { conversationPreview, memberRows } from "./projects.js";
 import { healthMark, notFound } from "./settings.js";
 import { agentModelFields } from "./model-setup.js";
 import { scopedWorkToolbar, scopedWorkWorkspace, teamWork, visibleWorkItems, workGroups, workList } from "./work.js";
+import { teamProcessCount, teamProcesses } from "./processes.js";
 import { S } from "../state.js";
 import { SEP, acts, av, avStack, crumbs, esc, feed, hireMenu, ic, isPerson, joinSep, kindWord, leadOf, leadTxt, linkTabs, memberIds, menuItem, mlink, moreMenu, needsCard, openFrom, pill, plink, plural, presInline, presPill, progress, projPill, queueHeadline, sectionTabs, showMenu, statusLine } from "../ui.js";
 
@@ -119,13 +120,15 @@ function pageTeam(id, tab = "overview") {
   const actions = hireMenu(id) + moreMenu("tmore", "More actions for " + t.name, menuItem("proto", "Edit team " + t.name, "pencil", "Edit team") + menuItem("proto", "Move team " + t.name + " (choose its parent team)", "user-group", "Move team…") + menuItem("proto", "Change manager of " + t.name, "user", "Change manager…"));
   const ws = teamWork(id);
   const tabs = linkTabs("#/teams/" + id, [
-    ["", "Overview"], ["members", "Members", t.members.length], ["work", "Work", `${ws.filter(OPEN).length} open`], ["calendar", "Calendar"],
+    ["", "Overview"], ["members", "Members", t.members.length], ["work", "Work", `${ws.filter(OPEN).length} open`],
+    ["rules", "Rules & Standards", teamProcessCount(id)], ["calendar", "Calendar"],
     ["projects", "Projects"], ["activity", "Activity"], ["conversations", "Conversations"],
   ], tab === "overview" ? "" : tab, "Team sections");
   const header = crumbs([["#/teams", "Teams"], ["#/teams/all", "All teams"], [null, t.name]]) + `<div class="section-header">${queueHeadline(t.name, count)}${sectionTabs(tabs, "", actions)}</div>`;
   if (tab === "overview") return header + teamOverview(id, ws);
   if (tab === "members") return header + `<section aria-labelledby="h-mem"><h2 class="team-roster-title" id="h-mem">All members</h2>${memberRows(t.members, { noTeam: true })}</section>`;
   if (tab === "work") return header + scopedWorkToolbar("team", id, ws) + scopedWorkWorkspace();
+  if (tab === "rules") return header + `<div class="organization-tab-body is-full-bleed">${teamProcesses(id)}</div>`;
   if (tab === "calendar") return header + calendarHtml("team", id);
   if (tab === "projects") {
     const projects = teamProjects(id);

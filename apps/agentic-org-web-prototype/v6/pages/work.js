@@ -3,7 +3,8 @@ import { projectDevProcess } from "../devproc-data.js";
 import { detailCommentDrafts, detailEvent, inboxActivityTime, localDetailRecords, workCommentsHtml } from "./inbox.js";
 import { closeMenus } from "../shell/actions.js";
 import { bindBoardTips } from "./board-tip.js";
-import { own, route } from "../shell/router.js";
+import { own, render, route } from "../shell/router.js";
+import { SAMPLE_IMAGE_URI } from "./block-editor.js";
 import { S, WORK_ARCHIVED_STORE, qs } from "../state.js";
 import { SEP, av, displayCheckbox, esc, hash, ic, iconWithTooltip, kindWord, memberIds, mlink, pill, plink, queueHeadline, searchRow, searchToggle, showMenu, toast } from "../ui.js";
 import { savedTaskContext, workDetailContext } from "./task-context.js";
@@ -1330,6 +1331,13 @@ function workDetail(w, parent, opts = {}) {
         ${parent ? `<a class="work-parent alink" href="${esc(workItemHref(parent.id))}">${esc(parent.id)} · ${esc(parent.title)}</a>` : ""}
         <h2 tabindex="-1" id="work-detail-title">${esc(w.title)}</h2>
         ${w.description ? `<p class="triage-description work-description">${esc(w.description)}</p>` : ""}
+        ${(w.images?.length) ? `<div class="work-embedded-imgs">${w.images.map((img) => `<figure class="bn-image-card ${img.loading ? "is-loading" : ""}">
+          ${img.loading
+            ? `<div class="bn-img-skel" role="status" aria-live="polite"><div class="bn-skel-shimmer"></div><span class="bn-skel-lbl">${ic("image", "ic16")}Uploading &amp; embedding image…</span></div>`
+            : `<img class="bn-img-el" src="${esc(img.src)}" alt="${esc(img.caption)}">`}
+          <figcaption class="bn-img-cap"><span>${esc(img.caption)}</span><code>![${esc(img.caption)}](${esc(img.mdPath)})</code></figcaption>
+        </figure>`).join("")}</div>` : ""}
+        <div class="work-paste-row"><button class="btn ghost sm" type="button" data-work-img-demo="${esc(w.id)}">${ic("image", "ic14")}Paste image (or ⌘V)</button></div>
       </header>
       ${workDetailContext(w)}
       <section class="triage-context" aria-labelledby="work-detail-context">
@@ -1830,6 +1838,37 @@ function planGroupLabel(field, key) {
   const f = getFeature(key);
   return f ? `${featureRef(f)} ${f.title}` : "No feature";
 }
+
+function attachWorkImage(taskId, { caption = "Pasted screenshot", fileName = null, dataUrl = null }) {
+  const { item } = findWorkItem(taskId);
+  if (!item) return;
+  const slug = (fileName || `task_${Date.now().toString(36).slice(-4)}.png`).toLowerCase().replace(/[^a-z0-9._-]+/g, "_");
+  const entry = { caption, src: dataUrl || SAMPLE_IMAGE_URI, mdPath: `assets/${slug}`, loading: true };
+  (item.images ||= []).push(entry);
+  render(false);
+  setTimeout(() => {
+    entry.loading = false;
+    render(false);
+    toast("Image embedded on task as Markdown", "check-circle");
+  }, 650);
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.("[data-work-img-demo]");
+  if (!t) return;
+  attachWorkImage(t.dataset.workImgDemo, { caption: "Task screenshot" });
+});
+document.addEventListener("paste", (e) => {
+  const panel = e.target.closest?.("#work-panel");
+  if (!panel?.dataset?.item) return;
+  const items = [...(e.clipboardData?.items || [])];
+  const imgItem = items.find((it) => it.type.startsWith("image/"));
+  if (!imgItem) return;
+  e.preventDefault();
+  const file = imgItem.getAsFile();
+  const reader = new FileReader();
+  reader.onload = () => attachWorkImage(panel.dataset.item, { caption: file?.name || "Pasted image", fileName: file?.name, dataUrl: reader.result });
+  if (file) reader.readAsDataURL(file);
+});
 
 export {
   workStatus,

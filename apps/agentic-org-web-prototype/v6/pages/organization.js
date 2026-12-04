@@ -1,6 +1,6 @@
 import { M, OFFICES, P, TEAMS } from "../data.js";
-import { parsePlace, placeKey, placeLabel } from "../proc-data.js";
-import { getOrgName, qs } from "../state.js";
+import { parsePlace, placeLabel } from "../proc-data.js";
+import { S, getOrgName, qs } from "../state.js";
 import { avStack, esc, hdr, ic, isPerson, linkTabs, memberIds, plural, sectionHead, sectionTabs } from "../ui.js";
 import { pageDevProcesses } from "./dev-processes.js";
 import { organizationProcesses } from "./processes.js";
@@ -58,38 +58,35 @@ function overviewBody() {
 const SECTIONS = [
   ["", "Overview"],
   ["offices", "Offices"],
-  ["processes", "Processes"],
-  ["standards", "Standards"],
+  ["processes", "Rules & Standards"],
   ["development-processes", "Development processes"],
 ];
-const documentKind = (tab) => tab === "processes" ? "process" : tab === "standards" ? "standard" : null;
+const isRulesTab = (tab) => tab === "processes" || tab === "standards";
 const officeTitle = { releases: "Releases", history: "Update history" };
 
 function organizationTitle(tab = "", detail) {
+  if (isRulesTab(tab)) return `${placeLabel(parsePlace(qs().get("show")))} · Rules & Standards`;
   const section = SECTIONS.find(([key]) => key === tab);
   if (!section) return "Not found";
   if (!tab) return "Organization overview";
-  const kind = documentKind(tab);
-  if (kind) return `${placeLabel(parsePlace(qs().get("show")))} · ${section[1]}`;
   if (tab === "offices" && Object.hasOwn(officeTitle, detail)) return `Offices · ${officeTitle[detail]}`;
   return section[1];
 }
 
 function pageOrganization(tab = "", detail) {
-  if (!SECTIONS.some(([key]) => key === tab)) return null;
-  const kind = documentKind(tab);
-  const scope = parsePlace(kind ? qs().get("show") : null);
-  const query = scope.type === "org" ? "" : `?show=${encodeURIComponent(placeKey(scope))}`;
-  const tabs = SECTIONS.map(([key, label]) => documentKind(key) ? [key + query, label] : [key, label]);
-  const navigation = linkTabs("#/organization", tabs, tab + (kind ? query : ""), "Organization views");
-  const body = kind ? organizationProcesses(kind, scope)
+  if (!isRulesTab(tab) && !SECTIONS.some(([key]) => key === tab)) return null;
+  if (tab === "standards") S.procKind = "standard";
+  const scope = parsePlace(isRulesTab(tab) ? qs().get("show") : null);
+  const activeKey = isRulesTab(tab) ? "processes" : tab;
+  const navigation = linkTabs("#/organization", SECTIONS, activeKey, "Organization views");
+  const body = isRulesTab(tab) ? organizationProcesses("all", scope)
     : tab === "offices" ? officesSection(detail).body
     : tab === "development-processes" ? pageDevProcesses().body
     : overviewBody();
   return `<div class="section-header organization-header">
     ${hdr(getOrgName(), "Organization")}
     ${sectionTabs(navigation)}
-  </div>${tab ? `<div class="settings-body organization-tab-body">${body}</div>` : body}`;
+  </div>${tab ? `<div class="organization-tab-body${isRulesTab(tab) || tab === "development-processes" ? " is-full-bleed" : " settings-body"}">${body}</div>` : body}`;
 }
 
 export { organizationTitle, pageOrganization };
