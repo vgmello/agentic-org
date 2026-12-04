@@ -11,6 +11,7 @@ use hyper::header::HeaderValue;
 use sha2::{Digest, Sha256};
 
 pub use crate::build_error::BuildError;
+use crate::compression::{compress_gzip, is_compressible_mime};
 use crate::csp;
 
 pub const MAX_BUILD_BYTES: usize = org_release::MAX_UI_BYTES as usize;
@@ -19,8 +20,10 @@ const MAX_KEY_BYTES: usize = 1024;
 
 struct BuildFile {
     bytes: Bytes,
+    gzip: Option<Bytes>,
     html_policy: Option<HeaderValue>,
     etag: Option<HeaderValue>,
+    gzip_etag: Option<HeaderValue>,
 }
 
 /// Loaded build files and their validated HTML policies.
@@ -129,14 +132,26 @@ impl BuildFiles {
             } else {
                 None
             };
-            let etag = (html_policy.is_none() && !is_json(&key)).then(|| {
+            let gzip = is_compressible_mime(mime_type(&key))
+                .then(|| compress_gzip(&bytes))
+                .flatten();
+            let (etag, gzip_etag) = if html_policy.is_none() && !is_json(&key) {
                 let encoded = BASE64_STANDARD.encode(Sha256::digest(&bytes));
-                HeaderValue::from_str(&format!("\"{encoded}\"")).expect("ASCII ETag")
-            });
+                let identity =
+                    HeaderValue::from_str(&format!("\"{encoded}\"")).expect("ASCII ETag");
+                let compressed = gzip.as_ref().map(|_| {
+                    HeaderValue::from_str(&format!("\"{encoded}-gzip\"")).expect("ASCII ETag")
+                });
+                (Some(identity), compressed)
+            } else {
+                (None, None)
+            };
             let file = BuildFile {
                 bytes: Bytes::from(bytes),
+                gzip,
                 html_policy,
                 etag,
+                gzip_etag,
             };
             if loaded.insert(key, file).is_some() {
                 return Err(BuildError::DuplicateKey);
@@ -169,6 +184,14 @@ impl BuildFiles {
         self.files.get(key)?.etag.as_ref()
     }
 
+    pub(crate) fn gzip(&self, key: &str) -> Option<&Bytes> {
+        self.files.get(key)?.gzip.as_ref()
+    }
+
+    pub(crate) fn gzip_etag(&self, key: &str) -> Option<&HeaderValue> {
+        self.files.get(key)?.gzip_etag.as_ref()
+    }
+
     /// The startup-computed policy for one loaded file and the listener's transport mode.
     pub fn content_security_policy(&self, key: &str, https: bool) -> Option<HeaderValue> {
         match self.files.get(key)?.html_policy.as_ref() {
@@ -196,6 +219,28 @@ pub(crate) fn is_json(key: &str) -> bool {
             "json" | "map" | "webmanifest"
         )
     })
+}
+
+pub(crate) fn mime_type(key: &str) -> &'static str {
+    let extension = key
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("json" | "map") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("woff") => "font/woff",
+        Some("woff2") => "font/woff2",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("webmanifest") => "application/manifest+json; charset=utf-8",
+        _ => "application/octet-stream",
+    }
 }
 
 fn valid_key(key: &str) -> bool {

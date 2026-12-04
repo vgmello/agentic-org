@@ -88,6 +88,7 @@ name = "agentic-org-web"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "flate2",
  "http-body-util",
  "hyper",
  "hyper-util",
