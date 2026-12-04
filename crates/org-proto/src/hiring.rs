@@ -515,8 +515,12 @@ pub struct ProviderConnectionCreate;
 #[serde(deny_unknown_fields)]
 pub struct ProviderConnectionCreateParams {
     pub command_id: String,
-    pub connection_id: String,
-    pub default_profile_id: String,
+    /// Organization-unique readable key (`doc-88` §4).
+    /// Pattern validation lives in one place on the office: `check_provider_fields` in
+    /// `org_office::organization::features::agent_lifecycle` (`records::is_line`: trimmed
+    /// single line, 1..=200 chars, no control or invisible/break characters), mirrored by
+    /// `records::decode_provider_connection` on disk; org-wide uniqueness across connections
+    /// and model profiles is enforced in `validate_provider_connection`.
     pub key: String,
     pub name: String,
     pub provider_type: String,
@@ -532,10 +536,18 @@ pub struct ProviderConnectionCreateParams {
 fn default_turns() -> u64 {
     1
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConnectionCreateResult {
+    pub connection_id: String,
+    pub default_profile_id: String,
+    pub revision: u64,
+    pub generation: u64,
+}
 impl Call for ProviderConnectionCreate {
     const METHOD: &'static str = "provider.connection.create";
     type Params = ProviderConnectionCreateParams;
-    type Result = EntityOpResult;
+    type Result = ProviderConnectionCreateResult;
 }
 
 pub struct ModelProfileList;

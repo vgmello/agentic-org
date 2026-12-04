@@ -107,6 +107,7 @@ export interface TriageItem {
 	clearsLabel: string;
 	workRef?: string;
 	workRefDisplay?: string;
+	commandPreview?: string;
 	workHref?: string;
 	openHref?: string;
 	relatedHref?: string;

@@ -16,24 +16,31 @@ pub(crate) use org_subscription_usage::MAX_VAULT_OAUTH_CRED_BYTES;
 pub(crate) const OAUTH_REFRESH_LEAD_MS: u64 = 5 * 60 * 1000;
 
 /// Returns `true` when an OAuth token is expired or within [`OAUTH_REFRESH_LEAD_MS`] of expiry.
-pub(crate) fn is_oauth_expiring(expires_at_ms: Option<u64>, now_ms: u64) -> bool {
+pub fn is_oauth_expiring(expires_at_ms: Option<u64>, now_ms: u64) -> bool {
     expires_at_ms.is_some_and(|exp| now_ms.saturating_add(OAUTH_REFRESH_LEAD_MS) >= exp)
 }
 
 /// Non-reversible 16-hex SHA-256 digest of `bytes`.
-pub(crate) fn hex_short_sha256(bytes: &[u8]) -> String {
-    crate::hex(&ring::digest::digest(&ring::digest::SHA256, bytes).as_ref()[..8])
+pub fn hex_short_sha256(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+    let mut out = String::with_capacity(16);
+    for &b in &digest.as_ref()[..8] {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
 }
 
 /// Non-reversible 16-hex SHA-256 fingerprint of an OAuth access token (never plaintext).
-pub(crate) fn oauth_token_fingerprint(token: &str) -> String {
+pub fn oauth_token_fingerprint(token: &str) -> String {
     hex_short_sha256(token.as_bytes())
 }
 
 /// Structured per-connection OAuth credential stored inside the office credential vault.
 /// Secret fields are wrapped in [`Zeroizing`] and never formatted by [`fmt::Debug`].
 #[derive(Clone)]
-pub(crate) struct VaultOAuthCredential {
+pub struct VaultOAuthCredential {
     pub access_token: Zeroizing<String>,
     pub refresh_token: Option<Zeroizing<String>>,
     pub expires_at_ms: Option<u64>,
@@ -86,7 +93,7 @@ impl VaultOAuthCredential {
 
 /// Fail-closed errors raised when resolving, validating, or refreshing a vault OAuth credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum VaultAuthError {
+pub enum VaultAuthError {
     MissingCredential,
     MalformedCredential(&'static str),
     ReauthRequired {
@@ -98,7 +105,7 @@ pub(crate) enum VaultAuthError {
 }
 
 impl VaultAuthError {
-    pub(crate) fn issue_code(&self) -> &'static str {
+    pub fn issue_code(&self) -> &'static str {
         match self {
             Self::MissingCredential => "vault_credential_missing",
             Self::MalformedCredential(_) => "vault_credential_malformed",
@@ -108,7 +115,7 @@ impl VaultAuthError {
         }
     }
 
-    pub(crate) fn actionable_message(&self, connection_key: &str) -> String {
+    pub fn actionable_message(&self, connection_key: &str) -> String {
         let guide = "Enroll or rotate this connection's vault credential via `agentic-org` provider connection enrollment.";
         match self {
             Self::MissingCredential => format!(
@@ -131,9 +138,7 @@ impl VaultAuthError {
 }
 
 /// Parses a vault-unwrapped `subscription_cli` secret (raw token or JSON envelope).
-pub(crate) fn parse_vault_oauth_credential(
-    raw: &[u8],
-) -> Result<VaultOAuthCredential, VaultAuthError> {
+pub fn parse_vault_oauth_credential(raw: &[u8]) -> Result<VaultOAuthCredential, VaultAuthError> {
     let parsed = parse_oauth_envelope(raw).map_err(VaultAuthError::MalformedCredential)?;
     Ok(VaultOAuthCredential {
         access_token: parsed.access_token,
@@ -143,7 +148,7 @@ pub(crate) fn parse_vault_oauth_credential(
 }
 
 /// Extracts vault secret values (raw payload plus parsed OAuth tokens) for transcript redaction.
-pub(crate) fn collect_vault_redaction_secrets(raw: &[u8], out: &mut Vec<Zeroizing<String>>) {
+pub fn collect_vault_redaction_secrets(raw: &[u8], out: &mut Vec<Zeroizing<String>>) {
     let Ok(trimmed) = std::str::from_utf8(raw).map(str::trim) else {
         return;
     };

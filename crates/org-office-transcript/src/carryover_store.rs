@@ -34,20 +34,17 @@ pub struct CarryoverRecord {
     pub document: String,
 }
 
-/// On-disk record. Old records lack a generation and keep their legacy progress identity.
+/// On-disk record with its committed import generation identity.
 #[derive(Serialize, Deserialize)]
 struct StoredCarryover {
     #[serde(flatten)]
     record: CarryoverRecord,
-    #[serde(default)]
-    generation: Option<String>,
+    generation: String,
 }
 
 impl StoredCarryover {
     fn delivery_id(&self) -> String {
-        self.generation
-            .clone()
-            .unwrap_or_else(|| sha256_hex(self.record.document.as_bytes()))
+        self.generation.clone()
     }
 }
 
@@ -60,8 +57,7 @@ pub struct CarryoverProgress {
     pub bytes: u64,
 }
 
-/// Progress checkpoint keyed by the committed import identity. The original shared
-/// `carryover-progress.v1.json` is still readable for existing imports.
+/// Per-generation progress checkpoint keyed by the committed import identity.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProgressRecord {
@@ -115,10 +111,6 @@ impl CarryoverStore {
 
     pub fn carryover_path(&self, employee_id: &str) -> io::Result<PathBuf> {
         self.employee_file(employee_id, "carryover.v1.json")
-    }
-
-    fn progress_path(&self, employee_id: &str) -> io::Result<PathBuf> {
-        self.employee_file(employee_id, "carryover-progress.v1.json")
     }
 
     fn generation_progress_path(&self, employee_id: &str, digest: &str) -> io::Result<PathBuf> {
@@ -181,11 +173,10 @@ impl CarryoverStore {
             .map_err(|_| io::Error::other("cannot generate carry-over identity"))?;
         let stored = StoredCarryover {
             record: record.clone(),
-            generation: Some(format!("import:{}", sha256_hex(&nonce))),
+            generation: format!("import:{}", sha256_hex(&nonce)),
         };
         write_atomic_json(&self.carryover_path(&record.employee_id)?, &stored)?;
         delivered.retain(|(employee, _), _| employee != &record.employee_id);
-        let _ = fs::remove_file(self.progress_path(&record.employee_id)?);
         self.prune_generation_progress(&record.employee_id, None);
         Ok(())
     }
@@ -283,17 +274,11 @@ impl CarryoverStore {
     }
 
     fn read_progress(&self, employee_id: &str, digest: &str) -> CarryoverProgress {
-        let saved = [
-            self.generation_progress_path(employee_id, digest),
-            self.progress_path(employee_id),
-        ]
-        .into_iter()
-        .filter_map(|path| {
-            path.and_then(|path| org_platform::fs::open_nofollow_ro(&path))
-                .ok()
-        })
-        .filter_map(|file| serde_json::from_reader::<_, ProgressRecord>(file.take(4096)).ok())
-        .find(|saved| saved.digest == digest);
+        let saved = self
+            .generation_progress_path(employee_id, digest)
+            .and_then(|path| org_platform::fs::open_nofollow_ro(&path))
+            .ok()
+            .and_then(|file| serde_json::from_reader::<_, ProgressRecord>(file.take(4096)).ok());
         match saved {
             Some(saved) if saved.digest == digest => CarryoverProgress {
                 parts: saved.parts,
@@ -332,10 +317,13 @@ impl CarryoverStore {
         }
         let stored: StoredCarryover = serde_json::from_slice(&bytes)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if stored.record.version != 1 || stored.record.employee_id != employee_id {
+        if stored.record.version != 1
+            || stored.record.employee_id != employee_id
+            || stored.generation.trim().is_empty()
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "carry-over file is not this agent's",
+                "carry-over file is not this agent's or lacks a valid generation",
             ));
         }
         Ok(Some(stored))
@@ -412,7 +400,6 @@ impl CarryoverStore {
         match fs::remove_file(self.carryover_path(employee_id)?) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => {
-                let _ = fs::remove_file(self.progress_path(employee_id)?);
                 self.prune_generation_progress(employee_id, None);
                 Ok(())
             }
@@ -451,8 +438,11 @@ mod tests {
             document: "replacement".into(),
         };
         store.write_carryover(&record).unwrap();
+        let (_, generation, _) = store.pending_carryover("emp-1").unwrap().unwrap();
         let path = store.carryover_path("emp-1").unwrap();
-        let progress = store.progress_path("emp-1").unwrap();
+        let progress = store
+            .generation_progress_path("emp-1", &generation)
+            .unwrap();
         let bytes = fs::read(&path).unwrap();
         fs::write(&path, b"invalid json").unwrap();
         fs::write(&progress, b"preserve").unwrap();
@@ -463,6 +453,34 @@ mod tests {
         fs::write(&path, bytes).unwrap();
         assert!(store.has_carryover("emp-1"));
         assert_eq!(store.pending_carryover("emp-1").unwrap().unwrap().0, record);
+    }
+
+    #[test]
+    fn missing_or_empty_generation_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let store = CarryoverStore::new(root.path().join("sessions"));
+        let record = CarryoverRecord {
+            version: 1,
+            employee_id: "emp-1".into(),
+            imported_by_name: "Owner".into(),
+            imported_by_handle: None,
+            imported_by_relation: "owner".into(),
+            imported_at: "2026-12-03T00:00:00Z".into(),
+            document: "body".into(),
+        };
+        store.write_carryover(&record).unwrap();
+        let path = store.carryover_path("emp-1").unwrap();
+
+        let without_generation = serde_json::to_vec(&record).unwrap();
+        fs::write(&path, without_generation).unwrap();
+        assert!(store.read_carryover("emp-1").is_err());
+        assert!(store.pending_carryover("emp-1").is_err());
+
+        let mut empty_generation = serde_json::to_value(&record).unwrap();
+        empty_generation["generation"] = serde_json::Value::String("   ".into());
+        fs::write(&path, serde_json::to_vec(&empty_generation).unwrap()).unwrap();
+        assert!(store.read_carryover("emp-1").is_err());
+        assert!(store.pending_carryover("emp-1").is_err());
     }
 
     #[test]
@@ -490,7 +508,6 @@ mod tests {
         store.advance_carryover("emp-1", &current, progress);
         store.advance_carryover("emp-1", &old, CarryoverProgress { parts: 2, bytes: 8 });
         store.clear_delivered_carryover("emp-1", &old);
-        assert!(!store.progress_path("emp-1").unwrap().exists());
         assert!(store
             .generation_progress_path("emp-1", &current)
             .unwrap()

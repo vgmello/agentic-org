@@ -94,6 +94,7 @@ pub(super) fn ask_params(to: &str) -> ChatAskParams {
         to: to.into(),
         body: Some("Which draft?".into()),
         subject: None,
+        recommendation: None,
         questions: vec![AskQuestion {
             id: "q1".into(),
             question_type: AskQuestionType::FreeText,

@@ -6,9 +6,10 @@ use org_proto::hiring::{
     AgentExecutionGet, AgentExecutionSet, AgentMove, AgentOffboard, AgentSetStatus, AgentUpdate,
     EntityOpResult, HireOpResult, HrHire, HrHireConfirm, HrHireDraft, HrHireInspect, HrHireList,
     HrHireListResult, HrHireWithdraw, MemberRenameHandle, MemberSetMayHire, ModelProfileList,
-    ModelProfileListResult, ProviderConnectionCreate, RoleCreate, RoleInspect, RoleList,
-    RoleListResult, RoleUpdate, TeamLimitRequestCreate, TeamLimitRequestDecide,
-    TeamLimitRequestList, TeamLimitRequestListResult, TeamLimitRequestOpResult, TeamSetMaxMembers,
+    ModelProfileListResult, ProviderConnectionCreate, ProviderConnectionCreateResult, RoleCreate,
+    RoleInspect, RoleList, RoleListResult, RoleUpdate, TeamLimitRequestCreate,
+    TeamLimitRequestDecide, TeamLimitRequestList, TeamLimitRequestListResult,
+    TeamLimitRequestOpResult, TeamSetMaxMembers,
 };
 use org_proto::{ApiError, Call, ErrorCode, Request, Response};
 use org_store::{Actor, Id};
@@ -21,9 +22,10 @@ use super::convert::{
 use crate::organization::{
     features::{
         Changed, ConfirmHire, CreateProviderConnection, CreateRole, DecideTeamLimitRequest,
-        DraftHire, Feature, HireAgent, HireChanged, MoveAgent, OffboardAgent, RenameHandle,
-        RequestTeamLimitIncrease, SetAgentStatus, SetMayHire, SetTeamMaxMembers, TeamLimitChanged,
-        UpdateAgent, UpdateRole, UpsertAgentExecution, WithdrawHire, NOT_AUTHORIZED,
+        DraftHire, Feature, HireAgent, HireChanged, MoveAgent, OffboardAgent,
+        ProviderConnectionCreated, RenameHandle, RequestTeamLimitIncrease, SetAgentStatus,
+        SetMayHire, SetTeamMaxMembers, TeamLimitChanged, UpdateAgent, UpdateRole,
+        UpsertAgentExecution, WithdrawHire, NOT_AUTHORIZED,
     },
     records::{HireState, PermissionPreset, ProviderAuthMode},
 };
@@ -175,11 +177,14 @@ impl Office {
                 reason: p.reason,
             }),
             ProviderConnectionCreate => |actor, p| {
-                let auth_mode = ProviderAuthMode::parse(&p.auth_mode)
-                    .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "invalid auth_mode"))?;
-                self.run_entity_feature(&p.command_id, actor, CreateProviderConnection {
-                    id: parse_id(&p.connection_id, "connection_id")?,
-                    default_profile_id: parse_id(&p.default_profile_id, "default_profile_id")?,
+                let auth_mode = ProviderAuthMode::parse(&p.auth_mode).ok_or_else(|| {
+                    let mut err = ApiError::new(ErrorCode::InvalidRequest, "invalid auth_mode");
+                    err.field = Some("auth_mode".into());
+                    err
+                })?;
+                self.run_provider_connection_create(&p.command_id, actor, CreateProviderConnection {
+                    id: self.mint_id(),
+                    default_profile_id: self.mint_id(),
                     key: p.key,
                     name: p.name,
                     provider_type: p.provider_type,
@@ -366,6 +371,22 @@ impl Office {
             id: changed.id.as_str().to_owned(),
             revision: changed.revision,
             generation: changed.generation,
+        })
+    }
+
+    fn run_provider_connection_create(
+        &self,
+        command_id: &str,
+        actor: Actor,
+        command: CreateProviderConnection,
+    ) -> Result<ProviderConnectionCreateResult, ApiError> {
+        let created: ProviderConnectionCreated =
+            self.run_structure_feature(command_id, actor, command)?;
+        Ok(ProviderConnectionCreateResult {
+            connection_id: created.connection_id.as_str().to_owned(),
+            default_profile_id: created.default_profile_id.as_str().to_owned(),
+            revision: created.revision,
+            generation: created.generation,
         })
     }
 

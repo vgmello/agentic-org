@@ -72,8 +72,6 @@ fn verify_hiring_flow(
     durable_root: &std::path::Path,
 ) -> (String, String, String) {
     let role_id = org_host::ids::uuid_v7().unwrap();
-    let conn_id = org_host::ids::uuid_v7().unwrap();
-    let profile_id = org_host::ids::uuid_v7().unwrap();
     let req_id = org_host::ids::uuid_v7().unwrap();
     let agent_id = org_host::ids::uuid_v7().unwrap();
 
@@ -96,7 +94,7 @@ fn verify_hiring_flow(
     assert_eq!(roles.status, 200, "role list: {}", roles.body);
     assert_eq!(roles.body["result"]["roles"].as_array().unwrap().len(), 1);
 
-    // 2. Provider connection -> auto-generated default ModelProfile.
+    // 2. Provider connection -> office mints connection_id and auto-generated default ModelProfile.
     let conn_res = post_c2(
         address,
         headers,
@@ -104,8 +102,6 @@ fn verify_hiring_flow(
         "provider-connections",
         json!({
             "command_id": org_host::ids::uuid_v7().unwrap(),
-            "connection_id": conn_id,
-            "default_profile_id": profile_id,
             "key": "claude-main",
             "name": "Claude Main",
             "provider_type": "anthropic",
@@ -115,6 +111,15 @@ fn verify_hiring_flow(
         }),
     );
     assert_eq!(conn_res.status, 200, "provider conn: {}", conn_res.body);
+    let conn_id = conn_res.body["result"]["connection_id"]
+        .as_str()
+        .expect("office-minted connection_id")
+        .to_owned();
+    let profile_id = conn_res.body["result"]["default_profile_id"]
+        .as_str()
+        .expect("office-minted default_profile_id")
+        .to_owned();
+    assert_ne!(conn_id, profile_id);
     let profiles = get_c2(address, headers, org_id, "model-profiles");
     assert_eq!(profiles.status, 200, "model profiles: {}", profiles.body);
     assert_eq!(profiles.body["result"]["profiles"][0]["id"], profile_id);

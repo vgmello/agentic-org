@@ -92,6 +92,7 @@ fn answer_file(hq: &Office, owner: &str, whom: &str, bytes: &[u8]) -> String {
                 to: whom.into(),
                 body: Some("Which draft?".into()),
                 subject: None,
+                recommendation: None,
                 questions: vec![AskQuestion {
                     id: "q1".into(),
                     question_type: AskQuestionType::FreeText,

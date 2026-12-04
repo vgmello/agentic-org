@@ -19,11 +19,20 @@
 #![forbid(unsafe_code)]
 
 pub mod binding;
-pub mod credentials;
+pub mod credentials {
+    pub(crate) use org_session_auth::credentials::{
+        format_rfc3339_ms, is_safe_id, now_ms, random_hex, rfc3339_now,
+    };
+    pub use org_session_auth::credentials::{
+        redact_secrets, validate_pasted_code, CliEnrollmentDriver, CredentialMetadata,
+        CredentialVault, EnrollmentDriver, EnrollmentManager, EnrollmentOutcome, EnrollmentPrompt,
+        EnrollmentVaultError, UnwrappedCredential, DEFAULT_ENROLLMENT_TIMEOUT,
+    };
+}
 mod employee_locks;
 mod external;
 mod external_sessions;
-mod host_auth;
+pub(crate) use org_session_auth::host_auth;
 pub(crate) use org_session_instructions as instructions;
 mod lifecycle;
 pub mod manager;
@@ -34,11 +43,26 @@ mod pump;
 pub mod recovery;
 pub(crate) use org_redact as redact;
 pub mod router;
-pub mod runtime_registry;
-pub mod stream_hub;
+pub mod runtime_registry {
+    pub use org_session_auth::runtime_registry::{RuntimeRegistry, RuntimeRegistryError};
+}
+pub mod stream_hub {
+    pub(crate) use org_session_telemetry::stream_hub::StreamPublisher;
+    pub use org_session_telemetry::stream_hub::{
+        coarse_tool_name, SessionActivity, SessionStreamEvent, SessionStreamFrame,
+        SessionStreamHub, SessionStreamKey, SessionStreamSubscription, StreamFilter, TurnEnd,
+        MAX_SUBSCRIBERS, MAX_TOOL_NAME_BYTES, SUBSCRIBER_QUEUE,
+    };
+}
 pub mod subagents;
 pub(crate) use org_subscription_usage as subscription_usage;
-pub mod telemetry;
+pub mod telemetry {
+    pub(crate) use org_session_telemetry::telemetry::PumpTelemetry;
+    pub use org_session_telemetry::telemetry::{
+        average_u64, compute_cache_hit_ratio, percentile_u64, AgentTelemetrySnapshot,
+        TelemetryCollector, MAX_RECENT_TURNS_PER_AGENT, MAX_TRACKED_AGENTS,
+    };
+}
 pub(crate) use org_office_transcript as transcript;
 pub(crate) use org_turn_attachments as turn_attachments;
 mod turn_attachments_adapter;
