@@ -6,9 +6,11 @@
 //! one single choke-point; teardown itself goes through [`super::super::reap`].
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use org_office::Office;
+use org_platform::fs::OwnerOnlyDir;
 use org_proto::sessions::SessionState;
 use org_proto::{ApiError, ErrorCode};
 
@@ -17,9 +19,9 @@ use super::super::office_masks::OfficeMasks;
 use super::super::reap::{reap_live_handle, ReapMode};
 use super::super::sandbox_paths::{
     agent_dir_name, collect_sibling_agent_ids_in_office,
-    resolve_employee_team_chain_and_ids_in_office,
+    resolve_employee_team_chain_and_ids_in_office, verified_active_worktree_dirs,
 };
-use super::super::sandbox_rules::collect_self_active_admins;
+use super::super::sandbox_rules::collect_self_active_repos;
 use super::super::{LiveSessionHandle, SessionManager, StartSlotGuard};
 
 /// Pre-creates fixed `0700` sensitive office and sibling directories before launching a Linux
@@ -58,7 +60,7 @@ pub(super) fn ensure_bwrap_deny_dirs_with(
     for root in agent_os_state_roots {
         ensure_owner_only_dir(root)?;
     }
-    ensure_bwrap_repo_dirs(runtime_root, &office_rt, office_id, employee_id)?;
+    ensure_bwrap_repo_dirs(office, &office_rt, office_id, employee_id)?;
     ensure_bwrap_sibling_dirs(
         office,
         office_socket,
@@ -83,25 +85,66 @@ pub(crate) fn ensure_bwrap_deny_dirs(
 }
 
 fn ensure_bwrap_repo_dirs(
-    runtime_root: &Path,
+    office: &Office,
     office_rt: &Path,
     office_id: &str,
     employee_id: &str,
 ) -> Result<(), ApiError> {
     let repos_root = office_rt.join("repositories");
-    let self_admins = org_office::git::OfficeGitState::load(runtime_root, office_id)
+    let self_repos = org_office::git::OfficeGitState::load(office.runtime_root(), office_id)
         .ok()
-        .map(|gs| collect_self_active_admins(&gs, employee_id))
+        .map(|gs| collect_self_active_repos(&gs, employee_id))
         .unwrap_or_default();
-    if self_admins.is_empty() {
+    if self_repos.is_empty() {
         return ensure_owner_only_dir(&repos_root);
     }
-    for repo_id in self_admins.keys() {
-        let objects_dir = repos_root.join(format!("{repo_id}.git")).join("objects");
-        if objects_dir.is_dir() {
-            ensure_owner_only_dir(&objects_dir.join("info"))?;
-        }
+    for wt_dir in verified_active_worktree_dirs(office, employee_id, false) {
+        ensure_bwrap_worktree_git_guards(&wt_dir.join(".git"))?;
     }
+    Ok(())
+}
+
+/// Pre-creates `<wt>/.git/{hooks,info,objects/info,refs/replace}` descriptor-pinned (`O_NOFOLLOW`)
+/// so Linux `bwrap` bind-mounts all four guard directories read-only without ever touching the
+/// shared bare cache or following an agent-planted symlink inside `.git`.
+fn ensure_bwrap_worktree_git_guards(dot_git: &Path) -> Result<(), ApiError> {
+    let uid = org_platform::fs::effective_uid().map_err(|e| {
+        ApiError::new(
+            ErrorCode::StorageError,
+            format!("could not determine effective uid for bwrap git guards: {e}"),
+        )
+    })?;
+    ensure_owner_only_dir(dot_git)?;
+    let git_root = OwnerOnlyDir::open(dot_git, uid).map_err(|e| {
+        ApiError::new(
+            ErrorCode::StorageError,
+            format!("worktree .git failed owner-only verification: {e}"),
+        )
+    })?;
+    let map_err = |e: std::io::Error| {
+        ApiError::new(
+            ErrorCode::StorageError,
+            format!("could not prepare bwrap worktree .git guard directory: {e}"),
+        )
+    };
+    let _ = git_root
+        .open_or_create_child(OsStr::new("hooks"), uid)
+        .map_err(map_err)?;
+    let _ = git_root
+        .open_or_create_child(OsStr::new("info"), uid)
+        .map_err(map_err)?;
+    let objects = git_root
+        .open_or_create_child(OsStr::new("objects"), uid)
+        .map_err(map_err)?;
+    let _ = objects
+        .open_or_create_child(OsStr::new("info"), uid)
+        .map_err(map_err)?;
+    let refs = git_root
+        .open_or_create_child(OsStr::new("refs"), uid)
+        .map_err(map_err)?;
+    let _ = refs
+        .open_or_create_child(OsStr::new("replace"), uid)
+        .map_err(map_err)?;
     Ok(())
 }
 

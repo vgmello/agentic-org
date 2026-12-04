@@ -282,8 +282,10 @@ pub(super) fn prepare_worktree_locked(
         &repo.id,
     );
     let created = create_worktree(runner, bare_path, &wt_path, &branch, &base_commit, false)?;
+    let canon_wt_path = std::fs::canonicalize(&created.worktree_path)
+        .unwrap_or_else(|_| created.worktree_path.clone());
     if has_local_task_write {
-        if let Err(err) = record_branch_or_rollback(svc, args, &created.worktree_path, &branch) {
+        if let Err(err) = record_branch_or_rollback(svc, args, &canon_wt_path, &branch) {
             return Ok(Err(err));
         }
     }
@@ -295,15 +297,13 @@ pub(super) fn prepare_worktree_locked(
         repository_id: repo.id.as_str().to_owned(),
         repository_key: repo.key.clone(),
         branch,
-        worktree_path: created.worktree_path.to_string_lossy().into_owned(),
+        worktree_path: canon_wt_path.to_string_lossy().into_owned(),
         admin_dir_name: created.admin_dir_name.clone(),
         base_commit: created.base_commit.clone(),
         pushed_head: None,
         state: "active".into(),
     };
-    if let Err(err) =
-        persist_prepared_workspace(svc, ws_key, ws_record.clone(), &created.worktree_path)
-    {
+    if let Err(err) = persist_prepared_workspace(svc, ws_key, ws_record.clone(), &canon_wt_path) {
         return Ok(Err(err));
     }
     Ok(Ok(PreparedWorktreeOutcome {
@@ -311,7 +311,7 @@ pub(super) fn prepare_worktree_locked(
             &ws_record,
             bare_path,
             &created.admin_dir_name,
-            &created.worktree_path,
+            &canon_wt_path,
         ),
         admin_dir_name: created.admin_dir_name,
         created_new: true,

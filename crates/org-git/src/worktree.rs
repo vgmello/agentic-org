@@ -209,6 +209,9 @@ pub fn create_worktree(
             )
         };
         run(&["init", "--template=", "-b", branch])?;
+        for guard in ["hooks", "info", "objects/info", "refs/replace"] {
+            crate::create_git_dirs(&git_dir.join(guard), shared_group)?;
+        }
         let config = git_dir.join("config");
         fs::write(&config, LOCAL_CONFIG).map_err(|e| GitError::io(config, e))?;
         let alternate = git_dir.join("objects/info/alternates");
@@ -315,18 +318,36 @@ pub fn sanitize_worktree_links(
             )));
         }
     }
+    match fs::symlink_metadata(git.join("info")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(GitError::io(git.join("info"), e)),
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => return Err(GitError::SecurityViolation("unexpected local info".into())),
+    }
     for name in [
         "commondir",
         "config.worktree",
         "info/grafts",
         "objects/info/http-alternates",
-        "refs/replace",
         "shallow",
     ] {
         let path = git.join(name);
         match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(GitError::io(path, e)),
+            Ok(_) => {
+                return Err(GitError::SecurityViolation(format!(
+                    "forbidden local {name}"
+                )))
+            }
+        }
+    }
+    for name in ["hooks", "refs/replace"] {
+        let path = git.join(name);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(GitError::io(path, e)),
+            Ok(meta) if meta.file_type().is_dir() && !directory_has_entries(&path)? => {}
             Ok(_) => {
                 return Err(GitError::SecurityViolation(format!(
                     "forbidden local {name}"
@@ -447,13 +468,6 @@ pub fn push_task_branch(
         return Err(GitError::RemoteUnavailable(stderr));
     }
 
-    runner.run_checked(
-        Some(cache_dir),
-        None,
-        AllowedProtocol::None,
-        &GitCredential::None,
-        &["update-ref", &full_ref, &head_oid],
-    )?;
     // Record pushed head under `refs/remotes/origin/<branch>`.
     runner.run_checked(
         Some(cache_dir),
@@ -500,10 +514,11 @@ fn verify_cleanup_head_and_status(
         ));
     }
 
+    let git_dir = worktree_dir.join(admin_dir_name);
     let head_oid = runner
         .run_checked(
-            Some(cache_dir),
-            None,
+            Some(&git_dir),
+            Some(worktree_dir),
             AllowedProtocol::None,
             &GitCredential::None,
             &[
@@ -516,7 +531,7 @@ fn verify_cleanup_head_and_status(
         .to_owned();
     let wt_head = runner
         .run_checked(
-            Some(&worktree_dir.join(admin_dir_name)),
+            Some(&git_dir),
             Some(worktree_dir),
             AllowedProtocol::None,
             &GitCredential::None,
@@ -576,12 +591,17 @@ fn verify_cleanup_submodules(
         Some(worktree),
         AllowedProtocol::None,
         &GitCredential::None,
-        &["ls-files", "-z", "--format=%(objectmode) %(path)"],
+        &["ls-files", "-z", "--stage"],
     )?;
-    for name in entries
-        .split('\0')
-        .filter_map(|entry| entry.strip_prefix("160000 "))
-    {
+    for entry in entries.split('\0').filter(|entry| !entry.is_empty()) {
+        let Some((meta, name)) = entry.split_once('\t') else {
+            return Err(GitError::Conflict(
+                "cannot verify submodule path before cleanup".into(),
+            ));
+        };
+        if !meta.starts_with("160000 ") {
+            continue;
+        }
         // The text runner replaces invalid UTF-8. Never inspect a guessed path before deletion.
         if name.contains(char::REPLACEMENT_CHARACTER) {
             return Err(GitError::Conflict(
@@ -745,18 +765,29 @@ pub fn cleanup_worktree(
     }
 
     fs::remove_dir_all(worktree_dir).map_err(|e| GitError::io(worktree_dir, e))?;
-    runner.run_checked(
+    let cache_head_ref = format!("refs/heads/{branch}");
+    let existing_cache_head = runner.run(
         Some(cache_dir),
         None,
         AllowedProtocol::None,
         &GitCredential::None,
         &[
-            "update-ref",
-            "-d",
-            &format!("refs/heads/{branch}"),
-            &head_oid,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{cache_head_ref}^{{commit}}"),
         ],
     )?;
+    if existing_cache_head.status == 0 {
+        let existing_oid = existing_cache_head.stdout.trim();
+        runner.run_checked(
+            Some(cache_dir),
+            None,
+            AllowedProtocol::None,
+            &GitCredential::None,
+            &["update-ref", "-d", &cache_head_ref, existing_oid],
+        )?;
+    }
 
     Ok(CleanupOutcome {
         tag_name,
@@ -769,11 +800,12 @@ pub fn cleanup_worktree(
 /// deletion or cross-office handoff (`doc-35` Open Question #9).
 pub fn create_checkpoint_bundle(
     runner: &GitRunner,
-    cache_dir: &Path,
+    paths: (&Path, &Path),
     bundle_path: &Path,
     branch: &str,
     shared_group: bool,
 ) -> Result<(), GitError> {
+    let (cache_dir, worktree_dir) = paths;
     if !branch.starts_with("task/") {
         return Err(GitError::SecurityViolation(
             "checkpoint bundle only operates on `task/*` branches".into(),
@@ -781,6 +813,7 @@ pub fn create_checkpoint_bundle(
     }
     check_ref_format(runner, &format!("refs/heads/{branch}"))?;
     verify_cache_integrity(cache_dir, shared_group)?;
+    sanitize_worktree_links(cache_dir, ".git", worktree_dir)?;
     let out_str = bundle_path
         .to_str()
         .ok_or_else(|| GitError::InvalidInput("bundle path not UTF-8".into()))?;
@@ -792,8 +825,9 @@ pub fn create_checkpoint_bundle(
     if let Some(parent) = bundle_path.parent() {
         crate::create_git_dirs(parent, shared_group)?;
     }
+    let git_dir = worktree_dir.join(".git");
     runner.run_checked(
-        Some(cache_dir),
+        Some(&git_dir),
         None,
         AllowedProtocol::None,
         &GitCredential::None,

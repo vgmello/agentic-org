@@ -18,8 +18,8 @@ use super::rust_toolchain::{
 };
 use super::sandbox_rules::{
     append_cargo_credential_denies, append_privileged_socket_patterns,
-    append_runtime_credential_denies, collect_agy_read_only_dirs, collect_non_self_admin_names,
-    collect_self_active_admins, push_exact_pattern, push_glob_pattern, push_raw_pattern,
+    append_runtime_credential_denies, collect_agy_read_only_dirs, collect_self_active_repos,
+    is_safe_worktree_admin_name, push_exact_pattern, push_glob_pattern, push_raw_pattern,
 };
 use super::SessionManager;
 
@@ -221,10 +221,10 @@ impl SessionManager {
             push_glob_pattern(out, &repos_root);
             return;
         };
-        let self_admins_by_repo = collect_self_active_admins(&git_state, emp_id);
-        if self_admins_by_repo.is_empty() {
-            // Zero active worktrees: blanket-deny `<office_rt>/repositories/**` so repositories
-            // cloned after session launch can never be read by this session (`doc-35`).
+        let self_repos = collect_self_active_repos(&git_state, emp_id);
+        if self_repos.is_empty() {
+            // Zero active isolated `.git` worktrees: blanket-deny `<office_rt>/repositories/**` so
+            // repositories cloned after session launch can never be read by this session (`doc-35`).
             push_glob_pattern(out, &repos_root);
             return;
         }
@@ -243,16 +243,9 @@ impl SessionManager {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .and_then(|n| n.strip_suffix(".git"));
-            let Some(self_admins) = repo_id.and_then(|rid| self_admins_by_repo.get(rid)) else {
+            if !repo_id.is_some_and(|rid| self_repos.contains(rid)) {
                 // Untargeted repository cache: deny all read and write access (`doc-35`).
                 push_glob_pattern(out, &cache_dir);
-                continue;
-            };
-            let wt_dir = cache_dir.join("worktrees");
-            for other in collect_non_self_admin_names(&wt_dir, repo_id, &git_state, self_admins) {
-                let p = wt_dir.join(other);
-                push_exact_pattern(out, &p);
-                push_glob_pattern(out, &p);
             }
         }
     }
@@ -305,6 +298,7 @@ impl SessionManager {
         resolve_employee_team_chain_and_ids_in_office(&self.office, employee_id)
     }
 
+    #[cfg(test)]
     pub(crate) fn resolve_employee_team_chain(&self, employee_id: &str) -> Vec<String> {
         self.resolve_employee_team_chain_and_ids(employee_id)
             .map(|(chain, _)| chain)
@@ -316,50 +310,12 @@ impl SessionManager {
         employee_id: &str,
         create_root: bool,
     ) -> (Vec<SpecPath>, Vec<PathPattern>) {
-        let office_rt = self
-            .office
-            .runtime_root()
-            .join(&self.office.info().office_id);
         let mut writable = Vec::new();
         let mut write_denies = Vec::new();
-        let git_state = org_office::git::OfficeGitState::load(
-            self.office.runtime_root(),
-            &self.office.info().office_id,
-        )
-        .ok();
-        let chain = self.resolve_employee_team_chain(employee_id);
-        if !chain.is_empty() {
-            let mut my_root = office_rt.clone();
-            for tid in &chain {
-                my_root = my_root.join("teams").join(tid);
-            }
-            my_root = my_root.join("agents").join(employee_id);
-            if create_root {
-                let _ = ensure_owner_only_dir(&my_root);
-            }
-            let canon_root = canonicalize_with_tail(&my_root);
-            for ws in git_state.iter().flat_map(|state| state.workspaces.values()) {
-                let dir = Path::new(&ws.worktree_path);
-                if ws.employee_id != employee_id
-                    || ws.office_id != self.office.info().office_id
-                    || ws.state != "active"
-                    || !dir.starts_with(&canon_root)
-                    || dir == canon_root
-                    || dir.canonicalize().as_deref().ok() != Some(dir)
-                    || !dir.ends_with(
-                        Path::new("tasks")
-                            .join(&ws.task_id)
-                            .join("repositories")
-                            .join(&ws.repository_id),
-                    )
-                {
-                    continue;
-                }
-                let dot_git = dir.join(".git");
-                if !std::fs::symlink_metadata(&dot_git).is_ok_and(|meta| meta.is_dir()) {
-                    continue;
-                }
-                if let Ok(spec) = SpecPath::try_from(ws.worktree_path.as_str()) {
+        for dir in verified_active_worktree_dirs(&self.office, employee_id, create_root) {
+            let dot_git = dir.join(".git");
+            if let Some(dir_str) = dir.to_str() {
+                if let Ok(spec) = SpecPath::try_from(dir_str) {
                     for name in [
                         "config",
                         "config.worktree",
@@ -494,6 +450,111 @@ impl SessionManager {
     ) -> std::collections::BTreeSet<String> {
         collect_sibling_agent_ids_in_office(&self.office, agents_root, self_employee_id)
     }
+}
+
+pub(super) fn verified_active_worktree_dirs(
+    office: &org_office::Office,
+    employee_id: &str,
+    create_root: bool,
+) -> Vec<PathBuf> {
+    let office_id = &office.info().office_id;
+    let Ok(git_state) = org_office::git::OfficeGitState::load(office.runtime_root(), office_id)
+    else {
+        return Vec::new();
+    };
+    let Some((chain, _)) = resolve_employee_team_chain_and_ids_in_office(office, employee_id)
+    else {
+        return Vec::new();
+    };
+    if chain.is_empty() {
+        return Vec::new();
+    }
+    let mut my_root = office.runtime_root().join(office_id);
+    for tid in &chain {
+        my_root = my_root.join("teams").join(tid);
+    }
+    my_root = my_root.join("agents").join(employee_id);
+    if create_root {
+        let _ = ensure_owner_only_dir(&my_root);
+    }
+    let canon_root = canonicalize_with_tail(&my_root);
+    let mut dirs = Vec::new();
+    for ws in git_state.workspaces.values() {
+        if ws.employee_id != employee_id
+            || ws.office_id != *office_id
+            || ws.state != "active"
+            || ws.admin_dir_name != ".git"
+            || !is_safe_worktree_admin_name(&ws.repository_id)
+        {
+            continue;
+        }
+        let expected_tail = Path::new("tasks")
+            .join(&ws.task_id)
+            .join("repositories")
+            .join(&ws.repository_id);
+        let Some(canon_dir) =
+            verified_worktree_dir_under(&canon_root, Path::new(&ws.worktree_path), &expected_tail)
+        else {
+            continue;
+        };
+        if std::fs::symlink_metadata(canon_dir.join(".git"))
+            .is_ok_and(|meta| meta.file_type().is_dir())
+        {
+            dirs.push(canon_dir);
+        }
+    }
+    dirs
+}
+
+fn verified_worktree_dir_under(
+    canon_root: &Path,
+    raw: &Path,
+    expected_tail: &Path,
+) -> Option<PathBuf> {
+    if !raw.is_absolute()
+        || raw
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        || !std::fs::symlink_metadata(raw)
+            .ok()
+            .is_some_and(|m| m.file_type().is_dir())
+    {
+        return None;
+    }
+    let canon_dir = std::fs::canonicalize(raw).ok()?;
+    if !canon_dir.starts_with(canon_root)
+        || canon_dir == canon_root
+        || !canon_dir.ends_with(expected_tail)
+    {
+        return None;
+    }
+    let rel = canon_dir.strip_prefix(canon_root).ok()?;
+    if !raw.ends_with(rel) {
+        return None;
+    }
+    let mut prefix = raw.to_path_buf();
+    for _ in rel.components() {
+        if !prefix.pop() {
+            return None;
+        }
+    }
+    if std::fs::canonicalize(&prefix).ok().as_deref() != Some(canon_root) {
+        return None;
+    }
+    let mut cur = canon_root.to_path_buf();
+    for comp in rel.components() {
+        let std::path::Component::Normal(seg) = comp else {
+            return None;
+        };
+        cur.push(seg);
+        if !std::fs::symlink_metadata(&cur)
+            .ok()
+            .is_some_and(|m| m.file_type().is_dir())
+        {
+            return None;
+        }
+    }
+    Some(canon_dir)
 }
 
 pub(super) fn resolve_employee_team_chain_and_ids_in_office(

@@ -1240,7 +1240,19 @@ fn task160_idle_warm_handle_auto_preprepare_does_not_race_async_recycle() {
     let peer_admin = setup_midturn_peer_and_untargeted_repo(&h);
     warm_up_peer_and_self_idle(&h);
 
-    // Assign a repository-linked task while BOTH `peer_agent` (holding an `r1` worktree) and
+    // Clone a new untargeted bare cache after `peer_agent` warmed up so `peer_agent`'s idle
+    // handle becomes stale (with isolated `.git` clones, a sibling preparing on an already-known
+    // repo no longer dirties `<cache>/worktrees`).
+    std::fs::create_dir_all(
+        h.office
+            .runtime_root()
+            .join(&h.office.info().office_id)
+            .join("repositories")
+            .join("01a212a8-982e-71ca-a6de-322dba762f99.git"),
+    )
+    .unwrap();
+
+    // Assign a repository-linked task while BOTH `peer_agent` (holding a stale idle handle) and
     // `self_agent` have idle warm handles -> auto-pre-prepare must reap `peer_agent` synchronously
     // (clearing `reg.starting` before `enforce_sibling_isolation`) and let `self_agent` recycle
     // and launch Turn 2 with ZERO `AdmissionRefused` holds!

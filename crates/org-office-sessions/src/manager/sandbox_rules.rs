@@ -286,25 +286,21 @@ pub(super) fn is_safe_worktree_admin_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-pub(crate) fn collect_self_active_admins(
+pub(crate) fn collect_self_active_repos(
     git_state: &org_office::git::OfficeGitState,
     employee_id: &str,
-) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
-    let mut by_repo: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
-        std::collections::BTreeMap::new();
+) -> std::collections::BTreeSet<String> {
+    let mut repos = std::collections::BTreeSet::new();
     for ws in git_state.workspaces.values() {
         if ws.employee_id == employee_id
             && ws.state == "active"
+            && ws.admin_dir_name == ".git"
             && is_safe_worktree_admin_name(&ws.repository_id)
-            && is_safe_worktree_admin_name(&ws.admin_dir_name)
         {
-            by_repo
-                .entry(ws.repository_id.clone())
-                .or_default()
-                .insert(ws.admin_dir_name.clone());
+            repos.insert(ws.repository_id.clone());
         }
     }
-    by_repo
+    repos
 }
 
 pub(super) fn append_cargo_credential_denies(out: &mut Vec<PathPattern>) {
@@ -484,35 +480,6 @@ pub(super) fn append_privileged_socket_patterns(out: &mut Vec<PathPattern>) {
     for dir in user_runtime_dirs {
         append_user_runtime_socket_patterns(out, &dir);
     }
-}
-
-pub(super) fn collect_non_self_admin_names(
-    wt_dir: &Path,
-    repo_id: Option<&str>,
-    git_state: &org_office::git::OfficeGitState,
-    self_admins: &std::collections::BTreeSet<String>,
-) -> std::collections::BTreeSet<String> {
-    let mut other_admins = std::collections::BTreeSet::new();
-    if let Ok(entries) = std::fs::read_dir(wt_dir) {
-        for name in entries
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| !self_admins.contains(n))
-        {
-            other_admins.insert(name);
-        }
-    }
-    if let Some(rid) = repo_id {
-        for ws in git_state.workspaces.values() {
-            if ws.repository_id == rid
-                && is_safe_worktree_admin_name(&ws.admin_dir_name)
-                && !self_admins.contains(&ws.admin_dir_name)
-            {
-                other_admins.insert(ws.admin_dir_name.clone());
-            }
-        }
-    }
-    other_admins
 }
 
 /// `agent-os` external sign-in state folders this account may have (`TASK-137`): workspace keys,
