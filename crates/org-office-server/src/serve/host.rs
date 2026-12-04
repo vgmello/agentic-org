@@ -157,7 +157,7 @@ impl RequestPool {
         &mut self,
         scope: &'scope std::thread::Scope<'scope, 'env>,
         request: Request,
-        out: &'scope Mutex<UnixStream>,
+        reply: impl Fn(u64, &Response) + Send + 'scope,
         handle: impl Fn(&Request) -> Response + Send + 'scope,
     ) -> Result<(), u64> {
         let id = request.id;
@@ -180,7 +180,7 @@ impl RequestPool {
                     let response =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&request)))
                             .unwrap_or_else(|_| internal(request.id));
-                    let _ = send(out, request.id, &response, Timing::default());
+                    reply(request.id, &response);
                 })
                 .is_err()
             {
@@ -224,6 +224,9 @@ fn serve_with_dispatch(
 ) {
     let Ok(out) = stream.try_clone() else { return };
     let out = Mutex::new(out);
+    let reply = |id, response: &Response| {
+        send(&out, id, response, Timing::default());
+    };
     let channel_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     std::thread::scope(|scope| {
         let mut ordinary = RequestPool::new("org-host-rpc", 4, 8);
@@ -248,11 +251,11 @@ fn serve_with_dispatch(
                 }
             } else {
                 let result = if is_blocking_events_poll(&request) {
-                    polls.submit(scope, request, &out, |request| {
+                    polls.submit(scope, request, reply, |request| {
                         answer_held_poll(request, shared, context, &channel_stop)
                     })
                 } else {
-                    ordinary.submit(scope, request, &out, &answer)
+                    ordinary.submit(scope, request, reply, &answer)
                 };
                 match result {
                     Ok(()) => continue,
