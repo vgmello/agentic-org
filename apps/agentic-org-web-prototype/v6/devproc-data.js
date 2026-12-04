@@ -109,11 +109,97 @@ function roleMatch(dp) {
   return { created: dp.roles.filter((r) => !ORG_ROLE_HOLDERS[r.key]), matched: dp.roles.filter((r) => ORG_ROLE_HOLDERS[r.key]) };
 }
 
+function toKebabSlug(s) {
+  return String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "custom-process";
+}
+function toSnakeSlug(s) {
+  return String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "folder";
+}
+
 function copyDevProcess(id, name, key) {
   const src = getDevProcess(id);
-  const copy = { ...structuredClone(src), id: `0193-dp-${key}`, key, name, origin: "organization", status: "draft", owner: "you", revision: 1, copied_from: src.id, version_label: "" };
+  const copy = { ...structuredClone(src), id: `0193-dp-${key}`, key, name, origin: "organization", status: "draft", owner: "you", revision: 1, copied_from: src.id, version_label: "0.1 draft" };
   DEV_PROCESSES.push(copy);
   return copy;
+}
+function createDevProcess(name, key, summary = "") {
+  const cleanKey = toKebabSlug(key || name);
+  const created = {
+    id: `0193-dp-${cleanKey}-${Date.now().toString(36).slice(-4)}`,
+    key: cleanKey,
+    origin: "organization",
+    name: name.trim(),
+    version_label: "0.1 draft",
+    status: "draft",
+    owner: "you",
+    revision: 1,
+    copied_from: null,
+    summary: summary.trim() || "Custom organization development process.",
+    roles: [
+      { key: "project-lead", name: "Project lead", seed: true, hats: ["owner"], body: "Owns scope, milestones, and release sign-off for projects following this process." },
+      { key: "engineer", name: "Software engineer", seed: false, hats: [], body: "Implements tasks, verifies changes against acceptance criteria, and maintains docs." },
+    ],
+    kinds: [],
+    folders: [["product", "Product"], ["technical", "Technical"], ["decisions", "Decisions"]],
+    tabs: [{ key: "releases", title: "Releases", view: "releases" }],
+    stages: [
+      { key: "scope", title: "Scope work", lead: "project-lead", summary: "Define the outcome, constraints, and acceptance criteria." },
+      { key: "build", title: "Build and verify", lead: "engineer", summary: "Deliver in bounded tasks with automated checks and review." },
+      { key: "ship", title: "Release", lead: "project-lead", summary: "Verify release criteria and publish to the team." },
+    ],
+    skills: [
+      { key: "deliver-task", title: "Deliver a task", roles: ["engineer"], description: "Read the linked spec first, keep changes minimal, verify checks, and request review.", body: "1. Read linked documents and standards.\n2. Implement the smallest complete change.\n3. Run required checks and request review." },
+    ],
+  };
+  DEV_PROCESSES.push(created);
+  return created;
+}
+function saveDevProcess(id, patch, note = "") {
+  const d = getDevProcess(id);
+  if (!d || d.origin === "built_in") return null;
+  Object.assign(d, structuredClone(patch));
+  d.revision = (d.revision || 1) + 1;
+  d.last_note = note || "Updated process definition";
+  return d;
+}
+function setDevProcessStatus(id, status) {
+  const d = getDevProcess(id);
+  if (!d || d.origin === "built_in") return { ok: false, error: "Built-in processes cannot change status." };
+  if (status === "current") {
+    const manifest = Object.fromEntries(MANIFEST_FIELDS.map((f) => [f, d[f] ?? null]));
+    const err = manifestErrors(manifest);
+    if (err) return { ok: false, error: err };
+    if (!d.version_label || /draft/i.test(d.version_label)) d.version_label = "1.0";
+  }
+  d.status = status;
+  d.revision = (d.revision || 1) + 1;
+  return { ok: true, process: d };
+}
+function validateProcessForPackage(d) {
+  const manifest = Object.fromEntries(MANIFEST_FIELDS.map((f) => [f, d[f] ?? null]));
+  const json = JSON.stringify({ format: "agentic-org.development-process", schema_version: 1, process: manifest }, null, 2);
+  const bytes = new TextEncoder().encode(json).length;
+  const errors = [];
+  for (const rule of MANIFEST_RULES) {
+    const err = rule(manifest);
+    if (err) errors.push(err);
+  }
+  if (bytes > MAX_FILE_BYTES) errors.push(`Package exceeds 5 MiB limit (${(bytes / 1048576).toFixed(2)} MiB).`);
+  const checks = [
+    { ok: /^[a-z0-9][a-z0-9-]{0,63}$/.test(manifest.key || ""), text: `Key "${manifest.key || ""}" matches lowercase kebab contract` },
+    { ok: Boolean(manifest.name && Array.isArray(manifest.roles) && manifest.roles.length), text: `${(manifest.roles || []).length} declared role(s), ${(manifest.roles || []).filter((r) => r.seed).length} seed` },
+    { ok: !(manifest.skills || []).some((sk) => (sk.roles || []).some((rk) => !(manifest.roles || []).some((r) => r.key === rk))), text: `All ${(manifest.skills || []).length} skill role references resolve cleanly` },
+    { ok: !(manifest.kinds || []).some((k) => BUILT_IN_KIND_KEYS.includes(k.key)), text: `No collision with built-in document kinds` },
+    { ok: !(manifest.tabs || []).some((t) => FIXED_TAB_KEYS.includes(t.key) || !VIEWS.includes(t.view)), text: `Project tabs valid (${(manifest.tabs || []).length} configured)` },
+    { ok: bytes <= MAX_FILE_BYTES, text: `Package size ${(bytes / 1024).toFixed(1)} KiB (limit 5 MiB)` },
+  ];
+  const files = [
+    "manifest.json",
+    ...(d.roles || []).map((r) => `roles/${r.key}.md`),
+    ...(d.skills || []).map((s) => `skills/${s.key}.md`),
+    ...(d.folders || []).map(([p]) => `docs/${p}/`),
+  ];
+  return { valid: errors.length === 0, errors, checks, json, bytes, files };
 }
 /* A process file: the folder's content as one file (doc-32 §2 "Importing"). Identity, lifecycle and owner are not
    in it: importing gives a new ID and a draft. */
@@ -167,6 +253,7 @@ function importDevProcess(manifest) {
 }
 
 export {
-  DEV_PROCESSES, DEV_STATUS, PROJECT_DEV, copyDevProcess, exportDevProcess, getDevProcess, importDevProcess, projectDevProcess, projectsFollowing, roleMatch,
-  seedRoster, validateProcessFile,
+  DEV_PROCESSES, DEV_STATUS, PROJECT_DEV, copyDevProcess, createDevProcess, exportDevProcess, getDevProcess,
+  importDevProcess, manifestErrors, projectDevProcess, projectsFollowing, roleMatch, saveDevProcess,
+  seedRoster, setDevProcessStatus, toKebabSlug, toSnakeSlug, validateProcessFile, validateProcessForPackage,
 };
