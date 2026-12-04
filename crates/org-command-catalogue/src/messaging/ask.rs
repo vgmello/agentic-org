@@ -62,6 +62,11 @@ const MSG_ASK_INPUT: &[Field] = &[
     ),
     Field::optional("subject", Type::String, "Optional short subject"),
     Field::optional(
+        "recommendation",
+        Type::String,
+        "Optional human recommendation explaining which option or path you advise (max 1024 bytes)",
+    ),
+    Field::optional(
         "questions",
         Type::List(&ASK_QUESTION_TYPE),
         "1 to 8 typed questions (choice, yes_no, free_text); or ask one with --prompt",

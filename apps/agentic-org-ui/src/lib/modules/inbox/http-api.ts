@@ -179,6 +179,10 @@ function mapWireInboxItem(
 				}));
 	const recordedCreatedAt = msToIso(r.created_at_ms);
 	const attachments = decodeAttachmentMetaList(r.attachments);
+	const ref = rawSource === 'tool_approval' ? asRec(r.work_ref) : undefined;
+	const key = asStr(ref?.key)?.trim();
+	const title = asStr(ref?.title)?.trim();
+	const preview = rawSource === 'tool_approval' ? asStr(r.command_preview)?.trim() : undefined;
 	return {
 		rawSource,
 		optionIds,
@@ -186,6 +190,8 @@ function mapWireInboxItem(
 		item: {
 			id: reference,
 			fromOpenInbox: true,
+			...(key && title ? { work_ref: { key, title } } : {}),
+			...(preview ? { command_preview: preview } : {}),
 			...(attachments.length ? { attachments } : {}),
 			kind,
 			source: sourceLabel(rawSource, kind),

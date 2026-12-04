@@ -457,6 +457,38 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		]);
 	});
 
+	it('decodes optional tool approval context without inventing missing values', async () => {
+		const work_ref = { key: 'T-A12', title: 'Run checks' };
+		const command_preview = 'cargo test --locked';
+		const entries = [
+			{ work_ref, command_preview },
+			{},
+			{ work_ref: { key: 'T-A12' }, command_preview: '   ' },
+			{ work_ref: { key: 12, title: 'Run checks' }, command_preview: 42 },
+			{ work_ref: { key: 'T-A12', title: ' ' }, command_preview: '' },
+			{ source: 'org', work_ref, command_preview }
+		];
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: entries.map((entry, index) => ({
+							ref: `off-1:tool_approval:emp-1:${index}`,
+							source: 'tool_approval',
+							kind: 'approval',
+							summary: 'Approval required',
+							...entry
+						}))
+					})
+				: ok({ pending: [] })
+		);
+		const items = await createHttpInboxApi({ http: { read, submit: vi.fn() } }).list(ORG);
+		expect(items[0]).toMatchObject({ work_ref, command_preview });
+		for (const item of items.slice(1)) {
+			expect(item).not.toHaveProperty('work_ref');
+			expect(item).not.toHaveProperty('command_preview');
+		}
+	});
+
 	it('sends tool approvals to the agent approvals route, reusing command_id only after an unknown outcome', async () => {
 		const ref = 'off-1:tool_approval:emp-1:ap-7';
 		const call = (label: string, decision: string, extra = {}) => ({

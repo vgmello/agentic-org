@@ -429,6 +429,7 @@ fn build_budget_inbox_item(
         context: Some(context),
         recommendation: None,
         options: None,
+        questions: None,
         created_at_ms,
         expires_at_ms: None,
         state: InboxState::Open,

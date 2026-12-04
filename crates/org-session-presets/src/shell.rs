@@ -95,14 +95,10 @@ pub(super) fn is_safe_unquoted_shell_char(c: char) -> bool {
 pub(super) fn consume_strict_single_quote(
     chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
     current: &mut String,
-    enforce_no_metachars: bool,
 ) -> bool {
     for qc in chars.by_ref() {
         if qc == '\'' {
             return true;
-        }
-        if enforce_no_metachars && matches!(qc, ';' | '&' | '|' | '`' | '>' | '<') {
-            return false;
         }
         current.push(qc);
     }
@@ -112,7 +108,6 @@ pub(super) fn consume_strict_single_quote(
 pub(super) fn consume_strict_double_quote(
     chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
     current: &mut String,
-    enforce_no_metachars: bool,
 ) -> bool {
     for qc in chars.by_ref() {
         if qc == '"' {
@@ -122,17 +117,15 @@ pub(super) fn consume_strict_double_quote(
         if matches!(qc, '$' | '`' | '\\' | '!') {
             return false;
         }
-        if enforce_no_metachars && matches!(qc, ';' | '&' | '|' | '>' | '<') {
-            return false;
-        }
         current.push(qc);
     }
     false
 }
 
 pub(super) fn has_disallowed_shell_control_char(raw: &str) -> bool {
-    raw.chars()
-        .any(|c| matches!(c, '\u{2028}' | '\u{2029}') || (c.is_ascii_control() && c != '\t'))
+    raw.chars().any(|c| {
+        matches!(c, '\u{2028}' | '\u{2029}') || (c.is_ascii_control() && !matches!(c, '\t' | '\n'))
+    })
 }
 
 pub(super) fn step_strict_command_char(
@@ -141,7 +134,6 @@ pub(super) fn step_strict_command_char(
     words: &mut Vec<String>,
     current: &mut String,
     in_word: &mut bool,
-    enforce_no_metachars: bool,
 ) -> bool {
     match c {
         ' ' | '\t' => {
@@ -153,11 +145,11 @@ pub(super) fn step_strict_command_char(
         }
         '\'' => {
             *in_word = true;
-            consume_strict_single_quote(chars, current, enforce_no_metachars)
+            consume_strict_single_quote(chars, current)
         }
         '"' => {
             *in_word = true;
-            consume_strict_double_quote(chars, current, enforce_no_metachars)
+            consume_strict_double_quote(chars, current)
         }
         other if is_safe_unquoted_shell_char(other) => {
             *in_word = true;
@@ -176,9 +168,7 @@ pub(super) fn parse_strict_single_command(
     raw: &str,
     enforce_no_metachars: bool,
 ) -> Option<Vec<String>> {
-    if has_disallowed_shell_control_char(raw)
-        || (enforce_no_metachars && has_unsafe_shell_chars(raw))
-    {
+    if has_disallowed_shell_control_char(raw) {
         return None;
     }
 
@@ -188,20 +178,20 @@ pub(super) fn parse_strict_single_command(
     let mut chars = raw.chars().peekable();
 
     while let Some(c) = chars.next() {
-        if !step_strict_command_char(
-            c,
-            &mut chars,
-            &mut words,
-            &mut current,
-            &mut in_word,
-            enforce_no_metachars,
-        ) {
+        if !step_strict_command_char(c, &mut chars, &mut words, &mut current, &mut in_word) {
             return None;
         }
     }
 
     if in_word {
         words.push(current);
+    }
+    // Only agent-os accepts literal shell punctuation and line breaks in quoted arguments.
+    if enforce_no_metachars
+        && words.first().is_some_and(|word| word != "agent-os")
+        && has_unsafe_shell_chars(raw)
+    {
+        return None;
     }
     (!words.is_empty()).then_some(words)
 }
