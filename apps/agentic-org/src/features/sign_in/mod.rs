@@ -5,6 +5,7 @@
 mod hr_bind;
 mod login;
 pub(crate) mod office_proxy;
+pub(crate) mod remote;
 mod render;
 mod selectors;
 
@@ -27,6 +28,7 @@ use crate::completers;
 
 const EXAMPLES: &str = "Examples:
   agentic-org sign-in
+  agentic-org sign-in --server https://example.internal --tls-pin <fingerprint> --login alex
   agentic-org sign-in --office <office-id>
   agentic-org sign-in -- task list --status open
   agentic-org sign-in --name lab -- msg inbox --format compact";
@@ -36,6 +38,18 @@ const EXAMPLES: &str = "Examples:
 pub(crate) struct SignInArgs {
     #[command(flatten)]
     instance: InstanceArgs,
+    /// Remote web server origin (HTTPS requires an explicit certificate fingerprint)
+    #[arg(long, value_name = "ORIGIN")]
+    pub(crate) server: Option<String>,
+    /// SHA-256 fingerprint of the remote server's leaf certificate
+    #[arg(long, value_name = "FINGERPRINT")]
+    pub(super) tls_pin: Option<String>,
+    /// Human account login for remote sign-in
+    #[arg(long)]
+    pub(super) login: Option<String>,
+    /// Read the remote password from stdin, never from argv
+    #[arg(long)]
+    pub(super) password_stdin: bool,
     /// The office to sign in to [default: AGENTIC_ORG_OFFICE, agentic-org.toml, the saved
     /// context, then the host's choice]
     #[arg(long, value_name = "OFFICE_ID", add = ArgValueCompleter::new(completers::offices))]
@@ -46,6 +60,29 @@ pub(crate) struct SignInArgs {
 }
 
 impl SignInArgs {
+    pub(crate) fn merge_remote_options(
+        &mut self,
+        server: Option<String>,
+        tls_pin: Option<String>,
+    ) -> Result<(), crate::error::CliError> {
+        if server.is_some() && self.server.is_some() || tls_pin.is_some() && self.tls_pin.is_some()
+        {
+            return Err(crate::error::CliError::usage(
+                "Remote selector is given more than once",
+            ));
+        }
+        self.server = self.server.take().or(server);
+        self.tls_pin = self.tls_pin.take().or(tls_pin);
+        if self.server.is_none()
+            && (self.login.is_some() || self.password_stdin || self.tls_pin.is_some())
+        {
+            return Err(crate::error::CliError::usage(
+                "--login, --password-stdin and --tls-pin require --server",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn instance_name(&self) -> Option<&str> {
         self.instance.name.as_deref()
     }

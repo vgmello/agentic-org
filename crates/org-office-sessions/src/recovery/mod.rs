@@ -20,8 +20,8 @@ mod usage_store;
 mod wake_store;
 
 pub use affinity_store::{SessionAffinityEntry, SessionAffinityRecord};
-use org_office_transcript::carryover_store::CarryoverStore;
-pub use org_office_transcript::carryover_store::{CarryoverProgress, CarryoverRecord};
+use org_context_projection::carryover_store::CarryoverStore;
+pub use org_context_projection::carryover_store::{CarryoverProgress, CarryoverRecord};
 pub use usage_store::{
     DeferredUsageEntry, RejectedUsageEntry, UsageCaptureState, UsageWatermarkRecord,
 };

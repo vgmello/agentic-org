@@ -9,6 +9,8 @@
 pub(super) struct Selectors {
     pub(super) instance: Option<String>,
     pub(super) office: Option<String>,
+    pub(super) server: Option<String>,
+    pub(super) tls_pin: Option<String>,
     pub(super) forwarded: Vec<String>,
     pub(super) quiet: bool,
     pub(super) no_input: bool,
@@ -140,6 +142,14 @@ fn try_consume_selector<'a, I: Iterator<Item = &'a String>>(
             return Ok(true);
         }
     }
+    if let Some(val) = arg.strip_prefix("--server=") {
+        set_selector(&mut scanned.server, "--server", val)?;
+        return Ok(true);
+    }
+    if let Some(val) = arg.strip_prefix("--tls-pin=") {
+        set_selector(&mut scanned.tls_pin, "--tls-pin", val)?;
+        return Ok(true);
+    }
     if let Some(val) = arg.strip_prefix("--office=") {
         set_selector(&mut scanned.office, "--office", val)?;
         return Ok(true);
@@ -158,7 +168,7 @@ fn try_consume_selector<'a, I: Iterator<Item = &'a String>>(
                 .ok_or_else(|| "--color needs a value".to_owned())?;
             scanned.color = Some(value.clone());
         }
-        "--instance" | "--office" => take_value(arg, iter, scanned)?,
+        "--instance" | "--office" | "--server" | "--tls-pin" => take_value(arg, iter, scanned)?,
         "--name" if !name_is_command_flag => take_value(arg, iter, scanned)?,
         _ => return Ok(false),
     }
@@ -174,10 +184,11 @@ fn take_value<'a, I: Iterator<Item = &'a String>>(
         .next()
         .filter(|v| !v.starts_with("--"))
         .ok_or_else(|| format!("{arg} needs a value"))?;
-    let slot = if arg == "--office" {
-        &mut scanned.office
-    } else {
-        &mut scanned.instance
+    let slot = match arg {
+        "--office" => &mut scanned.office,
+        "--server" => &mut scanned.server,
+        "--tls-pin" => &mut scanned.tls_pin,
+        _ => &mut scanned.instance,
     };
     set_selector(slot, arg, value)
 }
