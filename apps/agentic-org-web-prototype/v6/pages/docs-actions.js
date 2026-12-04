@@ -348,3 +348,64 @@ document.addEventListener("keydown", (e) => {
     focusLater(`[data-bn-edit="${nb.id}"]`);
   }
 });
+
+/* Resizable Docs folder tree sidebar (drag, arrow keys, double-click to reset) */
+const DOC_TREE_KEY = "agentic-org.v6.docs.treeWidth";
+const DOC_TREE_MIN = 220, DOC_TREE_DEFAULT = 336, DOC_TREE_MAX = 480, DOC_TREE_STEP = 16;
+
+function maxTreeWidth(root) {
+  const reserve = root.classList.contains("has-insp") ? 740 : 480;
+  return Math.max(DOC_TREE_MIN, Math.min(DOC_TREE_MAX, root.clientWidth - reserve));
+}
+function applyTreeWidth(root, sep, px, persist = false) {
+  const max = maxTreeWidth(root);
+  const w = Math.round(Math.min(max, Math.max(DOC_TREE_MIN, px)));
+  root.style.setProperty("--kw-tree-w", `${w}px`);
+  sep.setAttribute("aria-valuenow", String(w));
+  sep.setAttribute("aria-valuemax", String(max));
+  if (persist) { try { localStorage.setItem(DOC_TREE_KEY, String(w)); } catch {} }
+  return w;
+}
+
+document.addEventListener("pointerdown", (e) => {
+  const sep = e.target.closest?.(".kw-tree-resize");
+  const root = sep?.closest?.(".kw-docs-split");
+  if (!sep || !root) return;
+  e.preventDefault();
+  try { sep.setPointerCapture?.(e.pointerId); } catch {}
+  const left = root.getBoundingClientRect().left;
+  let w = null;
+  const move = (ev) => { w = applyTreeWidth(root, sep, ev.clientX - left, false); };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    root.classList.remove("is-resizing");
+    if (w !== null) { try { localStorage.setItem(DOC_TREE_KEY, String(w)); } catch {} }
+  };
+  root.classList.add("is-resizing");
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up, { once: true });
+  window.addEventListener("pointercancel", up, { once: true });
+});
+
+document.addEventListener("dblclick", (e) => {
+  const sep = e.target.closest?.(".kw-tree-resize");
+  const root = sep?.closest?.(".kw-docs-split");
+  if (!sep || !root) return;
+  applyTreeWidth(root, sep, DOC_TREE_DEFAULT, false);
+  try { localStorage.removeItem(DOC_TREE_KEY); } catch {}
+});
+
+document.addEventListener("keydown", (e) => {
+  const sep = e.target.closest?.(".kw-tree-resize");
+  const root = sep?.closest?.(".kw-docs-split");
+  if (!sep || !root) return;
+  const now = Math.round(sep.parentElement.getBoundingClientRect().width);
+  const max = maxTreeWidth(root);
+  const next = { ArrowRight: now + DOC_TREE_STEP, ArrowLeft: now - DOC_TREE_STEP, Home: DOC_TREE_MIN, End: max, Enter: DOC_TREE_DEFAULT }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  applyTreeWidth(root, sep, next, e.key !== "Enter");
+  if (e.key === "Enter") { try { localStorage.removeItem(DOC_TREE_KEY); } catch {} }
+});

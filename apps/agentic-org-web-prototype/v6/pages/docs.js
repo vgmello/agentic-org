@@ -28,6 +28,15 @@ Object.assign(S, {
   },
 });
 
+const DOC_TREE_KEY = "agentic-org.v6.docs.treeWidth";
+const DOC_TREE_MIN = 220, DOC_TREE_DEFAULT = 336, DOC_TREE_MAX = 480;
+function storedDocTreeWidth() {
+  try {
+    const n = Number(localStorage.getItem(DOC_TREE_KEY));
+    return Number.isFinite(n) && n >= DOC_TREE_MIN && n <= DOC_TREE_MAX ? Math.round(n) : DOC_TREE_DEFAULT;
+  } catch { return DOC_TREE_DEFAULT; }
+}
+
 const docHref = (e) => `#/projects/${encodeURIComponent(e.project_id)}/docs/${encodeURIComponent(e.id)}`;
 const ownerHtml = (id) => (id && M[id] ? `<span class="proc-owner">${av(id, 20)}${esc(M[id].name)}</span>` : "");
 
@@ -255,7 +264,9 @@ function pageDocs(pid, sub) {
   const dp = projectDevProcess(pid);
   const tree = buildDocTree(pid, filtered);
 
-  return `<div class="kw-workspace kw-docs-split${S.docInspectorOpen ? " has-insp" : ""}">
+  const treeW = storedDocTreeWidth();
+
+  return `<div class="kw-workspace kw-docs-split${S.docInspectorOpen ? " has-insp" : ""}" style="--kw-tree-w: ${treeW}px">
     <aside class="kw-tree-pane" aria-label="Project folders and documents">
       <div class="kw-tree-head">
         <div class="kw-seg" role="group" aria-label="Docs view">
@@ -276,6 +287,7 @@ function pageDocs(pid, sub) {
         <span>${dp ? esc(dp.name) : "Standard folders"}</span>
         ${dp ? `<a class="alink" href="#/organization/development-processes?open=${encodeURIComponent(dp.id)}">Inspect</a>` : ""}
       </div>
+      <div class="kw-tree-resize" role="separator" aria-orientation="vertical" aria-label="Resize folder tree" aria-description="Drag, or use the arrow keys. Double-click to reset." aria-valuemin="${DOC_TREE_MIN}" aria-valuemax="${DOC_TREE_MAX}" aria-valuenow="${treeW}" tabindex="0"><span class="kw-tree-resize-tip" aria-hidden="true">Resize tree</span></div>
     </aside>
 
     <div class="kw-canvas-col">
