@@ -1019,4 +1019,93 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(items[1].created_at).toBe('2026-11-24T12:00:00Z');
 		expect(items[1].created_at_inferred).toBe(true);
 	});
+
+	it('maps wire member_name onto who.name when member is a raw UUID (TASK-438)', async () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const api = createHttpInboxApi({
+			http: {
+				read: vi.fn().mockResolvedValue(
+					ok({
+						items: [
+							{
+								ref: 'off-1:msg:m-former',
+								source: 'ask',
+								kind: 'question',
+								member: FORMER_UUID,
+								member_name: 'Tess Admin',
+								summary: 'Historical question from offboarded agent',
+								state: 'open'
+							}
+						]
+					})
+				),
+				submit: vi.fn().mockResolvedValue({ status: 404 })
+			}
+		});
+
+		const items = await api.list(ORG);
+		expect(items).toHaveLength(1);
+		expect(items[0].who).toEqual({ id: FORMER_UUID, name: 'Tess Admin', kind: 'agent' });
+	});
+
+	it('keeps snoozed chat who.name resolvable against snapshot and lets valid from_display_name replace cached raw UUID (TASK-438)', async () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const ACTIVE_UUID = '99253d0c-4e12-7c9b-915c-ab6f55197b4e';
+		let snoozed = false;
+		const api = createHttpInboxApi({
+			http: {
+				read: vi.fn().mockImplementation(async () =>
+					ok({
+						items: snoozed
+							? []
+							: [
+									{
+										ref: 'off-1:msg:m-cached',
+										source: 'mailbox',
+										kind: 'question',
+										member: FORMER_UUID,
+										summary: 'Cached item without member_name',
+										state: 'open'
+									}
+								]
+					})
+				),
+				submit: vi.fn().mockImplementation(async () =>
+					ok({
+						items: snoozed
+							? [
+									{
+										id: 'm-cached',
+										conversation_id: 'c-1',
+										from_member_id: FORMER_UUID,
+										from_display_name: 'Tess Admin',
+										kind: 'msg',
+										state: 'snoozed',
+										snoozed_until: '2026-12-05T10:00:00Z'
+									},
+									{
+										id: 'm-no-name',
+										conversation_id: 'c-1',
+										from_member_id: ACTIVE_UUID,
+										from_display_name: ACTIVE_UUID,
+										kind: 'msg',
+										state: 'snoozed',
+										snoozed_until: '2026-12-05T10:00:00Z'
+									}
+								]
+							: []
+					})
+				)
+			}
+		});
+
+		await api.list(ORG);
+		snoozed = true;
+		const items = await api.list(ORG);
+		const cached = items.find((i) => i.snoozedChatMessageId === 'm-cached')!;
+		const noName = items.find((i) => i.snoozedChatMessageId === 'm-no-name')!;
+		expect(cached.who.name).toBe('Tess Admin');
+		expect(noName.who.name).toBe(ACTIVE_UUID);
+		expect(noName.title).toBe('Snoozed message from Former member');
+	});
 });

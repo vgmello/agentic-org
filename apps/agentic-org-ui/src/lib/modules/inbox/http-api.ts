@@ -54,11 +54,12 @@ function unwrapInboxReply(reply: GatewayReply, fallbackMessage: string): Rec {
 	return result;
 }
 
-function mapPerson(raw: unknown): InboxPerson {
-	if (typeof raw === 'string' && raw) return { id: raw, name: raw, kind: 'agent' };
+function mapPerson(raw: unknown, storedName?: string): InboxPerson {
+	const nameHint = storedName?.trim() || undefined;
+	if (typeof raw === 'string' && raw) return { id: raw, name: nameHint ?? raw, kind: 'agent' };
 	const r = asRec(raw);
 	const id = asStr(r?.id) ?? 'unknown';
-	const name = asStr(r?.name) ?? asStr(r?.display_name) ?? id;
+	const name = asStr(r?.name) ?? asStr(r?.display_name) ?? nameHint ?? id;
 	const kind = r?.kind === 'person' ? 'person' : 'agent';
 	return { id, name, kind };
 }
@@ -196,7 +197,7 @@ function mapWireInboxItem(
 			kind,
 			source: sourceLabel(rawSource, kind),
 			title: summary,
-			who: mapPerson(r.member),
+			who: mapPerson(r.member, asStr(r.member_name)),
 			...optField('team', mapRef(r.team)),
 			...optField('project', mapRef(r.project)),
 			why: asStr(r.context) ?? summary,

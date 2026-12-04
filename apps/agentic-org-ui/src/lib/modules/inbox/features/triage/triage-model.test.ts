@@ -798,3 +798,115 @@ describe('tool approval cards', () => {
 		}
 	});
 });
+
+describe('offboarded and deactivated member display names (TASK-438)', () => {
+	const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+	const MISSING_UUID = '99253d0c-4e12-7c9b-915c-ab6f55197b4e';
+
+	it('renders stored display name and proper initials for offboarded members across open, snoozed, and handled items', () => {
+		const snapshotWithFormer: OrgSnapshot = {
+			...SNAPSHOT,
+			members: [
+				...SNAPSHOT.members,
+				{
+					id: FORMER_UUID,
+					kind: 'agent',
+					name: 'Tess Admin',
+					version: 1,
+					agent: {
+						role: 'Admin',
+						title: 'Admin',
+						runtime: 'claude_code',
+						messaging_name: 'tess-admin',
+						status: 'offboarded',
+						offboarded_at: minsAgo(60)
+					}
+				}
+			]
+		};
+		const items = deriveTriageItems(
+			[],
+			snapshotWithFormer,
+			'owner',
+			[
+				// 1) Open item whose wire payload only sent the raw UUID, resolved via offboarded snapshot record.
+				{
+					id: 'in-former-open',
+					kind: 'question',
+					source: 'Chat ask',
+					title: 'Open historical ask',
+					who: { id: FORMER_UUID, name: FORMER_UUID, kind: 'agent' },
+					why: 'Follow-up needed.',
+					created_at: minsAgo(30),
+					actions: ['reply'],
+					state: 'open'
+				},
+				// 2) Handled historical item whose wire payload only sent the raw UUID.
+				{
+					id: 'in-former-handled',
+					kind: 'question',
+					source: 'Chat ask',
+					title: 'Handled historical ask',
+					who: { id: FORMER_UUID, name: FORMER_UUID, kind: 'agent' },
+					why: 'Already answered.',
+					created_at: minsAgo(90),
+					actions: [],
+					state: 'handled',
+					handled: { outcome: 'Answered', at: minsAgo(15) }
+				},
+				// 3) Snoozed item authored by a member absent from snapshot.members, with stored member_name.
+				{
+					id: 'in-missing-named',
+					kind: 'question',
+					source: 'Chat message',
+					title: 'Snoozed historical message',
+					who: { id: MISSING_UUID, name: 'Tess Admin', kind: 'agent' },
+					why: 'Check tomorrow.',
+					created_at: minsAgo(50),
+					actions: ['reply'],
+					state: 'snoozed',
+					snoozed_until: minsAgo(-60)
+				},
+				// 4) Handled item authored by a member absent from snapshot.members AND lacking a stored name.
+				{
+					id: 'in-missing-uuid-only',
+					kind: 'question',
+					source: 'Chat ask',
+					title: 'Historical ask without name',
+					who: { id: MISSING_UUID, name: MISSING_UUID, kind: 'agent' },
+					why: 'Old history.',
+					created_at: minsAgo(120),
+					actions: [],
+					state: 'handled',
+					handled: { outcome: 'Dismissed', at: minsAgo(10) }
+				}
+			],
+			NOW
+		);
+
+		const byId = new Map(items.map((i) => [i.id, i]));
+		expect(byId.get('in-former-open')).toMatchObject({
+			actorName: 'Tess Admin',
+			actorInitials: 'TA',
+			actorRole: 'Admin · Offboarded'
+		});
+		expect(byId.get('in-former-handled')).toMatchObject({
+			actorName: 'Tess Admin',
+			actorInitials: 'TA',
+			actorRole: 'Admin · Offboarded'
+		});
+		expect(byId.get('in-missing-named')).toMatchObject({
+			actorName: 'Tess Admin',
+			actorInitials: 'TA'
+		});
+		expect(byId.get('in-missing-uuid-only')).toMatchObject({
+			actorName: 'Former member',
+			actorInitials: 'FM'
+		});
+		for (const item of items) {
+			expect(item.actorName).not.toContain('99153d0c');
+			expect(item.actorName).not.toContain('99253d0c');
+			expect(item.actorInitials).not.toBe('99');
+		}
+	});
+});

@@ -172,13 +172,10 @@ fn seed_teams_and_agents(office: &Office, owner: &str) -> (String, String, Strin
     let team_a = create("Core", 12);
     let team_b = create("PrivateOther", 13);
 
-    let prof_id = uuid(21);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: uuid(22),
-            connection_id: uuid(20),
-            default_profile_id: prof_id.clone(),
             key: "gh-conn".into(),
             name: "GH Conn".into(),
             provider_type: "anthropic".into(),
@@ -190,7 +187,12 @@ fn seed_teams_and_agents(office: &Office, owner: &str) -> (String, String, Strin
         },
     )
     .unwrap();
-    let _ = office.dispatch_hiring_rpc(Some(owner), &conn_req);
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
 
     let team_a_agent = hire_agent(office, owner, &team_a, &prof_id, 30, "core-bot");
     let outsider_agent = hire_agent(office, owner, &team_b, &prof_id, 40, "outsider-bot");

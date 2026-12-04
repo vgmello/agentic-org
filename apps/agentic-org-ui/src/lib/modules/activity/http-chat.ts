@@ -20,6 +20,7 @@ export interface WireConversation {
 	kind: string;
 	name?: string;
 	members: string[];
+	memberNames?: Record<string, string>;
 	isMember?: boolean;
 	lastMessageAt: string;
 	hasMessages: boolean;
@@ -41,11 +42,15 @@ export interface WireMessage {
 }
 
 function toWireConversation(decoded: DecodedChatConversation): WireConversation {
+	const memberNames = decoded.memberDirectory.length
+		? Object.fromEntries(decoded.memberDirectory.map((m) => [m.id, m.name]))
+		: undefined;
 	return {
 		id: decoded.conversation.id,
 		kind: decoded.conversation.kind,
 		name: decoded.conversation.name,
 		members: decoded.conversation.members,
+		...(memberNames ? { memberNames } : {}),
 		lastMessageAt: decoded.lastMessageAt,
 		hasMessages: decoded.hasMessages,
 		isMember: decoded.isMember,

@@ -74,6 +74,12 @@ impl Source for OrgSource {
                     source: "org".into(),
                     kind: InboxKind::Problem,
                     member: Some(member.id.clone()),
+                    member_name: {
+                        let safe = org_redact::sanitize::sanitize_single_line_display(
+                            &org_redact::redact_text(&member.name, &[]),
+                        );
+                        (!safe.is_empty()).then_some(safe)
+                    },
                     project: None,
                     team: None,
                     summary: format!("Place {} in an office", member.name),

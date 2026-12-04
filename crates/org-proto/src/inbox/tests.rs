@@ -168,6 +168,7 @@ fn every_encoded_bound_accepts_max_and_cuts_max_plus_one_at_a_char_boundary() {
 #[test]
 fn a_maximal_page_of_escaped_control_characters_fits_the_frame_with_its_envelope() {
     let mut row: InboxItem = serde_json::from_value(item()).unwrap();
+    row.member_name = Some("\u{6}".repeat(128));
     row.summary = "\u{1}".repeat(512);
     row.context = Some("\u{2}".repeat(2048));
     row.recommendation = Some("\u{3}".repeat(1024));
@@ -182,6 +183,7 @@ fn a_maximal_page_of_escaped_control_characters_fits_the_frame_with_its_envelope
     ]);
     row.bound_text();
     for (text, cap) in [
+        (row.member_name.as_ref().unwrap(), 128),
         (&row.summary, 512),
         (row.context.as_ref().unwrap(), 2048),
         (row.recommendation.as_ref().unwrap(), 1024),
@@ -261,6 +263,7 @@ fn every_optional_wire_field_omits_none_preserves_some_and_normalizes_null() {
         row,
         &[
             ("member", json!("member")),
+            ("member_name", json!("Tess Admin")),
             ("project", json!("project")),
             ("team", json!("team")),
             ("context", json!("why")),

@@ -1,3 +1,4 @@
+import { isRawUuid, resolveActorDisplayName } from '$lib/format';
 import type { AppError, OrgSnapshot } from '$lib/proto';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import { earliestPositions, type FeedPositions } from '$lib/platform/http/event-cursor';
@@ -57,10 +58,14 @@ function resolveActor(
 	fallback?: ActivityActor
 ): ActivityActor {
 	const known = map.get(id);
-	if (known) return known;
-	if (fallback && fallback.name && fallback.name !== fallback.id) return fallback;
-	if (id === 'local-owner') return { id, name: 'You', kind: 'person' };
-	return fallback ?? { id, name: id, kind: 'agent' };
+	if (known && !isRawUuid(known.name)) return known;
+	const resolvedName = id === 'local-owner' ? 'You' : undefined;
+	const name = resolveActorDisplayName(fallback?.name, id, resolvedName);
+	return {
+		id,
+		name,
+		kind: known?.kind ?? (id === 'local-owner' ? 'person' : (fallback?.kind ?? 'agent'))
+	};
 }
 
 function taskVerb(row: TaskRow): { action: ActivityAction; verb: string } {
@@ -71,16 +76,45 @@ function taskVerb(row: TaskRow): { action: ActivityAction; verb: string } {
 	return { action: 'task', verb: 'updated' };
 }
 
-function buildWorkRows(rows: readonly TaskRow[]): ActivityRow[] {
+function seedPeople(
+	base: Map<string, ActivityActor>,
+	conversations: readonly WireConversation[],
+	messages: readonly WireMessage[]
+): Map<string, ActivityActor> {
+	const seeded = new Map(base);
+	const record = (id: string, rawName: string | undefined) => {
+		const trimmed = rawName?.trim();
+		if (!trimmed || isRawUuid(trimmed) || trimmed === id) return;
+		const existing = seeded.get(id);
+		if (existing && !isRawUuid(existing.name) && existing.name !== id) return;
+		seeded.set(id, { id, name: trimmed, kind: existing?.kind ?? 'agent' });
+	};
+	for (const conv of conversations) {
+		if (!conv.memberNames) continue;
+		for (const [id, name] of Object.entries(conv.memberNames)) record(id, name);
+	}
+	for (const msg of messages) record(msg.from, msg.fromName);
+	return seeded;
+}
+
+function buildWorkRows(
+	rows: readonly TaskRow[],
+	people: Map<string, ActivityActor>
+): ActivityRow[] {
 	return rows.map((row) => {
-		const actor = row.assignee ?? row.reporter;
+		const rawActor = row.assignee ?? row.reporter;
+		const actor = resolveActor(people, rawActor.id, {
+			id: rawActor.id,
+			name: rawActor.name,
+			kind: rawActor.kind
+		});
 		const { action, verb } = taskVerb(row);
 		const teamIds = [row.team.id, ...(row.assignedTeam ? [row.assignedTeam.id] : [])];
 		const memberIds = [row.reporter.id, ...(row.assignee ? [row.assignee.id] : [])];
 		return {
 			id: `work:${row.id}:${row.revision}`,
 			at: row.updatedAt || row.statusAt || row.createdAt,
-			actor: { id: actor.id, name: actor.name, kind: actor.kind },
+			actor,
 			kind: 'work',
 			action,
 			text: `${verb} ${TYPE_WORD[row.type]} ${row.ref} · ${row.title}`,
@@ -236,9 +270,11 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 
 		const chat = chatRes.status === 'fulfilled' ? chatRes.value : undefined;
 		const inventoryDenied = chat?.inventoryDenied;
-		const people = actorMap(snapshot);
+		const people = chat
+			? seedPeople(actorMap(snapshot), chat.conversations, chat.messages)
+			: actorMap(snapshot);
 		const rows: ActivityRow[] = [];
-		if (workRes.status === 'fulfilled') rows.push(...buildWorkRows(workRes.value.rows));
+		if (workRes.status === 'fulfilled') rows.push(...buildWorkRows(workRes.value.rows, people));
 		if (inboxRes.status === 'fulfilled') {
 			const items = inventoryDenied
 				? inboxRes.value.filter((item) => !inboxConversationId(item))
@@ -395,7 +431,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 					message: 'That conversation is no longer available.'
 				} satisfies AppError;
 			}
-			const people = actorMap(snapshot);
+			const people = seedPeople(actorMap(snapshot), [conv], chat.messages);
 			const viewer = deps.viewerId?.(organizationId);
 			const otherId = conv.members.find((id) => id !== viewer) ?? conv.members[0] ?? 'unknown';
 			const messages = chat.messages

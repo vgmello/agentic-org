@@ -115,4 +115,34 @@ fn catchup_wire_fields_are_additive_and_compact() {
     assert!(sum.since_read && sum.question.is_empty());
     let wire = serde_json::to_value(&sum).unwrap();
     assert!(wire.get("question").is_none(), "{wire}");
+
+    // `ConversationMembershipView` preserves stored display names and offboarded status (`TASK-438`).
+    let active_member = ConversationMembershipView {
+        employee_id: "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071a2".into(),
+        display_name: Some("Ada".into()),
+        former: false,
+        joined_at: "2026-11-21T12:00:00.000Z".into(),
+        left_at: None,
+    };
+    let active_wire = serde_json::to_value(&active_member).unwrap();
+    assert_eq!(active_wire["display_name"], "Ada");
+    assert!(active_wire.get("former").is_none(), "{active_wire}");
+    assert_eq!(
+        serde_json::from_value::<ConversationMembershipView>(active_wire).unwrap(),
+        active_member
+    );
+    let former_member = ConversationMembershipView {
+        employee_id: "99153d0c-4e12-7c9b-915c-ab6f55197b4d".into(),
+        display_name: Some("Tess Admin".into()),
+        former: true,
+        joined_at: "2026-11-21T12:00:00.000Z".into(),
+        left_at: None,
+    };
+    let former_wire = serde_json::to_value(&former_member).unwrap();
+    assert_eq!(former_wire["display_name"], "Tess Admin");
+    assert_eq!(former_wire["former"], true);
+    assert_eq!(
+        serde_json::from_value::<ConversationMembershipView>(former_wire).unwrap(),
+        former_member
+    );
 }
