@@ -22,16 +22,11 @@ pub(super) fn confine(
     let unavailable = || ApiError::new(ErrorCode::Unavailable, "cannot confine MCP server");
     let worker = std::env::current_exe().map_err(|_| unavailable())?;
     let worker = SpecPath::new(&worker).map_err(|_| unavailable())?;
-    let mounts = [
-        "/usr",
-        "/lib",
-        "/lib64",
-        "/bin",
-        "/System/Library",
-        "/dev/null",
-        "/dev/urandom",
-    ]
-    .map(Path::new);
+    let mounts = org_platform::confinement::mcp_tool_roots()
+        .iter()
+        .copied()
+        .chain(["/dev/null", "/dev/urandom", "/dev/random"])
+        .map(Path::new);
     // Refuse to expose even part of a denied tree. A wildcard can conservatively
     // cover everything below its first nonliteral component.
     for pattern in &spec.sandbox.deny_read {
@@ -43,8 +38,7 @@ pub(super) fn confine(
             prefix.push(part);
         }
         if mounts
-            .iter()
-            .copied()
+            .clone()
             .chain(worktree)
             .any(|p| p.starts_with(&prefix) || prefix.starts_with(p))
         {
@@ -56,7 +50,11 @@ pub(super) fn confine(
         let cwd = cwds.get(name).ok_or_else(unavailable)?;
         let mut args = vec![
             "--confined-mcp".to_owned(),
-            worktree.and_then(Path::to_str).unwrap_or("").to_owned(),
+            worktree
+                .map(|tree| tree.to_str().ok_or_else(unavailable))
+                .transpose()?
+                .unwrap_or("")
+                .to_owned(),
             cwd.to_str().ok_or_else(unavailable)?.to_owned(),
             server.command.as_str().to_owned(),
         ];

@@ -175,6 +175,9 @@ impl Feature for DraftHire {
                 return reject(RejectCode::NotFound, "no such role");
             }
         }
+        if !self.proposal.tools_config.is_empty() && !is_owner(owner, &admitted.actor) {
+            return invalid(super::NOT_AUTHORIZED);
+        }
         validate_proposal(view, &self.proposal, &self.reason)?;
         if id_in_use(view, &admitted.organization, &self.id)? {
             return reject(RejectCode::AlreadyExists, "the hire request ID is in use");
@@ -372,6 +375,9 @@ impl Feature for HireAgent {
                 return reject(RejectCode::NotFound, "no such role");
             }
         }
+        if !self.proposal.tools_config.is_empty() && !is_owner(owner, &admitted.actor) {
+            return invalid(super::NOT_AUTHORIZED);
+        }
         validate_proposal(view, &self.proposal, &self.reason)?;
         if id_in_use(view, &admitted.organization, &self.request_id)? {
             return reject(RejectCode::AlreadyExists, "the hire request ID is in use");
@@ -546,13 +552,7 @@ fn build_provisioned_change(
             employee_id: agent.id.clone(),
             model_profile_id,
             model_id: model_id.clone(),
-            tools_config: req
-                .proposal
-                .tools_config
-                .iter()
-                .cloned()
-                .map(org_proto::hiring::ExecutionTool::Legacy)
-                .collect(),
+            tools_config: req.proposal.tools_config.clone(),
             permission_preset: req
                 .proposal
                 .permission_preset

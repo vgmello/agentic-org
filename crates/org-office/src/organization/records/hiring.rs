@@ -197,7 +197,7 @@ pub struct HireProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<ReasoningEffort>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<org_proto::hiring::ExecutionTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt_markdown: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

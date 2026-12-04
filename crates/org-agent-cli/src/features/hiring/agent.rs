@@ -164,7 +164,7 @@ fn write_agent_execution_set<T: OfficeTransport + ?Sized>(
             .map_err(|_| Refusal::new(
                 ErrorCode::InvalidRequest,
                 "Invalid --tools-config JSON list.",
-                r#"Use a JSON array with legacy tool names or {"kind":"stdio_mcp","name":"...","command":"/absolute/path","args":[]} entries."#,
+                r#"Use a JSON array with {"kind":"stdio_mcp","name":"...","command":"/absolute/path","args":[]} entries."#,
             ))?;
         params.insert("tools_config".into(), json!(tools));
     }

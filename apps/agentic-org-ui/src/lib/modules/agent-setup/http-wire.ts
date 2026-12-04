@@ -113,7 +113,7 @@ export function decodeExecution(raw: unknown): WireExecution | null {
 		revision: asNum(r.revision) ?? 1,
 		toolsConfig: asStrList(
 			Array.isArray(r.tools_config)
-				? r.tools_config.map((tool: unknown) => asStr(tool) ?? asStr(asRec(tool)?.name))
+				? r.tools_config.map((tool: unknown) => asStr(asRec(tool)?.name))
 				: []
 		),
 		permissionPreset: asStr(r.permission_preset),

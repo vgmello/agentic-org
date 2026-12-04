@@ -7,7 +7,7 @@ use org_agent_runtime::{McpServer, McpServerName, SessionSpec, SpecPath};
 use org_office::git::OfficeGitState;
 use org_office::organization_family::records::PermissionPreset;
 use org_office::Office;
-use org_proto::hiring::{ExecutionTool, StdioToolConfig};
+use org_proto::hiring::ExecutionTool;
 use org_proto::{ApiError, ErrorCode};
 
 type WorkingDirs = BTreeMap<McpServerName, PathBuf>;
@@ -81,10 +81,7 @@ pub(super) fn admit_servers(
         Path::new("/tmp"),
     ]);
     let mut dirs = BTreeMap::new();
-    for entry in &config.tools_config {
-        let ExecutionTool::Stdio(tool) = entry else {
-            continue;
-        };
+    for tool in &config.tools_config {
         let Some((name, server, cwd)) = resolve(tool, worktree, &forbidden)? else {
             continue;
         };
@@ -101,7 +98,7 @@ fn invalid(message: &'static str) -> ApiError {
 }
 
 fn resolve(
-    tool: &StdioToolConfig,
+    tool: &ExecutionTool,
     worktree: Option<&Path>,
     forbidden: &[&Path],
 ) -> Result<Option<(McpServerName, McpServer, PathBuf)>, ApiError> {
@@ -257,14 +254,14 @@ mod tests {
         let root = temp.path().canonicalize().unwrap();
         std::fs::create_dir(root.join("ui")).unwrap();
         let host = Path::new("/usr/bin/true").canonicalize().unwrap();
-        let tool = StdioToolConfig {
+        let tool = ExecutionTool {
             kind: StdioToolKind::StdioMcp,
             name: "language".into(),
             command: host.to_str().unwrap().into(),
             args: vec!["--workspace".into(), "{{worktree_subdir}}".into()],
             worktree_subdir: Some("ui".into()),
         };
-        let resolve_tool = |config: &StdioToolConfig| resolve(config, Some(&root), &[&root]);
+        let resolve_tool = |config: &ExecutionTool| resolve(config, Some(&root), &[&root]);
         let (_, server, cwd) = resolve_tool(&tool).unwrap().unwrap();
         assert_eq!(cwd, root.join("ui"));
         assert_eq!(server.args[1], cwd.to_str().unwrap());
@@ -272,7 +269,7 @@ mod tests {
 
         std::fs::copy(host, root.join("binary")).unwrap();
         let outside = root.join("binary");
-        let outside_command = StdioToolConfig {
+        let outside_command = ExecutionTool {
             command: outside.to_str().unwrap().into(),
             ..tool.clone()
         };
@@ -280,20 +277,20 @@ mod tests {
         assert!(resolve_argument(outside.to_str().unwrap(), &root, &root, &[]).is_err());
         let shell = Path::new("/bin/sh").canonicalize().unwrap();
         for path in [Path::new("relative"), &shell, &root.join("binary")] {
-            let config = StdioToolConfig {
+            let config = ExecutionTool {
                 command: path.to_str().unwrap().into(),
                 ..tool.clone()
             };
             assert!(resolve_tool(&config).is_err());
         }
-        let config = StdioToolConfig {
+        let config = ExecutionTool {
             args: vec![root.join("binary").to_str().unwrap().into()],
             ..tool.clone()
         };
         assert!(resolve_tool(&config).is_err());
         org_platform::fs::create_symlink(Path::new("/"), &root.join("link")).unwrap();
         for dir in ["link", "../outside", "/absolute"] {
-            let config = StdioToolConfig {
+            let config = ExecutionTool {
                 worktree_subdir: Some(dir.into()),
                 ..tool.clone()
             };

@@ -75,3 +75,8 @@ fn an_execution_record_and_a_hire_proposal_read_with_or_without_an_effort() {
     };
     assert!(serde_json::to_value(&bare).unwrap().get("effort").is_none());
 }
+
+#[test]
+fn execution_tool_requires_a_stdio_object() {
+    assert!(serde_json::from_str::<super::ExecutionTool>(r#""shell""#).is_err());
+}

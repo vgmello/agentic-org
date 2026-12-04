@@ -85,7 +85,7 @@ fn base_proposal(name: &str, handle: &str) -> HireProposalWire {
         model_profile_id: Some(PROF_1.into()),
         model_id: Some("claude-sonnet-4-6".into()),
         permission_preset: Some("workspace_edits".into()),
-        tools_config: vec!["read".into(), "edit".into()],
+        tools_config: vec![],
         system_prompt_markdown: Some("Be helpful and concise.".into()),
         ..HireProposalWire::default()
     }
@@ -664,9 +664,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
                 expected_version: Some(1),
                 model_profile_id: PROF_1.into(),
                 model_id: "claude-opus-4-6".into(),
-                tools_config: Some(vec![org_proto::hiring::ExecutionTool::Legacy(
-                    "read".into(),
-                )]),
+                tools_config: Some(vec![]),
                 permission_preset: Some("read_only".into()),
                 enabled: true,
                 system_prompt_markdown: "Strict mode.".into(),
@@ -1234,9 +1232,7 @@ fn effort_set(n: u32, expected: Option<u64>, effort: Option<&str>) -> AgentExecu
         expected_version: expected,
         model_profile_id: PROF_1.into(),
         model_id: "claude-opus-4-6".into(),
-        tools_config: Some(vec![org_proto::hiring::ExecutionTool::Legacy(
-            "read".into(),
-        )]),
+        tools_config: Some(vec![]),
         permission_preset: Some("workspace_edits".into()),
         effort: effort.map(str::to_owned),
         enabled: true,
@@ -2350,21 +2346,28 @@ fn only_owner_changes_stdio_tools_and_omission_preserves_them() {
         let launcher =
             r#"{"kind":"stdio_mcp","name":"example","command":"/usr/bin/true","args":[]}"#;
         let mut proposal = base_proposal("Engineer", "engineer");
-        proposal.tools_config = vec![launcher.to_owned()];
-        call_c2::<HrHire>(
+        let tools = vec![serde_json::from_str(launcher).unwrap()];
+        proposal.tools_config = tools.clone();
+        let hire = HrHireParams {
+            command_id: cmd_id(453),
+            request_id: REQ_1.into(),
+            employee_id: AGENT_1.into(),
+            home_team_id: TOP_TEAM.into(),
+            role_id: None,
+            proposal,
+            reason: "Engineering".into(),
+        };
+        let denied = call_c2::<HrHire>(
             &office,
-            CREATOR,
+            &lead,
             &HrHireParams {
-                command_id: cmd_id(453),
-                request_id: REQ_1.into(),
-                employee_id: AGENT_1.into(),
-                home_team_id: TOP_TEAM.into(),
-                role_id: None,
-                proposal,
-                reason: "Engineering".into(),
+                command_id: cmd_id(459),
+                ..hire.clone()
             },
         )
-        .unwrap();
+        .unwrap_err();
+        assert_eq!(denied.code, ErrorCode::NotAuthorized);
+        call_c2::<HrHire>(&office, CREATOR, &hire).unwrap();
         let get_tools = |office: &Office| {
             call_c2::<AgentExecutionGet>(
                 office,
@@ -2376,11 +2379,7 @@ fn only_owner_changes_stdio_tools_and_omission_preserves_them() {
             .unwrap()
             .tools_config
         };
-        assert_eq!(
-            get_tools(&office),
-            vec![org_proto::hiring::ExecutionTool::Legacy(launcher.into())]
-        );
-        let tools = vec![serde_json::from_str(launcher).unwrap()];
+        assert_eq!(get_tools(&office), tools);
         let set = |n, tools_config| AgentExecutionSetParams {
             tools_config,
             ..effort_set(n, None, None)

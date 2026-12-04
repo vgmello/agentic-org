@@ -49,7 +49,7 @@ const AGENT_EXECUTION_OUTPUT: &[Field] = &[
     Field::required(
         "tools_config",
         Type::List(&Type::Json),
-        "Legacy tool names and configured stdio MCP servers",
+        "Configured stdio MCP servers",
     ),
     Field::required("permission_preset", Type::String, "Permission preset"),
     Field::optional(
@@ -73,7 +73,7 @@ const AGENT_EXECUTION_SET_INPUT: &[Field] = &[
     Field::optional(
         "tools_config",
         Type::String,
-        "Owner-only JSON list of tool names and stdio_mcp objects (name, command, optional args and worktree_subdir). Omit to keep existing tools, pass [] to clear.",
+        "Owner-only JSON list of stdio_mcp objects (name, command, optional args and worktree_subdir). Omit to keep existing tools, pass [] to clear.",
     ),
     Field::optional(
         "permission_preset",

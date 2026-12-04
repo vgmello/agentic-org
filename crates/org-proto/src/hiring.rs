@@ -64,7 +64,7 @@ pub struct HireProposalWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<ExecutionTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt_markdown: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,17 +95,10 @@ pub struct HireRequestRecord {
     pub updated_at: String,
 }
 
-/// Existing string values remain inert. Only typed entries can start a stdio server.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum ExecutionTool {
-    Legacy(String),
-    Stdio(StdioToolConfig),
-}
-
+/// A host-provisioned stdio MCP server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct StdioToolConfig {
+pub struct ExecutionTool {
     pub kind: StdioToolKind,
     pub name: String,
     pub command: String,

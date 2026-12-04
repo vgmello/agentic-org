@@ -301,7 +301,13 @@ pub use mcp::exec_confined_mcp;
 const LINUX_MCP_ROOTS: &[&str] = &["/usr", "/lib", "/lib64", "/bin"];
 
 #[cfg(any(test, target_os = "macos"))]
-const MACOS_MCP_ROOTS: &[&str] = &["/usr", "/bin", "/System/Library"];
+const MACOS_MCP_ROOTS: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/System/Library",
+    "/System/Cryptexes",
+    "/opt/homebrew",
+];
 
 /// Host tool directories made visible by the native stdio MCP wrapper.
 pub fn mcp_tool_roots() -> &'static [&'static str] {

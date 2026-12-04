@@ -3,7 +3,6 @@
 use org_command::{Ack, Command, Example, Field, IfMatch, Kind, Type};
 
 use super::schema::{EFFORT_TYPE, READ_ERRORS, WRITE_ERRORS};
-use crate::shared::STRING_TYPE;
 
 const HIRE_OP_OUTPUT: &[Field] = &[
     Field::required("request_id", Type::String, "Hire request UUIDv7"),
@@ -41,8 +40,8 @@ const HIRE_PROPOSAL_FIELDS: &[Field] = &[
     Field::optional("effort", EFFORT_TYPE, "Reasoning effort"),
     Field::optional(
         "tools_config",
-        Type::List(&STRING_TYPE),
-        "Enabled tool names",
+        Type::List(&Type::Json),
+        "Owner-configured stdio MCP servers",
     ),
     Field::optional(
         "system_prompt_markdown",

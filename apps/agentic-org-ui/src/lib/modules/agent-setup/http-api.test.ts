@@ -136,7 +136,7 @@ describe('createHttpAgentSetupApi', () => {
 							model_profile_id: 'prof-1',
 							effort: 'high',
 							revision: 2,
-							tools_config: ['shell', { kind: 'stdio_mcp', name: 'lint', command: '/opt/lint' }],
+							tools_config: [{ kind: 'stdio_mcp', name: 'lint', command: '/opt/lint' }],
 							system_prompt_markdown: 'Be helpful'
 						}
 					}
@@ -191,7 +191,7 @@ describe('createHttpAgentSetupApi', () => {
 
 		const detail = await api.agent('org-1', 'm-ada');
 		expect(detail.execution?.revision).toBe(2);
-		expect(detail.execution?.tools).toEqual(['shell', 'lint']);
+		expect(detail.execution?.tools).toEqual(['lint']);
 		expect(detail.execution?.connections[0]?.state).toBe('ready');
 		expect(detail.profiles[0]?.models?.[0]?.id).toBe('sonnet');
 
