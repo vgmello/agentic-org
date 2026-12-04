@@ -723,6 +723,7 @@
 			"eslint.config.js",
 			"eslint-suppressions.json",
 			"scripts/check-format.ts",
+			"scripts/svelte-mcp.mjs",
 			"scripts/format-baseline.json",
 			".prettierrc.json",
 			".prettierignore",
