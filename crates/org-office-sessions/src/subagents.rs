@@ -126,6 +126,7 @@ pub fn write_subagent_definition(
         ));
     }
     let canon_root = runtime_dir.canonicalize()?;
+    org_supervise::runtime::create_runtime_planned_dir(&canon_root, Path::new("agents"))?;
     let rel = PathBuf::from("agents").join(format!("{}.json", definition.name));
     let json = serde_json::to_vec_pretty(definition).map_err(io::Error::other)?;
     org_supervise::runtime::write_runtime_planned_file(&canon_root, &rel, &json)?;
@@ -280,7 +281,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn write_subagent_definition_refuses_symlink_clobber_and_replaces_leaf_symlink() {
+    fn write_subagent_definition_creates_agents_dir_and_refuses_symlink_clobber() {
         let tmp = tempfile::tempdir().unwrap();
         let rt = tmp.path().canonicalize().unwrap();
         let outside = tempfile::tempdir().unwrap();
@@ -289,6 +290,12 @@ mod tests {
         std::fs::write(&victim, b"untouched").unwrap();
 
         let def = build_general_subagent_definition(None, None);
+
+        // Fresh `runtime_dir` without pre-created `agents/` directory succeeds (`SUB-1`).
+        let fresh = write_subagent_definition(&rt, &def).unwrap();
+        assert_eq!(fresh, rt.join("agents/general.json"));
+        assert!(fresh.is_file());
+        std::fs::remove_dir_all(rt.join("agents")).unwrap();
 
         // Symlinked `agents` directory fails closed without writing outside.
         std::os::unix::fs::symlink(&outside_dir, rt.join("agents")).unwrap();

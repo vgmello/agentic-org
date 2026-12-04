@@ -330,12 +330,6 @@ impl SandboxRunner for LocalOsSandbox {
         }
         let uses_outer_sandbox = ctx.host_profile.uses_outer_os_sandbox
             && org_platform::confinement::outer_sandbox_supported();
-        if uses_outer_sandbox && !org_platform::confinement::outer_sandbox_available() {
-            return Err(ApiError::new(
-                ErrorCode::Unavailable,
-                "outer OS sandbox (/usr/bin/bwrap) is required to sandbox this runtime on Linux",
-            ));
-        }
         let (plan, track_absent) = if is_linux_bwrap_sandbox(ctx.sandbox_enabled, ctx.host_profile)
         {
             let masked = ensure_bwrap_deny_dirs_with(
@@ -349,7 +343,10 @@ impl SandboxRunner for LocalOsSandbox {
                 .with_outer_sandbox(uses_outer_sandbox);
             (plan, true)
         } else {
-            (SandboxPlan::host_native(), false)
+            (
+                SandboxPlan::host_native().with_outer_sandbox(uses_outer_sandbox),
+                false,
+            )
         };
         let digest = OfficeMasks::of(ctx.office)
             .topology_digest(track_absent)
@@ -389,6 +386,12 @@ impl SandboxRunner for LocalOsSandbox {
     ) -> Result<Option<OuterSandboxConfig>, ApiError> {
         if !plan.uses_outer_sandbox() {
             return Ok(None);
+        }
+        if !org_platform::confinement::outer_sandbox_available() {
+            return Err(ApiError::new(
+                ErrorCode::Unavailable,
+                "outer OS sandbox (/usr/bin/bwrap) is required to sandbox this runtime on Linux",
+            ));
         }
         outer_bwrap::plan(host_profile, spec, ctx, agent_home, allow_host_auth, launch).map(Some)
     }

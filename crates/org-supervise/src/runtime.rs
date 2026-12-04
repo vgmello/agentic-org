@@ -189,6 +189,12 @@ pub struct RuntimeLaunch {
     pub lifecycle: Lifecycle,
 }
 
+/// Creates a planned directory beneath `runtime_dir` using fd-relative `mkdirat` (`0700`) and
+/// `openat` (`O_DIRECTORY | O_NOFOLLOW`), never following symlinks (`T-A681`).
+pub fn create_runtime_planned_dir(runtime_dir: &Path, rel_path: &Path) -> io::Result<()> {
+    files::create_dir(runtime_dir, rel_path)
+}
+
 /// Atomically writes one planned file beneath `runtime_dir` using fd-relative `openat`
 /// (`O_NOFOLLOW | O_EXCL`, mode `0600`) and `renameat`, never following symlinks (`TASK-160`).
 pub fn write_runtime_planned_file(
