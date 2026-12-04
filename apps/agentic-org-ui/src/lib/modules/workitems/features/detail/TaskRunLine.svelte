@@ -16,7 +16,10 @@
 		{run.text}
 		{#if run.inboxRef}
 			—
-			<a href={resolve(inboxItemHref(run.inboxRef) as '/')} class="text-link hover:underline">
+			<a
+				href={resolve(inboxItemHref(run.inboxRef) as '/')}
+				class="rounded-sm text-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+			>
 				Review in Inbox
 			</a>
 		{/if}

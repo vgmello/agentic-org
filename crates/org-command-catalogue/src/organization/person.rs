@@ -52,7 +52,7 @@ pub const PERSON_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: r#"{"member":"owner"}"#,
-            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000002","name":"Owner","handle":"owner","kind":"person","owner":true,"presence":"offline","teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000002","name":"Owner","handle":"owner","kind":"person","owner":true,"presence":"offline","revision":1,"teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}"#,
         },
     },
     Command {

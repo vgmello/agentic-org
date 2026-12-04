@@ -19,6 +19,7 @@
 		mentionAt,
 		mentionOptions,
 		parseSlash,
+		sendsOnKey,
 		slashSuggestions
 	} from '$lib/modules/messaging/model';
 	import {
@@ -30,7 +31,7 @@
 
 	/**
 	 * The message box (CHAT-14): `@` completes a name to the member's handle, `/` lists commands,
-	 * Enter adds a line (⌘/Ctrl+Enter sends; "Enter sends" toggles), and Attach/paste/drop uploads files.
+	 * Enter sends by default (Shift+Enter adds a line; "Enter sends" toggles), and Attach/paste/drop uploads files.
 	 */
 	let {
 		placeholder,
@@ -83,14 +84,14 @@
 	let alsoInChannel = $state(false);
 	let busy = $state(false);
 	let box = $state<HTMLTextAreaElement | undefined>();
-	let enterSends = $state(false);
+	let enterSends = $state(true);
 	let lastKey = '';
 	let lastDraft: DraftText | undefined;
 	let error = $state<string | undefined>();
 	let unknownCommand = $state(false);
 
 	try {
-		enterSends = globalThis.localStorage?.getItem('agentic-org.chat.enterSends') === '1';
+		enterSends = globalThis.localStorage?.getItem('agentic-org.chat.enterSends') !== '0';
 	} catch {
 		// no storage: the default
 	}
@@ -108,7 +109,8 @@
 			revokeStagedPreviews(draftAttachments[key]);
 			delete draftAttachments[key];
 		}
-		if (!draft && staged.length) {
+		// lastDraft, not the draft prop: during teardown the parent's thread root may already be gone.
+		if (!lastDraft && staged.length) {
 			revokeStagedPreviews(staged);
 			staged = [];
 		}
@@ -295,11 +297,7 @@
 				return;
 			}
 		}
-		if (
-			e.key === 'Enter' &&
-			!e.isComposing &&
-			(e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))
-		) {
+		if (sendsOnKey(e, enterSends)) {
 			e.preventDefault();
 			void send();
 		}
@@ -467,7 +465,9 @@
 				class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
 				disabled={!canSend}
 				onclick={() => void send()}
-				><SendHorizontal aria-hidden="true" /> Send<span class="sr-only"> (⌘ Enter)</span></Button
+				><SendHorizontal aria-hidden="true" /> Send<span class="sr-only">
+					({enterSends ? 'Enter' : '⌘ Enter'})</span
+				></Button
 			>
 		</div>
 	{/if}

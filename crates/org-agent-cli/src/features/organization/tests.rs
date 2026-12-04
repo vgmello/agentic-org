@@ -26,7 +26,7 @@ impl Stub {
 fn card(name: &str, kind: &str) -> Value {
     json!({
         "id": ADA, "name": name, "handle": "ada", "kind": kind, "owner": false,
-        "presence": "offline", "teams": [{"id": CORE, "name": "Core"}]
+        "presence": "offline", "session_mode": "local_human", "revision": 1, "teams": [{"id": CORE, "name": "Core"}]
     })
 }
 
@@ -103,6 +103,8 @@ fn who_is_directory_list_and_prints_the_declared_card_fields_only() {
     );
     let first = &env["data"][0];
     assert_eq!(first["name"], "Ada");
+    assert_eq!(first["session_mode"], "local_human");
+    assert!(first.get("external_session").is_none());
     assert!(first.get("teams").is_none(), "{env}");
     assert_eq!(env["meta"]["total"], 1);
 }

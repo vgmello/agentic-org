@@ -5,22 +5,22 @@
 //! Every authorization failure returns unrecorded `not_authorized` with [`HIRE_DENIED`] and
 //! writes no request record.
 
-use org_store::{Actor, Change, Engine, Id, OfficeIdentity, Refusal, Timestamp, UnitOfWork};
+use org_store::{Actor, Change, Engine, Id, OfficeIdentity, Refusal, UnitOfWork};
 use serde::{Deserialize, Serialize};
 
 use super::{
     authority::{
-        admit_active_employee, check_team_capacity, is_owner, may_hire_into, CapacityOp,
-        HIRE_DENIED,
+        admit_active_employee, check_team_capacity, is_owner, may_hire_into, AdmittedActor,
+        CapacityOp, HIRE_DENIED,
     },
     invalid, reply,
-    shared::{check_revision, id_in_use, profile_file, reject, TOO_DEEP},
+    shared::{check_revision, default_agent_manager, id_in_use, profile_file, reject, TOO_DEEP},
     stable, Feature, Op, RejectCode,
 };
 use crate::organization::{
     ports::{OrganizationRead, TeamDependents},
     records::{
-        self, AgentExecutionConfig, By, Employee, EmployeeKind, EmployeeStatus, HireProposal,
+        self, AgentExecutionConfig, Employee, EmployeeKind, EmployeeStatus, HireProposal,
         HireRequest, HireState, Meta, PermissionPreset,
     },
 };
@@ -175,6 +175,9 @@ impl Feature for DraftHire {
                 return reject(RejectCode::NotFound, "no such role");
             }
         }
+        if !self.proposal.tools_config.is_empty() && !is_owner(owner, &admitted.actor) {
+            return invalid(super::NOT_AUTHORIZED);
+        }
         validate_proposal(view, &self.proposal, &self.reason)?;
         if id_in_use(view, &admitted.organization, &self.id)? {
             return reject(RejectCode::AlreadyExists, "the hire request ID is in use");
@@ -187,7 +190,7 @@ impl Feature for DraftHire {
             id: self.id.clone(),
             revision: 1,
             state: HireState::Drafting,
-            requested_by_employee_id: admitted.actor.id,
+            requested_by_employee_id: admitted.actor.id.clone(),
             home_team_id: team.id,
             role_id: self.role.clone(),
             proposal: self.proposal.clone(),
@@ -310,13 +313,12 @@ impl Feature for ConfirmHire {
             ..req
         };
         build_provisioned_change(
+            view,
             Op::ConfirmHire.ack(),
             &chain,
             hired_req,
             &self.employee_id,
-            &admitted.by,
-            admitted.now,
-            admitted.generation,
+            &admitted,
         )
     }
 }
@@ -372,6 +374,9 @@ impl Feature for HireAgent {
                 return reject(RejectCode::NotFound, "no such role");
             }
         }
+        if !self.proposal.tools_config.is_empty() && !is_owner(owner, &admitted.actor) {
+            return invalid(super::NOT_AUTHORIZED);
+        }
         validate_proposal(view, &self.proposal, &self.reason)?;
         if id_in_use(view, &admitted.organization, &self.request_id)? {
             return reject(RejectCode::AlreadyExists, "the hire request ID is in use");
@@ -387,7 +392,7 @@ impl Feature for HireAgent {
             id: self.request_id.clone(),
             revision: 1,
             state: HireState::Hired,
-            requested_by_employee_id: admitted.actor.id,
+            requested_by_employee_id: admitted.actor.id.clone(),
             home_team_id: team.id,
             role_id: self.role.clone(),
             proposal: self.proposal.clone(),
@@ -400,13 +405,12 @@ impl Feature for HireAgent {
             updated_at: now_text,
         };
         build_provisioned_change(
+            view,
             Op::HireAgent.ack(),
             &chain,
             hired_req,
             &self.employee_id,
-            &admitted.by,
-            admitted.now,
-            admitted.generation,
+            &admitted,
         )
     }
 }
@@ -491,18 +495,18 @@ impl Feature for WithdrawHire {
 }
 
 fn build_provisioned_change(
+    view: &impl OrganizationRead,
     ack: org_store::Ack,
     chain: &[Id],
-    req: HireRequest,
+    mut req: HireRequest,
     employee_id: &Id,
-    by: &By,
-    now: Timestamp,
-    generation: u64,
+    admitted: &AdmittedActor,
 ) -> Result<Change, Refusal> {
     let reports_to = match &req.proposal.reports_to_employee_id {
         Some(raw) => Some(Id::parse(raw).map_err(|_| Refusal::invalid("invalid reports_to"))?),
-        None => None,
+        None => default_agent_manager(view, employee_id, None)?,
     };
+    req.proposal.reports_to_employee_id = reports_to.as_ref().map(|id| id.as_str().to_owned());
     let agent = Employee {
         id: employee_id.clone(),
         handle: req.proposal.handle.clone(),
@@ -521,7 +525,7 @@ fn build_provisioned_change(
         // ADR-0029 decision 7 / HIRE-5: a new agent always starts with may_hire = false.
         may_hire: false,
         builtin_key: None,
-        meta: Meta::created(by, now),
+        meta: Meta::created(&admitted.by, admitted.now),
         body: req.proposal.body.clone().unwrap_or_default(),
     };
     let profile_path = profile_file(chain, EmployeeKind::Agent, &agent.id)?;
@@ -553,7 +557,7 @@ fn build_provisioned_change(
                 .unwrap_or(PermissionPreset::SafeAsk),
             effort: req.proposal.effort,
             enabled: true,
-            meta: Meta::created(by, now),
+            meta: Meta::created(&admitted.by, admitted.now),
             system_prompt_markdown: prompt,
         };
         let exec_path = records::agent_execution_path(chain, &agent.id)
@@ -561,5 +565,5 @@ fn build_provisioned_change(
         change = change.put(exec_path, records::encode_agent_execution(&exec));
     }
 
-    Ok(change.reply(hire_reply(&req, generation)))
+    Ok(change.reply(hire_reply(&req, admitted.generation)))
 }

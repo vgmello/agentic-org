@@ -67,6 +67,7 @@ fn seed_org_entities(tx: &mut org_office_sqlite::SqliteTx) {
         organization_repository_id: repo_id.clone(),
         state_branch: "main".to_owned(),
         default_dod: None,
+        retired_handles: Vec::new(),
         meta: meta.clone(),
     })
     .expect("put org");

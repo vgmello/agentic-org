@@ -27,6 +27,7 @@
 	import type { MessageRowData } from '../row-data';
 	import AskCard from '../features/answer-ask/AskCard.svelte';
 	import Avatar from './Avatar.svelte';
+	import MessageDeliveryNotice from './MessageDeliveryNotice.svelte';
 	import Rich from './Rich.svelte';
 
 	/** One message in a conversation, a thread, a search result or a list (CHAT-14). */
@@ -68,7 +69,10 @@
 		inThread?: boolean;
 		askDraftFor?: (askId: string) => DraftText;
 		/** A send in flight; `unknown`: the answer was lost, so the outcome is checked before any retry (chat-ux §6). */
-		delivery?: { status: 'sending' | 'failed' | 'unknown' | 'checking'; error?: string };
+		delivery?: {
+			status: 'sending' | 'failed' | 'unknown' | 'checking' | 'delivered';
+			error?: string;
+		};
 		onreact?: (m: ChatMessage, r: Reaction) => void;
 		onthread?: (m: ChatMessage, opener: HTMLElement) => void;
 		onmenu?: (m: ChatMessage, open: boolean, opener: HTMLElement) => void;
@@ -130,7 +134,7 @@
 	const metadata = $derived(
 		mark || message.bridge || inlineReply || message.pinned || where || mode !== 'none'
 	);
-	// An announcement is acknowledged with Seen or Looking, so both stay in reach on it (chat-ux §2).
+	// An announcement is acknowledged with OK or Looking, so both stay in reach on it (chat-ux §2).
 	const acknowledge = $derived(
 		message.kind === 'announcement' && !system && !delivery && !readOnly
 	);
@@ -141,12 +145,16 @@
 			: ids.length <= 2
 				? ids.map((id) => (id === ctx.actor ? 'you' : nameOf(ctx, id).split(' ')[0])).join(', ')
 				: String(ids.length);
+	const failed = $derived(delivery?.status === 'failed');
+	const deliveryNotice = $derived(
+		failed || delivery?.status === 'unknown' || delivery?.status === 'checking'
+	);
 	const details = $derived(
 		(!card && (message.attachment_meta?.length || message.attachments?.length)) ||
 			hasReactions ||
 			(replies.length && onthread) ||
 			onopen ||
-			delivery ||
+			deliveryNotice ||
 			message.queued
 	);
 </script>
@@ -167,15 +175,19 @@
 		data-id={message.id}
 		aria-label="{nameOf(ctx, message.from)}, {clockTime(message.created_at)}"
 	>
-		<div class="row-span-2 @max-[10.765625rem]:row-span-1">
+		<div class="row-span-2 @max-[10.765625rem]:row-span-1 {failed ? 'opacity-60 grayscale' : ''}">
 			{#if system}<span class="flex size-9 items-center justify-center" data-testid="system-avatar"
 					><Logo class="size-9 grayscale" /></span
 				>{:else}<Avatar name={nameOf(ctx, message.from)} kind={from?.kind ?? 'person'} />{/if}
 		</div>
 		<div
-			class="col-start-2 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm/6 @max-[10.765625rem]:col-span-2 @max-[10.765625rem]:col-start-1"
+			class="col-start-2 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm/6 @max-[10.765625rem]:col-span-2 @max-[10.765625rem]:col-start-1 {failed
+				? 'opacity-60'
+				: ''}"
 		>
-			<span class="font-semibold text-fg">{nameOf(ctx, message.from)}</span>
+			<span class="font-semibold {failed ? 'text-fg-muted' : 'text-fg'}"
+				>{nameOf(ctx, message.from)}</span
+			>
 			<time class="text-xs/5 text-fg-muted" datetime={message.created_at}
 				>{clockTime(message.created_at)}</time
 			>
@@ -221,8 +233,16 @@
 					{/key}
 				</div>
 			{:else}
-				<div class="mt-0.5 min-w-0 [&_a]:whitespace-normal" data-testid="message-body">
-					<Rich body={expanded ? message.body : long.shown} />{#if long.hidden > 0}
+				<div
+					class="mt-0.5 min-w-0 [&_a]:whitespace-normal {failed
+						? 'text-fg-muted opacity-60 grayscale'
+						: ''}"
+					data-testid="message-body"
+				>
+					<Rich
+						body={expanded ? message.body : long.shown}
+						members={ctx.members}
+					/>{#if long.hidden > 0}
 						<button
 							type="button"
 							class="mt-1 text-sm/6 font-semibold text-brand-text hover:text-brand-text-strong"
@@ -298,34 +318,7 @@
 					>
 				{/if}
 
-				{#if delivery?.status === 'sending' || delivery?.status === 'checking' || message.queued}
-					<p class="mt-1 text-xs/5 text-fg-muted" data-testid="sending">
-						{delivery?.status === 'checking' ? 'Checking status…' : 'Sending…'}
-					</p>
-				{:else if delivery?.status === 'unknown'}
-					<p
-						class="mt-1 text-xs/5 text-warning-text-strong"
-						role="alert"
-						data-testid="not-confirmed"
-					>
-						Delivery not confirmed
-						<button
-							type="button"
-							class="font-semibold underline"
-							onclick={(event) => oncheck?.(event.currentTarget)}>Check status</button
-						>
-					</p>
-				{:else if delivery?.status === 'failed'}
-					<p class="mt-1 text-xs/5 text-danger" role="alert" data-testid="not-delivered">
-						Not delivered: {delivery.error}
-						<button
-							type="button"
-							class="font-semibold underline"
-							onclick={(event) => onretry?.(event.currentTarget)}>Retry</button
-						>
-						· <button type="button" class="underline" onclick={ondismiss}>Dismiss</button>
-					</p>
-				{/if}
+				<MessageDeliveryNotice {delivery} queued={message.queued} {oncheck} {onretry} {ondismiss} />
 			{/if}
 		</div>
 
@@ -406,10 +399,11 @@
 									if (trigger) onturn?.(message, 'task', trigger);
 								}}>Turn into a task…</DropdownMenuItem
 							>
-							<DropdownMenuSeparator />
-							<DropdownMenuItem disabled={!officeRunning} onSelect={() => onpin?.(message)}
-								>{message.pinned ? 'Unpin' : 'Pin to the conversation'}</DropdownMenuItem
-							>
+							{#if onpin}<DropdownMenuSeparator /><DropdownMenuItem
+									disabled={!officeRunning}
+									onSelect={() => onpin(message)}
+									>{message.pinned ? 'Unpin' : 'Pin to the conversation'}</DropdownMenuItem
+								>{/if}
 							{#if from?.kind === 'agent' && onmute}
 								<DropdownMenuSeparator />
 								{#if mode !== 'muted'}<DropdownMenuItem

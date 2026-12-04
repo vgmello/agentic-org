@@ -138,11 +138,13 @@ for (const place of ['conversation', 'thread'] as const) {
 			const body = `One delivered ${place} message`;
 			await composer.fill(body);
 			await composer.press('Control+Enter');
-			await expect(area.getByTestId('sending')).toBeVisible();
+			const pendingRow = area.locator('[data-testid="message"][data-id^="pending-"]');
+			await expect(pendingRow).toHaveCount(1);
+			await expect(area.getByTestId('sending')).toHaveCount(0);
 			const pendingOffers = await take(page);
 			await shot(page, `chat-live-${place}-pending`);
 			await page.evaluate(() => window.releaseChatSend());
-			await expect(area.getByTestId('sending')).toHaveCount(0);
+			await expect(pendingRow).toHaveCount(0);
 			await expect(area.getByTestId('message-body').filter({ hasText: body })).toBeVisible();
 			const deliveredOffers = await take(page);
 			if (place === 'thread') {
@@ -268,9 +270,9 @@ test(
 			return ids;
 		});
 		await message.hover();
-		await message.getByRole('button', { name: 'React Seen', exact: true }).click();
-		await expect(message.getByRole('button', { name: 'Seen, 1', exact: true })).toBeVisible();
-		await expect(message.getByRole('button', { name: 'Seen, 1', exact: true })).toHaveAttribute(
+		await message.getByRole('button', { name: 'React OK', exact: true }).click();
+		await expect(message.getByRole('button', { name: 'OK, 1', exact: true })).toBeVisible();
+		await expect(message.getByRole('button', { name: 'OK, 1', exact: true })).toHaveAttribute(
 			'aria-pressed',
 			'true'
 		);
@@ -399,12 +401,15 @@ for (const width of [1440, 960]) {
 			const body = `Also-send offer at ${width}px`;
 			await pane.getByTestId('composer').fill(body);
 			await pane.getByTestId('composer').press('Control+Enter');
-			await expect(pane.getByTestId('sending')).toBeVisible();
-			await expect(main.getByTestId('sending')).toHaveCount(1);
+			const pendingPane = pane.locator('[data-testid="message"][data-id^="pending-"]');
+			const pendingMain = main.locator('[data-testid="message"][data-id^="pending-"]');
+			await expect(pendingPane).toHaveCount(1);
+			await expect(pendingMain).toHaveCount(1);
+			await expect(pane.getByTestId('sending')).toHaveCount(0);
 			expect(await take(page)).toEqual([]);
 			await page.evaluate(() => window.releaseChatSend());
-			await expect(pane.getByTestId('sending')).toHaveCount(0);
-			await expect(main.getByTestId('sending')).toHaveCount(0);
+			await expect(pendingPane).toHaveCount(0);
+			await expect(pendingMain).toHaveCount(0);
 			const threadCopy = pane.getByTestId('message').filter({ hasText: body });
 			const channelCopy = main.getByTestId('message').filter({ hasText: body });
 			await expect(threadCopy).toHaveCount(1);
@@ -430,10 +435,10 @@ for (const width of [1440, 960]) {
 					.getByTestId('composer');
 				await composer.fill(normal);
 				await composer.press('Control+Enter');
-				await expect(main.getByTestId('sending')).toBeVisible();
+				await expect(pendingMain).toHaveCount(1);
 				expect(await take(page)).toEqual([]);
 				await page.evaluate(() => window.releaseChatSend());
-				await expect(main.getByTestId('sending')).toHaveCount(0);
+				await expect(pendingMain).toHaveCount(0);
 				await expect(main.getByTestId('message-body').filter({ hasText: normal })).toBeVisible();
 				expect(await take(page)).toEqual([
 					{ log: 'Messages', text: expect.stringContaining(normal) }
@@ -463,7 +468,9 @@ for (const context of ['closed', 'another Thread'] as const) {
 			const body = `Deliver after context changed: ${context}`;
 			await pane.getByTestId('composer').fill(body);
 			await pane.getByTestId('composer').press('Control+Enter');
-			await expect(pane.getByTestId('sending')).toBeVisible();
+			const pendingPane = pane.locator('[data-testid="message"][data-id^="pending-"]');
+			const pendingMain = main.locator('[data-testid="message"][data-id^="pending-"]');
+			await expect(pendingPane).toHaveCount(1);
 			expect(await take(page)).toEqual([]);
 			if (context === 'closed') {
 				await pane.getByRole('button', { name: 'Close thread', exact: true }).click();
@@ -474,11 +481,11 @@ for (const context of ['closed', 'another Thread'] as const) {
 					.getByRole('button', { name: 'Reply…', exact: true })
 					.click();
 				await expect(pane).toContainText('Please review the store traits');
-				await expect(pane.getByTestId('sending')).toHaveCount(0);
+				await expect(pendingPane).toHaveCount(0);
 			}
 			expect(await take(page)).toEqual([]);
 			await page.evaluate(() => window.releaseChatSend());
-			await expect(main.getByTestId('sending')).toHaveCount(0);
+			await expect(pendingMain).toHaveCount(0);
 			await expect(main.getByRole('article').filter({ hasText: body })).toHaveCount(1);
 			expect(await take(page)).toEqual([{ log: 'Messages', text: expect.stringContaining(body) }]);
 			if (context !== 'closed')

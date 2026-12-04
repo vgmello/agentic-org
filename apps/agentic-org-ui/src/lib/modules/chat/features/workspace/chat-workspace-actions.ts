@@ -17,7 +17,8 @@ import {
 import { newId } from '$lib/modules/organization/commands';
 import { toAppError } from '$lib/proto';
 import type { ChatApi, sender } from '../../api';
-import type { PendingMessage } from '../../types';
+import type { ChatLoadResult } from './chat-loader';
+import type { ChatAccepted, PendingMessage } from '../../types';
 import {
 	checkPendingMessageStatus,
 	deliverPendingMessage,
@@ -34,7 +35,14 @@ export interface ChatActionDeps {
 	getOfficeRunning: () => boolean;
 	getListEl: () => HTMLElement | undefined;
 	focusPlace: () => string;
-	load: () => Promise<void>;
+	/** Resolves `'ok'` when this read finished current, `'superseded'` when a newer read replaced it, `'failed'` otherwise. */
+	load: () => Promise<ChatLoadResult>;
+	isActive?: (organizationId: string) => boolean;
+	reconcileAccepted?: (
+		organizationId: string,
+		p: PendingMessage,
+		accepted: ChatAccepted
+	) => boolean;
 	pushPending: (item: PendingMessage) => PendingMessage;
 	removePending: (key: number) => void;
 	openCommandForm: (form: CommandForm | { error: string }) => boolean;
@@ -74,27 +82,37 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 		await deps.load();
 	}
 
-	const deliver = (p: PendingMessage, retry = false, retryButton?: HTMLElement) =>
-		deliverPendingMessage({
+	const deliver = (p: PendingMessage, retry = false, retryButton?: HTMLElement) => {
+		const organizationId = deps.getOrganizationId();
+		return deliverPendingMessage({
 			chatApi: deps.chatApi,
-			organizationId: deps.getOrganizationId(),
+			organizationId,
 			p,
 			retry,
 			retryButton,
 			focusPlace: deps.focusPlace,
-			removePending: deps.removePending,
+			isActive: deps.isActive ? () => deps.isActive!(organizationId) : undefined,
+			reconcileAccepted: deps.reconcileAccepted
+				? (item, accepted) => deps.reconcileAccepted!(organizationId, item, accepted)
+				: undefined,
 			reload: deps.load,
 			listEl: deps.getListEl
 		});
+	};
 
-	const checkStatus = (p: PendingMessage) =>
-		checkPendingMessageStatus({
+	const checkStatus = (p: PendingMessage) => {
+		const organizationId = deps.getOrganizationId();
+		return checkPendingMessageStatus({
 			chatApi: deps.chatApi,
-			organizationId: deps.getOrganizationId(),
+			organizationId,
 			p,
-			removePending: deps.removePending,
+			isActive: deps.isActive ? () => deps.isActive!(organizationId) : undefined,
+			reconcileAccepted: deps.reconcileAccepted
+				? (item, accepted) => deps.reconcileAccepted!(organizationId, item, accepted)
+				: undefined,
 			reload: deps.load
 		});
+	};
 
 	async function submit(
 		text: string,
@@ -123,6 +141,7 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			thread_root_id: thread,
 			also_in_channel: thread && options.alsoInChannel ? true : undefined,
 			body: text.trim(),
+			created_at: new Date().toISOString(),
 			attachments: options.attachments,
 			attachment_ids: options.attachmentIds?.length ? options.attachmentIds : undefined,
 			attachment_meta: options.attachmentMeta?.length ? options.attachmentMeta : undefined,
@@ -206,14 +225,14 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 	};
 
 	const openDm = async (memberId: string) => {
-		const owner = deps.getCtx().owner;
+		const viewer = deps.getCtx().actor;
 		const existing = deps
 			.getChatState?.()
 			?.conversations.find(
 				(c) =>
 					c.kind === 'dm' &&
 					c.members.length === 2 &&
-					c.members.includes(owner) &&
+					c.members.includes(viewer) &&
 					c.members.includes(memberId)
 			);
 		if (existing) {

@@ -4,14 +4,36 @@
 use org_store::{DurablePath, Id, Refusal, StoreError};
 
 pub(crate) use super::super::ops::{
-    admit, check_revision, checked_dod_items, id_in_use, reject, reject_with_hint, sibling_named,
-    team_file, touched, RejectCode, TOO_DEEP,
+    admit, check_revision, checked_dod_items, id_in_use, reject, reject_field, reject_with_hint,
+    sibling_named, team_file, touched, RejectCode, TOO_DEEP,
 };
 use super::invalid;
 use crate::organization::{
     ports::{OrganizationRead, TeamDependents},
-    records::{self, EmployeeKind, Team},
+    records::{self, BuiltinKey, EmployeeKind, EmployeeStatus, Team},
 };
+
+/// Default manager for an agent when no manager is named at hire time or when cleared later:
+/// Tess (built-in Chief of Staff) whenever present and active (`TASK-333.57`).
+/// Built-in Tess herself always reports to the owner (`None`).
+pub(super) fn default_agent_manager(
+    view: &impl OrganizationRead,
+    agent_id: &Id,
+    builtin_key: Option<BuiltinKey>,
+) -> Result<Option<Id>, Refusal> {
+    if builtin_key == Some(BuiltinKey::ChiefOfStaff) {
+        return Ok(None);
+    }
+    Ok(view
+        .employees()?
+        .into_iter()
+        .find(|e| {
+            e.builtin_key == Some(BuiltinKey::ChiefOfStaff)
+                && e.status == EmployeeStatus::Active
+                && e.id != *agent_id
+        })
+        .map(|e| e.id))
+}
 
 /// The profile of `employee` homed at the end of `chain`. A team is only made where its
 /// profiles fit ([`team_file`]); a tree on record deeper than that is refused by the rule.

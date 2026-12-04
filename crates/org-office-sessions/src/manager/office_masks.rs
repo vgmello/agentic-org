@@ -178,12 +178,7 @@ impl OfficeMasks {
         if track_absent_static_masks {
             self.hash_static_presence(&mut ctx)?;
         }
-        let mut out = String::with_capacity(64);
-        for byte in ctx.finish().as_ref() {
-            use std::fmt::Write as _;
-            let _ = write!(&mut out, "{byte:02x}");
-        }
-        Some(out)
+        Some(crate::hex(ctx.finish().as_ref()))
     }
 
     fn hash_sweep_entries(

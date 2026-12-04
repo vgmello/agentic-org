@@ -3,6 +3,7 @@ import type { OrgSnapshot } from '$lib/proto';
 import { inboxApi } from '../../api';
 import { executeDecisionAction } from '../../decisions';
 import { isDenyAction } from '../../spotlight';
+import type { InboxRequest } from '../../types';
 import { formatSnoozeReturn } from './snooze-presets';
 import type { TriageItem, TriageTab } from './triage-model';
 
@@ -191,6 +192,29 @@ export interface TriageActionDeps {
 
 export function createTriageActionHandlers(deps: TriageActionDeps) {
 	return {
+		async request(item: TriageItem, request: InboxRequest): Promise<void> {
+			const inbox = item.inboxItem;
+			if (deps.isLocked() || !inbox?.actions.includes(request.type)) return;
+			if (request.type === 'reply' && !request.text.trim()) return;
+			if (request.type === 'answer' && !request.answers.length) return;
+			await deps.runItemAction(item, async (orgId) => {
+				if (request.type === 'choose')
+					return runChooseTriageMutation(
+						orgId,
+						inbox.id,
+						request.choice,
+						inbox.choices?.find((c) => c.id === request.choice)?.label ?? request.choice
+					);
+				if (request.type === 'reply')
+					return runReplyTriageMutation(orgId, inbox.id, item.actorName, request.text);
+				const result = await inboxApi.act(orgId, inbox.id, request);
+				return {
+					kind: 'advance',
+					message: result.handled?.outcome ?? 'Handled',
+					clearDrafts: true
+				};
+			});
+		},
 		async primary(item: TriageItem): Promise<void> {
 			if (deps.isLocked() || !item.decision) return;
 			const reason = deps.getDenyDraft(deps.getOrgId(), item.id);
@@ -207,20 +231,6 @@ export function createTriageActionHandlers(deps: TriageActionDeps) {
 			const reason = deps.getDenyDraft(deps.getOrgId(), item.id);
 			await deps.runItemAction(item, (orgId) =>
 				runSecondaryTriageMutation(orgId, item, deps.getSnapshot(), reason)
-			);
-		},
-		async choose(item: TriageItem, choiceId: string, choiceLabel: string): Promise<void> {
-			if (deps.isLocked() || !item.inboxItem) return;
-			const inboxId = item.inboxItem.id;
-			await deps.runItemAction(item, (orgId) =>
-				runChooseTriageMutation(orgId, inboxId, choiceId, choiceLabel)
-			);
-		},
-		async reply(item: TriageItem, text: string): Promise<void> {
-			if (deps.isLocked() || !item.inboxItem || !text.trim()) return;
-			const inboxId = item.inboxItem.id;
-			await deps.runItemAction(item, (orgId) =>
-				runReplyTriageMutation(orgId, inboxId, item.actorName, text)
 			);
 		},
 		async defer(item: TriageItem, untilIso: string, note?: string): Promise<TriageActionResult> {

@@ -24,7 +24,7 @@
 		onchanged: () => Promise<void>;
 	} = $props();
 
-	const canManage = $derived(profile.viewer.isOwnerOrAdmin && profile.status !== 'inactive');
+	const canManage = $derived(profile.viewer.canManageSignIn && profile.status !== 'inactive');
 
 	const inviteExpiry = $derived(
 		profile.invitePending?.expiresAt && !Number.isNaN(Date.parse(profile.invitePending.expiresAt))

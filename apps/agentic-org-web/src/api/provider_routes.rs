@@ -4,7 +4,7 @@
 //!
 //! All mutations use `POST` (`agentic-org-web` ingress policy).
 
-use hyper::{http::request::Parts, StatusCode};
+use hyper::http::request::Parts;
 use org_proto::providers::{
     AgentReadinessGet, AgentReadinessGetParams, ModelProfileCreate, ModelProfileCreateParams,
     ModelProfileModels, ModelProfileModelsParams, ModelProfileUpdate, ModelProfileUpdateParams,
@@ -14,10 +14,9 @@ use org_proto::providers::{
     ProviderCooldownRecord, ProviderCooldownRecordParams, ProviderQuotaStatus,
     ProviderQuotaStatusParams,
 };
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
+use org_proto::runtimes::{ProviderCliRuntimesList, ProviderCliRuntimesListParams};
 
-use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
+use super::hq_context::{resolve_target_office, revalidate_and_resolve_target_office};
 use super::{failure, invalid, result, unavailable, Call, CallerAuth, Route, SessionApi};
 use crate::host::Failure;
 use crate::office::OfficeFailure;
@@ -35,6 +34,12 @@ pub enum ProviderRoute {
     ProfileUpdate(CallerAuth, String),
     ProfileModels(CallerAuth, String, String),
     AgentReadiness(CallerAuth, String, AgentReadinessGetParams),
+    CliRuntimeList(
+        CallerAuth,
+        String,
+        Option<String>,
+        ProviderCliRuntimesListParams,
+    ),
 }
 
 pub enum ProviderCall {
@@ -49,6 +54,12 @@ pub enum ProviderCall {
     ProfileUpdate(CallerAuth, String, ModelProfileUpdateParams),
     ProfileModels(CallerAuth, String, ModelProfileModelsParams),
     AgentReadiness(CallerAuth, String, AgentReadinessGetParams),
+    CliRuntimeList(
+        CallerAuth,
+        String,
+        Option<String>,
+        ProviderCliRuntimesListParams,
+    ),
 }
 
 fn valid_id(id: &str) -> Result<(), ApiReply> {
@@ -110,6 +121,25 @@ fn parse_optional_task_id(query: Option<&str>) -> Result<Option<String>, ApiRepl
     Ok(task_id)
 }
 
+fn parse_cli_runtime_list_query(
+    query: Option<&str>,
+) -> Result<(Option<String>, ProviderCliRuntimesListParams), ApiReply> {
+    let mut office_id = None;
+    let mut params = ProviderCliRuntimesListParams::default();
+    for (k, v) in parse_query_pairs(query)? {
+        match (k.as_str(), v.as_str()) {
+            ("office_id", id) => {
+                valid_id(id)?;
+                office_id = Some(id.to_owned());
+            }
+            ("installed", "true") => params.installed_only = true,
+            ("installed", "false") => params.installed_only = false,
+            _ => return Err(invalid()),
+        }
+    }
+    Ok((office_id, params))
+}
+
 /// Attempts to route `L4` provider-pool paths under `/api/v1/organizations/{org}/...`.
 /// Positioned BEFORE `hiring_routes` so `GET /provider-connections` and `POST /model-profiles`
 /// match here while `POST /provider-connections` and `GET /model-profiles` continue to `hiring_routes`.
@@ -157,10 +187,12 @@ pub(super) fn try_route(
             Some(route_profile_models(api, request, org, id))
         }
         ["agents", id, "readiness"] if is_get => Some(route_agent_readiness(api, request, org, id)),
+        ["cli-runtimes"] if is_get => Some(route_cli_runtime_list(api, request, org)),
         ["provider-connections", "update" | "bindings" | "refresh" | "quota" | "cooldown"]
         | ["model-profiles", "update"]
         | ["model-profiles", _, "models"]
-        | ["agents", _, "readiness"] => Some(Err(invalid())),
+        | ["agents", _, "readiness"]
+        | ["cli-runtimes"] => Some(Err(invalid())),
         _ => None,
     }
 }
@@ -236,6 +268,18 @@ fn route_agent_readiness(
     )))
 }
 
+fn route_cli_runtime_list(api: &SessionApi, request: &Parts, org: &str) -> Result<Route, ApiReply> {
+    let pair = api.caller_auth(request)?;
+    valid_id(org)?;
+    let (office_id, params) = parse_cli_runtime_list_query(request.uri.query())?;
+    Ok(Route::Provider(ProviderRoute::CliRuntimeList(
+        pair,
+        org.to_owned(),
+        office_id,
+        params,
+    )))
+}
+
 fn route_post(
     api: &SessionApi,
     request: &Parts,
@@ -301,37 +345,21 @@ pub(super) fn prepare(route: ProviderRoute, bytes: &[u8]) -> Result<PreparedCall
             }
             ProviderCall::AgentReadiness(pair, org, params)
         }
+        ProviderRoute::CliRuntimeList(pair, org, office_id, params) => {
+            if !bytes.is_empty() {
+                return Err(invalid());
+            }
+            ProviderCall::CliRuntimeList(pair, org, office_id, params)
+        }
     };
     Ok(PreparedCall::read(Call::Provider(call), bytes.len()))
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest
-                | WebErrorCode::InvalidName
-                | WebErrorCode::Cycle
-                | WebErrorCode::UnknownRecipient => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => StatusCode::NOT_FOUND,
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::default(),
+    )
 }
 
 async fn run_office<C: org_proto::Call>(
@@ -341,7 +369,18 @@ async fn run_office<C: org_proto::Call>(
     params: &C::Params,
     is_read: bool,
 ) -> ApiReply {
-    let mut office_id = match resolve_hq_office(api, pair, org_id).await {
+    run_office_target::<C>(api, pair, org_id, None, params, is_read).await
+}
+
+async fn run_office_target<C: org_proto::Call>(
+    api: &SessionApi,
+    pair: CallerAuth,
+    org_id: &str,
+    requested_office_id: Option<&str>,
+    params: &C::Params,
+    is_read: bool,
+) -> ApiReply {
+    let mut office_id = match resolve_target_office(api, pair, org_id, requested_office_id).await {
         Ok(id) => id,
         Err(Failure::Refused(_)) => return unavailable(),
         Err(error) => return failure(error),
@@ -355,7 +394,14 @@ async fn run_office<C: org_proto::Call>(
         &reply,
         Err(OfficeFailure::Refused(e)) if e.code == org_proto::ErrorCode::NotAuthorized
     ) {
-        office_id = match revalidate_and_resolve_hq(api, pair, org_id).await {
+        office_id = match revalidate_and_resolve_target_office(
+            api,
+            pair,
+            org_id,
+            requested_office_id,
+        )
+        .await
+        {
             Ok(id) => id,
             Err(Failure::Refused(_)) => return unavailable(),
             Err(error) => return failure(error),
@@ -406,8 +452,23 @@ pub(super) async fn execute(api: &SessionApi, call: ProviderCall) -> ApiReply {
         ProviderCall::AgentReadiness(pair, org, params) => {
             run_office::<AgentReadinessGet>(api, pair, &org, &params, true).await
         }
+        ProviderCall::CliRuntimeList(pair, org, office_id, params) => {
+            run_office_target::<ProviderCliRuntimesList>(
+                api,
+                pair,
+                &org,
+                office_id.as_deref(),
+                &params,
+                true,
+            )
+            .await
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "provider_routes_tests.rs"]
+mod bff_tests;
 
 #[cfg(test)]
 mod tests {
@@ -438,5 +499,19 @@ mod tests {
             Some("t1")
         );
         assert!(parse_optional_task_id(Some("other=1")).is_err());
+
+        let (office_id, cli_params) = parse_cli_runtime_list_query(Some(
+            "office_id=0193a5c0-0000-7000-8000-000000000002&installed=true",
+        ))
+        .ok()
+        .expect("valid cli-runtimes query");
+        assert_eq!(
+            office_id.as_deref(),
+            Some("0193a5c0-0000-7000-8000-000000000002")
+        );
+        assert!(cli_params.installed_only);
+        assert!(parse_cli_runtime_list_query(Some("office_id=../bad")).is_err());
+        assert!(parse_cli_runtime_list_query(Some("installed=yes")).is_err());
+        assert!(parse_cli_runtime_list_query(Some("unknown=1")).is_err());
     }
 }

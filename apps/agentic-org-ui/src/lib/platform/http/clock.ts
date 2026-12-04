@@ -23,11 +23,6 @@ export function formatUuidV7(timeMs: number, bytes: Uint8Array): string {
 	return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-/** A new lowercase UUIDv7 from the local clock: the one client ID generator. */
-export function newUuidV7(now: number = Date.now()): string {
-	return formatUuidV7(now, globalThis.crypto.getRandomValues(new Uint8Array(10)));
-}
-
 /** Server-clock calibration is supplied by the session adapter, never inferred from a cookie. */
 export function createOperationClock({
 	now = () => performance.timeOrigin + performance.now(),
@@ -46,4 +41,27 @@ export function createOperationClock({
 			return formatUuidV7(Math.floor(now() + offset), random());
 		}
 	};
+}
+
+let calibrated: ReturnType<typeof createOperationClock> | undefined;
+
+/** Calibrates (or, with undefined, clears) the clock every client ID is minted from. */
+export function calibrateClientClock(serverTimeMs: number | undefined): void {
+	calibrated = undefined;
+	if (
+		serverTimeMs === undefined ||
+		!Number.isSafeInteger(serverTimeMs) ||
+		serverTimeMs < 0 ||
+		serverTimeMs > MAX_TIME
+	)
+		return;
+	const clock = createOperationClock();
+	clock.synchronize(serverTimeMs);
+	calibrated = clock;
+}
+
+/** A new lowercase UUIDv7: the one client ID generator, server-corrected once the session is calibrated. */
+export function newUuidV7(now?: number): string {
+	if (now === undefined && calibrated) return calibrated.newId();
+	return formatUuidV7(now ?? Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
 }

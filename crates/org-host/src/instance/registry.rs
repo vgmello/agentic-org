@@ -231,6 +231,7 @@ pub struct Instance {
     root: Directory,
     binding: Binding,
     user_temp: Directory,
+    locator_dir: PathBuf,
 }
 
 /// Managed roots prepared while the instance owns its full-root lock.
@@ -718,6 +719,7 @@ impl Registry {
             root,
             binding: expected.binding,
             user_temp: self.user_temp.duplicate_unlocked()?,
+            locator_dir: self.directory.path().to_owned(),
         };
         instance.verify()?;
         Ok(instance)

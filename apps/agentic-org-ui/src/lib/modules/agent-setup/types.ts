@@ -151,7 +151,8 @@ export interface AgentSetupDetail extends Omit<AgentSetupRow, 'execution'> {
 	stopPending: boolean;
 	profiles: ProfileChoice[];
 	roles: Ref[];
-	viewer: AgentSetupViewer;
+	/** `canManage`: the owner, or a person leading a team above the agent: Pause and Offboard (the office's rule). */
+	viewer: AgentSetupViewer & { canManage: boolean };
 }
 
 /** An execution change, against the revision the person saw. */

@@ -3,7 +3,7 @@
   Spend trend over the selected period (costs-and-insights-ux §1 Charts, §3 By-period output; TASK-193 / TASK-229):
   accessible gradient SVG area + Bezier curve + subtle bucket bars, clean Y-axis ticks & hairline gridlines,
   roving-tabindex arrow-key focus points with hover/focus readout, incomplete/partial bucket indicators
-  (never colour-only), and a Chart / Table twin toggle across all 7 themes.
+  (never colour-only), and a Chart / Table twin toggle across all 6 themes.
 -->
 <script lang="ts">
 	import { gutters, mobileButton } from '$lib/components/classes';

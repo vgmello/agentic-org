@@ -22,6 +22,9 @@ pub(super) enum WarmReuseControl<'a> {
     Default,
     /// Force a brand-new clean session (`fresh = true`).
     ForceFresh,
+    /// Recycle an idle handle into a fresh session, but queue onto a busy one: a pending
+    /// carry-over opens the next fresh session without refusing a person's turn (`TASK-391.1`).
+    FreshWhenIdle,
     /// Target an explicit prior runtime session ID; recycle an idle handle so launch runs
     /// the `(same_runtime && same_workspace && same_spec_hash)` guard.
     RequireSession(&'a str),
@@ -42,6 +45,9 @@ pub(super) fn control_stop_reason(
                 ));
             }
             Ok(Some("fresh_session_requested"))
+        }
+        WarmReuseControl::FreshWhenIdle => {
+            Ok((state == SessionState::Idle).then_some("carryover_pending"))
         }
         WarmReuseControl::RequireSession(_) => {
             if state != SessionState::Idle {
@@ -336,8 +342,8 @@ impl super::SessionManager {
         {
             None
         } else {
-            // Only the exact same runtime, workspace and launch spec (model, tools, sandbox and
-            // masks) resumes; anything else starts fresh (`TASK-333.35`).
+            // Only the exact same runtime, workspace and own launch spec (instructions, model,
+            // tools and mounts) resumes; anything else starts fresh (`TASK-333.35`, `TASK-333.75`).
             saved
                 .filter(|s| {
                     s.runtime_id == runtime_id

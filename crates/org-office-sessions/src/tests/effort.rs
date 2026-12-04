@@ -22,17 +22,13 @@ struct Agent {
     profile: String,
 }
 
-fn rpc<C: org_proto::Call>(office: &Office, owner: &str, params: &C::Params) {
+fn rpc<C: org_proto::Call>(office: &Office, owner: &str, params: &C::Params) -> C::Result {
     let request = Request::new::<C>(1, params).unwrap();
-    let outcome = office
+    office
         .dispatch_hiring_rpc(Some(owner), &request)
         .unwrap()
-        .outcome;
-    assert!(
-        matches!(outcome, org_proto::Outcome::Result(_)),
-        "{}: {outcome:?}",
-        C::METHOD
-    );
+        .into_result::<C>()
+        .unwrap_or_else(|e| panic!("{}: {e:?}", C::METHOD))
 }
 
 /// A ready Claude connection and its generated profile: `(connection, profile)`.
@@ -48,15 +44,11 @@ fn ready_connection_with(
     identity: &str,
     models: &[&str],
 ) -> (String, String) {
-    let connection = new_uuid_v7();
-    let profile = new_uuid_v7();
-    rpc::<ProviderConnectionCreate>(
+    let created = rpc::<ProviderConnectionCreate>(
         office,
         owner,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: connection.clone(),
-            default_profile_id: profile.clone(),
             key: key.into(),
             name: key.into(),
             provider_type: "anthropic".into(),
@@ -67,6 +59,8 @@ fn ready_connection_with(
             max_concurrent_turns: 2,
         },
     );
+    let connection = created.connection_id;
+    let profile = created.default_profile_id;
     office
         .provider_binding_set(
             owner,
@@ -202,7 +196,7 @@ impl Agent {
                 expected_version: None,
                 model_profile_id: self.profile.clone(),
                 model_id: MODEL.into(),
-                tools_config: Vec::new(),
+                tools_config: Some(Vec::new()),
                 permission_preset: Some("workspace_edits".into()),
                 effort: effort.map(str::to_owned),
                 enabled: true,
@@ -842,7 +836,7 @@ fn execution_set_without_a_preset_keeps_the_current_one() {
             expected_version: None,
             model_profile_id: a.profile.clone(),
             model_id: MODEL.into(),
-            tools_config: Vec::new(),
+            tools_config: Some(Vec::new()),
             permission_preset: None,
             effort: None,
             enabled: true,
@@ -1052,15 +1046,11 @@ fn unsupported_effort_on_agy_maps_to_invalid_request_with_actionable_guidance() 
     let owner = office.owner_member_id().to_owned();
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
-    rpc::<ProviderConnectionCreate>(
+    let created = rpc::<ProviderConnectionCreate>(
         &office,
         &owner,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: "agy-effort".into(),
             name: "Agy Effort".into(),
             provider_type: "google".into(),
@@ -1071,6 +1061,8 @@ fn unsupported_effort_on_agy_maps_to_invalid_request_with_actionable_guidance() 
             max_concurrent_turns: 2,
         },
     );
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     office
         .provider_binding_set(
             &owner,

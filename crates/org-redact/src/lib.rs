@@ -43,6 +43,7 @@ const SECRET_PREFIXES: &[(&str, usize)] = &[
     ("xapp-", 8),
     ("AIza", 8),
     ("ya29.", 8),
+    ("cli-approve#", 8),
     ("sk-", 20),
 ];
 

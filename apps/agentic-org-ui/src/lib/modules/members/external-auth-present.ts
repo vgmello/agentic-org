@@ -56,7 +56,7 @@ export interface FamiliarityPresentation extends FamiliarityInfo {
 	toneClass: string;
 }
 
-/** Exact familiarity badges and semantic tones across all 7 themes (`doc-102` §4). */
+/** Exact familiarity badges and semantic tones across all 6 themes (`doc-102` §4). */
 export function familiarityMeta(familiarity: WorkspaceFamiliarity): FamiliarityPresentation {
 	const info = familiarityInfo(familiarity);
 	return { ...info, toneClass: tone[FAMILIARITY_TONE_KEY[info.severity]] };

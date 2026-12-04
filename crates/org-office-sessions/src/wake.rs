@@ -16,9 +16,9 @@ pub(crate) use crate::redact::sanitize::{
 pub const DEFAULT_HOURLY_WAKE_LIMIT: usize = 12;
 pub const DEFAULT_WAKE_WINDOW: Duration = Duration::from_secs(3600);
 pub const DEFAULT_SUSPEND_GRACE: Duration = Duration::from_secs(120);
-/// How long a suspended agent waits on a required ask before it resumes with a `timed_out` result.
-/// shortcut: a fixed constant, not a system setting; move it to `SessionConfig` when an operator needs to tune it.
-pub(crate) const REQUIRED_ASK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Required-ask suspension cutoff; shortcut: move to `SessionConfig` if operator tuning is needed.
+pub(crate) const REQUIRED_ASK_TIMEOUT: Duration =
+    Duration::from_millis(org_proto::ask::REQUIRED_ASK_TIMEOUT_MS);
 /// The answer recorded for a required ask that timed out; the ask itself stays open.
 pub(crate) const REQUIRED_ASK_TIMED_OUT_ANSWER: &str = "timed_out: no answer within 30 minutes. The ask stays open; a late answer arrives as a new message.";
 pub const DEFAULT_MID_TURN_COALESCE_AGENT: Duration = Duration::from_millis(3_000);
@@ -168,6 +168,9 @@ pub fn extract_wake_model_override(
     )
 }
 
+/// Restarts this close together that interrupt the same wake are a crash loop (`TASK-333.76`).
+pub(crate) const CRASH_LOOP_WINDOW_MS: u64 = 5 * 60 * 1000;
+
 /// Durable per-agent pending-start queue persisted in `pending-wakes.v1.json` (`LIVE-4`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingWakeQueueRecord {
@@ -180,9 +183,12 @@ pub struct PendingWakeQueueRecord {
     #[serde(default)]
     pub seen_item_ids: Vec<String>,
     /// Wakes already retried once after a restart interrupted their turn; a second interruption
-    /// fails closed, so a crash loop cannot reset the allowance (`doc-33` §1, `TASK-333.23`).
+    /// within [`CRASH_LOOP_WINDOW_MS`] fails closed, so a crash loop cannot
+    /// reset the allowance (`doc-33` §1, `TASK-333.23`, `TASK-333.76`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interrupted_item_ids: Vec<String>,
+    /// When startup recovery last requeued interrupted wakes (ms since the epoch).
+    pub interrupted_at_ms: Option<u64>,
     /// Office notice for the next turn of requeued interrupted wakes; consumed by that turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_note: Option<String>,
@@ -203,6 +209,7 @@ impl PendingWakeQueueRecord {
             items: Vec::new(),
             seen_item_ids: Vec::new(),
             interrupted_item_ids: Vec::new(),
+            interrupted_at_ms: None,
             restart_note: None,
             hold_reason: None,
             held_since_ms: None,

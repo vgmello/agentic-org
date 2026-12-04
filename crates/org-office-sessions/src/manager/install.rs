@@ -29,6 +29,7 @@ impl SessionManager {
         let runtime_state = Arc::new(Mutex::new(build_initial_runtime_state(
             self.office.info().office_id.clone(),
             self.config.stall_timeout,
+            self.config.stall_warning_after,
             &prepared,
         )));
         let (tx, rx) = mpsc::channel();
@@ -55,6 +56,11 @@ impl SessionManager {
             handoff.active_model.as_deref(),
             handoff.active_effort.as_deref(),
         );
+        // Carry-over parts are turns the pump sends first: counted so the session stays busy.
+        if let Some(carryover) = ready.pump_ctx.carryover.as_ref() {
+            let mut st = runtime_state.lock().unwrap_or_else(|p| p.into_inner());
+            st.queued_turns = st.queued_turns.saturating_add(carryover.parts.len() as _);
+        }
         // Enqueue the initial turn BEFORE starting the pump thread so `run_pump` always sees
         // Turn 1 immediately upon `Ready` without transitioning `Starting -> Idle` prematurely.
         if !handoff.objective.is_empty() || !handoff.attachment_ids.is_empty() {
@@ -144,6 +150,7 @@ impl SessionManager {
             spawned,
             session,
             lifecycle,
+            carryover,
             ..
         } = prepared;
         let active_permit = Arc::new(Mutex::new(permit));
@@ -203,6 +210,7 @@ impl SessionManager {
             attachment_resolver: Arc::clone(&self.attachment_resolver),
             turn_override: turn_override.clone(),
             telemetry: Some(pump_telemetry),
+            carryover,
         };
         let pre_pump_meta = PrePumpHandleMeta {
             tx: tx.clone(),

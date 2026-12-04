@@ -25,6 +25,8 @@
 		type Sidebar
 	} from '$lib/modules/messaging';
 	import { Composer, MessageRow } from '$lib/modules/messaging/ui';
+	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import { chatApi } from '../../api';
 	import { pendingToMessage } from '../../helpers';
 	import type { PendingMessage } from '../../types';
 	import { jumpToLatestMessage, type FeedScrollState } from './chat-scroll';
@@ -33,6 +35,8 @@
 	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
 	import ConversationHeader from './ConversationHeader.svelte';
 	import MessageFeed from './MessageFeed.svelte';
+
+	const chatOps = channelOps(chatApi);
 
 	let {
 		conversationEl = $bindable<HTMLElement | undefined>(),
@@ -88,6 +92,7 @@
 		onToggleMembers,
 		onQueryChange,
 		onOpenThread,
+		dialogs,
 		onOpenMessage,
 		onRemovePending
 	}: {
@@ -144,6 +149,9 @@
 		onToggleMembers: (opener: HTMLElement) => void;
 		onQueryChange: (value: string) => void;
 		onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
+		dialogs:
+			| { browseJoin: (id: string) => Promise<void>; browseRequest: (id: string) => Promise<void> }
+			| undefined;
 		onOpenMessage: (m: ChatMessage) => void;
 		onRemovePending: (key: number) => void;
 	} = $props();
@@ -211,10 +219,10 @@
 		onthread={onOpenThread}
 		onturn={actions.turn}
 		onmute={actions.mute}
-		onpin={actions.pin}
+		onpin={chatOps.pin ? actions.pin : undefined}
 		onanswer={actions.answer}
 		onaccept={actions.accept}
-		onhandback={actions.handBack}
+		onhandback={chatOps.handBack ? actions.handBack : undefined}
 		onwithdraw={actions.withdraw}
 		onopen={extra.open ? onOpenMessage : undefined}
 	/>
@@ -291,16 +299,23 @@
 		{now}
 		{newAt}
 		{highlight}
+		pendingCount={pendingHere.length}
+		latestPendingKey={pendingHere.at(-1)?.key ?? 0}
 		bind:showMuted
 		bind:openDigest
 		{channelRowLive}
 		{rowFor}
 		onopenthread={onOpenThread}
+		{officeRunning}
+		onjoin={() => dialogs?.browseJoin(conversation!.id) ?? Promise.resolve()}
+		onrequest={chatOps.requestInvitation
+			? () => dialogs?.browseRequest(conversation!.id) ?? Promise.resolve()
+			: undefined}
 		onScrollStateChange={(next) => (feedScroll = next)}
 	>
 		{#snippet undelivered()}
 			{#each pendingHere as p (p.key)}
-				{@const message = pendingToMessage(p, ctx.owner, now)}
+				{@const message = pendingToMessage(p, ctx.actor, now)}
 				<MessageRow
 					{message}
 					{ctx}
@@ -364,7 +379,7 @@
 		<Composer
 			placeholder={bridgePreview
 				? 'Read-only in the preview'
-				: `Message ${titleOf(conversation, ctx, ctx.owner)}`}
+				: `Message ${titleOf(conversation, ctx, ctx.actor)}`}
 			canWrite={!!compose?.canWrite && !bridgePreview}
 			note={compose?.note}
 			{cannotRun}

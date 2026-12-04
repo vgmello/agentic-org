@@ -64,7 +64,7 @@ pub struct HireProposalWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<ExecutionTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt_markdown: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +95,25 @@ pub struct HireRequestRecord {
     pub updated_at: String,
 }
 
+/// A host-provisioned stdio MCP server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionTool {
+    pub kind: StdioToolKind,
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_subdir: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StdioToolKind {
+    StdioMcp,
+}
+
 /// Agent execution configuration returned by `agent.execution.get`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentExecutionRecord {
@@ -102,7 +121,7 @@ pub struct AgentExecutionRecord {
     pub model_profile_id: String,
     pub model_id: String,
     #[serde(default)]
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<ExecutionTool>,
     pub permission_preset: String,
     /// One of [`AGENT_EFFORT_LEVELS`]; absent when the runtime's default applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -331,6 +350,22 @@ impl Call for MemberSetMayHire {
     type Result = EntityOpResult;
 }
 
+/// Renames a member's handle in place (`TASK-389`): the ID stays, the old handle is retired.
+pub struct MemberRenameHandle;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberRenameHandleParams {
+    pub command_id: String,
+    pub member_id: String,
+    pub expected_version: u64,
+    pub handle: String,
+}
+impl Call for MemberRenameHandle {
+    const METHOD: &'static str = "member.rename_handle";
+    type Params = MemberRenameHandleParams;
+    type Result = EntityOpResult;
+}
+
 pub struct TeamSetMaxMembers;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -453,8 +488,9 @@ pub struct AgentExecutionSetParams {
     pub expected_version: Option<u64>,
     pub model_profile_id: String,
     pub model_id: String,
-    #[serde(default)]
-    pub tools_config: Vec<String>,
+    /// Omit to keep the current tools. An empty list clears them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_config: Option<Vec<ExecutionTool>>,
     #[serde(default)]
     pub permission_preset: Option<String>,
     /// One of [`AGENT_EFFORT_LEVELS`]. A full replacement like the rest: absent (or `null`)
@@ -479,8 +515,12 @@ pub struct ProviderConnectionCreate;
 #[serde(deny_unknown_fields)]
 pub struct ProviderConnectionCreateParams {
     pub command_id: String,
-    pub connection_id: String,
-    pub default_profile_id: String,
+    /// Organization-unique readable key (`doc-88` §4).
+    /// Pattern validation lives in one place on the office: `check_provider_fields` in
+    /// `org_office::organization::features::agent_lifecycle` (`records::is_line`: trimmed
+    /// single line, 1..=200 chars, no control or invisible/break characters), mirrored by
+    /// `records::decode_provider_connection` on disk; org-wide uniqueness across connections
+    /// and model profiles is enforced in `validate_provider_connection`.
     pub key: String,
     pub name: String,
     pub provider_type: String,
@@ -496,10 +536,18 @@ pub struct ProviderConnectionCreateParams {
 fn default_turns() -> u64 {
     1
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConnectionCreateResult {
+    pub connection_id: String,
+    pub default_profile_id: String,
+    pub revision: u64,
+    pub generation: u64,
+}
 impl Call for ProviderConnectionCreate {
     const METHOD: &'static str = "provider.connection.create";
     type Params = ProviderConnectionCreateParams;
-    type Result = EntityOpResult;
+    type Result = ProviderConnectionCreateResult;
 }
 
 pub struct ModelProfileList;

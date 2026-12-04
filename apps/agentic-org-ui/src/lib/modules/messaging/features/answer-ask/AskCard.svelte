@@ -25,7 +25,7 @@
 	} from '$lib/modules/messaging/model';
 	import type { AskOption, ChatMessage, QuestionAnswer } from '$lib/modules/messaging/types';
 	import Rich from '../../components/Rich.svelte';
-	import QuestionForm from './QuestionForm.svelte';
+	import QuestionForm from '$lib/components/ask/QuestionForm.svelte';
 	import HandoffCard from '../hand-off/HandoffCard.svelte';
 
 	/**
@@ -220,7 +220,7 @@
 			{#if where}<span class="font-normal text-fg-muted">{' · in ' + where}</span>{/if}
 		</p>
 		<div class="mt-2">
-			<Rich body={expanded ? message.body : long.shown} />
+			<Rich body={expanded ? message.body : long.shown} members={ctx.members} />
 			{#if long.hidden > 0}<button
 					type="button"
 					class="mt-1 text-sm/6 font-semibold text-brand-text hover:text-brand-text-strong"

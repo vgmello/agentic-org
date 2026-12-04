@@ -12,7 +12,7 @@
 	import Loaded from '$lib/components/Loaded.svelte';
 	import { Resource } from '$lib/components/resource.svelte';
 	import { pageTitle } from '$lib/nav';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { toAppError } from '$lib/proto';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -41,6 +41,7 @@
 		titleError
 	} from '../../present';
 	import type { CloseAs, TaskDetail, TaskStatus } from '../../types';
+	import { runCarriesNeedsMe } from '../../task-run';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import StatusBadge from '../../components/StatusBadge.svelte';
 	import BudgetChip from '../../components/BudgetChip.svelte';
@@ -68,12 +69,7 @@
 		onchanged?: () => void;
 	} = $props();
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 
 	async function reloadDetail() {
 		await taskRead.reload();
@@ -101,7 +97,6 @@
 	const taskRead = new Resource<LookupResult>(() => fetchTask());
 	const choicesRead = new Resource((signal) => workItemsApi.choices(organizationId, signal));
 	const choices = $derived(choicesRead.data ?? null);
-
 	// Edit title/description state
 	let editing = $state(false);
 	let editTitle = $state('');
@@ -252,7 +247,8 @@
 			<header class="border-b border-line-subtle {gutters} pt-2 pb-6">
 				<h2
 					id="work-detail-heading"
-					class="text-base/7 font-semibold text-fg [overflow-wrap:anywhere]"
+					tabindex="-1"
+					class="text-base/7 focus:outline-none font-semibold text-fg [overflow-wrap:anywhere]"
 				>
 					Task not found
 				</h2>
@@ -306,7 +302,7 @@
 							{t.title}
 						</h2>
 
-						{#if t.needsMe}
+						{#if t.needsMe && !runCarriesNeedsMe(t.run, t.needsMe)}
 							<p class="text-sm/6 text-warning-text-strong" data-testid="detail-needs-me">
 								{t.needsMe.text}
 								{#if t.needsMe.inboxItemId}
@@ -319,7 +315,6 @@
 								{/if}
 							</p>
 						{/if}
-
 						{#if t.status === 'blocked' && t.blockedReason}
 							<p class="text-sm/6 text-danger-text" data-testid="detail-blocked-reason">
 								Blocked: {t.blockedReason}

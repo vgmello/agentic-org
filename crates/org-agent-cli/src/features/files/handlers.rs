@@ -37,7 +37,7 @@ pub(super) const CUES: &[CommandCue] = &[
     (
         "file",
         "list",
-        "listing files hosted in an org, project, task, or private scope.",
+        "listing files hosted in an org, project, task, message, or private scope.",
     ),
     (
         "file",
@@ -257,8 +257,11 @@ pub(super) fn read_file_list<T: OfficeTransport + ?Sized>(
     let i = &request.input;
     let project = opt_string(i, "project");
     let task = opt_string(i, "task");
+    let message = opt_string(i, "message");
     let scope = opt_string(i, "scope").unwrap_or_else(|| {
-        if project.is_some() {
+        if message.is_some() {
+            "message".to_owned()
+        } else if project.is_some() {
             "project".to_owned()
         } else if task.is_some() {
             "task".to_owned()
@@ -266,7 +269,13 @@ pub(super) fn read_file_list<T: OfficeTransport + ?Sized>(
             "org".to_owned()
         }
     });
-    let target = resolve_scope_target(transport, &scope, project.as_deref(), task.as_deref())?;
+    let target = resolve_list_scope_target(
+        transport,
+        &scope,
+        project.as_deref(),
+        task.as_deref(),
+        message.as_deref(),
+    )?;
     let params = AttachmentListParams {
         target_kind: Some(target.kind),
         target_id: target.id,
@@ -283,6 +292,52 @@ pub(super) fn read_file_list<T: OfficeTransport + ?Sized>(
     Ok(answer)
 }
 
+fn resolve_list_scope_target<T: OfficeTransport + ?Sized>(
+    transport: &mut T,
+    scope: &str,
+    project: Option<&str>,
+    task: Option<&str>,
+    message: Option<&str>,
+) -> Result<TargetResolution, Refusal> {
+    if scope == "message" {
+        if project.is_some() || task.is_some() {
+            return Err(Refusal::new(
+                ErrorCode::InvalidRequest,
+                "`--scope message` cannot be combined with `--project` or `--task`.",
+                "Pass `--message <uuidv7>` alone for message files.",
+            ));
+        }
+        let message_id = message.ok_or_else(|| {
+            Refusal::new(
+                ErrorCode::InvalidRequest,
+                "`--scope message` requires `--message <uuidv7>`.",
+                "Pass `--message <id>` using a message ID from `msg list` or `msg read`.",
+            )
+        })?;
+        let trimmed = message_id.trim();
+        if !org_proto::is_uuid_v7(trimmed) {
+            return Err(Refusal::new(
+                ErrorCode::InvalidRequest,
+                "`--message` must be a canonical lowercase UUIDv7.",
+                "Pass a message ID returned by `msg list`, `msg inbox`, or `msg read`.",
+            ));
+        }
+        return Ok(TargetResolution {
+            kind: AttachmentTargetKind::Message,
+            id: Some(trimmed.to_owned()),
+            scope: AttachmentScope::Shared,
+        });
+    }
+    if message.is_some() {
+        return Err(Refusal::new(
+            ErrorCode::InvalidRequest,
+            format!("`--message` cannot be combined with `--scope {scope}`."),
+            "Use `--scope message --message <uuidv7>`, or omit `--message`.",
+        ));
+    }
+    resolve_scope_target(transport, scope, project, task)
+}
+
 pub(super) fn read_file_inspect<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
@@ -292,7 +347,7 @@ pub(super) fn read_file_inspect<T: OfficeTransport + ?Sized>(
         return Err(Refusal::new(
             ErrorCode::InvalidRequest,
             "File `--id` must be a canonical lowercase UUIDv7.",
-            "Pass an attachment ID returned by `file upload` or `file list`.",
+            "Pass an attachment ID returned by `msg read`, `msg list`, `file upload`, or `file list`.",
         ));
     }
     let raw = transport.call_method(
@@ -333,7 +388,7 @@ pub(super) fn write_file_update<T: OfficeTransport + ?Sized>(
         return Err(Refusal::new(
             ErrorCode::InvalidRequest,
             "File `--id` must be a canonical lowercase UUIDv7.",
-            "Pass an attachment ID returned by `file upload` or `file list`.",
+            "Pass an attachment ID returned by `msg read`, `msg list`, `file upload`, or `file list`.",
         ));
     }
     let title = opt_string(i, "title");

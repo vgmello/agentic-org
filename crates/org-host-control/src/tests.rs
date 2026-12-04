@@ -641,27 +641,20 @@ fn gateway_rendezvous_lines_have_their_wire_shapes() {
         serde_json::from_value::<WebHandoff>(wire).unwrap(),
         WebHandoff::basic()
     );
-    let with_redirects = WebHandoff {
-        http_redirect: true,
-        legacy_redirect: true,
-    };
-    let wire_redirects =
-        json!({"v": 1, "fds": ["transfer", "listener", "http_redirect", "legacy_redirect"]});
+    let with_local = WebHandoff::local_router(true);
+    let wire_local = json!({"v": 1, "fds": ["transfer", "local_ingress", "legacy_redirect"]});
+    assert_eq!(serde_json::to_value(with_local).unwrap(), wire_local);
     assert_eq!(
-        serde_json::to_value(with_redirects).unwrap(),
-        wire_redirects
-    );
-    assert_eq!(
-        serde_json::from_value::<WebHandoff>(wire_redirects).unwrap(),
-        with_redirects
+        serde_json::from_value::<WebHandoff>(wire_local).unwrap(),
+        with_local
     );
     for bad in [
         json!({"v": 1, "fds": ["listener", "transfer"]}),
         json!({"v": 1, "fds": ["transfer"]}),
         json!({"v": 1, "fds": []}),
         json!({"v": 2, "fds": ["transfer", "listener"]}),
-        json!({"v": 1, "fds": ["transfer", "listener", "legacy_redirect", "http_redirect"]}),
-        json!({"v": 1, "fds": ["transfer", "listener", "http_redirect", "http_redirect"]}),
+        json!({"v": 1, "fds": ["transfer", "legacy_redirect", "local_ingress"]}),
+        json!({"v": 1, "fds": ["transfer", "listener", "local_ingress"]}),
     ] {
         assert!(serde_json::from_value::<WebHandoff>(bad).is_err());
     }

@@ -17,7 +17,7 @@ const STORAGE_KEY = 'agentic-org.mock.connections';
 const ORGANIZATIONS_KEY = 'agentic-org.mock.organizations';
 
 /**
- * The HQ office every organization starts with, on this Mac. `?office=crashed|restarting|stopped_by_owner|unknown` makes it a
+ * The HQ office every organization starts with, on this computer. `?office=crashed|restarting|stopped_by_owner|unknown` makes it a
  * stopped office with a reason, so the Offices screen's reason lines can be seen and tested (spec §3.3).
  */
 /** A current host's `hello`: it lists the optional calls and events the app uses (`office.status_changed`, `office.restart`). */
@@ -138,7 +138,7 @@ export function createMockOffice({
 			fail({
 				source: 'app',
 				code: 'no_office',
-				message: 'That organization has no office on this Mac.'
+				message: 'That organization has no office on this computer.'
 			});
 		const connection: Connection = { office, organization };
 		save([...load().filter((c) => c.organization.id !== organization.id), connection]);
@@ -254,7 +254,7 @@ export function createMockOffice({
 				fail({
 					source: 'app',
 					code: 'not_found',
-					message: "That organization isn't on this Mac any more."
+					message: "That organization isn't on this computer any more."
 				});
 			const here = organization.offices.find((o) => o.role === 'hq') ?? organization.offices[0];
 			if (here?.status === 'unavailable')

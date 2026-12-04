@@ -37,7 +37,7 @@ impl crate::turn_attachments::TurnAttachmentResolver for NoopAttachmentResolver 
     }
 }
 
-fn test_pump_ctx(
+pub(super) fn test_pump_ctx(
     dir: &std::path::Path,
     connection_id: Option<String>,
     oauth_expires_at_ms: Option<u64>,
@@ -123,6 +123,7 @@ fn test_pump_ctx(
         attachment_resolver: Arc::new(NoopAttachmentResolver),
         turn_override: Default::default(),
         telemetry: None,
+        carryover: None,
     }
 }
 
@@ -975,4 +976,138 @@ fn allow_always_rejects_wildcard_capability_tokens_and_invalid_tool_names() {
     assert_eq!(st.policy.allow.len(), 1);
     assert_eq!(st.policy.allow[0].tool.as_str(), "Bash");
     assert_eq!(st.policy.version, initial_version + 1);
+}
+
+#[test]
+fn approval_preview_respects_command_shapes_and_redacts_normalized_display() {
+    use super::approval::{input_preview, safe_preview};
+    use serde_json::json;
+    for key in ["command", "cmd", "CommandLine"] {
+        let input = json!({ (key): "echo hello", "unrelated": "metadata" });
+        assert_eq!(input_preview(&input, &[]).as_deref(), Some("echo hello"));
+        let argv = json!({ (key): ["echo", "hello world"] });
+        assert_eq!(
+            input_preview(&argv, &[]).as_deref(),
+            Some(r#"["echo","hello world"]"#)
+        );
+    }
+    for input in [
+        json!({"command": "one", "cmd": "two"}),
+        json!({"command": "one", "CommandLine": 42}),
+    ] {
+        let preview = input_preview(&input, &[]).unwrap();
+        assert!(preview.contains("one") && preview.contains("command"));
+        assert!(preview.contains("cmd") || preview.contains("CommandLine"));
+    }
+    assert_eq!(
+        input_preview(&json!({"command": null, "cmd": "one"}), &[]).as_deref(),
+        Some("one")
+    );
+    let secret = "sample-test-marker";
+    let colored = "sample-\x1b[31mtest-marker\x1b[0m";
+    let invisible = "sample-\u{200b}test-marker";
+    for raw in [colored, invisible] {
+        for input in [
+            json!({"command": raw}),
+            json!({"cmd": ["echo", raw]}),
+            json!({"message": raw}),
+        ] {
+            let preview = input_preview(&input, &[secret]).unwrap();
+            assert!(!preview.contains(secret));
+            assert!(!preview.contains(['\x1b', '\u{200b}']));
+        }
+    }
+    let preview = input_preview(&json!({"credentials": {"value": "nested-example"}, "api_key": ["array-example"], "private_note": "note-example", "description": "safe"}), &[]).unwrap();
+    for absent in ["nested-example", "array-example", "note-example"] {
+        assert!(!preview.contains(absent));
+    }
+    assert!(preview.contains("safe"));
+    let preview = safe_preview(&format!("{} {secret}", "a".repeat(490)), &[secret]).unwrap();
+    assert!(preview.chars().count() <= 500);
+    assert!(!preview.contains(secret));
+}
+
+#[test]
+fn carryover_failover_preserves_folded_launch_and_uncommitted_progress() {
+    use org_agent_runtime::{SessionEvent, StartFailure, TurnOutcome};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = test_pump_ctx(dir.path(), Some("conn-1".into()), None);
+    let record = crate::recovery::CarryoverRecord {
+        version: 1,
+        employee_id: "emp-1".into(),
+        imported_by_name: "Owner".into(),
+        imported_by_handle: None,
+        imported_by_relation: "owner".into(),
+        imported_at: "2026-12-03T00:00:00Z".into(),
+        document: "### summary\nprior".into(),
+    };
+    ctx.store.carryover().write_carryover(&record).unwrap();
+    let (_, digest, _) = ctx
+        .store
+        .carryover()
+        .pending_carryover("emp-1")
+        .unwrap()
+        .unwrap();
+    let folded = || super::CarryoverDelivery {
+        digest: digest.clone(),
+        parts: [super::CarryoverPart {
+            text: "final frame + launch".into(),
+            objective: "launch".into(),
+            attachment_ids: vec!["att-1".into()],
+            task_id: None,
+            progress: crate::recovery::CarryoverProgress {
+                parts: 2,
+                bytes: record.document.len() as u64,
+            },
+            last: true,
+        }]
+        .into(),
+    };
+    // ResumeFailed and pool-reroute both happen before the folded launch has been dispatched.
+    for resume in [true, false] {
+        let mut loop_state = PumpLoopState::new(false);
+        loop_state.carryover = Some(folded());
+        ctx.state.lock().unwrap().queued_turns = 1;
+        if resume {
+            super::events::handle_event(
+                &SessionEvent::StartFailed {
+                    reason: StartFailure::ResumeFailed {
+                        detail: "gone".into(),
+                    },
+                },
+                &ctx,
+                &mut loop_state,
+            );
+        } else {
+            finalize_drained_stop(Some(true), &ctx, &mut loop_state);
+        }
+        let req = loop_state.failover_pending.unwrap();
+        assert!(req.objective.ends_with("launch"));
+        assert_eq!(req.attachment_ids, ["att-1"]);
+        assert!(ctx.store.carryover().has_carryover("emp-1"));
+    }
+    // The runtime accepted the last part but failed at turn end before applying it.
+    let mut loop_state = PumpLoopState::new(false);
+    loop_state.current_objective = "launch".into();
+    loop_state.current_attachment_ids = vec!["att-1".into()];
+    let progress = folded().parts[0].progress;
+    loop_state.in_flight_carryover = Some((digest.clone(), progress, true));
+    let mut st = ctx.state.lock().unwrap();
+    super::events::handle_turn_ended(&mut st, &mut loop_state, &ctx, &TurnOutcome::SignedOut, &[]);
+    let req = loop_state.failover_pending.unwrap();
+    assert_eq!(req.objective, "launch");
+    assert_eq!(req.attachment_ids, ["att-1"]);
+    assert_eq!(
+        ctx.store
+            .carryover()
+            .pending_carryover("emp-1")
+            .unwrap()
+            .unwrap()
+            .2,
+        Default::default()
+    );
+    let mut clean = PumpLoopState::new(false);
+    clean.in_flight_carryover = Some((digest, progress, true));
+    super::events::handle_turn_ended(&mut st, &mut clean, &ctx, &TurnOutcome::Completed, &[]);
+    assert!(!ctx.store.carryover().has_carryover("emp-1"));
 }

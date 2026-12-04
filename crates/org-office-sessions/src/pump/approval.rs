@@ -13,8 +13,8 @@ use org_supervise::StopMode;
 
 use crate::credentials::{format_rfc3339_ms, now_ms, rfc3339_now};
 use crate::preset::{decide_escalation_with_roots, EscalationDisposition};
-use crate::redact::redact_text;
 use crate::redact::sanitize::sanitize_single_line_display;
+use crate::redact::{redact_json, redact_text};
 
 use super::{PumpContext, SessionRuntimeState};
 
@@ -40,6 +40,78 @@ pub(super) fn persist_turn_update(
 pub(crate) struct PendingApprovalEntry {
     pub view: PendingApprovalView,
     pub allow_always_tool: Option<RuleTool>,
+    /// Redacted, bounded, single-line preview of the tool input (`TASK-333.42`). Kept off the
+    /// wire session view; only the owner Inbox reads it.
+    pub input_preview: Option<String>,
+}
+
+/// Longest preview of a tool's input, in characters.
+pub(crate) const INPUT_PREVIEW_MAX_CHARS: usize = 500;
+
+/// Redact again after display normalization, then bound the final preview.
+pub(crate) fn safe_preview(raw: &str, active_tokens: &[&str]) -> Option<String> {
+    let line = redact_text(
+        &sanitize_single_line_display(&redact_text(raw, active_tokens)),
+        active_tokens,
+    );
+    if line.is_empty() {
+        return None;
+    }
+    if line.chars().count() <= INPUT_PREVIEW_MAX_CHARS {
+        return Some(line);
+    }
+    let mut cut: String = line.chars().take(INPUT_PREVIEW_MAX_CHARS - 1).collect();
+    cut.push('…');
+    Some(cut)
+}
+
+/// Normalizes JSON strings and keys before structural redaction; private note bodies are excluded.
+fn display_json(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => Value::String(sanitize_single_line_display(s)),
+        Value::Array(items) => Value::Array(items.iter().map(display_json).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let key = sanitize_single_line_display(key);
+                    let value = if key.eq_ignore_ascii_case("private_note") {
+                        Value::Null
+                    } else {
+                        display_json(value)
+                    };
+                    (key, value)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Only extract an unambiguous command, following the permission policy's key selection.
+pub(crate) fn input_preview(input: &serde_json::Value, active_tokens: &[&str]) -> Option<String> {
+    use serde_json::Value;
+    if input.is_null() || input.as_object().is_some_and(|o| o.is_empty()) {
+        return None;
+    }
+    let mut commands = ["command", "cmd", "CommandLine"]
+        .into_iter()
+        .filter_map(|key| input.get(key))
+        .filter(|value| !value.is_null());
+    let raw = match (commands.next(), commands.next()) {
+        (Some(Value::String(command)), None) => command.clone(),
+        (Some(Value::Array(argv)), None) if argv.iter().all(Value::is_string) => redact_json(
+            &display_json(&redact_json(&Value::Array(argv.clone()), active_tokens)),
+            active_tokens,
+        )
+        .to_string(),
+        _ => redact_json(
+            &display_json(&redact_json(input, active_tokens)),
+            active_tokens,
+        )
+        .to_string(),
+    };
+    safe_preview(&raw, active_tokens)
 }
 
 /// Validates whether `(escalation, tool)` may insert an `allow_always` rule (`TASK-102` P2-1):
@@ -88,6 +160,9 @@ fn build_pending_approval_entry(
             requested_at: format_rfc3339_ms(now_ms()),
         },
         allow_always_tool,
+        input_preview: (!req.tool.eq_ignore_ascii_case("ExitPlanMode"))
+            .then(|| input_preview(&req.input, active_tokens))
+            .flatten(),
     }
 }
 
@@ -225,6 +300,64 @@ pub(super) fn apply_approval_resolution(
     removed
 }
 
+fn emit_stall_warning(
+    ctx: &PumpContext,
+    runtime_id: Option<String>,
+    since: Option<String>,
+    silent_for: std::time::Duration,
+) {
+    let note = serde_json::json!({
+        "type": "turn_stall_suspected",
+        "run_id": ctx.run_id,
+        "runtime_id": runtime_id,
+        "silent_ms": silent_for.as_millis() as u64,
+        "since": since,
+        "at": rfc3339_now(),
+    });
+    let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
+    org_observability::emit(
+        org_observability::Event::TurnStallSuspected,
+        &ctx.employee_id,
+        Some(&ctx.run_id),
+        "no_runtime_events",
+    );
+    eprintln!(
+        "org-office-sessions: warning: turn for {} has had no runtime progress events for {}s (run={})",
+        ctx.employee_id,
+        silent_for.as_secs(),
+        ctx.run_id
+    );
+}
+
+fn emit_turn_stalled(
+    ctx: &PumpContext,
+    runtime_id: Option<String>,
+    silent_ms: u64,
+    stalls: u32,
+    locked: bool,
+) {
+    let note = serde_json::json!({
+        "type": "turn_stalled",
+        "run_id": ctx.run_id,
+        "runtime_id": runtime_id,
+        "silent_ms": silent_ms,
+        "consecutive_stalls": stalls,
+        "stall_locked": locked,
+        "at": rfc3339_now(),
+    });
+    let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
+    org_observability::emit(
+        org_observability::Event::TurnStalled,
+        &ctx.employee_id,
+        Some(&ctx.run_id),
+        if locked {
+            "stall_locked"
+        } else {
+            "watchdog_reaped"
+        },
+    );
+}
+
 pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
     let mut state = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
     if !state.pending_approvals.is_empty() {
@@ -234,8 +367,16 @@ pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
         return false;
     }
     if !state.watchdog.is_stalled(now) {
+        if let Some(silent_for) = state.watchdog.check_stall_warning(now) {
+            let runtime_id = state.runtime_id.clone();
+            let since = state.watchdog.stall_warning_since().map(str::to_owned);
+            drop(state);
+            emit_stall_warning(ctx, runtime_id, since, silent_for);
+        }
         return false;
     }
+    let silent_ms = state.watchdog.silent_for(now).as_millis() as u64;
+    let runtime_id = state.runtime_id.clone();
     let had_approvals = !state.pending_approvals.is_empty();
     state.pending_approvals.clear();
     let locked = state.watchdog.record_stall(now);
@@ -248,6 +389,7 @@ pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
     state.last_error = Some("turn stalled and was reaped by watchdog".to_owned());
     let stalls = state.watchdog.consecutive_stalls();
     drop(state);
+    emit_turn_stalled(ctx, runtime_id, silent_ms, stalls, locked);
     if had_approvals {
         notify_approval_changed(ctx);
     }
@@ -331,6 +473,7 @@ fn settle_finalized_state(ctx: &PumpContext, cleanup_verified: bool, suspended: 
         let mut state = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
         let had = !state.pending_approvals.is_empty();
         state.pending_approvals.clear();
+        state.watchdog.clear_stall_warning();
         let _ = state.backgrounds.reap_all(rfc3339_now());
         if !cleanup_verified {
             state.state = SessionState::RecoveryRequired;

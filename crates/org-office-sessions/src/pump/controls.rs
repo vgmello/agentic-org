@@ -107,7 +107,11 @@ pub(super) fn steer(
     session: &mut Box<dyn org_agent_runtime::Session>,
     request: SteerRequest,
 ) {
-    if !loop_state.ready || !loop_state.turn_active || loop_state.interrupt_wanted {
+    if !loop_state.ready
+        || !loop_state.turn_active
+        || loop_state.interrupt_wanted
+        || loop_state.carryover.is_some()
+    {
         // No turn to steer, or it is already being interrupted: the steer runs next.
         loop_state.queue_steer_turn(&mut lock_state(ctx), request.turn);
         return;

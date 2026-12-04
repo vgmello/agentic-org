@@ -1,6 +1,6 @@
 import type { Member, OrgSnapshot, Team } from '$lib/proto';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
-import { asStrList } from '$lib/platform/http/decode';
+import { asRec, asStrList, reqStrs } from '$lib/platform/http/decode';
 import { isOpen } from './present';
 import { describeChange } from './task-history';
 import type { PrivateNote } from './private-note-types';
@@ -378,9 +378,14 @@ function mapCompletion(
 	lookup: OrgLookup,
 	updatedAt: string
 ): TaskDetail['completion'] {
-	const { final_summary: s, resolution: text } = inspect.task;
-	if (typeof s?.text === 'string')
+	const { final_summary: raw, resolution: text } = inspect.task;
+	if (raw != null) {
+		// Wire `TaskFinalSummaryWire` (crates/org-proto/src/tasks/records.rs): all four fields are
+		// required. A malformed summary is dropped, never shown half-filled.
+		const s = reqStrs(asRec(raw) ?? {}, ['text', 'at', 'by_kind', 'by_id']);
+		if (!s) return null;
 		return { text: s.text, at: s.at, by: mapEmployeeRef(s.by_id, lookup.membersById, s.by_kind) };
+	}
 	if (!text?.trim() || mapResolution(text)) return null;
 	const set = inspect.history?.findLast((e) => e.change?.resolution === text);
 	return {
@@ -418,7 +423,7 @@ export function mapTaskDetail(
 	const dependsOn = (inspect.depends_on_tasks ?? []).map(mapTaskLink);
 	const dependents = (inspect.dependent_tasks ?? []).map(mapTaskLink);
 	const canEdit = Boolean(viewer.employee);
-	const run = decodeTaskRun(inspect.run, lookup.membersById);
+	const run = decodeTaskRun(inspect.run, lookup.membersById, row.status);
 	return {
 		...row,
 		description: inspect.task.body_markdown ?? '',

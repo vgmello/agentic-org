@@ -878,6 +878,7 @@ pub(super) fn ports(snapshot: SnapshotFn) -> OfficePorts {
         external_auth: None,
         record_agent_command: None,
         waiting_messages_counter: None,
+        on_message_seen: None,
         on_agent_stop: None,
         hr_message_guard: None,
         submit: Box::new(|_, _, _| Err("none".to_owned())),
@@ -1410,6 +1411,7 @@ fn serving(
             external_auth: None,
             record_agent_command: None,
             waiting_messages_counter: None,
+            on_message_seen: None,
             on_agent_stop: None,
             hr_message_guard: None,
             submit: Box::new(move |_, _, _| {
@@ -1902,6 +1904,7 @@ fn following_with(
                 external_auth: None,
                 record_agent_command: None,
                 waiting_messages_counter: None,
+                on_message_seen: None,
                 on_agent_stop: None,
                 hr_message_guard: None,
                 submit: Box::new(|_, _, _| Err("none".to_owned())),
@@ -2411,6 +2414,7 @@ fn asking(
             external_auth: None,
             record_agent_command: None,
             waiting_messages_counter: None,
+            on_message_seen: None,
             on_agent_stop: None,
             hr_message_guard: None,
             submit: Box::new(|_, _, _| Err("none".to_owned())),
@@ -2760,6 +2764,7 @@ fn a_connection_closes_when_its_member_stops_being_bindable() {
         timeout_ms: 30_000,
         from: None,
         urgent_only: false,
+        after_seq: None,
     };
 
     // A confirmed revocation found by a call closes just as the watcher path does.
@@ -2913,6 +2918,7 @@ fn messaging_needs_a_member_binding_and_an_app_wide_one_is_not_a_member() {
         timeout_ms: 10,
         from: None,
         urgent_only: false,
+        after_seq: None,
     };
     let calls = |client: &mut Client| {
         [
@@ -2963,6 +2969,7 @@ fn a_held_wait_is_answered_when_a_message_arrives_while_the_connection_keeps_ans
         timeout_ms: 30_000,
         from: None,
         urgent_only: false,
+        after_seq: None,
     };
     let held = remy.call_later::<org_proto::msg::MsgWait>(&wait);
     // The wait is registered before anything is sent to it.
@@ -2985,6 +2992,44 @@ fn a_held_wait_is_answered_when_a_message_arrives_while_the_connection_keeps_ans
 }
 
 #[test]
+fn a_held_wait_with_after_seq_skips_older_unread_and_wakes_on_new_message() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let dir = tempfile::Builder::new().prefix("sv").tempdir().unwrap();
+    let path = dir.path().join("s.sock");
+    let (mailbox, stop, server) = messaging_server(&path);
+    let mut remy = Client::bound_as(&path, "remy");
+    let mut ada = Client::bound_as(&path, "ada");
+    // Deliver one unread message first and learn its local_seq without marking it read.
+    let org_proto::Outcome::Result(sent1) = ada.call::<MsgSend>(&send_params(11, "remy", "first"))
+    else {
+        panic!("first send failed");
+    };
+    let seq1 = sent1["local_seq"].as_u64().expect("local_seq");
+    // A cursored wait strictly after seq1 must hold (not immediately return the older unread msg).
+    let wait = MsgWaitParams {
+        timeout_ms: 30_000,
+        from: None,
+        urgent_only: false,
+        after_seq: Some(seq1),
+    };
+    let held = remy.call_later::<org_proto::msg::MsgWait>(&wait);
+    until("cursored wait is held despite older unread", || {
+        mailbox.held_waits() > 0
+    });
+    // Sending a second message immediately wakes the held wait with the new message.
+    ada.call::<MsgSend>(&send_params(12, "remy", "second"));
+    let answer = remy.answer();
+    assert_eq!(answer.id, held);
+    let org_proto::Outcome::Result(value) = answer.outcome else {
+        panic!("cursored wait did not return second message");
+    };
+    assert_eq!(value["message"]["body"], "second");
+    assert!(value["message"]["header"]["local_seq"].as_u64().unwrap() > seq1);
+    stop.store(true, Ordering::SeqCst);
+    server.join().unwrap();
+}
+
+#[test]
 fn a_bind_ends_the_held_wait_of_the_binding_before_it_with_not_bound() {
     let _spawn = crate::transfer::tests::without_process_spawn();
     let dir = tempfile::Builder::new().prefix("sv").tempdir().unwrap();
@@ -2995,6 +3040,7 @@ fn a_bind_ends_the_held_wait_of_the_binding_before_it_with_not_bound() {
         timeout_ms: 30_000,
         from: None,
         urgent_only: false,
+        after_seq: None,
     };
     let held = remy.call_later::<org_proto::msg::MsgWait>(&wait);
     until("a wait is held", || mailbox.held_waits() > 0);
@@ -3025,6 +3071,7 @@ fn a_connection_that_closes_with_waits_held_leaves_none_behind_and_the_server_st
         timeout_ms: 30_000,
         from: None,
         urgent_only: false,
+        after_seq: None,
     };
     remy.call_later::<org_proto::msg::MsgWait>(&wait);
     remy.call_later::<org_proto::msg::MsgWait>(&wait);
@@ -3051,6 +3098,7 @@ fn rebinding_gives_the_held_places_back_at_once() {
         timeout_ms: 30_000,
         from: None,
         urgent_only: false,
+        after_seq: None,
     };
     for _ in 0..MAX_HELD {
         remy.call_later::<org_proto::msg::MsgWait>(&wait);
@@ -3116,6 +3164,7 @@ fn at_most_sixteen_waits_are_held_on_a_connection() {
         timeout_ms: 30_000,
         from: None,
         urgent_only: false,
+        after_seq: None,
     };
     for _ in 0..MAX_HELD {
         remy.call_later::<org_proto::msg::MsgWait>(&wait);
@@ -3410,6 +3459,8 @@ fn a_published_event_wakes_a_follower_that_would_otherwise_sleep_its_whole_idle_
 
 fn presence(member: &str, status: &str) -> org_proto::directory::MemberPresenceChangedData {
     org_proto::directory::MemberPresenceChangedData {
+        session_mode: None,
+        external_session: None,
         member_id: member.to_owned(),
         presence: org_proto::directory::MemberPresence::Offline,
         last_seen_at: "2026-11-09T12:00:00.000Z".to_owned(),
@@ -3573,6 +3624,7 @@ fn wait_params() -> MsgWaitParams {
         timeout_ms: 30_000,
         from: None,
         urgent_only: false,
+        after_seq: None,
     }
 }
 
@@ -3674,6 +3726,8 @@ fn a_subscription_ends_when_its_person_stops_being_bindable() {
     // Whatever happens now is not pushed to pat.
     ada.call::<MsgSend>(&send_params(71, "remy", "unseen"));
     live.publish_presence(org_proto::directory::MemberPresenceChangedData {
+        session_mode: None,
+        external_session: None,
         member_id: "X".into(),
         presence: org_proto::directory::MemberPresence::Offline,
         last_seen_at: "2026-11-09T12:00:00.000Z".into(),
@@ -3908,6 +3962,7 @@ fn her_run_for_a_deactivated_member_gets_no_whoami_wait_or_subscription() {
                 timeout_ms: 1,
                 from: None,
                 urgent_only: false,
+                after_seq: None,
             },
         )
         .unwrap()

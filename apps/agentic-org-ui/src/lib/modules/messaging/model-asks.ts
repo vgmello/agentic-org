@@ -65,8 +65,8 @@ export function answerWords(m: ChatMessage, ctx: ChatContext): string | undefine
 }
 
 export const appOnly = (m: ChatMessage, ctx: ChatContext): boolean =>
-	(m.kind === 'request' && (m.addressed_to === ctx.owner || !!m.approval)) ||
-	(m.kind === 'handoff' && m.addressed_to === ctx.owner);
+	(m.kind === 'request' && (m.addressed_to === ctx.orgOwner || !!m.approval)) ||
+	(m.kind === 'handoff' && m.addressed_to === ctx.orgOwner);
 
 export function outcomeWords(
 	m: ChatMessage,
@@ -139,6 +139,21 @@ function browseAction(c: Conversation, viewer: string, member: boolean): BrowseR
 	if (c.auto) return 'none';
 	if (c.access === 'invite') return c.invite_requests?.includes(viewer) ? 'requested' : 'request';
 	return 'join';
+}
+
+/** What a viewer who is not in a conversation sees: the owner's read-only banner, or (anyone else) how to get in. */
+export interface NonMemberView {
+	owner: boolean;
+	action: BrowseRow['action'];
+}
+
+export function nonMemberView(ctx: ChatContext, c: Conversation): NonMemberView | undefined {
+	if (isMember(c, ctx.actor)) return undefined;
+	if (ctx.actor === ctx.orgOwner) return { owner: true, action: 'none' };
+	return {
+		owner: false,
+		action: c.kind === 'channel' ? browseAction(c, ctx.actor, false) : 'none'
+	};
 }
 
 export function browseChannels(

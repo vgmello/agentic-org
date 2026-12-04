@@ -1,4 +1,6 @@
 import { render } from 'svelte/server';
+import { createRawSnippet } from 'svelte';
+import SafeMarkdown from '$lib/components/SafeMarkdown.svelte';
 import { describe, expect, it } from 'vitest';
 import type { OfficeInfo, WorkItemSummary } from '$lib/proto';
 import type { AgentBudgets, OrganizationCost } from '$lib/modules/costs/types';
@@ -198,7 +200,8 @@ describe('Home Prototype Parity (TASK-262)', () => {
 				who: { id: 'ada', name: 'Ada', kind: 'agent' },
 				why: 'Staging is ready in both EU and US.',
 				created_at: '2026-11-27T11:00:00Z',
-				actions: ['reply'],
+				actions: ['reply', 'dismiss'],
+				open: { path: '/chat?m=q-1', label: 'Open' },
 				state: 'open'
 			},
 			{
@@ -233,7 +236,8 @@ describe('Home Prototype Parity (TASK-262)', () => {
 			onCancelDeny: noop,
 			onOpenReply: noop,
 			onSubmitReply: noop,
-			onCancelReply: noop
+			onCancelReply: noop,
+			onInline: async () => {}
 		};
 
 		// Question offers Answer… button
@@ -241,6 +245,7 @@ describe('Home Prototype Parity (TASK-262)', () => {
 			props: { ...baseProps, decision: question }
 		});
 		expect(qDefault.body).toContain('Answer…');
+		expect(qDefault.body).not.toContain('Answer in Chat');
 
 		// Replying mode renders inline SpotlightReplyBox
 		const qReplying = render(SpotlightActionBar, {
@@ -418,8 +423,8 @@ describe('Home Prototype Parity (TASK-262)', () => {
 					who: { id: 'ada', name: 'Ada', kind: 'agent' },
 					why: 'Review thread context.',
 					created_at: '2026-11-27T11:30:00Z',
-					actions: [],
-					open: { path: '/chat/general', label: 'Open conversation' },
+					actions: ['dismiss'],
+					open: { path: '/chat?m=chat-1', label: 'Open' },
 					state: 'open'
 				},
 				{
@@ -453,13 +458,17 @@ describe('Home Prototype Parity (TASK-262)', () => {
 			onCancelDeny: noop,
 			onOpenReply: noop,
 			onSubmitReply: noop,
-			onCancelReply: noop
+			onCancelReply: noop,
+			onInline: async () => {}
 		};
 
 		const chatRender = render(SpotlightActionBar, {
 			props: { ...baseProps, decision: chatDecision }
 		});
-		expect(chatRender.body).toContain('Open in Chat');
+		expect(chatRender.body).toContain('Answer in Chat');
+		expect(chatRender.body).toContain('class="exec-cta min-h-9"');
+		expect(chatRender.body).toContain('Dismiss');
+		expect(chatRender.body).toContain('class="skip-btn');
 		expect(chatRender.body).not.toContain('Review in Inbox');
 
 		const projRender = render(SpotlightActionBar, {
@@ -478,8 +487,34 @@ describe('Home Prototype Parity (TASK-262)', () => {
 		expect(emptySpark.body).not.toContain('home-throughput-sparkline');
 	});
 
+	it('renders safe detail Markdown with inline host warnings and search marks', () => {
+		const body = render(SafeMarkdown, {
+			props: {
+				body: '**Strong**\n\n- One\n- Two\n\n> Quote\n\n[https://shown.example](https://actual.example) [Blocked](javascript:alert(1))'
+			}
+		}).body;
+		expect(body).toContain('<strong>');
+		expect(body).toContain('<ul');
+		expect(body).toContain('<blockquote');
+		expect(body).toContain('Quote');
+		expect(body).toContain('href="https://actual.example/"');
+		expect(body).toContain(' (opens actual.example)');
+		expect(body).not.toContain('href="javascript:');
+		expect(body).not.toContain('space-y-2 whitespace-pre-wrap');
+		const highlighted = render(SafeMarkdown, {
+			props: {
+				body: '**needle**',
+				highlighted: createRawSnippet<[string]>(() => ({ render: () => '<mark>needle</mark>' }))
+			}
+		}).body;
+		expect(highlighted).toContain('<mark>needle</mark>');
+	});
+
 	it('renders HomeDayOne empty-org CTAs and cleared-in-session receipt state with h3 when nested', () => {
-		const dayOne = render(HomeDayOne, { props: { isDayOne: true } });
+		const dayOne = render(HomeDayOne, { props: { isDayOne: true, canManageMembers: true } });
+		const plainMember = render(HomeDayOne, { props: { isDayOne: true } });
+		expect(plainMember.body).toContain('Create first project');
+		expect(plainMember.body).not.toContain('Hire first agent');
 		expect(dayOne.body).toContain('<h2');
 		expect(dayOne.body).toContain('Launch your organization');
 		expect(dayOne.body).toContain('Create first project');

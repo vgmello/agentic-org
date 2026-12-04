@@ -187,6 +187,7 @@ define_ops!(
     EnsureChiefOfStaff => "organization.ensure_chief_of_staff",
     SetOrganizationDefaultDod => "organization.set_default_dod",
     SetProjectDefaultDod => "organization.set_project_default_dod",
+    RenameHandle => "organization.rename_handle",
 );
 
 /// Which rule refused an admitted change, as the wire contract names its codes.
@@ -209,6 +210,8 @@ pub enum RejectCode {
 pub struct OrgRejection {
     pub code: RejectCode,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
 }
@@ -272,6 +275,22 @@ pub(crate) fn reject<T>(code: RejectCode, message: impl Into<String>) -> Result<
     let rejection = OrgRejection {
         code,
         message: message.into(),
+        field: None,
+        hint: None,
+    };
+    Err(Refusal::rejected(reply(&rejection)))
+}
+
+/// Like [`reject`], attributing the refusal to the offending wire input field.
+pub(crate) fn reject_field<T>(
+    code: RejectCode,
+    field: &'static str,
+    message: impl Into<String>,
+) -> Result<T, Refusal> {
+    let rejection = OrgRejection {
+        code,
+        message: message.into(),
+        field: Some(field.to_owned()),
         hint: None,
     };
     Err(Refusal::rejected(reply(&rejection)))
@@ -286,6 +305,7 @@ pub(crate) fn reject_with_hint<T>(
     let rejection = OrgRejection {
         code,
         message: message.into(),
+        field: None,
         hint: Some(hint.into()),
     };
     Err(Refusal::rejected(reply(&rejection)))

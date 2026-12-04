@@ -7,4 +7,6 @@
 	provideAttachmentOrgId(() => data.connection.organization.id);
 </script>
 
-<ChatWorkspace organizationId={data.connection.organization.id} snapshot={data.snapshot} />
+{#key data.connection.organization.id}
+	<ChatWorkspace organizationId={data.connection.organization.id} snapshot={data.snapshot} />
+{/key}

@@ -43,16 +43,68 @@ pub(super) async fn revalidate_and_resolve_hq(
     find_hq_office(list, org_id)
 }
 
-fn find_hq_office(list: host_org::ListResult, org_id: &str) -> Result<String, Failure> {
+/// Resolves a specific office belonging to `org_id`, or the organization's HQ office when
+/// `requested_office_id` is `None`, after validating the caller's session.
+pub(super) async fn resolve_target_office(
+    api: &SessionApi,
+    pair: CallerAuth,
+    org_id: &str,
+    requested_office_id: Option<&str>,
+) -> Result<String, Failure> {
+    api.validate_async(pair).await?;
+    let list = api
+        .host
+        .request_async::<host_org::List>(&host_org::ListParams {
+            auth: api.auth(&pair),
+        })
+        .await?;
+    find_target_office(list, org_id, requested_office_id)
+}
+
+/// As [`resolve_target_office`], after revalidating the session with the host (the retry after a
+/// stale grant).
+pub(super) async fn revalidate_and_resolve_target_office(
+    api: &SessionApi,
+    pair: CallerAuth,
+    org_id: &str,
+    requested_office_id: Option<&str>,
+) -> Result<String, Failure> {
+    api.revalidate_session_async(pair).await?;
+    let list = api
+        .host
+        .request_async::<host_org::List>(&host_org::ListParams {
+            auth: api.auth(&pair),
+        })
+        .await?;
+    find_target_office(list, org_id, requested_office_id)
+}
+
+fn find_target_office(
+    list: host_org::ListResult,
+    org_id: &str,
+    requested_office_id: Option<&str>,
+) -> Result<String, Failure> {
     let org = list
         .organizations
         .into_iter()
         .find(|org| org.id == org_id)
         .ok_or(Failure::NotFound)?;
+    if let Some(target_id) = requested_office_id {
+        return org
+            .offices
+            .iter()
+            .find(|office| office.id == target_id)
+            .map(|office| office.id.clone())
+            .ok_or(Failure::NotFound);
+    }
     org.offices
         .iter()
         .find(|office| office.role == org_proto::OfficeRole::Hq)
         .or_else(|| org.offices.first())
         .map(|office| office.id.clone())
         .ok_or(Failure::Unavailable)
+}
+
+fn find_hq_office(list: host_org::ListResult, org_id: &str) -> Result<String, Failure> {
+    find_target_office(list, org_id, None)
 }

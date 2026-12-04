@@ -63,7 +63,7 @@ export function describeCopilotFailure(error: AppError): { title: string; hint: 
 		case 'copilot_unavailable':
 			return {
 				title: "The copilot isn't available",
-				hint: 'No agent runtime is set up on this Mac. You can still write it yourself.'
+				hint: 'No agent runtime is set up on this computer. You can still write it yourself.'
 			};
 		case 'copilot_failed':
 			return {

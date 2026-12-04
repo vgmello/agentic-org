@@ -3,9 +3,20 @@
 	import Check from '@lucide/svelte/icons/check';
 	import GeneralPanel from '$lib/modules/settings/features/general/GeneralPanel.svelte';
 	import { pageTitle } from '$lib/nav';
-	import { UI_THEMES, uiPrefs, type UiTheme } from '$lib/platform/workspace/ui-preferences.svelte';
+	import {
+		UI_FONTS,
+		UI_THEMES,
+		uiPrefs,
+		type UiFontStyle,
+		type UiTheme
+	} from '$lib/platform/workspace/ui-preferences.svelte';
 
 	let { data } = $props();
+
+	function selectFont(font: UiFontStyle) {
+		uiPrefs.setFontStyle(font);
+		toast.success(`Font switched to ${UI_FONTS.find((f) => f.id === font)?.label ?? font}.`);
+	}
 
 	const isCozyTheme = $derived(uiPrefs.theme === 'cozy');
 
@@ -66,8 +77,8 @@
 	<div class="max-w-4xl">
 		<h3 id="settings-theme-h" class="text-base/7 font-semibold text-fg">Appearance &amp; Theme</h3>
 		<p class="mt-1 max-w-3xl text-sm/6 text-fg-muted">
-			Choose between Ocean, Classic, Graphite, Graphite Light, Cozy Glass, Report (Modern 2D Day),
-			or Report Night. Saved on this browser.
+			Choose between Ocean, Classic, Graphite, Cozy Glass, Report (Modern 2D Day), or Report Night.
+			Saved on this browser.
 		</p>
 
 		<div
@@ -112,6 +123,28 @@
 				</button>
 			{/each}
 		</div>
+
+		<fieldset class="mt-6" data-testid="font-style-group">
+			<legend class="text-sm/6 font-semibold text-fg">Font</legend>
+			<p class="mt-0.5 text-xs/5 text-fg-muted">Saved on this browser.</p>
+			<div class="mt-2 flex flex-wrap gap-3">
+				{#each UI_FONTS as option (option.id)}
+					<label
+						class="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-line-subtle px-4 py-2 text-sm/6 text-fg has-[:checked]:border-focus has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus"
+					>
+						<input
+							type="radio"
+							name="font-style"
+							value={option.id}
+							checked={uiPrefs.fontStyle === option.id}
+							data-testid="font-option-{option.id}"
+							onchange={() => selectFont(option.id)}
+						/>
+						{option.label}
+					</label>
+				{/each}
+			</div>
+		</fieldset>
 
 		<div
 			class={[

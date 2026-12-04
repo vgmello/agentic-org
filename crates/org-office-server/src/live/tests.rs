@@ -7,6 +7,8 @@ use super::*;
 
 fn presence(member: &str, status: &str) -> MemberPresenceChangedData {
     MemberPresenceChangedData {
+        session_mode: None,
+        external_session: None,
         member_id: member.to_owned(),
         presence: MemberPresence::Offline,
         last_seen_at: "2026-11-09T12:00:00.000Z".to_owned(),

@@ -19,6 +19,7 @@ import {
 	answerWords,
 	applyMention,
 	appOnly,
+	chatContext,
 	chatHref,
 	collapse,
 	composerState,
@@ -27,9 +28,12 @@ import {
 	foldedWords,
 	locate,
 	mentionAt,
+	nameOf,
+	nonMemberView,
 	mentionOptions,
 	mentionsOf,
 	needsYou,
+	othersThan,
 	parseChatLocation,
 	parseSearch,
 	parseSlash,
@@ -679,5 +683,88 @@ describe('mentions of the owner', () => {
 	it('the sample org has the owner under the handle owner', () => {
 		expect(org.members.find((m) => m.owner)?.id).toBe('you');
 		expect(ctx.members.find((m) => m.owner)?.handle).toBe('owner');
+	});
+});
+
+describe('a channel the viewer is not in', () => {
+	const s = fresh();
+	const channel = channelNamed(s, 'design-crit');
+	const member = ctxAs('sam');
+	const asOwner = ctxAs('you');
+	it('the owner sees the read-only banner and no Join', () => {
+		expect(channel.members).not.toContain('you');
+		expect(nonMemberView(asOwner, channel)).toEqual({ owner: true, action: 'none' });
+		expect(composerState(s, asOwner, channel, true)).toMatchObject({
+			canWrite: false,
+			note: expect.stringMatching(/^Reading as the owner/)
+		});
+	});
+	it('a plain member sees Join (or Request), never the owner banner, and cannot write', () => {
+		expect(member.orgOwner).toBe('you');
+		expect(channel.members).not.toContain('sam');
+		const open = { ...channel, access: 'open' as const };
+		expect(nonMemberView(member, open)).toEqual({ owner: false, action: 'join' });
+		expect(composerState(s, member, open, true)).toEqual({
+			canWrite: false,
+			note: 'Join this channel to write here.',
+			wakes: []
+		});
+		const invite = { ...channel, access: 'invite' as const };
+		expect(nonMemberView(member, invite)).toEqual({ owner: false, action: 'request' });
+		expect(composerState(s, member, invite, true).note).not.toMatch(/owner/i);
+		expect(nonMemberView(member, { ...invite, invite_requests: ['sam'] })?.action).toBe(
+			'requested'
+		);
+	});
+	it('a member of the channel sees neither', () => {
+		expect(nonMemberView(ctxAs('sam'), { ...channel, members: ['sam'] })).toBeUndefined();
+	});
+});
+
+describe('offboarded directory members and blank ids (TASK-438)', () => {
+	it('returns empty string for blank ids so AskCard without addressed_to does not say Former member', () => {
+		expect(nameOf(ctx, '')).toBe('');
+		expect(nameOf(ctx, '   ')).toBe('');
+	});
+
+	it('keeps former directory members readable in names/titles while excluding them from active pickers and DM replies', () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const withFormer = chatContext(org, {
+			now: NOW,
+			actor: 'you',
+			directory: [
+				{
+					id: FORMER_UUID,
+					kind: 'agent',
+					name: 'Tess Admin',
+					handle: 'tess-admin',
+					former: true
+				}
+			]
+		});
+		const dm = {
+			id: 'c-dm-former',
+			kind: 'dm' as const,
+			members: ['you', FORMER_UUID],
+			created_at: NOW
+		};
+		const channel = {
+			id: 'c-chan-former',
+			kind: 'channel' as const,
+			name: 'general',
+			members: ['you', 'sam', FORMER_UUID],
+			created_at: NOW
+		};
+		const state = fresh();
+		expect(nameOf(withFormer, FORMER_UUID)).toBe('Tess Admin');
+		expect(titleOf(dm, withFormer, 'you')).toBe('Tess Admin');
+		expect(othersThan(withFormer.members, 'you').some((m) => m.id === FORMER_UUID)).toBe(false);
+		expect(mentionOptions(withFormer, channel, 'tess').some((o) => o.handle === 'tess-admin')).toBe(
+			false
+		);
+		expect(composerState(state, withFormer, dm, true)).toMatchObject({
+			canWrite: false,
+			note: 'Tess Admin was offboarded.'
+		});
 	});
 });

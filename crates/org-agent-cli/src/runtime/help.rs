@@ -285,6 +285,11 @@ fn durable_help(command: &Command) -> Option<&'static str> {
 pub const OPERATOR_HIRE_INSTANCE_HINT: &str =
     "Use --instance <instance> to select the host instance. --name sets the agent display name.";
 
+/// Next-action guidance emitted for external (BYOA) agents on `agent-os login`,
+/// `agentic-org agent bind`, and `agent-os context` (never for managed agents, which the office
+/// wakes automatically) (`TASK-333.69`).
+pub const EXTERNAL_WATCH_NEXT_ACTION: &str = "Run `agent-os msg watch` in the background (Claude Code: start it with Monitor; or use `agent-os msg watch --once` for one coalesced burst) so new messages and assignments reach you without polling.";
+
 fn augment_command_help(
     guidance: &Guidance,
     program: &str,

@@ -6,7 +6,30 @@ use org_proto::ErrorCode;
 use super::schema::{READ_ERRORS, TEAM_TYPE, WRITE_ERRORS};
 use crate::shared::{ENTITY_OP_OUTPUT, POSITION_FIELDS};
 
+const SESSION_MODE: Type = Type::Enum(&["external", "office_managed", "local_human"]);
+const EXTERNAL_SESSION: Type = Type::Object(&[
+    Field::optional("harness", Type::String, "External harness"),
+    Field::required("connected_office_id", Type::String, "Connected office ID"),
+    Field::required(
+        "connected_office_name",
+        Type::String,
+        "Connected office name",
+    ),
+    Field::required(
+        "lease_state",
+        Type::Enum(&["active", "expiring", "expired"]),
+        "Lease state",
+    ),
+    Field::required("lease_expires_at", Type::String, "Lease expiry"),
+]);
+
 const MEMBER_SUMMARY_FIELDS: &[Field] = &[
+    Field::optional("session_mode", SESSION_MODE, "Session mode"),
+    Field::optional(
+        "external_session",
+        EXTERNAL_SESSION,
+        "External session summary",
+    ),
     Field::required("id", Type::String, "Employee ID"),
     Field::required(
         "kind",
@@ -78,6 +101,12 @@ const DIRECTORY_LIST_INPUT: &[Field] = &[
 ];
 
 const DIRECTORY_LIST_CARD_FIELDS: &[Field] = &[
+    Field::optional("session_mode", SESSION_MODE, "Session mode"),
+    Field::optional(
+        "external_session",
+        EXTERNAL_SESSION,
+        "External session summary",
+    ),
     Field::required("id", Type::String, "Employee ID"),
     Field::required("name", Type::String, "Display name"),
     Field::optional("handle", Type::String, "Addressing handle"),
@@ -127,22 +156,51 @@ const MEMBER_SET_MAY_HIRE_INPUT: &[Field] = &[
     ),
 ];
 
+const MEMBER_RENAME_HANDLE_INPUT: &[Field] = &[
+    Field::required("member", Type::String, "Employee UUIDv7"),
+    Field::required(
+        "handle",
+        Type::String,
+        "New handle, never used before in the organization",
+    ),
+];
+
 /// The `member` rows.
-pub const MEMBER_COMMANDS: &[Command] = &[Command {
-    resource: "member",
-    verb: "set-hiring",
-    summary: "Grant or revoke hiring authority",
-    call: "member.set_may_hire",
-    kind: Kind::Write {
-        ack: Ack::Durable,
-        if_match: IfMatch::Required,
+pub const MEMBER_COMMANDS: &[Command] = &[
+    Command {
+        resource: "member",
+        verb: "set-hiring",
+        summary: "Grant or revoke hiring authority",
+        call: "member.set_may_hire",
+        kind: Kind::Write {
+            ack: Ack::Durable,
+            if_match: IfMatch::Required,
+        },
+        input: MEMBER_SET_MAY_HIRE_INPUT,
+        content_field: None,
+        output: ENTITY_OP_OUTPUT,
+        errors: WRITE_ERRORS,
+        example: Example {
+            input: r#"{"member":"0193a5c0-0000-7000-8000-000000000051","allow":true}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000051","revision":7,"generation":11}"#,
+        },
     },
-    input: MEMBER_SET_MAY_HIRE_INPUT,
-    content_field: None,
-    output: ENTITY_OP_OUTPUT,
-    errors: WRITE_ERRORS,
-    example: Example {
-        input: r#"{"member":"0193a5c0-0000-7000-8000-000000000051","allow":true}"#,
-        output: r#"{"id":"0193a5c0-0000-7000-8000-000000000051","revision":7,"generation":11}"#,
+    Command {
+        resource: "member",
+        verb: "rename",
+        summary: "Rename a member's handle in place",
+        call: "member.rename_handle",
+        kind: Kind::Write {
+            ack: Ack::Durable,
+            if_match: IfMatch::Required,
+        },
+        input: MEMBER_RENAME_HANDLE_INPUT,
+        content_field: None,
+        output: ENTITY_OP_OUTPUT,
+        errors: WRITE_ERRORS,
+        example: Example {
+            input: r#"{"member":"0193a5c0-0000-7000-8000-000000000051","handle":"vega"}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000051","revision":8,"generation":12}"#,
+        },
     },
-}];
+];

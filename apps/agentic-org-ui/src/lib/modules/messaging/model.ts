@@ -15,7 +15,7 @@ export {
 	nameOf,
 	needsYou,
 	presenceOf,
-	withPresence,
+	withChatPresence,
 	repliesTo,
 	sidebar,
 	threadsOf,
@@ -36,11 +36,13 @@ export {
 	applyMention,
 	cannotRunFor,
 	cannotRunWords,
+	othersThan,
 	composerState,
 	mentionAt,
 	mentionOptions,
 	parseSlash,
 	remindDelay,
+	sendsOnKey,
 	slashSuggestions,
 	turnInto,
 	wakesFor,
@@ -58,12 +60,14 @@ export {
 	collapse,
 	deadlineWords,
 	handoffOutcome,
+	nonMemberView,
 	outcomeWords,
 	pinsIn,
 	requiredWords,
 	waitingFor,
 	type BrowseRow,
-	type DeadlineWords
+	type DeadlineWords,
+	type NonMemberView
 } from './model-asks';
 export {
 	activityRows,

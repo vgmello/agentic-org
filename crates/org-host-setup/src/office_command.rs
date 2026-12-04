@@ -42,7 +42,7 @@ Use when: finding office IDs, HQ/satellite roles, or checking live readiness and
 restart <office_id> [--login <login>] [--name <instance>] [--json]\n      \
 Restart an offline or unavailable office (requires administrator or organization owner)\n      \
 Use when: recovering an offline or crashed office without restarting the whole host.\n  \
-invite <office_name> --address <host:port> [--address <host:port>...] [--org <org_id>] [--ttl <secs>] [--re-enroll-office <office_id>] [--login <login>] [--name <instance>] [--json]\n      \
+invite <office_name> [--address <host:port>...] [--org <org_id>] [--ttl <secs>] [--re-enroll-office <office_id>] [--login <login>] [--name <instance>] [--json]\n      \
 Create a one-time satellite office invitation on HQ (owner-only)\n      \
 Use when: starting satellite enrollment from HQ (or re-enrollment with --re-enroll-office).\n  \
 invitations [--org <org_id>] [--login <login>] [--name <instance>] [--json]\n      \

@@ -75,7 +75,7 @@
 	const unreadThreads = $derived(bar.threads.reduce((n, t) => n + t.new_replies, 0));
 	let findQuery = $state('');
 	const trimmedFind = $derived(findQuery.trim().toLowerCase());
-	const filtered = $derived(filterChatSidebar(bar, ctx.members, findQuery));
+	const filtered = $derived(filterChatSidebar(bar, ctx.members, findQuery, ctx.actor));
 	function handleFindKeydown(event: KeyboardEvent) {
 		if (event.isComposing) return;
 		if (event.key === 'Escape' && findQuery) {

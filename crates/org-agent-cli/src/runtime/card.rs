@@ -43,6 +43,13 @@ pub(crate) fn card_value(card: &DirectoryCard) -> Value {
         map.insert("role_title".into(), json!(title));
     }
     map.insert("presence".into(), json!(card.presence));
+    if let Some(mode) = card.session_mode {
+        map.insert("session_mode".into(), json!(mode));
+    }
+    if let Some(external) = &card.external_session {
+        map.insert("external_session".into(), json!(external));
+    }
+    map.insert("revision".into(), json!(card.revision));
     map.insert("teams".into(), Value::Array(teams));
     Value::Object(map)
 }

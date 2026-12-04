@@ -8,9 +8,7 @@
 	import { shellApi } from '$lib/modules/shell/api';
 	import { memberPresence as presence } from '$lib/platform/auth/presence-api';
 	import {
-		type CommandEnv,
 		browseChannels,
-		chatContext,
 		composerState,
 		conversationView,
 		inMainTimeline,
@@ -19,10 +17,9 @@
 		parseSearch,
 		searchMessages,
 		sidebar,
-		titleOf,
 		typingWords,
 		unreadIn,
-		withPresence,
+		withChatPresence,
 		type ChatMessage,
 		type ChatSnapshot,
 		type ChatView
@@ -30,8 +27,8 @@
 	import { ChatSidebar } from '$lib/modules/messaging/ui';
 	import type { OrgSnapshot } from '$lib/proto';
 	import { chatApi, sender } from '../../api';
-	import { conversationSubtitle, copyFreshness, linkedThreadIn, urlLocation } from '../../helpers';
-	import type { ChatPanelKind, PendingMessage } from '../../types';
+	import { conversationSubtitle, copyFreshness, linkedThreadIn } from '../../helpers';
+	import type { PendingMessage } from '../../types';
 	import { ChatLocationController } from './chat-location.svelte';
 	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
 	import { createChatSnapshotLoader } from './chat-loader';
@@ -42,25 +39,40 @@
 		linkedThreadErrorFor,
 		needsLinkedThread
 	} from './chat-linked-thread';
-	import { removeChatConversation } from './chat-snapshot';
-	import { findNewMarkerMessageId, scrollMessageIntoView } from './chat-workspace-helpers';
+	import {
+		AcceptedMessageBuffer,
+		removeChatConversation,
+		settlePending,
+		viewerChatContext
+	} from './chat-snapshot';
+	import {
+		chatCommandEnv,
+		chatViewChanged,
+		chatViewTitle,
+		findNewMarkerMessageId,
+		findThreadAnchorHighlight,
+		resolveChatHistoryTarget,
+		resolveChatPanelKind,
+		scrollMessageIntoView
+	} from './chat-workspace-helpers';
 	import ChatConversationColumn from './ChatConversationColumn.svelte';
 	import ChatSidePanels from './ChatSidePanels.svelte';
 	import ChatWorkspaceDialogs from './ChatWorkspaceDialogs.svelte';
-
 	let { organizationId, snapshot }: { organizationId: string; snapshot: OrgSnapshot } = $props();
 
 	const componentId = $props.id();
 	const conversationsId = `${componentId}-conversations`;
 	const send = $derived(sender(organizationId));
-	let chat = $state.raw<ChatSnapshot | undefined>();
+	let chat = $state.raw<ChatSnapshot | undefined>(
+		untrack(() => chatApi.cachedSnapshot?.(organizationId))
+	);
 	let loadError = $state<string | undefined>();
 	let now = $state(new Date().toISOString());
 	let inboxCount = $state<number | undefined>();
 	let checkingLinkedThread = $state(false);
-	const ctx = $derived(chatContext(snapshot, { now, directory: chat?.directory }));
+	const ctx = $derived(viewerChatContext(organizationId, snapshot, now, chat?.directory));
 	const cannotRun = $derived(chat?.cannot_run ?? []);
-	const chatState = $derived(chat && withPresence(chat.state, presence.words(organizationId)));
+	const chatState = $derived(chat && withChatPresence(chat.state, presence.words(organizationId)));
 	const rows = $derived(chat ? messageRows(chat.state, ctx) : undefined);
 	const bar = $derived(chatState ? sidebar(chatState, ctx) : undefined);
 	const officeRunning = $derived(chat?.office_running ?? true);
@@ -69,7 +81,7 @@
 	let compactPanels = $state(false);
 	let conversationEl = $state<HTMLElement | undefined>();
 	let panel = $state<{ focusClose: () => void } | undefined>();
-	let dialogs = $state<{ dismissOpenDialogs: () => void } | undefined>();
+	let dialogs = $state<ChatWorkspaceDialogs | undefined>();
 	let query = $state('');
 	let readMarker = $state<string | undefined>();
 	let showMuted = $state(false);
@@ -83,7 +95,7 @@
 	let pending = $state<PendingMessage[]>([]);
 	const ui: ChatOverlayController = new ChatOverlayController({
 		getCompactPanels: () => compactPanels,
-		getPanelKind: (): ChatPanelKind | undefined => panelKind,
+		getPanelKind: () => panelKind,
 		getOfficeRunning: () => officeRunning,
 		getConversationEl: () => conversationEl,
 		getListEl: () => listEl,
@@ -155,16 +167,9 @@
 	);
 	const channelRowLive = (message: ChatMessage): 'off' | undefined =>
 		root && message.thread_root_id === root.id ? 'off' : undefined;
-	const panelKind: ChatPanelKind | undefined = $derived(
-		shownRoot && conversation
-			? 'thread'
-			: ui.showMembers && conversation
-				? 'members'
-				: ui.showPins && conversation
-					? 'pins'
-					: undefined
+	const panelKind = $derived(
+		resolveChatPanelKind(conversation, shownRoot, ui.showMembers, ui.showPins)
 	);
-
 	$effect(() => {
 		const target = panel;
 		if (!compactPanels || !panelKind || !target) return;
@@ -182,7 +187,6 @@
 			});
 		});
 	});
-
 	const compose = $derived(
 		conversation && chatState
 			? composerState(chatState, ctx, conversation, officeRunning, cannotRun)
@@ -195,60 +199,48 @@
 		chatState && searching ? searchMessages(chatState, ctx, parseSearch(query)) : []
 	);
 	const subtitle = $derived(conversation ? conversationSubtitle(conversation, snapshot) : '');
-	const viewTitle = $derived(
-		searching
-			? 'Search'
-			: view.type === 'mentions'
-				? 'Mentions'
-				: view.type === 'threads'
-					? 'Threads'
-					: conversation
-						? titleOf(conversation, ctx, ctx.owner)
-						: 'Chat'
-	);
+	const viewTitle = $derived(chatViewTitle(searching, view, conversation, ctx));
 	const pendingHere = $derived(pending.filter((p) => inMainTimeline(p, conversation)));
-	const env = $derived<CommandEnv>({
-		projects: (snapshot.projects ?? []).map((p) => ({ id: p.id, name: p.name })),
-		members: ctx.members,
-		conversationTitle:
-			conversation && chatState ? titleOf(conversation, ctx, ctx.owner) : 'this conversation'
-	});
+	const env = $derived(chatCommandEnv(snapshot, ctx, conversation, chatState));
 	const browseRows = $derived(
 		chatState ? browseChannels(chatState, ctx, snapshot.projects ?? [], snapshot.teams) : []
 	);
-
 	let mounted = false;
+	const acceptedBuffer = new AcceptedMessageBuffer();
+	const syncInboxCount = () =>
+		void shellApi.navigation(organizationId).then(
+			(n) => (mounted ? (inboxCount = n.inboxOpen ?? undefined) : undefined),
+			() => (mounted ? (inboxCount = undefined) : undefined)
+		);
+	const handleQueryChange = (value: string) => {
+		const enteringSearch = value.trim() !== '' && !searching;
+		location.changeQuery(value);
+		if (enteringSearch && started) void load();
+	};
 	const loader = createChatSnapshotLoader({
 		chatApi,
 		getOrganizationId: () => organizationId,
 		getLinkedThread: () => linkedThreadIn(location.search),
+		getHistoryTarget: () => resolveChatHistoryTarget(location.search, view, searching, started),
 		onCheckingLinkedThread: (checking) => (checkingLinkedThread = checking),
 		getSnapshot: () => chat,
 		onConversationDenied: (id) => {
 			if (chat) chat = removeChatConversation(chat, id);
 			pending = pending.filter((message) => message.conversation_id !== id);
+			acceptedBuffer.dropConversation(id);
 		},
 		onSnapshot: (snap, nowIso) => {
 			now = nowIso;
-			chat = snap;
+			chat = acceptedBuffer.merge(snap);
+			pending = settlePending(pending, chat.state.messages);
 			loadError = undefined;
 			if (mounted && !started && snap.state) {
 				location.openFromUrl();
 				started = true;
-				shellApi.navigation(organizationId).then(
-					(n) => (mounted ? (inboxCount = n.inboxOpen ?? undefined) : undefined),
-					() => (mounted ? (inboxCount = undefined) : undefined)
-				);
+				void syncInboxCount();
 			} else if (mounted && ui.threadRoot) {
-				const anchor = urlLocation(location.search).message;
-				if (
-					anchor &&
-					ui.highlight !== anchor &&
-					snap.state.messages.some(
-						(message) => message.id === anchor && message.conversation_id === viewId
-					)
-				)
-					ui.highlight = anchor;
+				const anchor = findThreadAnchorHighlight(location.search, ui.highlight, snap, viewId);
+				if (anchor) ui.highlight = anchor;
 			}
 		},
 		onError: (msg) => (loadError = msg)
@@ -261,6 +253,10 @@
 		syncCompactPanels();
 		media.addEventListener('change', syncCompactPanels);
 		location.openFromUrl();
+		if (chat?.state && !started) {
+			started = true;
+			void syncInboxCount();
+		}
 		// No timer: the loader's live stream reloads on change/resync and resumes from cursors after a gap.
 		void load();
 		return () => {
@@ -271,16 +267,15 @@
 			media.removeEventListener('change', syncCompactPanels);
 		};
 	});
-
 	$effect(() => {
 		const search = page.url.search;
 		const pending = location.pending;
 		untrack(() => {
-			if (location.routeChanged(search, pending) && linkedTargetPending) void load();
+			if (location.routeChanged(search, pending) && (!pending || linkedTargetPending)) void load();
 		});
 	});
-
 	function select(next: ChatView, navigate = true) {
+		const changed = chatViewChanged(view, next);
 		if (navigate) location.cancel();
 		ui.resetForViewChange();
 		query = '';
@@ -288,11 +283,11 @@
 		showMuted = false;
 		openDigest = undefined;
 		readMarker = next.type === 'conversation' ? chatState?.read_at[next.id] : undefined;
-		if (next.type === 'conversation')
-			void tick().then(() => listEl && (listEl.scrollTop = listEl.scrollHeight));
-		if (navigate) location.write();
+		if (navigate) {
+			location.write();
+			if (changed && started) void load();
+		}
 	}
-
 	function showPinnedMessage(m: ChatMessage) {
 		if (compactPanels) ui.showPins = false;
 		if (view.type === 'conversation' && view.id === m.conversation_id) {
@@ -301,14 +296,13 @@
 		}
 		openMessage(m);
 	}
-
 	const openMessage = (m: ChatMessage) => {
+		const prev = view;
 		location.open({ conversation: m.conversation_id, message: m.id }, false);
 		location.write(m.id);
+		if (chatViewChanged(prev, view) && started) void load();
 	};
-
 	const removePending = (key: number) => (pending = pending.filter((x) => x.key !== key));
-
 	const actions = createChatMessageActions({
 		chatApi,
 		getOrganizationId: () => organizationId,
@@ -319,28 +313,29 @@
 		getOfficeRunning: () => officeRunning,
 		getListEl: () => listEl,
 		focusPlace: () => `${view.type}:${viewId ?? ''}:${ui.threadRoot ?? ''}`,
-		load,
-		pushPending: (item) => {
-			pending.push(item);
-			return pending[pending.length - 1];
-		},
-		removePending,
-		openCommandForm: (form) => {
-			if ('error' in form) {
-				toast.error(form.error);
+		load: () => loader.load(),
+		isActive: (orgId) => mounted && orgId === organizationId,
+		reconcileAccepted: (orgId, item, accepted) => {
+			if (!mounted || orgId !== organizationId || !chat || !pending.some((x) => x.key === item.key))
 				return false;
-			}
-			ui.command = form;
-			ui.commandOpen = true;
+			const next = acceptedBuffer.record(chat, item, accepted, ctx.actor, now);
+			if (!next) return false;
+			chat = next;
+			pending = settlePending(pending, next.state.messages);
 			return true;
 		},
-		onTurnHeld: (messageId, opener) => {
-			ui.rowActivity.hold(messageId, opener, 'dialog');
-			ui.commandOpener = opener;
-		},
+		pushPending: (item) => (pending.push(item), pending[pending.length - 1]),
+		removePending,
+		openCommandForm: (form) =>
+			'error' in form
+				? (toast.error(form.error), false)
+				: ((ui.command = form), (ui.commandOpen = true), true),
+		onTurnHeld: (messageId, opener) => (
+			ui.rowActivity.hold(messageId, opener, 'dialog'),
+			(ui.commandOpener = opener)
+		),
 		onSelectConversation: (id) => select({ type: 'conversation', id })
 	});
-
 	$effect(() => {
 		const c = conversation;
 		const s = chatState;
@@ -350,23 +345,6 @@
 				void actions.act({ method: 'chat.mark_read', conversation_id: c.id }, undefined, true);
 		});
 	});
-
-	let lastCount = 0;
-	$effect(() => {
-		const n = (convView?.shown.length ?? 0) + pending.length;
-		const c = conversation?.id;
-		untrack(() => {
-			if (
-				listEl &&
-				c &&
-				n > lastCount &&
-				listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 200
-			)
-				void tick().then(() => listEl && (listEl.scrollTop = listEl.scrollHeight));
-			lastCount = n;
-		});
-	});
-
 	beforeNavigate((navigation) => {
 		if (navigation.type !== 'popstate' || !ui.hasOpenOverlay()) return;
 		navigation.cancel();
@@ -453,7 +431,7 @@
 			{ctx}
 			{rows}
 			{now}
-			newAt={findNewMarkerMessageId(readMarker, convView?.shown, ctx.owner)}
+			newAt={findNewMarkerMessageId(readMarker, convView?.shown, ctx.actor)}
 			highlight={ui.highlight}
 			{typing}
 			{compose}
@@ -473,8 +451,9 @@
 			onOpenSidebar={ui.openSidebar}
 			onTogglePins={ui.togglePins}
 			onToggleMembers={ui.toggleMembers}
-			onQueryChange={(value) => location.changeQuery(value)}
+			onQueryChange={handleQueryChange}
 			onOpenThread={ui.openThread}
+			{dialogs}
 			onOpenMessage={openMessage}
 			onRemovePending={removePending}
 		/>

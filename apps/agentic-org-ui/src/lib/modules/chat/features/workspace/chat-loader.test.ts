@@ -41,7 +41,7 @@ describe('createChatSnapshotLoader', () => {
 		const loading = loader.load();
 		rootId = 'new';
 		finishOld(fakeSnap('old'));
-		await expect(loading).resolves.toBe(true);
+		await expect(loading).resolves.toBe('ok');
 		expect(snapshot.mock.calls.map(([, , link]) => link?.rootId)).toEqual(['old', 'new']);
 		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(current, expect.any(String));
 	});
@@ -66,7 +66,7 @@ describe('createChatSnapshotLoader', () => {
 		const loading = loader.load();
 		search = '?c=conv&thread=root&m=newer-message';
 		stale.resolve(fakeSnap('first anchor'));
-		await expect(loading).resolves.toBe(true);
+		await expect(loading).resolves.toBe('ok');
 		expect(snapshot.mock.calls.map(([, , link]) => link?.messageId)).toEqual([
 			'older-message',
 			'newer-message'
@@ -141,9 +141,9 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot,
 			onError: vi.fn()
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		onSnapshot.mockClear();
-		await expect(loader.load()).resolves.toBe(false);
+		await expect(loader.load()).resolves.toBe('failed');
 		expect(onSnapshot).not.toHaveBeenCalled();
 		expect(snap?.linkedThreadError).toBeUndefined();
 	});
@@ -172,9 +172,9 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot: (next) => (snap = next),
 			onError: vi.fn()
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		failing = true;
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		expect(snap?.historyErrors).toHaveProperty('conv');
 		expect(snap?.state.messages.map(({ id }) => id)).toEqual(['root']);
 		expect(snap?.linkedThreadError).toBeUndefined();
@@ -212,9 +212,9 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot: (next) => (snap = next),
 			onError: vi.fn()
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		failing = true;
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		expect(snap?.historyErrors).toBeUndefined();
 		expect(snap?.state.messages.map(({ id }) => id).sort()).toEqual(['newer', 'reply', 'root']);
 		expect(snap?.linkedThreadError).toBeUndefined();
@@ -247,13 +247,13 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot,
 			onError
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		onSnapshot.mockClear();
 		const old = loader.load();
-		await expect(loader.load()).resolves.toBe(false);
+		await expect(loader.load()).resolves.toBe('failed');
 		deliverStaleRefusal('stale');
 		finishOld(fakeSnap('old'));
-		await expect(old).resolves.toBe(false);
+		await expect(old).resolves.toBe('superseded');
 		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('denied');
 		expect(onSnapshot).not.toHaveBeenCalled();
 		expect(onError).not.toHaveBeenCalled();
@@ -314,7 +314,7 @@ describe('createChatSnapshotLoader', () => {
 		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('denied');
 		expect(onSnapshot).not.toHaveBeenCalled();
 		pending.resolve(history);
-		await expect(loading).resolves.toBe(true);
+		await expect(loading).resolves.toBe('ok');
 		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
 				listedConversationIds: ['retained'],
@@ -368,10 +368,10 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot: (snapshot) => (current = snapshot),
 			onError: vi.fn()
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		const shell = api.snapshot('org-1', new AbortController().signal);
 		await vi.waitFor(() => expect(selectedReads).toBe(2));
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		expect(current?.state.messages.map(({ id }) => id)).toEqual(['selected', 'independent']);
 
 		refusal.resolve({ status: 404, body: {} });
@@ -468,5 +468,143 @@ describe('createChatSnapshotLoader', () => {
 		expect(subscribe).toHaveBeenLastCalledWith('org-2', undefined, expect.any(Function));
 		loader.dispose();
 		expect(stops[1]).toHaveBeenCalledOnce();
+	});
+
+	it('re-subscribes to conversation denials across signed-in -> signed-out -> signed-in re-login', async () => {
+		let generation = 1;
+		let signedIn = true;
+		let sessionChanged: (() => void) | undefined;
+		let denySelected = false;
+		const ok = (result: unknown) => ({ status: 200, body: { result } });
+		const rawApi = createHttpChatApi({
+			sessionGeneration: () => generation,
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'selected' }, { id: 'other' }] })
+						: ok({ channels: [] }),
+				submit: async (_path, body) => {
+					const { conversation } = body as { conversation: string };
+					if (denySelected && conversation === 'selected') return { status: 403, body: {} };
+					return ok({ messages: [{ id: `m-${conversation}`, conversation_id: conversation }] });
+				}
+			}
+		});
+		// Mirror messaging/api.ts: subscribeConversationDenials returns a no-op while signed out.
+		const gatedApi: Pick<ChatApi, 'snapshot' | 'subscribe' | 'subscribeConversationDenials'> = {
+			snapshot: (...args) => rawApi.snapshot(...args),
+			subscribe: (...args) => rawApi.subscribe(...args),
+			subscribeConversationDenials: (orgId, listener) =>
+				signedIn ? rawApi.subscribeConversationDenials(orgId, listener) : () => {}
+		};
+		let current: ChatSnapshot | undefined;
+		const onConversationDenied = vi.fn((id: string) => {
+			if (current) current = removeChatConversation(current, id);
+		});
+		const loader = createChatSnapshotLoader({
+			chatApi: gatedApi,
+			getOrganizationId: () => 'org-1',
+			getSessionGeneration: () => generation,
+			isSignedIn: () => signedIn,
+			onSessionChanged: (listener) => {
+				sessionChanged = listener;
+				return () => {
+					sessionChanged = undefined;
+				};
+			},
+			getSnapshot: () => current,
+			onConversationDenied,
+			onSnapshot: (snap) => (current = snap),
+			onError: vi.fn()
+		});
+
+		await expect(loader.load()).resolves.toBe('ok');
+		expect(current?.state.conversations.map(({ id }) => id)).toEqual(['selected', 'other']);
+
+		// Sign-out increments sessionGeneration and publishes signed-out state.
+		signedIn = false;
+		generation++;
+		sessionChanged?.();
+
+		// Signing back in keeps the same generation while flipping signedIn back to true.
+		signedIn = true;
+		sessionChanged?.();
+
+		// A withdrawal discovered elsewhere in the new session must reach the open Chat immediately.
+		denySelected = true;
+		await rawApi.status('org-1', 'unrelated-change');
+		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('selected');
+		expect(current?.state.conversations.map(({ id }) => id)).toEqual(['other']);
+		loader.dispose();
+	});
+
+	it('forwards active historyTarget options, reloads if activeConversationId switches mid-flight, and keeps SWR listedConversationIds', async () => {
+		const calls: Array<{
+			known?: readonly string[];
+			options?: { activeConversationId?: string; historyScope?: 'active' | 'all' };
+		}> = [];
+		const makeSnap = (id: string): ChatSnapshot => ({
+			state: {
+				...emptyChat(),
+				conversations: [
+					{
+						id,
+						kind: 'channel',
+						name: id,
+						members: ['owner'],
+						access: 'open',
+						archived: false,
+						created_at: '2026-12-04T00:00:00Z'
+					}
+				]
+			},
+			sample: false,
+			office_running: true,
+			listedConversationIds: [id]
+		});
+		const firstRead = Promise.withResolvers<ChatSnapshot>();
+		const secondRead = Promise.withResolvers<ChatSnapshot>();
+		let activeConv = 'c-1';
+		let current: ChatSnapshot | undefined = {
+			...makeSnap('c-1'),
+			listedConversationIds: ['c-1', 'c-2']
+		};
+		const chatApi: Pick<ChatApi, 'snapshot' | 'subscribe'> = {
+			snapshot: (_orgId, _signal, _linked, _onDenied, known, options) => {
+				calls.push({ known, options });
+				return calls.length === 1 ? firstRead.promise : secondRead.promise;
+			},
+			subscribe: () => () => {}
+		};
+
+		const loader = createChatSnapshotLoader({
+			chatApi,
+			getOrganizationId: () => 'org-1',
+			getHistoryTarget: () => ({ activeConversationId: activeConv, historyScope: 'active' }),
+			getSnapshot: () => current,
+			onSnapshot: (snap) => (current = snap),
+			onError: vi.fn()
+		});
+
+		const loadPromise = loader.load();
+		expect(calls).toEqual([
+			{
+				known: ['c-1', 'c-2'],
+				options: { activeConversationId: 'c-1', historyScope: 'active' }
+			}
+		]);
+
+		// User clicks c-2 while c-1 load is in flight -> loader immediately reloads for c-2.
+		activeConv = 'c-2';
+		firstRead.resolve(makeSnap('c-1'));
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(calls).toHaveLength(2);
+		expect(calls[1].options).toEqual({ activeConversationId: 'c-2', historyScope: 'active' });
+
+		secondRead.resolve(makeSnap('c-2'));
+		await expect(loadPromise).resolves.toBe('ok');
+		expect(current?.state.conversations.map((c) => c.id)).toEqual(['c-2']);
+		loader.dispose();
 	});
 });

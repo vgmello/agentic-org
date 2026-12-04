@@ -160,7 +160,7 @@ impl Reader {
         RecordError::new(self.path(key), reason)
     }
 
-    fn take(&mut self, key: &str) -> Result<Value, RecordError> {
+    pub(super) fn take(&mut self, key: &str) -> Result<Value, RecordError> {
         let value = self.fields.remove(key);
         value.ok_or_else(|| self.error(key, "missing"))
     }

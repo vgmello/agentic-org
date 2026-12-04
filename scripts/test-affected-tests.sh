@@ -33,7 +33,7 @@ lacks() {
 # Runs the script in the fixture workspace; the output is in $out, the exit status in $status.
 run() {
   status=0
-  out=$(cd "$ws" && "$script" --no-gortex "$@" 2>&1) || status=$?
+  out=$(cd "$ws" && "$script" "$@" 2>&1) || status=$?
 }
 
 crate() {
@@ -117,6 +117,7 @@ run --dry-run
 has '  beta (changed)' 'private change'
 has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile unit -p beta --lib --bins' 'private change'
 lacks 'alpha' 'private change'
+lacks ' -E ' 'private change: all unit tests in beta'
 lacks 'cargo test --locked --no-fail-fast --doc' 'private change: beta has no doctests'
 reset
 
@@ -194,6 +195,7 @@ printf 'fn private_three() {}\n' >>"$ws/crates/org-office/src/lib.rs"
 run --dry-run --category integration
 has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile integration -p alpha -p beta -p org-office -p org-office-sessions --tests' 'integration'
 lacks 'profile unit' 'integration'
+lacks ' -E ' 'integration: all integration tests in affected packages'
 run --dry-run --category gates
 has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile gates -p org-platform -p org-office --test file_size_ratchet --test vsa_structure --test rust_hygiene --test platform_conditionals --test libc_only --test engine_boundary' 'gates with org-office'
 run --dry-run --category perf
@@ -232,58 +234,6 @@ has '  beta (changed)' '--files-from'
 has '  org-office (requested)' '--package'
 has 'workspace build inputs changed (Cargo.lock)' 'workspace input'
 
-# Gortex narrows unit runs only when it answers in time and maps every changed symbol; a
-# fake `gortex` on PATH stands in for the daemon.
-mkdir -p "$root/bin"
-cat >"$root/bin/gortex" <<'PY'
-#!/usr/bin/env python3
-import json, os, sys, time
-mode = os.environ.get("FAKE_GORTEX_MODE", "covered")
-request = json.loads(sys.argv[sys.argv.index("--json") + 1])
-if mode == "slow":
-    time.sleep(30)
-if request["operation"] == "detect":
-    symbols = [] if mode == "nosymbol" else [{"id": "ws/crates/beta/src/lib.rs::private",
-                                             "file_path": "ws/crates/beta/src/lib.rs",
-                                             "kind": "function", "name": "private"}]
-    print(json.dumps({"freshness": {"exact": True}, "changed_files": ["ws/crates/beta/src/lib.rs"],
-                      "changed_symbols": symbols}))
-else:
-    name = "x'); rm -rf /; ('" if mode == "badname" else "covers_private"
-    print(json.dumps({"test_targets": [{"file": "ws/crates/beta/src/tests.rs",
-                                        "functions": [name]}],
-                      "uncovered": [] if mode != "uncovered" else ["ws/crates/beta/src/lib.rs::private"]}))
-PY
-chmod +x "$root/bin/gortex"
-printf 'fn private_four() {}\n' >>"$ws/crates/beta/src/lib.rs"
-status=0
-out=$(cd "$ws" && env PATH="$root/bin:$PATH" "$script" --dry-run 2>&1) || status=$?
-has 'gortex: narrowed to 1 mapped tests' 'gortex narrowing'
-has "--lib --bins -E '(package(beta) & test(/(^|::)covers_private\$/))'" 'gortex filter'
-out=$(cd "$ws" && env PATH="$root/bin:$PATH" "$script" --dry-run --category all 2>&1)
-lacks ' -E ' 'gortex never narrows all'
-out=$(cd "$ws" && env FAKE_GORTEX_MODE=uncovered PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
-has 'fell back to whole packages (1 changed symbols have no mapped test)' 'gortex uncovered'
-lacks ' -E ' 'gortex uncovered'
-printf 'fn more() {}\n' >>"$ws/crates/alpha/src/lib.rs"
-out=$(cd "$ws" && env PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
-has 'Gortex did not see the change to crates/alpha/src/lib.rs' 'gortex missed a file'
-git -C "$ws" checkout -q -- crates/alpha
-out=$(cd "$ws" && env FAKE_GORTEX_MODE=nosymbol PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
-has 'no changed symbol reported in crates/beta/src/lib.rs' 'gortex reports no symbol'
-out=$(cd "$ws" && env FAKE_GORTEX_MODE=badname PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
-has 'fell back to whole packages (unexpected test name from Gortex)' 'gortex bad name'
-if printf '%s\n' "$out" | grep '^+ ' | grep -q 'rm -rf'; then
-  fail 'gortex bad name reached the command'
-fi
-printf 'data\n' >"$ws/crates/beta/data.txt"
-out=$(cd "$ws" && env PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
-has 'fell back to whole packages (non-Rust change crates/beta/data.txt)' 'gortex non-Rust change'
-rm "$ws/crates/beta/data.txt"
-out=$(cd "$ws" && env FAKE_GORTEX_MODE=slow AFFECTED_TESTS_GORTEX_TIMEOUT=1 PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
-has 'fell back to whole packages (no answer within 1s)' 'gortex timeout'
-reset
-
 # Errors.
 run --dry-run --package no-such-crate
 [ "$status" -eq 2 ] || fail "unknown package: exit $status"
@@ -303,7 +253,7 @@ sleep 30 &
 holder=$!
 printf '%s /elsewhere\n' "$holder" >"$lock/owner"
 (cd "$ws" && AFFECTED_TESTS_LOCK=$lock AFFECTED_TESTS_RUNNER=true \
-  "$script" --no-gortex --package alpha >"$root/locked.out" 2>&1) &
+  "$script" --package alpha >"$root/locked.out" 2>&1) &
 waiter=$!
 sleep 2
 out=$(cat "$root/locked.out")
@@ -317,12 +267,39 @@ out=$(cat "$root/locked.out")
 has '+ cargo nextest run' 'lock'
 [ ! -e "$lock" ] || fail "lock: not released"
 
+# Distinct TMPDIR values must still take the same lock in a usable runtime directory.
+mkdir "$root/shared-runtime" "$root/other-tmp"
+for temp in "$root/lock-tmp" "$root/other-tmp"; do
+  mkdir -p "$temp"
+  lock=$root/shared-runtime/agentic-org-affected-tests.lock
+  mkdir "$lock"
+  touch -t 200001010000 "$lock"
+  status=0
+  out=$(cd "$ws" && env -u AFFECTED_TESTS_LOCK TMPDIR="$temp" \
+    XDG_RUNTIME_DIR="$root/shared-runtime" AFFECTED_TESTS_RUNNER=true \
+    "$script" --package alpha 2>&1) || status=$?
+  [ "$status" -eq 0 ] || fail "shared runtime lock: exit $status"
+  [ ! -e "$lock" ] || fail "shared runtime lock: stale lock not recovered"
+done
+
+# A writable TMPDIR is the fallback for an unavailable runtime directory.
+lock=$root/lock-tmp/agentic-org-affected-tests.lock
+mkdir "$lock"
+touch -t 200001010000 "$lock"
+status=0
+out=$(cd "$ws" && env -u AFFECTED_TESTS_LOCK TMPDIR="$root/lock-tmp" \
+  XDG_RUNTIME_DIR="$root/missing-runtime" AFFECTED_TESTS_RUNNER=true \
+  "$script" --package alpha 2>&1) || status=$?
+[ "$status" -eq 0 ] || fail "TMPDIR lock: exit $status"
+[ ! -e "$lock" ] || fail "TMPDIR lock: stale lock not recovered"
+
+lock=$root/lock
 # A lock without an owner, older than a minute, is stale.
 mkdir "$lock"
 touch -t 200001010000 "$lock"
 status=0
 out=$(cd "$ws" && AFFECTED_TESTS_LOCK=$lock AFFECTED_TESTS_RUNNER=true \
-  "$script" --no-gortex --package alpha 2>&1) || status=$?
+  "$script" --package alpha 2>&1) || status=$?
 [ "$status" -eq 0 ] || fail "ownerless lock: exit $status"
 has '+ cargo nextest run' 'ownerless lock'
 [ ! -e "$lock" ] || fail "ownerless lock: not released"

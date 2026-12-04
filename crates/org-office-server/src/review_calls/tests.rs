@@ -113,6 +113,7 @@ struct ReviewFixture {
     owner: String,
     project_id: String,
     task_id: String,
+    task_key: String,
     repo_id: String,
     branch: String,
     worktree_dir: PathBuf,
@@ -191,14 +192,10 @@ fn setup_fixture() -> ReviewFixture {
     let team_a = create("Core", 12);
     let team_b = create("Outsiders", 13);
 
-    let conn_id = uuid(20);
-    let prof_id = uuid(21);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: uuid(22),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "rev-conn".into(),
             name: "Review Conn".into(),
             provider_type: "anthropic".into(),
@@ -210,7 +207,12 @@ fn setup_fixture() -> ReviewFixture {
         },
     )
     .unwrap();
-    let _ = office.dispatch_hiring_rpc(Some(&owner), &conn_req);
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
 
     let author_agent = hire_agent(&office, &owner, &team_a, &prof_id, 30, "author-bot");
     let reviewer_agent = hire_agent(&office, &owner, &team_a, &prof_id, 40, "reviewer-bot");
@@ -333,6 +335,7 @@ fn setup_fixture() -> ReviewFixture {
         sessions,
         owner,
         project_id,
+        task_key: task.key.clone(),
         task_id: task.id,
         repo_id,
         branch: prep.worktree.branch,
@@ -342,6 +345,55 @@ fn setup_fixture() -> ReviewFixture {
         outsider_agent,
         _origin_tmp: origin_tmp,
         _sock_tmp: sock_tmp,
+    }
+}
+
+#[test]
+fn code_review_request_resolves_worktree_from_task_key_without_repo_or_branch() {
+    let fx = setup_fixture();
+    // Dirty worktree: reaching the dirty refusal proves the active worktree was found.
+    std::fs::write(
+        fx.worktree_dir.join("lib.rs"),
+        "pub fn alpha() -> u32 {\n    3\n}\n",
+    )
+    .unwrap();
+    let key = fx
+        ._office
+        .task_inspect(&fx.task_id)
+        .unwrap()
+        .unwrap()
+        .task
+        .key;
+    for task_ref in [fx.task_id.clone(), key.clone(), key.to_lowercase()] {
+        let req = ReviewRequestParams {
+            command_id: uuid(900),
+            review_id: uuid(901),
+            target_kind: ReviewTargetKind::Code,
+            title: "Key lookup".into(),
+            body_markdown: "x".into(),
+            kind_slug: "code-review".into(),
+            category_slug: None,
+            project_id: None,
+            task_id: Some(task_ref),
+            repository_id: None,
+            branch: None,
+            target_ref: None,
+            base_oid: None,
+            expected_head_oid: None,
+            independent: false,
+            routing: Some(ReviewRoutingSpec {
+                mode: RoutingMode::Explicit,
+                reviewer_ids: vec![fx.reviewer_agent.clone()],
+                team_id: None,
+            }),
+            session_mode: Some(ReviewSessionMode::Warm),
+            guidance_refs: vec![],
+            criteria: vec![],
+        };
+        assert_eq!(
+            call_err::<ReviewRequest>(&fx.review_svc, &fx.author_agent, &req),
+            ErrorCode::Conflict
+        );
     }
 }
 
@@ -1546,4 +1598,63 @@ fn pass1_p2_2_git_branch_mismatch_detached_head_and_no_cross_employee_fallback()
         ),
         ErrorCode::NotFound
     );
+}
+
+#[test]
+fn review_request_resolves_task_key_to_the_same_worktree_as_the_uuid() {
+    let fx = setup_fixture();
+    std::fs::write(fx.worktree_dir.join("lib.rs"), "// dirty\n").unwrap();
+    let req = |cid: u64, rid: u64, task: &str| ReviewRequestParams {
+        command_id: uuid(cid),
+        review_id: uuid(rid),
+        target_kind: ReviewTargetKind::Code,
+        title: "Key lookup".into(),
+        body_markdown: String::new(),
+        kind_slug: "code-review".into(),
+        category_slug: None,
+        project_id: Some(fx.project_id.clone()),
+        task_id: Some(task.to_string()),
+        repository_id: Some(fx.repo_id.clone()),
+        branch: Some(fx.branch.clone()),
+        target_ref: None,
+        base_oid: None,
+        expected_head_oid: None,
+        independent: false,
+        routing: Some(ReviewRoutingSpec {
+            mode: RoutingMode::Explicit,
+            reviewer_ids: vec![fx.reviewer_agent.clone()],
+            team_id: None,
+        }),
+        session_mode: None,
+        guidance_refs: vec![],
+        criteria: vec![],
+    };
+    // The dirty worktree is found (Conflict), not "no active worktree" (NotFound), for both forms.
+    for (cid, rid, task) in [(700, 701, &fx.task_id), (702, 703, &fx.task_key)] {
+        assert_eq!(
+            call_err::<ReviewRequest>(&fx.review_svc, &fx.author_agent, &req(cid, rid, task)),
+            ErrorCode::Conflict,
+            "{task}"
+        );
+    }
+    // Clean worktree: a request by task key succeeds and stores the task UUID, not the key.
+    run_git(&fx.worktree_dir, &["add", "lib.rs"]);
+    run_git(
+        &fx.worktree_dir,
+        &[
+            "-c",
+            "user.name=Author",
+            "-c",
+            "user.email=author@example.test",
+            "commit",
+            "-m",
+            "key lookup",
+        ],
+    );
+    let created = call_ok::<ReviewRequest>(
+        &fx.review_svc,
+        &fx.author_agent,
+        &req(704, 705, &fx.task_key),
+    );
+    assert_eq!(created.review.task_id.as_deref(), Some(fx.task_id.as_str()));
 }

@@ -1,7 +1,15 @@
 //! Browser HTTP routes for B6 conversations, channels, direct messages, reactions,
 //! read markers, mute preferences, handoff acceptance, triage, and owner inbox (`TASK-45`).
 
-use hyper::{http::request::Parts, Method, StatusCode};
+use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
+use super::{
+    dispatched_unknown, failure, invalid, prepared_call, result, unavailable, Call, CallerAuth,
+    Route, SessionApi,
+};
+use crate::host::Failure;
+use crate::office::OfficeFailure;
+use crate::service::{ApiReply, PreparedCall};
+use hyper::{http::request::Parts, Method};
 use org_proto::ask::{
     ChatAnswer, ChatAnswerParams, ChatAsk, ChatAskParams, ChatWaitAsk, ChatWaitAskParams,
     MsgWithdraw, MsgWithdrawParams,
@@ -19,17 +27,6 @@ use org_proto::msg::{
     MsgDefer, MsgDeferParams, MsgDone, MsgDoneParams, MsgReply, MsgReplyParams, MsgUnsnooze,
     MsgUnsnoozeParams,
 };
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
-
-use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
-use super::{
-    dispatched_unknown, failure, invalid, not_found, prepared_call, result, unavailable, Call,
-    CallerAuth, Route, SessionApi,
-};
-use crate::host::Failure;
-use crate::office::OfficeFailure;
-use crate::service::{ApiReply, PreparedCall};
 
 pub enum ChatRoute {
     Channels(CallerAuth, String),
@@ -186,7 +183,14 @@ fn prepare_chat_call(route: ChatRoute, bytes: &[u8]) -> Result<ChatCall, ApiRepl
         ChatRoute::DmOpen(c, o) => ChatCall::DmOpen(c, o, decode(bytes)?),
         ChatRoute::Send(c, o) => ChatCall::Send(c, o, Box::new(decode(bytes)?)),
         ChatRoute::Messages(c, o) => ChatCall::Messages(c, o, decode(bytes)?),
-        ChatRoute::Inbox(c, o) => ChatCall::Inbox(c, o, decode(bytes)?),
+        ChatRoute::Inbox(c, o) => {
+            let mut p: ChatInboxParams = decode(bytes)?;
+            // Browser Inbox snoozed reads exclude plain chat kinds (`TASK-406`).
+            if p.state == Some(org_proto::msg::MessageLifecycleState::Snoozed) {
+                p.exclude_plain_chat = true;
+            }
+            ChatCall::Inbox(c, o, p)
+        }
         ChatRoute::MarkRead(c, o) => ChatCall::MarkRead(c, o, decode(bytes)?),
         ChatRoute::Mute(c, o) => ChatCall::Mute(c, o, decode(bytes)?),
         ChatRoute::React(c, o) => ChatCall::React(c, o, decode(bytes)?),
@@ -267,33 +271,10 @@ async fn run_office<C: org_proto::Call>(
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest
-                | WebErrorCode::InvalidName
-                | WebErrorCode::Cycle
-                | WebErrorCode::UnknownRecipient => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => return not_found(),
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            let payload = ReadResponse::<Value>::Error(web);
-            ApiReply::json(
-                status,
-                serde_json::to_value(payload).expect("gateway error serializes"),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::sanitized_not_found(),
+    )
 }
 
 pub(super) async fn execute(api: &SessionApi, call: ChatCall) -> ApiReply {
@@ -397,5 +378,14 @@ mod tests {
             ip.state,
             Some(org_proto::msg::MessageLifecycleState::Snoozed)
         );
+        assert!(ip.exclude_plain_chat);
+
+        let non_snoozed = br#"{"include_all":true,"limit":10}"#;
+        let Ok(ChatCall::Inbox(_, _, nip)) =
+            prepare_chat_call(ChatRoute::Inbox(dummy_auth(), "org-1".into()), non_snoozed)
+        else {
+            panic!("expected ChatCall::Inbox");
+        };
+        assert!(!nip.exclude_plain_chat);
     }
 }

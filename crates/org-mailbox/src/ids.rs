@@ -8,18 +8,24 @@ use org_proto::{ulid_time_ms, uuid_v7_time_ms};
 
 use crate::parse_utc;
 
-const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-/// A canonical ULID (26 Crockford base32 characters): a 48-bit millisecond time (higher
-/// bits dropped) and an 80-bit random part.
-pub(crate) fn encode_ulid(time_ms: u64, random: [u8; 10]) -> String {
-    let mut value = u128::from(time_ms & 0xFFFF_FFFF_FFFF) << 80;
-    for (index, byte) in random.into_iter().enumerate() {
-        value |= u128::from(byte) << (8 * (9 - index));
-    }
-    (0..26)
-        .map(|index| char::from(CROCKFORD[((value >> (5 * (25 - index))) & 31) as usize]))
-        .collect()
+/// A canonical lowercase UUIDv7 string: a 48-bit millisecond time (higher bits dropped),
+/// then 74 of the 80 `random` bits (the version and variant bits are fixed).
+pub(crate) fn encode_uuid_v7(time_ms: u64, random: [u8; 10]) -> String {
+    let mut bytes = [0u8; 16];
+    bytes[..6].copy_from_slice(&(time_ms & 0xFFFF_FFFF_FFFF).to_be_bytes()[2..]);
+    bytes[6] = 0x70 | (random[0] & 0x0F);
+    bytes[7] = random[1];
+    bytes[8] = 0x80 | (random[2] & 0x3F);
+    bytes[9..].copy_from_slice(&random[3..]);
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
 }
 
 /// The id the `delivery_failed` notice for `original` is first committed under, at the
@@ -52,7 +58,7 @@ pub(crate) fn delivery_failed_id(original: &MessageHeader, incarnation: &str) ->
         .finalize();
     let mut random = [0; 10];
     random.copy_from_slice(&digest[..10]);
-    encode_ulid(time_ms, random)
+    encode_uuid_v7(time_ms, random)
 }
 
 /// The id of the `delivery_failed` notice for `original_id` when its first id
@@ -77,7 +83,7 @@ pub(crate) fn delivery_failed_fallback_id(
         .finalize();
     let mut random = [0; 10];
     random.copy_from_slice(&digest[..10]);
-    encode_ulid(parse_utc(now_utc).unwrap_or(0), random)
+    encode_uuid_v7(parse_utc(now_utc).unwrap_or(0), random)
 }
 
 #[cfg(test)]
@@ -122,19 +128,19 @@ mod tests {
         let original = request("01JCMSG0000000000000000001", Some(deadline));
         let id = delivery_failed_id(&original, INCARNATION);
         assert_eq!(id, delivery_failed_id(&original.clone(), INCARNATION));
-        assert_eq!(ulid_time_ms(&id), parse_utc(deadline));
+        assert_eq!(uuid_v7_time_ms(&id), parse_utc(deadline));
         let digest = Sha256::digest(
             b"delivery_failed:01JCINCARNATION00000000000:01JCMSG0000000000000000001",
         );
         let mut random = [0; 10];
         random.copy_from_slice(&digest[..10]);
-        assert_eq!(id, encode_ulid(parse_utc(deadline).unwrap(), random));
+        assert_eq!(id, encode_uuid_v7(parse_utc(deadline).unwrap(), random));
         let other = request("01JCMSG0000000000000000002", Some(deadline));
         assert_ne!(delivery_failed_id(&other, INCARNATION), id);
         // No deadline: the original id's own time.
         let undated = request("01ARZ3NDEKTSV4RRFFQ69G5FAV", None);
         assert_eq!(
-            ulid_time_ms(&delivery_failed_id(&undated, INCARNATION)),
+            uuid_v7_time_ms(&delivery_failed_id(&undated, INCARNATION)),
             Some(1_469_922_850_259)
         );
     }
@@ -157,7 +163,7 @@ mod tests {
         let mut unkeyed = [0; 10];
         unkeyed.copy_from_slice(&digest[..10]);
         assert_ne!(
-            encode_ulid(ulid_time_ms(&id).unwrap(), unkeyed),
+            encode_uuid_v7(uuid_v7_time_ms(&id).unwrap(), unkeyed),
             id,
             "the unkeyed id of earlier builds"
         );
@@ -168,14 +174,14 @@ mod tests {
         let now = "2026-11-08T13:00:00.000Z";
         let original = "01JCMSG0000000000000000001";
         let id = delivery_failed_fallback_id(original, INCARNATION, now);
-        assert_eq!(ulid_time_ms(&id), parse_utc(now));
+        assert_eq!(uuid_v7_time_ms(&id), parse_utc(now));
         let digest = Sha256::digest(
             b"delivery_failed:fallback:01JCINCARNATION00000000000:\
               01JCMSG0000000000000000001:2026-11-08T13:00:00.000Z",
         );
         let mut random = [0; 10];
         random.copy_from_slice(&digest[..10]);
-        assert_eq!(id, encode_ulid(parse_utc(now).unwrap(), random));
+        assert_eq!(id, encode_uuid_v7(parse_utc(now).unwrap(), random));
         assert_eq!(delivery_failed_fallback_id(original, INCARNATION, now), id);
         assert_ne!(
             delivery_failed_fallback_id("01JCMSG0000000000000000002", INCARNATION, now),
@@ -197,7 +203,7 @@ mod tests {
         let mut unkeyed = [0; 10];
         unkeyed.copy_from_slice(&digest[..10]);
         assert_ne!(
-            encode_ulid(parse_utc(now).unwrap(), unkeyed),
+            encode_uuid_v7(parse_utc(now).unwrap(), unkeyed),
             id,
             "the unkeyed fallback id of earlier builds"
         );
@@ -206,24 +212,13 @@ mod tests {
     }
 
     #[test]
-    fn encodes_a_canonical_ulid() {
-        // The ULID spec's example: time 1469922850259, random part all ones -> "Z"s.
-        let id = encode_ulid(1_469_922_850_259, [0xFF; 10]);
-        assert_eq!(id, "01ARZ3NDEKZZZZZZZZZZZZZZZZ");
-        assert_eq!(ulid_time_ms(&id), Some(1_469_922_850_259));
-        assert_eq!(encode_ulid(0, [0; 10]), "00000000000000000000000000");
-        assert_eq!(encode_ulid(1, [0; 10]), "00000000010000000000000000");
-        let max = encode_ulid(0xFFFF_FFFF_FFFF, [0xFF; 10]);
-        assert_eq!(max, "7ZZZZZZZZZZZZZZZZZZZZZZZZZ");
-        assert_eq!(ulid_time_ms(&max), Some(0xFFFF_FFFF_FFFF));
-        // The last random byte is the last 8 bits: 0x01 sets only the lowest bit.
-        assert_eq!(
-            encode_ulid(0, [0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
-            "00000000000000000000000001"
-        );
-        assert_eq!(
-            encode_ulid(0, [0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-            "0000000000G000000000000000"
-        );
+    fn encodes_a_canonical_uuid_v7() {
+        let id = encode_uuid_v7(1_469_922_850_259, [0xFF; 10]);
+        assert_eq!(id, "01563e3a-b5d3-7fff-bfff-ffffffffffff");
+        assert!(org_proto::is_uuid_v7(&id));
+        assert_eq!(uuid_v7_time_ms(&id), Some(1_469_922_850_259));
+        let zero = encode_uuid_v7(0, [0; 10]);
+        assert_eq!(zero, "00000000-0000-7000-8000-000000000000");
+        assert!(org_proto::is_uuid_v7(&zero));
     }
 }

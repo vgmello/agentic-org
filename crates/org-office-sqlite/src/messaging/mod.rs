@@ -93,7 +93,7 @@ CREATE INDEX messaging_answer_files_by_id ON message_answer_attachments(organiza
 ";
 
 // Increment when Rust-owned messaging schema definitions change.
-const MESSAGING_ADAPTER_FORMAT: u32 = 3;
+const MESSAGING_ADAPTER_FORMAT: u32 = 6;
 
 fn create_query_schema(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
@@ -156,7 +156,53 @@ fn create_query_schema(db: &Connection) -> rusqlite::Result<()> {
     watcher::install_context_blocks(db)?;
     unread::install_deadlines(db)?;
     snoozed::install(db)?;
+    install_default_asks(db)?;
     mailbox::install_owner_order(db)
+}
+
+// Keep the hot sweep bounded and independent of retained message history.
+fn install_default_asks(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE messaging_default_asks (
+           organization_id TEXT NOT NULL, origin_office_id TEXT NOT NULL,
+           default_at TEXT NOT NULL, message_id TEXT NOT NULL,
+           PRIMARY KEY (organization_id, message_id)
+         ) STRICT;
+         CREATE INDEX messaging_default_asks_due
+           ON messaging_default_asks(organization_id, origin_office_id, default_at, message_id);",
+    )?;
+    for (table, id) in [("messages", "id"), ("messaging_answers", "message_id")] {
+        for (event, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+            db.execute_batch(&format!(
+                "CREATE TRIGGER default_asks_{table}_{event} AFTER {event} ON {table}
+                 BEGIN
+                   DELETE FROM messaging_default_asks
+                     WHERE organization_id = {row}.organization_id AND message_id = {row}.{id};
+                   INSERT INTO messaging_default_asks
+                   SELECT m.organization_id, m.origin_office_id,
+                          json_extract(m.metadata_json, '$.card.default_at'), m.id
+                     FROM messages m
+                     WHERE m.organization_id = {row}.organization_id AND m.id = {row}.{id}
+                       AND m.kind = 'request'
+                       AND COALESCE(json_extract(m.metadata_json, '$.card.required'), 0) = 0
+                       AND COALESCE(json_extract(m.metadata_json, '$.card.approval'), 0) = 0
+                       AND json_type(m.metadata_json, '$.card.default_at') = 'text'
+                       AND json_type(m.metadata_json, '$.card.questions') = 'array'
+                       AND EXISTS(SELECT 1 FROM json_each(m.metadata_json, '$.card.questions') q
+                           WHERE COALESCE(json_type(q.value, '$.default_value'),
+                                          json_type(q.value, '$.default_option')) = 'text')
+                       AND NOT EXISTS(SELECT 1 FROM json_each(m.metadata_json, '$.card.questions') q
+                           WHERE COALESCE(json_extract(q.value, '$.optional'), 0) = 0
+                             AND COALESCE(json_type(q.value, '$.default_value'),
+                                          json_type(q.value, '$.default_option'), '') <> 'text')
+                       AND NOT EXISTS(SELECT 1 FROM messaging_answers a
+                         WHERE a.organization_id = m.organization_id AND a.message_id = m.id
+                           AND a.answer_json IS NOT NULL);
+                 END;"
+            ))?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn begin_write(db: &Connection) -> rusqlite::Result<()> {

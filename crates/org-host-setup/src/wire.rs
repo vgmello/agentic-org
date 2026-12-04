@@ -175,6 +175,7 @@ pub fn registered_with_origin(
         return Err("the instance is not the one setup recorded; run agentic-org setup".into());
     }
     let origin = browser
+        .as_ref()
         .filter(|active| {
             org_host::browser_listener::browser_matches_setup(active, &record.input.listen)
         })

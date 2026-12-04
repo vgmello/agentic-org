@@ -47,20 +47,23 @@ mod agent_os_sandbox_tests;
 mod agy_socket_mount_tests;
 mod approvals;
 mod auth_guards;
+mod carryover;
 mod chief_of_staff;
 mod environment;
 mod failover;
 #[cfg(test)]
 mod helper_tests;
-mod hibernation;
+pub(crate) mod hibernation;
 mod install;
 mod launch;
 mod lifecycle_ops;
+mod mcp_tools;
 mod metrics;
 mod office_masks;
 mod operator_home;
 mod reap;
 mod registry_guards;
+mod repo_skills;
 mod rpc;
 mod runtime_version;
 mod rust_toolchain;
@@ -125,6 +128,9 @@ pub struct SessionManagerConfig {
     pub office_socket: PathBuf,
     pub helper_dir: Option<PathBuf>,
     pub stall_timeout: Duration,
+    /// Optional override for the silent-turn stall warning threshold (`TASK-333.90`).
+    /// When `None`, defaults to `min(DEFAULT_STALL_WARNING_AFTER, stall_timeout / 2)`.
+    pub stall_warning_after: Option<Duration>,
     pub enrollment_timeout: Duration,
     pub hourly_wake_limit: usize,
     pub wake_window: Duration,
@@ -158,6 +164,7 @@ impl SessionManagerConfig {
             office_socket,
             helper_dir: None,
             stall_timeout: DEFAULT_STALL_TIMEOUT,
+            stall_warning_after: None,
             enrollment_timeout: crate::credentials::DEFAULT_ENROLLMENT_TIMEOUT,
             hourly_wake_limit: DEFAULT_HOURLY_WAKE_LIMIT,
             wake_window: DEFAULT_WAKE_WINDOW,
@@ -220,12 +227,29 @@ pub(crate) struct SessionRegistry {
     /// a pool failover whose epoch is behind was explicitly stopped and is abandoned rather than
     /// relaunched or requeued. Bounded by the number of employees ever stopped.
     pub stop_epochs: HashMap<String, u64>,
+    /// Per `(employee, partition)` count of partition resets. A hibernation or shutdown reap
+    /// records it when it starts and drops its save if a reset landed since, so a reset cannot
+    /// be undone by a conversation saved afterwards.
+    pub partition_resets: HashMap<(String, String), u64>,
 }
 
 impl SessionRegistry {
     /// The current explicit-stop epoch of `employee_id` (`0` until its first explicit stop).
     pub(crate) fn stop_epoch(&self, employee_id: &str) -> u64 {
         self.stop_epochs.get(employee_id).copied().unwrap_or(0)
+    }
+
+    /// The reset epoch of `partition` for `employee_id` (`0` until its first reset).
+    pub(crate) fn partition_reset_epoch(&self, employee_id: &str, partition: &str) -> u64 {
+        let key = (employee_id.to_owned(), partition.to_owned());
+        self.partition_resets.get(&key).copied().unwrap_or(0)
+    }
+
+    /// Records a reset of `partition` for `employee_id`.
+    pub(crate) fn record_partition_reset(&mut self, employee_id: &str, partition: &str) {
+        let key = (employee_id.to_owned(), partition.to_owned());
+        let epoch = self.partition_resets.entry(key).or_insert(0);
+        *epoch = epoch.saturating_add(1);
     }
 
     /// Records an accepted explicit stop of `employee_id`, so any failover of a run installed
@@ -304,6 +328,7 @@ struct PlannedSessionLaunch {
     model_supports_vision: bool,
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
+    outer_sandbox: Option<org_platform::confinement::OuterSandboxConfig>,
     connection_id: Option<String>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
@@ -336,6 +361,8 @@ struct PlannedSessionLaunch {
 
 struct PreparedSessionLaunch {
     emp_id: String,
+    /// The opening turn carries the agent's imported carry-over (`TASK-391`).
+    carryover: Option<crate::pump::CarryoverDelivery>,
     run_id: String,
     session_id: String,
     runtime_id: String,
@@ -457,6 +484,7 @@ pub struct SessionManager {
     pub(crate) approval_change_hook: Arc<Mutex<Option<ApprovalChangeHook>>>,
     startup_recovery: Mutex<RecoveryReport>,
     command_cache: Mutex<HashMap<(String, String, String), CachedRpcResponse>>,
+    export_snapshots: crate::transcript::ExportSnapshotCache,
     self_ref: Mutex<Option<std::sync::Weak<SessionManager>>>,
 }
 
@@ -525,6 +553,7 @@ impl SessionManager {
             approval_change_hook: Arc::new(Mutex::new(None)),
             startup_recovery: Mutex::new(RecoveryReport::default()),
             command_cache: Mutex::new(HashMap::new()),
+            export_snapshots: crate::transcript::ExportSnapshotCache::default(),
             self_ref: Mutex::new(None),
         }
     }

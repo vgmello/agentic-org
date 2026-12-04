@@ -16,7 +16,7 @@
 	import { Resource } from '$lib/components/resource.svelte';
 	import { gutters } from '$lib/components/classes';
 	import { useShellCommand } from '$lib/platform/workspace/shell-command';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { useScopedSearchContext } from '$lib/platform/workspace/scoped-search.svelte';
 	import { singleKeyShortcutsOn } from '$lib/platform/workspace/shortcuts';
 	import { uiPrefs } from '$lib/platform/workspace/ui-preferences.svelte';
@@ -126,12 +126,7 @@
 	);
 	const shortcutsEnabled = $derived(singleKeyShortcutsOn());
 	const shellCommand = useShellCommand();
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 	const scopedSearch = useScopedSearchContext();
 	const usesHeaderScopedSearch = $derived(Boolean(scopedSearch));
 

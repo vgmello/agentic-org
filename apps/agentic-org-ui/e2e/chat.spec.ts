@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { visit } from './ready';
+import { openOrgNav, visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
 
@@ -445,11 +445,8 @@ test(
 		await visit(page, '/chat?chat=fail');
 		await go(page, 'general');
 		await send(page, 'Will this arrive?');
-		await expect(page.getByTestId('not-confirmed')).toContainText('Delivery not confirmed');
-		await page.getByRole('button', { name: 'Check status' }).click();
-		await expect(page.getByTestId('not-delivered')).toContainText(
-			'Not delivered: the office has no record of it. Retry sends it once.'
-		);
+		// Auto-check resolves not_found straight to calm inline failure with Retry and Dismiss.
+		await expect(page.getByTestId('not-delivered')).toContainText("Couldn't deliver this message");
 		await shot(page, 'chat-delivery-failed');
 		await page.getByRole('button', { name: 'Retry' }).click();
 		await expect(page.getByTestId('not-delivered')).toHaveCount(0);
@@ -556,10 +553,13 @@ test('Step 8: ?chat=lost reconciles delivered send, ?chat=hr-down shows HR guida
 }) => {
 	await open(page, '?chat=lost');
 	await send(page, 'Lost response but delivered');
-	await expect(page.getByTestId('not-confirmed')).toBeVisible();
-	await page.getByRole('button', { name: 'Check status' }).click();
+	// Auto-check detects applied status and reconciles silently in place without surfacing not-confirmed.
 	await expect(page.getByTestId('not-confirmed')).toHaveCount(0);
+	await expect(page.getByTestId('not-delivered')).toHaveCount(0);
 	await expect(messages(page).filter({ hasText: 'Lost response but delivered' })).toHaveCount(1);
+	await expect(
+		messages(page).filter({ hasText: 'Lost response but delivered' })
+	).not.toHaveAttribute('data-id', /^pending-/);
 
 	await visit(page, '/chat?chat=hr-down');
 	await composer(page).fill('Hey @hr please help');
@@ -579,6 +579,7 @@ for (const fail of [false, true]) {
 		page
 	}) => {
 		await open(page);
+		await openOrgNav(page);
 		await page
 			.getByRole('navigation', { name: 'Main' })
 			.getByRole('link', { name: 'Teams', exact: true })

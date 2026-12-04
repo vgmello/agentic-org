@@ -34,6 +34,9 @@ Use when: finding a provider `connection_id` before binding it on an office.\n  
 bind <connection_id> --auth-ref <ref> [--binary <path>] [--account-ref <ref>] [--office <office_id>] [--org <org_id>] [--login <login>] [--name <instance>] [--json]\n      \
 Bind a provider connection to this local HQ or satellite office\n      \
 Use when: configuring a headless Linux satellite or HQ office to run local `claude`, `codex`, `agy`, `gemini`, `kimi`, or `pi` turns.\n  \
+enroll --connection <key|id> [--office <office_id>] [--org <org_id>] [--login <login>] [--name <instance>] [--json]\n      \
+Enroll a provider credential into this office's vault via terminal prompt (no echo), stdin, or interactive browser/device flow\n      \
+Use when: storing a provider API key or OAuth/CLI credential on an office without exposing secrets in argv or environment variables.\n  \
 refresh <connection_id> --driver-version <ver> --model <id[:driver_id]> [--account-ref <ref>] [--ttl <secs>] [--office <office_id>] [--org <org_id>] [--login <login>] [--name <instance>] [--json]\n      \
 Record a fresh local readiness and discovered-model observation for a bound provider connection\n      \
 Use when: marking a headless office's local runtime binding ready for agent session routing (accepts comma-separated `--model` entries).\n  \
@@ -104,9 +107,6 @@ pub fn provider_create(
     input: &ProviderCreateInput<'_>,
 ) -> Result<ProviderCreated, HostCliError> {
     let command_id = org_host::ids::uuid_v7().map_err(|_| "could not generate command ID")?;
-    let connection_id = org_host::ids::uuid_v7().map_err(|_| "could not generate connection ID")?;
-    let default_profile_id =
-        org_host::ids::uuid_v7().map_err(|_| "could not generate model profile ID")?;
     let auth_mode = input.auth_mode.trim();
     let subscription_identity = match input.subscription_identity {
         Some(raw) if !raw.trim().is_empty() => Some(raw.trim().to_owned()),
@@ -115,8 +115,6 @@ pub fn provider_create(
     };
     let params = ProviderConnectionCreateParams {
         command_id,
-        connection_id: connection_id.clone(),
-        default_profile_id: default_profile_id.clone(),
         key: input.key.trim().to_owned(),
         name: input.name.trim().to_owned(),
         provider_type: input.provider_type.trim().to_owned(),
@@ -136,8 +134,8 @@ pub fn provider_create(
     )?
     .map_err(|err| office_refused("creating provider connection", &err))?;
     Ok(ProviderCreated {
-        connection_id,
-        default_profile_id,
+        connection_id: created.connection_id,
+        default_profile_id: created.default_profile_id,
         generation: created.generation,
         revision: created.revision,
         name: params.name,
@@ -271,11 +269,13 @@ mod tests {
 
     #[test]
     fn provider_help_covers_every_subcommand_with_use_when() {
-        for sub in ["create", "list", "bind", "refresh", "bindings", "models"] {
+        for sub in [
+            "create", "list", "bind", "enroll", "refresh", "bindings", "models",
+        ] {
             assert!(HELP.contains(sub), "provider HELP missing `{sub}`");
         }
         assert!(
-            HELP.matches("Use when:").count() >= 7,
+            HELP.matches("Use when:").count() >= 8,
             "provider HELP missing Use when cues:\n{HELP}"
         );
     }

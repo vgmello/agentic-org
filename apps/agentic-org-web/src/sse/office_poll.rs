@@ -30,6 +30,7 @@ pub(super) async fn poll_office_loop(
     offices: Arc<dyn OfficeTransport>,
     target: OfficePollTarget,
     tx: mpsc::Sender<StreamInput>,
+    office_messaging: bool,
 ) {
     let mut after_org = target.initial_org;
     let mut after_live = target.initial_live;
@@ -67,6 +68,7 @@ pub(super) async fn poll_office_loop(
             Ok(res) => res,
             Err(err) => {
                 if is_permanent_poll_denial(&err) {
+                    let _ = tx.send(StreamInput::OfficeEnded).await;
                     break;
                 }
                 if race_until_closed(&tx, tokio::time::sleep(OFFICE_RETRY_BACKOFF))
@@ -112,6 +114,7 @@ pub(super) async fn poll_office_loop(
             &target.org_id,
             org,
             cursorless_bootstrap,
+            office_messaging && cursorless_bootstrap,
             live_after,
             res,
             &tx,
@@ -246,6 +249,7 @@ pub(super) async fn emit_poll_result(
     org_id: &str,
     org: org_proto::org::Position,
     cursorless_bootstrap: bool,
+    messaging_bootstrap: bool,
     live_after: Option<u64>,
     mut res: ChatEventsPollResult,
     tx: &mpsc::Sender<StreamInput>,
@@ -255,11 +259,12 @@ pub(super) async fn emit_poll_result(
     let needs_org_refresh = cursorless_bootstrap || res.snapshot_required;
     // An organization cursor without a messaging one would start messaging at the head and
     // miss messages sent during the load, so that subscriber reloads its messaging view once.
+    // An office-scoped CLI waits for its own messaging baseline before taking its snapshot.
     let live_unanchored = live_after.is_none() && !cursorless_bootstrap;
     if !emit_poll_resyncs(
         org_id,
         needs_org_refresh,
-        res.live_lost || live_unanchored,
+        res.live_lost || live_unanchored || messaging_bootstrap,
         tx,
     )
     .await

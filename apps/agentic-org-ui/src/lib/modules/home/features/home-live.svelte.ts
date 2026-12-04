@@ -7,6 +7,7 @@ import type { AgentBudgets, OrganizationCost } from '$lib/modules/costs/types';
 import { homeApi } from '$lib/modules/home/api';
 import type { HomeProject } from '$lib/modules/home/types';
 import { inboxApi } from '$lib/modules/inbox/api';
+import { isInboxRefusedForNonOwner } from '$lib/modules/inbox/access';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import { membersApi } from '$lib/modules/members/api';
 import type { MemberRow } from '$lib/modules/members/types';
@@ -25,6 +26,8 @@ import { toAppError } from '$lib/proto';
 export interface HomeOfficesAdapter<TOverview = unknown> {
 	overview(organizationId: string, signal?: AbortSignal): Promise<TOverview>;
 	layer(base: OfficeInfo[], overview: TOverview | undefined): OfficeInfo[];
+	/** Whether the caller is the organization's owner: a refused Inbox is "no decisions" only for someone else. */
+	viewerIsOwner?: () => boolean;
 	onProjectHealthOverlays?: (
 		organizationId: string,
 		overlays: Readonly<Record<string, ProjectHealthOverlay>>,
@@ -198,10 +201,15 @@ export class HomeLiveState<TOverview = unknown> {
 				this.inboxSettled = true;
 				this.nowMs = Date.now();
 			},
-			() => {
+			(error) => {
 				if (isStale()) return;
 				this.loadedOrganizationId = targetOrgId;
 				this.inboxSettled = true;
+				// A member the Inbox refuses has no decisions to show: that is the empty state, not a failure.
+				if (isInboxRefusedForNonOwner(error, this.#officesAdapter.viewerIsOwner?.() ?? false)) {
+					this.inboxItems = [];
+					this.inboxLoaded = true;
+				}
 			}
 		);
 	}

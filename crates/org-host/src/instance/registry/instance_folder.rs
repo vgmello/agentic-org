@@ -58,9 +58,9 @@ impl Instance {
         Ok(())
     }
 
-    /// Opt-in local-domain transition (ADR-0046): transitions a Tier-1 loopback HTTP listener to
-    /// `https://agentic-org.internal` (`127.0.0.2:443`), preserving the prior Tier-1 listener in
-    /// `legacy_browser` for confined `302` redirects and clean rollback.
+    /// Opt-in local-domain transition (ADR-0047): transitions a Tier-1 loopback HTTP listener to
+    /// `LocalRouterUnix` (`https://<name>.<base_domain>`), preserving the prior Tier-1 listener
+    /// in `legacy_browser`.
     pub fn enable_local_domain(
         &self,
         listen: &org_host_control::listen::ListenConfig,
@@ -68,7 +68,7 @@ impl Instance {
         use org_host_control::listen::ListenMode;
         if !listen.is_local_domain() {
             return Err(Error::Conflict(
-                "local-domain transition requires https://agentic-org.internal on 127.0.0.2:443",
+                "local-domain transition requires a local-router HTTPS listener",
             ));
         }
         let (mut config, previous) = self.config()?;
@@ -111,7 +111,7 @@ impl Instance {
     }
 
     /// Restores `browser` and `legacy_browser` in `instance.json` when a live supervisor swap
-    /// fails after persisting the transition, keeping persisted config consistent with runtime.
+    /// fails after persisting the transition.
     pub fn restore_browser_config(
         &self,
         browser: Option<org_host_control::listen::ListenConfig>,
@@ -133,6 +133,11 @@ impl Instance {
     /// Prior Tier-1 loopback listener saved while Tier-2 local-domain ingress is enabled.
     pub fn legacy_browser(&self) -> Result<Option<org_host_control::listen::ListenConfig>, Error> {
         self.config().map(|(config, _)| config.legacy_browser)
+    }
+
+    /// Canonical app-base directory holding `instances.json` and `local-ingress/`.
+    pub fn locator_dir(&self) -> &Path {
+        &self.locator_dir
     }
     pub fn id(&self) -> &str {
         &self.binding.id

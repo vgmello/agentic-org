@@ -21,7 +21,7 @@
 	} from '$lib/modules/members';
 	import { WorkRows } from '$lib/modules/members/ui';
 	import type { WorkStatusRingTone } from '$lib/modules/work/compact';
-	import { WorkDetailPage } from '$lib/modules/workitems/ui';
+	import { WorkDetailPage } from '$lib/modules/workitems/detail-ui';
 	import { normalizeRef, taskHref } from '$lib/modules/workitems/present';
 	import { isEditableTarget } from '$lib/platform/workspace/shortcuts';
 	import { useScopedSearchContext } from '$lib/platform/workspace/scoped-search.svelte';

@@ -30,7 +30,7 @@ pub struct AnswerCandidateDelivery {
 /// Atomically delivers `answer_candidate` inbox entries for one channel watcher pass.
 ///
 /// Idempotent across crash recovery (`WATCH-7`):
-/// - Preserves higher-priority `DeliveredBecause` (`Addressed < ThreadReply < Mention < AnswerCandidate`)
+/// - Preserves higher-priority `DeliveredBecause` (`Addressed < ThreadReply < Mention < Announcement < AnswerCandidate`)
 ///   so a message appears once in the asker's inbox (`WATCH-1`).
 /// - Merges matched `question_ids` into `related_message_ids` without duplicates.
 /// - Attaches `question_context` in `reason` so an asker with reset context sees the question text

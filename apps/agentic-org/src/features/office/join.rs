@@ -8,6 +8,7 @@ use crate::error::CliError;
 use serde_json::json;
 
 use super::guard;
+use crate::host;
 use crate::selection;
 use crate::view::{self, column, Column, Show};
 
@@ -46,6 +47,7 @@ pub(super) fn run(args: JoinArgs, ctx: &mut ExecutionContext) -> Result<(), CliE
     }
     let invitation = args.invitation.read()?;
     let target = selection::select(args.instance.name.as_deref(), None)?;
+    ensure_host_bootstrapped(target.instance())?;
     let joined = org_host_setup::office_join(
         target.instance(),
         args.login.login.as_deref(),
@@ -58,4 +60,45 @@ pub(super) fn run(args: JoinArgs, ctx: &mut ExecutionContext) -> Result<(), CliE
         ctx.note(&format!("Read the check code {code} to HQ's administrator, who approves it with `agentic-org office approve`."));
     }
     Ok(())
+}
+
+/// Automatically initializes and starts the local host when `office join` is run on a brand-new
+/// satellite machine (`TASK-386`). Skips `.internal` domain enablement and browser open, writes
+/// setup progress to stderr so `--json` stdout stays pure JSON, and preserves root refusal and
+/// all setup safety checks.
+fn ensure_host_bootstrapped(instance_name: Option<&str>) -> Result<(), CliError> {
+    bootstrap_if_needed(
+        || org_host_setup::instance_is_set_up(instance_name),
+        org_host::Config::refuse_root,
+        || {
+            let platform = host::platform(false)?;
+            let request = org_host_setup::Request {
+                name: instance_name.map(str::to_owned),
+                port: None,
+                prompt: None,
+                named_port_base: host::named_port_base()?,
+                program: host::own_program()?,
+                env: host::service_environment()?,
+                terminal: false,
+                development_keys: host::development_keys()?,
+                configuration: None,
+                remote_bind: None,
+                federation: None,
+            };
+            let mut err = std::io::stderr();
+            org_host_setup::run(&platform, request, &mut err).map(|_| ())
+        },
+    )
+}
+
+pub(super) fn bootstrap_if_needed(
+    is_set_up: impl FnOnce() -> bool,
+    refuse_root: impl FnOnce() -> Result<(), String>,
+    run_setup: impl FnOnce() -> Result<(), String>,
+) -> Result<(), CliError> {
+    if is_set_up() {
+        return Ok(());
+    }
+    refuse_root().map_err(CliError::from)?;
+    run_setup().map_err(CliError::from)
 }

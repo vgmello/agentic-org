@@ -126,3 +126,45 @@ export function isResumeCursor(scope: Scope, feed: string, cursor: string): bool
 	if (feed === 'messaging') return messagingFeedPosition(scope.org_id, cursor) !== undefined;
 	return true;
 }
+
+/**
+ * Merges a newly joining subscriber's `offered` cursor with the live stream's `held` cursor for
+ * one `(scope, feed)` subscription, preserving the `earliestPositions` contract:
+ * - A cursorless join on a cursor-bearing feed forces a cursorless rewind (`cursor: undefined, rewind: true`).
+ * - A cursor-bearing join on an already-open cursorless stream (`openStream === true`) rewinds to `offered`.
+ * - An earlier `organization` or `messaging` cursor (or mismatched incarnation) rewinds to the earlier / cursorless start.
+ */
+export function mergeFeedCursor(
+	scope: Scope,
+	feed: string,
+	held: string | undefined,
+	offered: string | undefined,
+	openStream: boolean
+): { cursor: string | undefined; rewind: boolean } {
+	const resumable =
+		scope.kind === 'organization' && (feed === 'organization' || feed === 'messaging');
+	if (offered === undefined) {
+		return resumable && held !== undefined
+			? { cursor: undefined, rewind: true }
+			: { cursor: held, rewind: false };
+	}
+	if (held === undefined) {
+		return { cursor: offered, rewind: openStream };
+	}
+	if (held === offered) return { cursor: held, rewind: false };
+	if (scope.kind === 'organization' && feed === 'organization') {
+		const a = organizationFeedPosition(scope.org_id, held);
+		const b = organizationFeedPosition(scope.org_id, offered);
+		if (!a || !b) return { cursor: undefined, rewind: true };
+		return b.epoch < a.epoch || (b.epoch === a.epoch && b.seq < a.seq)
+			? { cursor: offered, rewind: true }
+			: { cursor: held, rewind: false };
+	}
+	if (scope.kind === 'organization' && feed === 'messaging') {
+		const a = messagingFeedPosition(scope.org_id, held);
+		const b = messagingFeedPosition(scope.org_id, offered);
+		if (!a || !b || a.incarnation !== b.incarnation) return { cursor: undefined, rewind: true };
+		return b.seq < a.seq ? { cursor: offered, rewind: true } : { cursor: held, rewind: false };
+	}
+	return { cursor: held, rewind: false };
+}

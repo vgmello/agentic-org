@@ -27,7 +27,7 @@ export {
 	parseSlash,
 	pinsIn,
 	presenceOf,
-	withPresence,
+	withChatPresence,
 	repliesTo,
 	requiredWords,
 	searchMessages,
@@ -42,6 +42,7 @@ export {
 	type ConversationView,
 	type Sidebar
 } from './model';
+export type { ChatSnapshotOptions } from './api';
 export type {
 	AskOption,
 	AskQuestion,
@@ -61,3 +62,15 @@ export { provideDraftStore, useDraftStore, useOptionalDraftStore } from './draft
 export { messageRows, type MessageRows } from './row-data';
 
 export { RowActivity } from './row-activity.svelte';
+export {
+	ConversationAccessFence,
+	type ConversationReadTicket,
+	type ObserveListingResult,
+	type ReconcileAuthorizedResult
+} from './conversation-access-fence';
+export {
+	decodeChatConversation,
+	decodeChatMessage,
+	type DecodedChatConversation,
+	type DecodedChatMessage
+} from './http-wire';

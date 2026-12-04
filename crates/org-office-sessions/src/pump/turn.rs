@@ -15,7 +15,7 @@ use crate::turn_attachments::{
 use super::build_stale_failover_request;
 use super::commands::{release_active_permit, take_pending_turns};
 use super::events::apply_outputs;
-use super::queue::{merge_queued_turns, QueuedTurn};
+use super::queue::{dedup_attachment_ids, merge_queued_turns, QueuedTurn};
 use super::{persist_turn_update, MidTurnStageOutcome, PumpContext, PumpLoopState};
 
 fn delivery_scope(ctx: &PumpContext) -> TurnDeliveryScope {
@@ -193,6 +193,7 @@ pub(super) fn ensure_permit_for_turn(
             // the session busy) for the next dispatch.
             let refused = loop_state.take_queued_turns();
             let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
+            let _ = loop_state.take_carryover_launch_payload(&mut st);
             st.last_error = Some(reason);
             st.dequeue_turns(refused.len());
             st.settle_idle();
@@ -213,15 +214,30 @@ pub(super) fn dispatch_next_turn(
         || loop_state.turn_active
         || loop_state.turn_just_ended
         || loop_state.stop_requested
-        || loop_state.pending_turns.is_empty()
+        || (loop_state.pending_turns.is_empty() && loop_state.carryover.is_none())
     {
         return;
     }
     match ensure_permit_for_turn(ctx, loop_state) {
         PermitCheck::Ready => {}
         PermitCheck::StaleWarm => {
-            let (objective, attachment_ids) =
+            let (mut objective, queued_attachments) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
+            // The fresh failover start replays the carry-over from the beginning; the
+            // launch's objective and attachments its last part carried go first.
+            let (first, mut attachment_ids) = {
+                let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
+                loop_state.take_carryover_launch_payload(&mut st)
+            };
+            if !first.is_empty() {
+                objective = if objective.is_empty() {
+                    first
+                } else {
+                    format!("{first}\n\n{objective}")
+                };
+            }
+            attachment_ids.extend(queued_attachments);
+            let attachment_ids = dedup_attachment_ids(attachment_ids);
             loop_state.failover_pending = Some(build_stale_failover_request(
                 ctx,
                 objective,
@@ -233,8 +249,27 @@ pub(super) fn dispatch_next_turn(
         }
         PermitCheck::Refused => return,
     }
-    let queued = loop_state.pending_turns.remove(0);
-    loop_state.front_is_steer = false;
+    let part = loop_state.carryover.as_mut().and_then(|c| {
+        let part = c.parts.pop_front()?;
+        Some((c.digest.clone(), part, c.parts.is_empty()))
+    });
+    let (queued, objective_for_disk, carryover) = match part {
+        Some((digest, part, drained)) => {
+            if drained {
+                loop_state.carryover = None;
+            }
+            let mark = (digest, part.progress, part.last);
+            let queued =
+                QueuedTurn::new(part.text, part.attachment_ids).for_task(part.task_id.as_deref());
+            (queued, part.objective, Some(mark))
+        }
+        None => {
+            loop_state.front_is_steer = false;
+            let queued = loop_state.pending_turns.remove(0);
+            let objective = queued.text.clone();
+            (queued, objective, None)
+        }
+    };
     {
         let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
         st.dequeue_turns(1);
@@ -243,9 +278,8 @@ pub(super) fn dispatch_next_turn(
     let next_seq = loop_state.turns_dispatched.saturating_add(1);
     let (send_res, mut prepared, retried_text_only) =
         send_turn_with_fallback(ctx, session, &queued, next_seq);
-    let objective_for_disk = queued.text.clone();
     let attachment_ids_for_disk = queued.attachment_ids.clone();
-    loop_state.current_objective = queued.text;
+    loop_state.current_objective = objective_for_disk.clone();
     loop_state.current_attachment_ids = queued.attachment_ids;
     loop_state.current_turn_staged_id = prepared.staged_turn_id.take();
     loop_state.current_turn_had_protocol_images = prepared.had_protocol_images;
@@ -262,6 +296,12 @@ pub(super) fn dispatch_next_turn(
         Ok(outs) => {
             loop_state.turn_active = true;
             loop_state.turns_dispatched = next_seq;
+            // Start the new turn with a fresh stall budget so warm idle time never counts as silence.
+            ctx.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .watchdog
+                .record_activity(Instant::now());
             if let Some(t) = ctx.telemetry.as_ref() {
                 t.on_turn_started(&ctx.employee_id);
             }
@@ -277,6 +317,7 @@ pub(super) fn dispatch_next_turn(
                 rec.attachment_ids = attachment_ids_for_disk;
                 rec.active = true;
             });
+            loop_state.in_flight_carryover = carryover;
             apply_outputs(outs, stdin, ctx, loop_state, session);
         }
         Err(err) => {
@@ -294,6 +335,33 @@ pub(super) fn dispatch_next_turn(
                 // The turn never started: record the error clearly and settle back to idle
                 // unless another turn is queued behind it.
                 let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
+                // The carry-over stays recorded for the next session; the launch's objective,
+                // attachments and task ref carried by its last part run here as a plain turn.
+                if carryover.as_ref().is_some_and(|(_, _, last)| *last) {
+                    if !objective_for_disk.is_empty() || !attachment_ids_for_disk.is_empty() {
+                        loop_state.pending_turns.insert(
+                            0,
+                            QueuedTurn::new(objective_for_disk, attachment_ids_for_disk)
+                                .for_task(queued.task_id.as_deref()),
+                        );
+                        st.queued_turns = st.queued_turns.saturating_add(1);
+                        loop_state.front_is_steer = false;
+                    }
+                } else if let Some(mut rest) = loop_state.carryover.take() {
+                    if let Some(last) = rest.parts.pop_back() {
+                        st.dequeue_turns(rest.parts.len());
+                        if last.objective.is_empty() && last.attachment_ids.is_empty() {
+                            st.dequeue_turns(1);
+                        } else {
+                            loop_state.pending_turns.insert(
+                                0,
+                                QueuedTurn::new(last.objective, last.attachment_ids)
+                                    .for_task(last.task_id.as_deref()),
+                            );
+                            loop_state.front_is_steer = false;
+                        }
+                    }
+                }
                 st.last_error = Some(err_msg);
                 st.serving_task = None;
                 st.settle_idle();
@@ -325,6 +393,7 @@ pub(super) fn maybe_deliver_mid_turn(
         || loop_state.interrupt_wanted
         || loop_state.interrupt_sent
         || loop_state.in_flight_delivery.is_some()
+        || loop_state.carryover.is_some()
         || !ctx.supports_mid_turn
     {
         return;

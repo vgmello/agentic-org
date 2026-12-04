@@ -74,7 +74,7 @@
 		onreact: (m: ChatMessage, r: Reaction) => void;
 		onturn: (m: ChatMessage, into: 'bug' | 'request' | 'task', opener: HTMLElement) => void;
 		onmute: (m: ChatMessage, mode: MuteMode) => void;
-		onpin: (m: ChatMessage) => void;
+		onpin?: (m: ChatMessage) => void;
 		onanswer: (
 			m: ChatMessage,
 			answer: {
@@ -94,7 +94,7 @@
 	const drafts = $derived(draftStore.forThread(threadId));
 	const replies = $derived(rows.forMessage(root).replies);
 	const compose = $derived(composerState(chatState, ctx, conversation, officeRunning, cannotRun));
-	const title = $derived(titleOf(conversation, ctx, ctx.owner));
+	const title = $derived(titleOf(conversation, ctx, ctx.actor));
 	let closeButton = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
 	let headingEl = $state<HTMLHeadingElement | null>(null);
 	let closeTipOpen = $state(false);

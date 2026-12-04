@@ -1,5 +1,6 @@
 import type { AppError, Member, OrgSnapshot, Team } from '$lib/proto';
 import { unwrapGatewayResult, type GatewayReply } from '$lib/platform/http/gateway-errors';
+import { asNum, asStr } from '$lib/platform/http/decode';
 import type { OrganizationView } from '$lib/platform/organizations/readers';
 import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
 import type { EmployeeStatus, MemberRow, Placement, SignInLink, TeamRef, Turn } from './types';
@@ -102,28 +103,30 @@ export function mapMemberRow(
 	return row;
 }
 
-function readOptString(value: unknown): string | undefined {
-	return typeof value === 'string' ? value : undefined;
-}
-
 export function decodeSessionTurn(item: unknown): Turn | undefined {
 	if (!item || typeof item !== 'object') return undefined;
 	const r = item as Record<string, unknown>;
-	const id = readOptString(r.session_id);
+	const id = asStr(r.session_id);
 	if (!id) return undefined;
-	const startedAt = readOptString(r.started_at) ?? new Date(0).toISOString();
-	// SessionSummaryView carries only `is_live`; any session that is not live is past,
-	// ending at its transcript's last write.
+	const startedAt = asStr(r.started_at) ?? new Date(0).toISOString();
+	// A live session with a blocker is blocked (recovery_required for that kind); live without one is running;
+	// any session that is not live is past, ending at its transcript's last write.
 	const live = r.is_live === true;
 	const blocker = live ? decodeAgentBlocker(r.blocker) : undefined;
 	return {
 		id,
 		startedAt,
-		...(live ? {} : { endedAt: readOptString(r.updated_at) ?? startedAt }),
+		...(live ? {} : { endedAt: asStr(r.updated_at) ?? startedAt }),
 		startedBy: { kind: 'run' },
-		state: live ? 'running' : 'ended',
+		state: !live
+			? 'ended'
+			: !blocker
+				? 'running'
+				: blocker.kind === 'recovery_required'
+					? 'recovery_required'
+					: 'blocked',
 		...(blocker ? { blocker } : {}),
 		attempts: [],
-		hasLog: false
+		hasLog: (asNum(r.size_bytes) ?? 0) > 0
 	};
 }

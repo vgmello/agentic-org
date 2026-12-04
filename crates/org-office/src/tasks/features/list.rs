@@ -86,6 +86,9 @@ pub(crate) fn list_query<R: TaskLookup + ?Sized>(
     params: &TasksListParams,
 ) -> Result<TaskListQuery, Refusal> {
     let modified_file = normalized_path(params.modified_file.as_deref())?;
+    if params.assignee.is_some() {
+        return Err(invalid("assignee must be resolved to assignee_id"));
+    }
     if params.unassigned && params.assignee_id.is_some() {
         return Err(invalid(
             "`unassigned` and `assignee_id` cannot be given together",

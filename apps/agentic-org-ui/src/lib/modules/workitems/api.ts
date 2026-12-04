@@ -40,7 +40,7 @@ export interface WorkItemsApi {
 	/** The task projection for a scope: board, list and Needs me read the same rows. */
 	queue(organizationId: string, scope: WorkScope, signal?: AbortSignal): Promise<WorkQueue>;
 	/** Looks a task up by its reference (`T-A42`); one task or `not_found`. */
-	task(organizationId: string, ref: string): Promise<TaskDetail>;
+	task(organizationId: string, ref: string, signal?: AbortSignal): Promise<TaskDetail>;
 	/** Teams, employees and projects a capture or assignment may name. */
 	choices(organizationId: string, signal?: AbortSignal): Promise<Choices>;
 	/** Up to three similar open tasks of `type` in the scope, by title (BUG-3, RQS-13). */
@@ -200,7 +200,7 @@ export interface WorkItemsApi {
 	linkWhy(organizationId: string, taskId: string, documentId: string): Promise<void>;
 
 	/** The Cost and time block: amounts for the owner or project manager, the budget state for everyone else. */
-	cost(organizationId: string, taskId: string): Promise<TaskCost>;
+	cost(organizationId: string, taskId: string, signal?: AbortSignal): Promise<TaskCost>;
 	/** Sets or changes the task's lifetime limit: a positive integer in `unit`. Idempotent on `operationId`. */
 	setBudget(
 		organizationId: string,
@@ -215,7 +215,12 @@ export interface WorkItemsApi {
 	): Promise<void>;
 	/** Where a budget write whose outcome was unknown stands, by its operation ID. */
 	budgetOperation(organizationId: string, operationId: string): Promise<BudgetOperation>;
+	/** Whether the office can perform this edit; absent means every edit (the mock). */
+	supports?(op: 'askForChanges' | 'merge' | 'linkWhy'): boolean;
 }
+
+/** The edits the browser gateway has no route for yet: the one place the work item UI learns of them. */
+const GATEWAY_UNSUPPORTED = new Set<string>(['askForChanges', 'merge', 'linkWhy']);
 
 function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
@@ -247,6 +252,7 @@ function guarded<K extends keyof WorkItemsApi>(key: K): WorkItemsApi[K] {
 // Fails closed when signed out; unserved endpoints fail closed inside `gatewayWorkItemsApi`.
 // Under `bun run dev:mock`, e2e/fakes/modules/workitems.ts stands in for this file.
 export const workItemsApi: WorkItemsApi = Object.freeze<WorkItemsApi>({
+	supports: (op) => !GATEWAY_UNSUPPORTED.has(op),
 	queue: guarded('queue'),
 	task: guarded('task'),
 	choices: guarded('choices'),
@@ -281,7 +287,7 @@ export const workItemsApi: WorkItemsApi = Object.freeze<WorkItemsApi>({
 	merge: unavailableCall,
 	whyChoices: unavailableCall,
 	linkWhy: unavailableCall,
-	cost: unavailableCall,
+	cost: guarded('cost'),
 	setBudget: unavailableCall,
 	budgetAction: unavailableCall,
 	budgetOperation: unavailableCall

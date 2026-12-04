@@ -169,7 +169,7 @@ Start the agent (Claude Code or Codex) at the repository root for all work, incl
 | rustup and the pinned toolchain | Rust toolchain from `rust-toolchain.toml` | <https://rustup.rs>, then `rustup toolchain install` at repo root |
 | rust-analyzer | Rust navigation (Claude Code LSP, Codex Rust LSP MCP) | `rustup component add rust-analyzer` at repo root |
 | svelte-language-server | Svelte navigation (`svelte-lsp` plugin; Codex `svelte_lsp` in `.codex/config.toml`) | `bun add --global --exact svelte-language-server@0.18.6` |
-| mcp-language-server (*Codex only*) | Codex bridge to Rust, TypeScript and Svelte LSPs (`.codex/config.toml`) | `go install github.com/isaacphi/mcp-language-server@v0.1.1` |
+| `scripts/lsp-mcp-bridge.mjs` (*Codex / AGY*) | Zero-dependency repo-committed Node LSP-MCP bridge for Rust, TypeScript, and Svelte LSPs (`.codex/config.toml`) | committed in `scripts/lsp-mcp-bridge.mjs` (runs on pinned Node; no external install needed) |
 | typescript-language-server with TypeScript 6 | TS navigation (Claude Code LSP; Codex `typescript_lsp`); TS 7 has no `tsserver` | `bun add --global --exact typescript-language-server@6.1.0 typescript@6.0.3` |
 | python3 | repository schema and verification scripts | install Python 3 |
 | cargo-deny 0.20.2, cargo-nextest 0.9.152, Gitleaks 8.30.1 | required local checks; nextest runs the test categories of `scripts/affected-tests.sh` | Homebrew on macOS; see `DEVELOPMENT.md` |

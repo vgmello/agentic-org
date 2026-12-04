@@ -512,12 +512,15 @@ pub(super) fn owner_page(
     Ok(rows)
 }
 
+/// Matches `org_proto::msg::PLAIN_CHAT_KINDS` (`TASK-406`).
+const PLAIN_CHAT_SQL_FILTER: &str = "m.kind NOT IN ('msg', 'reply', 'info')";
+
 fn owner_eligibility(unread: &str) -> String {
     format!(
         "CASE WHEN candidates.is_open = 1 THEN 1
               WHEN valid_ask_card(m.metadata_json -> '$.card')
               THEN m.kind = 'request' AND {SELECTED_ASK_IS_OPEN}
-              ELSE {unread} END"
+              ELSE {unread} AND {PLAIN_CHAT_SQL_FILTER} END"
     )
 }
 
@@ -570,20 +573,22 @@ fn recent_prefix(args: &mut Vec<Value>, limit: usize, cursor: Option<u64>) -> St
 
 pub(super) fn peek(
     db: &Connection,
-    scope: &str,
-    employee: &Id,
-    from: Option<&str>,
-    urgent_only: bool,
-    now_utc: &str,
+    query: &unread::UnreadPeekQuery<'_>,
 ) -> Result<UnreadPeek, EngineError> {
-    let keys = unread::select(db, scope, employee, from, urgent_only, now_utc)?;
+    let keys = unread::select(db, query)?;
     let current = match keys.current {
-        Some(id) => one(
+        Some(id) => match one(
             db,
             &format!("{}{FROM} AND s.message_id = ?3", delivery_select()),
-            vec![text(scope), text(employee.as_str()), text(&id)],
+            vec![text(query.scope), text(query.employee.as_str()), text(&id)],
             delivery_row,
-        )?,
+        )? {
+            Some(mut row) => {
+                row.message = super::files::attach_attachments(db, query.scope, row.message)?;
+                Some(row)
+            }
+            None => None,
+        },
         None => None,
     };
     Ok(UnreadPeek {
@@ -610,6 +615,10 @@ fn append_filters(sql: &mut String, values: &mut Vec<Value>, query: InboxQuery<'
         values.extend([text(thread), text(thread)]);
     }
     filter_attachments(sql, query.attachments);
+    if query.exclude_plain_chat {
+        sql.push_str(" AND ");
+        sql.push_str(PLAIN_CHAT_SQL_FILTER);
+    }
 }
 
 fn thread_page(
@@ -700,8 +709,13 @@ fn recipient_page(
         (false, true) => "messaging_recipient_reason_wire",
         (true, true) => "messaging_recipient_state_reason_wire",
     };
+    let kind_join = if query.exclude_plain_chat {
+        " CROSS JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id"
+    } else {
+        ""
+    };
     let mut tail = format!(
-        " FROM messaging_recipient_order s INDEXED BY {index}
+        " FROM messaging_recipient_order s INDEXED BY {index}{kind_join}
           WHERE s.organization_id = ?1 AND s.employee_id = ?2"
     );
     let mut values = vec![text(scope), text(employee_id.as_str())];
@@ -806,6 +820,7 @@ pub(super) fn filtered_wire_page_keys(
             "addressed",
             "mention",
             "thread_reply",
+            "announcement",
             "answer_candidate"
         ]),
     };
@@ -849,6 +864,14 @@ pub(super) fn filtered_wire_page_keys(
     } else {
         String::new()
     };
+    let (kind_join, kind_filter) = if query.exclude_plain_chat {
+        (
+            " CROSS JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id",
+            " AND m.kind NOT IN ('msg', 'reply', 'info')",
+        )
+    } else {
+        ("", "")
+    };
     // Seek once per equality group before sorting the bounded set of candidate keys.
     let page = format!(
         "WITH page AS MATERIALIZED (
@@ -858,10 +881,10 @@ pub(super) fn filtered_wire_page_keys(
                  CROSS JOIN json_each((
                    SELECT json_group_array(json_array(message_id, wire_seq))
                      FROM (SELECT s.message_id, s.wire_seq
-                             FROM messaging_recipient_order s INDEXED BY {index}
+                             FROM messaging_recipient_order s INDEXED BY {index}{kind_join}
                             WHERE s.organization_id = ?1 AND s.employee_id = ?2
                               AND s.state = states.value AND s.delivered_because IS reasons.value
-                              AND s.attachment_flags = flags.value {sender} {thread} {before}
+                              AND s.attachment_flags = flags.value {sender} {thread} {before}{kind_filter}
                             ORDER BY s.wire_seq DESC, s.message_id DESC LIMIT ?6)
                  )) candidate
                 ORDER BY wire_seq DESC, message_id DESC LIMIT ?6

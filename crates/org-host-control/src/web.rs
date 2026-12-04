@@ -212,39 +212,49 @@ impl<'de> Deserialize<'de> for WebReadyForSecrets {
 pub enum WebFd {
     /// The gateway's end of its transfer socket (receive-only: the host shut down its write side).
     Transfer,
-    /// The primary browser listener the host bound from the instance configuration.
+    /// The primary TCP browser listener the host bound from the instance configuration.
     Listener,
-    /// Optional confined HTTP `:80` redirect listener (`127.0.0.2:80` -> `308` HTTPS).
-    HttpRedirect,
+    /// The primary local-router browser ingress listener (`<run>/web-ingress.sock`, `0600`)
+    /// fronted by the shared machine-wide local HTTPS router (`ADR-0047`).
+    LocalIngress,
     /// Optional confined legacy Tier-1 redirect listener (`127.0.0.1:<port>` -> `302` HTTPS).
     LegacyRedirect,
 }
 
 /// The host's answer to [`WebReadyForSecrets`]: names the descriptors the following `sendmsg`
-/// carries, in order (`["transfer", "listener", ...]`), with optional confined redirect listeners
-/// appended strictly in `[http_redirect, legacy_redirect]` order. Carries no key.
+/// carries, in order (`["transfer", "listener" | "local_ingress", ...]`), with an optional
+/// confined legacy Tier-1 redirect listener appended last. Carries no key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WebHandoff {
-    pub http_redirect: bool,
+    pub local_ingress: bool,
     pub legacy_redirect: bool,
 }
 
 impl WebHandoff {
-    /// Minimal handoff with only the transfer socket and primary browser listener.
+    /// Minimal handoff with only the transfer socket and primary TCP browser listener.
     pub const fn basic() -> Self {
         Self {
-            http_redirect: false,
+            local_ingress: false,
             legacy_redirect: false,
+        }
+    }
+
+    /// Handoff for a `LocalRouterUnix` HQ listener with optional legacy Tier-1 redirect socket.
+    pub const fn local_router(legacy_redirect: bool) -> Self {
+        Self {
+            local_ingress: true,
+            legacy_redirect,
         }
     }
 
     /// The descriptors this handoff names, in exact `SCM_RIGHTS` arrival order.
     pub fn fds(&self) -> Vec<WebFd> {
-        let mut fds = Vec::with_capacity(4);
+        let mut fds = Vec::with_capacity(3);
         fds.push(WebFd::Transfer);
-        fds.push(WebFd::Listener);
-        if self.http_redirect {
-            fds.push(WebFd::HttpRedirect);
+        if self.local_ingress {
+            fds.push(WebFd::LocalIngress);
+        } else {
+            fds.push(WebFd::Listener);
         }
         if self.legacy_redirect {
             fds.push(WebFd::LegacyRedirect);
@@ -253,7 +263,7 @@ impl WebHandoff {
     }
 }
 
-/// The required prefix descriptors every [`WebHandoff`] names, in order.
+/// The required prefix descriptors every standard TCP [`WebHandoff`] names, in order.
 pub const WEB_HANDOFF_FDS: [WebFd; 2] = [WebFd::Transfer, WebFd::Listener];
 
 #[derive(Serialize, Deserialize)]
@@ -277,21 +287,19 @@ impl<'de> Deserialize<'de> for WebHandoff {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let wire = HandoffWire::deserialize(d)?;
         check_version::<D>(wire.v)?;
-        let (http_redirect, legacy_redirect) = match wire.fds.as_slice() {
+        let (local_ingress, legacy_redirect) = match wire.fds.as_slice() {
             [WebFd::Transfer, WebFd::Listener] => (false, false),
-            [WebFd::Transfer, WebFd::Listener, WebFd::HttpRedirect] => (true, false),
             [WebFd::Transfer, WebFd::Listener, WebFd::LegacyRedirect] => (false, true),
-            [WebFd::Transfer, WebFd::Listener, WebFd::HttpRedirect, WebFd::LegacyRedirect] => {
-                (true, true)
-            }
+            [WebFd::Transfer, WebFd::LocalIngress] => (true, false),
+            [WebFd::Transfer, WebFd::LocalIngress, WebFd::LegacyRedirect] => (true, true),
             _ => {
                 return Err(serde::de::Error::custom(
-                    "the gateway handoff must name transfer, listener, and optional redirect listeners in order",
+                    "the gateway handoff must name transfer, listener or local_ingress, and optional legacy_redirect in order",
                 ));
             }
         };
         Ok(WebHandoff {
-            http_redirect,
+            local_ingress,
             legacy_redirect,
         })
     }

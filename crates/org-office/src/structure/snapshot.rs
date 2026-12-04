@@ -165,6 +165,8 @@ pub(crate) fn member(
     let reports_to = record.reports_to_employee_id.as_ref();
     let reports_to = reports_to.filter(|id| *id != owner).map(Id::to_string);
     Member {
+        session_mode: None,
+        external_session: None,
         id: record.id.to_string(),
         kind,
         name: record.name.clone(),

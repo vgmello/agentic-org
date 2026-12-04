@@ -9,15 +9,15 @@ use org_proto::external_auth::{
     AuthLoginRequestParams, AuthLoginRequestResult, AuthLogout, AuthWhoami, ChallengePurpose,
     ExternalLoginState,
 };
-use org_proto::{Call, Empty, ErrorCode};
+use org_proto::{Empty, ErrorCode};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use super::bind::default_label_for;
 use super::client::{self, call, Target};
 use super::store::{self, TokenFile, WorkspaceBinding, WorkspaceState};
-use super::{failure, print, success, Flags, LifecycleError, LoginHooks, Printed};
-use crate::runtime::transport::OfficeTransport;
+use super::{print, success, Flags, LifecycleError, LoginHooks, Printed};
+use crate::runtime::help::EXTERNAL_WATCH_NEXT_ACTION;
 
 pub const LOGIN_HELP: &str = "Usage: agent-os login --as @<handle> [--office <office-id> | --socket <path>] [--wait <seconds>] [--workspace <dir>] [--label <text>]
 Use when: signing this workspace (a terminal, IDE or external agent harness) in as an organization agent you bring yourself.
@@ -33,13 +33,6 @@ processes).
 
 Example:
   agent-os login --as @ada
-";
-
-pub const WHOAMI_HELP: &str = "Usage: agent-os whoami
-Use when: checking which agent, office and session this shell acts as (managed or external) and when it expires.
-
-Example:
-  agent-os whoami
 ";
 
 pub const LOGOUT_HELP: &str = "Usage: agent-os logout [--workspace <dir>]
@@ -281,6 +274,7 @@ fn run_login(
     if let Value::Object(map) = &mut data {
         map.insert("workspace_root".into(), json!(binding.workspace_root));
         map.insert("context".into(), context_briefing(&state, hooks));
+        map.insert("next_action".into(), json!(EXTERNAL_WATCH_NEXT_ACTION));
     }
     Ok(success(&data))
 }
@@ -329,28 +323,10 @@ fn context_briefing(state: &WorkspaceState, hooks: &LoginHooks) -> Value {
         Err(refusal) => json!({
             "mode": "unavailable",
             "next_action": format!(
-                "Signed in, but the context briefing could not be read ({}): run `agent-os context` in this workspace before your first command.",
+                "Signed in, but the context briefing could not be read ({}): run `agent-os context` in this workspace before your first command. {EXTERNAL_WATCH_NEXT_ACTION}",
                 refusal.message
             ),
         }),
-    }
-}
-
-pub(super) fn whoami(args: &[String], leading_json: bool) -> Printed {
-    const USAGE: &str = "agent-os whoami";
-    let flags = match Flags::parse(args, &[], &["json"], USAGE) {
-        Ok(flags) => flags,
-        Err(error) => return failure(&error),
-    };
-    if flags.help {
-        return help(WHOAMI_HELP);
-    }
-    if let Err(error) = flags.check_leading_json(leading_json, USAGE) {
-        return failure(&error);
-    }
-    match super::env_office().call_method(AuthWhoami::METHOD, json!({})) {
-        Ok(data) => success(&data),
-        Err(refusal) => failure(&LifecycleError::Failed(refusal)),
     }
 }
 

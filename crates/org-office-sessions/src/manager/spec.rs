@@ -1,5 +1,6 @@
 //! Session spec, launch context, initial runtime state, and approval writable roots.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,12 +43,32 @@ pub(crate) struct ModelChoice {
     pub(crate) effort: Option<Token>,
 }
 
-pub(super) fn compute_launch_spec_hash(spec: &SessionSpec, route_digest_suffix: &str) -> String {
-    if route_digest_suffix.is_empty() {
-        spec.spec_hash()
-    } else {
-        format!("{}:route={route_digest_suffix}", spec.spec_hash())
+/// The resume-affinity hash: this session's own instructions, model, tools and mounts, plus its
+/// connection (`TASK-333.75`). Deny masks (sandbox and policy) and the route's worktree and
+/// topology digest move whenever a peer is hired or adds a worktree, so they stay out; every
+/// launch applies the current masks anyway.
+pub(super) fn compute_launch_spec_hash(
+    spec: &SessionSpec,
+    connection_id: Option<&str>,
+    cwds: &BTreeMap<org_agent_runtime::McpServerName, PathBuf>,
+) -> Result<String, ApiError> {
+    let mut own = spec.clone();
+    own.sandbox.deny_read.clear();
+    own.sandbox.deny_write.clear();
+    own.policy.deny.clear();
+    let mut hash = own.spec_hash();
+    if let Some(conn) = connection_id {
+        hash.push_str(":conn=");
+        hash.push_str(conn);
     }
+    if !cwds.is_empty() {
+        let paths = serde_json::to_vec(cwds).map_err(|_| {
+            ApiError::new(ErrorCode::InvalidRequest, "invalid MCP working directory")
+        })?;
+        hash.push_str(":mcp=");
+        hash.push_str(&crate::host_auth::hex_short_sha256(&paths));
+    }
+    Ok(hash)
 }
 
 pub(super) fn build_launch_context(
@@ -125,8 +146,18 @@ pub(super) fn canonical_or_spec(path: &Path) -> Result<SpecPath, ApiError> {
 pub(super) fn build_initial_runtime_state(
     office_id: String,
     stall_timeout: Duration,
+    stall_warning_after: Option<Duration>,
     prepared: &PreparedSessionLaunch,
 ) -> SessionRuntimeState {
+    let mut watchdog = StallWatchdog::from_persisted(
+        stall_timeout,
+        Instant::now(),
+        prepared.persisted_stalls,
+        false,
+    );
+    if let Some(warning_after) = stall_warning_after {
+        watchdog = watchdog.with_warning_after(warning_after);
+    }
     SessionRuntimeState {
         employee_id: prepared.emp_id.clone(),
         office_id,
@@ -145,12 +176,7 @@ pub(super) fn build_initial_runtime_state(
         sandbox_enabled: prepared.preset_cfg.sandbox.enabled,
         allow_host_auth: prepared.allow_host_auth,
         spec_hash: prepared.spec_hash.clone(),
-        watchdog: StallWatchdog::from_persisted(
-            stall_timeout,
-            Instant::now(),
-            prepared.persisted_stalls,
-            false,
-        ),
+        watchdog,
         recovery_required: false,
         last_reply: None,
         last_error: None,
@@ -213,13 +239,15 @@ impl super::SessionManager {
         employee: &Employee,
         adapter: &dyn org_agent_runtime::AgentRuntime,
         choice: ModelChoice,
-        route_digest_suffix: &str,
+        connection_id: Option<&str>,
         home: &Path,
         workspace_real: &Path,
         workspace_spec: SpecPath,
         attachments_root: &Path,
         preset_cfg: &PresetConfig,
-        sandbox_plan: &super::sandbox_runner::SandboxPlan,
+        sandbox_plan: &mut super::sandbox_runner::SandboxPlan,
+        task_ref: Option<&str>,
+        tmpdir: &Path,
     ) -> Result<(SessionSpec, String), ApiError> {
         let instructions = self.build_instructions(employee, home, workspace_real, preset_cfg)?;
         let mut read_only_dirs = self.collect_session_read_only_dirs(
@@ -240,7 +268,39 @@ impl super::SessionManager {
         )?;
         self.sandbox_runner
             .adapt_session_spec(sandbox_plan, &mut spec);
-        let spec_hash = compute_launch_spec_hash(&spec, route_digest_suffix);
+        if !super::mcp_tools::eligible(
+            adapter.id().as_str(),
+            preset_cfg.preset,
+            preset_cfg.sandbox.enabled,
+        ) {
+            let hash = compute_launch_spec_hash(&spec, connection_id, &BTreeMap::new())?;
+            return Ok((spec, hash));
+        }
+        let root =
+            super::mcp_tools::active_task_worktree(&self.office, employee.id.as_str(), task_ref)?;
+        sandbox_plan.bind_task_worktree(root.clone());
+        if adapter.id().as_str() == "codex" {
+            if let Some(path) = &root {
+                super::repo_skills::append_worktree_skills(&mut spec, path);
+            }
+        }
+        let cwds = if self.sandbox_runner.supports_mcp_confinement() {
+            super::mcp_tools::admit_servers(
+                &self.office,
+                employee.id.as_str(),
+                &mut spec,
+                root.as_deref(),
+                home,
+                tmpdir,
+            )?
+        } else {
+            BTreeMap::new()
+        };
+        let spec_hash = compute_launch_spec_hash(&spec, connection_id, &cwds)?;
+        if !cwds.is_empty() {
+            self.sandbox_runner
+                .confine_mcp_servers(&mut spec, &cwds, root.as_deref())?;
+        }
         Ok((spec, spec_hash))
     }
 
@@ -319,7 +379,7 @@ impl super::SessionManager {
         admitted: &mut AdmittedRoute,
         binary: PathBuf,
         workspace: &LaunchWorkspace,
-        sandbox_plan: SandboxPlan,
+        mut sandbox_plan: SandboxPlan,
         opts: &LaunchRouteOpts<'_>,
     ) -> Result<RuntimeInvocationPlan, ApiError> {
         let emp_id = employee.id.as_str();
@@ -350,13 +410,15 @@ impl super::SessionManager {
                 model: model_token,
                 effort: effort_token,
             },
-            &admitted.route_digest_suffix,
+            admitted.connection_id.as_deref(),
             &workspace.home,
             &workspace.workspace_real,
             workspace.workspace_spec.clone(),
             &dirs.attachments_root,
             &dirs.preset_cfg,
-            &sandbox_plan,
+            &mut sandbox_plan,
+            opts.task_ref,
+            &dirs.tmpdir,
         )?;
         let run_id = format!("run-{}", next_entropy_hex(10)?);
         let session_id = next_uuid_v4()?;
@@ -382,6 +444,15 @@ impl super::SessionManager {
             .adapter
             .plan_session(&spec, &ctx)
             .map_err(|err| map_plan_session_error(admitted.adapter.id().as_str(), err))?;
+        let outer_sandbox = self.sandbox_runner.plan_outer_sandbox(
+            &sandbox_plan,
+            host_profile,
+            &spec,
+            &ctx,
+            &workspace.home,
+            allow_host_auth,
+            &mut plan,
+        )?;
         let mut launch_env = assemble_launch_env(
             std::mem::take(&mut admitted.auth_env),
             std::mem::take(&mut admitted.endpoint_env),
@@ -399,6 +470,7 @@ impl super::SessionManager {
             active_effort,
             allow_host_auth,
             sandbox_plan,
+            outer_sandbox,
             workspace_spec: workspace_spec_str,
             dirs,
             spec_hash,
@@ -432,6 +504,7 @@ pub(super) struct RuntimeInvocationPlan {
     active_effort: Option<String>,
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
+    outer_sandbox: Option<org_platform::confinement::OuterSandboxConfig>,
     workspace_spec: String,
     dirs: PreparedLaunchDirs,
     spec_hash: String,
@@ -476,6 +549,7 @@ pub(super) fn assemble_planned_session_launch(
         model_supports_vision: admitted.model_supports_vision,
         allow_host_auth: invocation.allow_host_auth,
         sandbox_plan: invocation.sandbox_plan,
+        outer_sandbox: invocation.outer_sandbox,
         connection_id: admitted.connection_id,
         route_digest: admitted.route_digest_suffix,
         oauth_expires_at_ms: admitted.oauth_expires_at_ms,
