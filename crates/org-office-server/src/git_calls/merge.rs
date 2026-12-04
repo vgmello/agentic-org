@@ -282,6 +282,7 @@ impl GitService {
                         remote,
                         branch,
                         integration,
+                        head,
                         false,
                     ) {
                         Ok(_) => {
