@@ -169,6 +169,8 @@ impl AgentRuntime for ClaudeRuntime {
             uses_outer_os_sandbox: false,
             outer_sandbox_superseded_flag: None,
             outer_sandbox_required_config_files: &[],
+            outer_sandbox_isolated_state_rel: None,
+            outer_sandbox_persist_subdirs: &[],
         }
     }
 

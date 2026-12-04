@@ -444,6 +444,7 @@ impl super::SessionManager {
             host_profile,
             &spec,
             &ctx,
+            &workspace.home,
             allow_host_auth,
             &mut plan,
         )?;

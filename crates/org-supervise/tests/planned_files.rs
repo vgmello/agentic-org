@@ -538,6 +538,9 @@ fn prepare_with_auth_and_sandbox_validates_runtime_path_and_gates_outer_sandbox(
         writable_roots: vec![root.clone()],
         deny_write: Vec::new(),
         deny_read: Vec::new(),
+        ephemeral_overlays: Vec::new(),
+        overlay_writable_binds: Vec::new(),
+        overlay_readonly_files: Vec::new(),
         cwd: root.clone(),
     };
 

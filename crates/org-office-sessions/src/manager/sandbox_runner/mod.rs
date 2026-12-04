@@ -268,12 +268,17 @@ pub trait SandboxRunner: Send + Sync {
 
     /// Optionally builds an outer OS-confinement wrapper (`OuterSandboxConfig`) for `launch` and
     /// strips any superseded vendor sandbox flag from `launch.args` (`T-A681`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "outer sandbox planning combines confinement plan, host profile, session spec, launch context, private home, host-auth flag, and launch plan"
+    )]
     fn plan_outer_sandbox(
         &self,
         _plan: &SandboxPlan,
         _host_profile: RuntimeHostProfile,
         _spec: &SessionSpec,
         _ctx: &LaunchContext,
+        _agent_home: &Path,
         _allow_host_auth: bool,
         _launch: &mut LaunchPlan,
     ) -> Result<Option<OuterSandboxConfig>, ApiError> {
@@ -378,13 +383,14 @@ impl SandboxRunner for LocalOsSandbox {
         host_profile: RuntimeHostProfile,
         spec: &SessionSpec,
         ctx: &LaunchContext,
+        agent_home: &Path,
         allow_host_auth: bool,
         launch: &mut LaunchPlan,
     ) -> Result<Option<OuterSandboxConfig>, ApiError> {
         if !plan.uses_outer_sandbox() {
             return Ok(None);
         }
-        outer_bwrap::plan(host_profile, spec, ctx, allow_host_auth, launch).map(Some)
+        outer_bwrap::plan(host_profile, spec, ctx, agent_home, allow_host_auth, launch).map(Some)
     }
 
     fn verify_before_spawn(
