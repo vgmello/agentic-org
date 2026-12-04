@@ -367,7 +367,7 @@ impl GitService {
             Ok(())
         });
         if let Some(ws_key) = cleaned_ws_key {
-            self.mark_workspace_cleaned(&ws_key);
+            self.mark_workspace_cleaned(&ws_key, branch);
         }
         if let Err(err) = lock_res {
             eprintln!(

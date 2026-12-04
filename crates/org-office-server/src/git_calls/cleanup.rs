@@ -184,7 +184,7 @@ impl GitService {
         let wt_path = match inspect_worktree_path(Path::new(&ws.worktree_path)) {
             WorktreePathState::PresentDir(path) => path,
             WorktreePathState::Absent => {
-                self.mark_workspace_cleaned(ws_key);
+                self.mark_workspace_cleaned(ws_key, &ws.branch);
                 report.already_absent += 1;
                 return;
             }
@@ -277,7 +277,7 @@ impl GitService {
                 .or_else(|| remote_default_branch(&runner, &remote).ok().flatten())
                 .unwrap_or_else(|| "main".to_owned());
             let base_commit = (!ws.base_commit.is_empty()).then_some(ws.base_commit.as_str());
-            cleanup_worktree(
+            let cleaned = cleanup_worktree(
                 &runner,
                 &bare,
                 &locked_path,
@@ -290,21 +290,21 @@ impl GitService {
                     base_commit,
                     shared_group: false,
                 },
-            )
-            .map(LockedCleanupResult::Cleaned)
+            )?;
+            prune_empty_worktree_parents(
+                &locked_path,
+                &self
+                    .office
+                    .runtime_root()
+                    .join(&self.office.info().office_id)
+                    .join("teams"),
+            );
+            Ok(LockedCleanupResult::Cleaned(cleaned))
         });
 
         match outcome {
             Ok(LockedCleanupResult::Cleaned(cleaned)) => {
-                prune_empty_worktree_parents(
-                    &wt_path,
-                    &self
-                        .office
-                        .runtime_root()
-                        .join(&self.office.info().office_id)
-                        .join("teams"),
-                );
-                self.mark_workspace_cleaned(ws_key);
+                self.mark_workspace_cleaned(ws_key, &ws.branch);
                 report.cleaned += 1;
                 report.freed_bytes = report.freed_bytes.saturating_add(cleaned.freed_bytes);
                 eprintln!(
@@ -315,7 +315,7 @@ impl GitService {
                 );
             }
             Ok(LockedCleanupResult::Absent) => {
-                self.mark_workspace_cleaned(ws_key);
+                self.mark_workspace_cleaned(ws_key, &ws.branch);
                 report.already_absent += 1;
             }
             Ok(LockedCleanupResult::SkippedReopened) => {
@@ -361,23 +361,35 @@ impl GitService {
             .is_some_and(|sessions| sessions.has_active_turn_or_lease(employee_id))
     }
 
-    pub(super) fn mark_workspace_cleaned(&self, ws_key: &str) {
-        {
+    /// Compare-and-swap transitions `ws_key` from `"active"` to `"cleaned"` only when the stored
+    /// entry still matches `expected_branch`, so a lagging cleanup cannot clobber a replacement
+    /// workspace prepared after a concurrent task reopen (`TASK-333.85`).
+    pub(super) fn mark_workspace_cleaned(&self, ws_key: &str, expected_branch: &str) {
+        let updated = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(entry) = guard.workspaces.get_mut(ws_key) {
-                entry.state = "cleaned".into();
+            let matched = match guard.workspaces.get_mut(ws_key) {
+                Some(entry) if entry.state == "active" && entry.branch == expected_branch => {
+                    entry.state = "cleaned".into();
+                    true
+                }
+                _ => false,
+            };
+            if matched {
+                if let Err(err) = self.save_state_locked(&guard) {
+                    eprintln!(
+                        "agentic-org-office: worktree cleanup state save failed: {}",
+                        scrub_git_log_text(&err.message)
+                    );
+                }
             }
-            if let Err(err) = self.save_state_locked(&guard) {
-                eprintln!(
-                    "agentic-org-office: worktree cleanup state save failed: {}",
-                    scrub_git_log_text(&err.message)
-                );
-            }
+            matched
+        };
+        if updated {
+            self.cleanup_skip_logged
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(ws_key);
         }
-        self.cleanup_skip_logged
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(ws_key);
     }
 
     fn log_skip_once(&self, ws_key: &str, kind: &'static str, msg: impl FnOnce() -> String) {

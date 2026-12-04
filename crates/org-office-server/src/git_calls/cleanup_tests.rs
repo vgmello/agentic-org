@@ -197,7 +197,7 @@ impl CleanupFixture {
                 TasksTransitionParams {
                     command_id: uuid(300 + seq),
                     task: task_id.to_owned(),
-                    expected_revision: current.task.revision,
+                    expected_revision: Some(current.task.revision),
                     status: to,
                     reason: Some("test transition".into()),
                     blocked_reason: None,
@@ -500,4 +500,30 @@ fn task333_85_active_session_preserves_closed_worktree_and_stop_aborts_sweep() {
     let done = svc_with_sessions.sweep_closed_task_worktrees();
     assert_eq!(done.cleaned, 1);
     assert!(!wt_path.exists());
+}
+
+#[test]
+fn task333_85_mark_workspace_cleaned_cas_never_clobbers_replacement_branch() {
+    let fx = CleanupFixture::new();
+    let (task_id, _wt_path, branch) = fx.create_and_prepare_task(40, "CAS reopen guard");
+    let ws_key = format!("{task_id}:{}:{}", fx.repo_id, fx.owner);
+
+    // A stale cleanup carrying an older branch name must NOT mark the replacement active
+    // workspace as cleaned.
+    fx.svc
+        .mark_workspace_cleaned(&ws_key, "task/T-A999-stale-branch");
+    {
+        let guard = fx.svc.state.lock().unwrap();
+        let ws = guard.workspaces.get(&ws_key).expect("workspace exists");
+        assert_eq!(ws.state, "active");
+        assert_eq!(ws.branch, branch);
+    }
+
+    // Matching branch transitions state to "cleaned" cleanly.
+    fx.svc.mark_workspace_cleaned(&ws_key, &branch);
+    {
+        let guard = fx.svc.state.lock().unwrap();
+        let ws = guard.workspaces.get(&ws_key).expect("workspace exists");
+        assert_eq!(ws.state, "cleaned");
+    }
 }
