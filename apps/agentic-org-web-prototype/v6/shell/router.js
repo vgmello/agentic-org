@@ -19,6 +19,7 @@ import { isMacPlatform } from "./cmdk.js";
 import { endNavigationKeys } from "./keyboard.js";
 import { mountHomeProjectHint, renderBanner, renderNav } from "./sidebar.js";
 import { registerNotifChangeListener, syncTopbarUtils } from "./topbar-utils.js";
+import { renderControlCenter } from "./control-center.js";
 import { S, applyShortcuts, qs } from "../state.js";
 import { esc, ic } from "../ui.js";
 
@@ -280,6 +281,7 @@ function render(focus = true) {
 registerNotifChangeListener(() => {
   const r = route();
   renderNav(r);
+  renderControlCenter();
   if (r[0] === "inbox") render(false);
 });
 

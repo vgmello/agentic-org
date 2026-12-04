@@ -1,0 +1,587 @@
+/* iPhone / iPadOS-inspired Control Center & Notification Center for v6.
+   Token-driven so Graphite, Ocean, Report Light, Report Night, and Classic all stay cohesive. */
+
+/* ---------------------------------------------------------------- Sidebar footer triggers */
+.cc-triggers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.cc-trig {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--gray-300);
+  font-size: var(--fs-xs);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease, box-shadow .14s ease;
+}
+.cc-trig:hover,
+.cc-trig[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--hover) 140%, var(--white) 6%);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  color: var(--white);
+}
+.cc-trig .cc-trig-lbl { overflow: hidden; text-overflow: ellipsis; }
+.cc-trig-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--tone-accent-solid, var(--tone-accent));
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.cc-trig-badge[hidden] { display: none; }
+.cc-trig-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--tone-ok-icon, #34d399);
+  box-shadow: 0 0 0 2px var(--tone-ok-soft, rgba(52, 211, 153, .18));
+}
+.cc-trig-dot.is-dnd {
+  background: var(--tone-warn-icon, #f59e0b);
+  box-shadow: 0 0 0 2px var(--tone-warn-soft, rgba(245, 158, 11, .2));
+}
+
+/* Collapsed icon rail & tablet 64px rail: stack cleanly as 44x44 icon buttons */
+body.nav-collapsed .cc-triggers {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  gap: 6px;
+}
+body.nav-collapsed .cc-trig {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: var(--radius-md);
+}
+body.nav-collapsed .cc-trig .cc-trig-lbl { display: none; }
+body.nav-collapsed .cc-trig-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+}
+body.nav-collapsed .cc-trig-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+}
+@media (min-width: 640px) and (max-width: 959px) {
+  .cc-triggers { grid-template-columns: 1fr; justify-items: center; }
+  .cc-trig { width: 48px; height: 48px; padding: 0; }
+  .cc-trig .cc-trig-lbl { display: none; }
+  .cc-trig-badge { position: absolute; top: 5px; right: 5px; min-width: 16px; height: 16px; }
+  .cc-trig-dot { position: absolute; top: 8px; right: 8px; }
+}
+
+/* ---------------------------------------------------------------- Scrim + Frosted Glass Sheet */
+.cc-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(0, 0, 0, .34);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+.cc-scrim[hidden] { display: none; }
+
+.cc-sheet {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 100;
+  width: min(392px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--gray-900) 86%, transparent);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  box-shadow:
+    0 24px 64px -12px rgba(0, 0, 0, .56),
+    inset 0 0 0 1px var(--line2),
+    inset 0 1px 0 rgba(255, 255, 255, .1);
+  overflow: hidden;
+  color: var(--white);
+}
+.cc-sheet[hidden] { display: none; }
+
+html[data-theme="report"] .cc-sheet {
+  background: rgba(248, 250, 253, .92);
+  box-shadow:
+    0 22px 54px -12px rgba(15, 23, 42, .22),
+    inset 0 0 0 1px rgba(15, 23, 42, .12),
+    inset 0 1px 0 rgba(255, 255, 255, .9);
+}
+
+/* Sheet header with iOS-style segmented mode toggle */
+.cc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 14px 10px;
+  flex: none;
+}
+.cc-seg {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  flex: 1;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.cc-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--gray-400);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
+}
+.cc-seg-btn:hover { color: var(--white); }
+.cc-seg-btn[aria-selected="true"] {
+  background: var(--gray-800);
+  color: var(--white);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .2), inset 0 0 0 1px var(--line2);
+}
+html[data-theme="report"] .cc-seg-btn[aria-selected="true"] {
+  background: #ffffff;
+  color: #0b101b;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .08), inset 0 0 0 1px rgba(15, 23, 42, .08);
+}
+.cc-seg-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--tone-accent-soft);
+  color: var(--tone-accent-ink);
+}
+.cc-close {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--hover);
+  color: var(--gray-300);
+  border: 0;
+  cursor: pointer;
+}
+.cc-close:hover { background: var(--line2); color: var(--white); }
+
+.cc-body {
+  padding: 4px 14px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+/* ---------------------------------------------------------------- Control Center Bento Grid */
+.cc-bento-top {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 11px;
+}
+.cc-tile {
+  border-radius: 18px;
+  padding: 13px;
+  background: color-mix(in srgb, var(--gray-800) 76%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+html[data-theme="report"] .cc-tile {
+  background: rgba(255, 255, 255, .86);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .05), inset 0 0 0 1px rgba(15, 23, 42, .08);
+}
+
+/* 2x2 Connectivity / Offices quad */
+.cc-quad {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 8px;
+  place-items: center;
+}
+.cc-orb-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: var(--gray-300);
+  width: 100%;
+}
+.cc-orb {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  color: var(--gray-300);
+  transition: transform .12s ease, background-color .15s ease, color .15s ease;
+}
+.cc-orb-btn:hover .cc-orb { transform: scale(1.05); }
+.cc-orb.is-ok {
+  background: var(--tone-ok-solid, #1f8a54);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24);
+  color: #fff;
+}
+.cc-orb.is-accent {
+  background: var(--tone-accent-solid, #2f72b8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24);
+  color: #fff;
+}
+.cc-orb-warn-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--tone-warn-icon, #f59e0b);
+  box-shadow: 0 0 0 2px var(--gray-800);
+}
+.cc-orb-lbl {
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--gray-300);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 2x2 Now Running Fleet card (iOS Now Playing analogue) */
+.cc-now { justify-content: space-between; }
+.cc-now-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cc-now-eyebrow {
+  font-size: 10.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--gray-400);
+}
+.cc-now-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--tone-ok-soft);
+  color: var(--tone-ok-ink);
+}
+.cc-now-pill.is-paused {
+  background: var(--tone-warn-soft);
+  color: var(--tone-warn-ink);
+}
+.cc-now-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--white);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cc-now-sub { font-size: 11px; color: var(--gray-400); margin-top: 2px; }
+.cc-now-controls { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.cc-now-btn {
+  flex: 1;
+  height: 32px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--white);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.cc-now-btn:hover { background: var(--line2); }
+
+/* Focus Mode Pill (iOS Focus capsule) */
+.cc-focus-pill {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 18px;
+  border: 0;
+  background: color-mix(in srgb, var(--gray-800) 76%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--white);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .15s ease, box-shadow .15s ease;
+}
+html[data-theme="report"] .cc-focus-pill {
+  background: rgba(255, 255, 255, .86);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .05), inset 0 0 0 1px rgba(15, 23, 42, .08);
+}
+.cc-focus-pill.is-on {
+  background: color-mix(in srgb, var(--tone-accent-solid, #2f72b8) 26%, var(--gray-800));
+  box-shadow: inset 0 0 0 1px var(--tone-accent-ring, var(--tone-accent));
+}
+.cc-focus-ic {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--hover);
+  color: var(--gray-300);
+}
+.cc-focus-pill.is-on .cc-focus-ic {
+  background: var(--tone-accent-solid, #2f72b8);
+  color: #fff;
+}
+.cc-focus-t { font-size: 13px; font-weight: 600; color: var(--white); }
+.cc-focus-d { font-size: 11.5px; color: var(--gray-400); margin-top: 1px; }
+.cc-focus-state {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--gray-400);
+}
+.cc-focus-pill.is-on .cc-focus-state { color: var(--tone-accent-ink); }
+
+/* 4x1 Quick Action Squares */
+.cc-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 9px;
+}
+.cc-sq {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 74px;
+  padding: 8px 4px;
+  border-radius: 16px;
+  border: 0;
+  background: color-mix(in srgb, var(--gray-800) 76%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--white);
+  cursor: pointer;
+  transition: transform .12s ease, background-color .14s ease;
+}
+html[data-theme="report"] .cc-sq {
+  background: rgba(255, 255, 255, .86);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .05), inset 0 0 0 1px rgba(15, 23, 42, .08);
+}
+.cc-sq:hover { transform: translateY(-1px); background: var(--hover); }
+.cc-sq-lbl { font-size: 11px; font-weight: 600; color: var(--white); }
+.cc-sq-sub { font-size: 10px; color: var(--gray-400); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Horizontal iOS-style Filled Sliders / Meters */
+.cc-meter-stack { display: flex; flex-direction: column; gap: 9px; }
+.cc-meter {
+  border-radius: 16px;
+  padding: 11px 14px;
+  background: color-mix(in srgb, var(--gray-800) 76%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+html[data-theme="report"] .cc-meter {
+  background: rgba(255, 255, 255, .86);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .05), inset 0 0 0 1px rgba(15, 23, 42, .08);
+}
+.cc-meter-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--white);
+}
+.cc-meter-val { font-size: 11.5px; color: var(--gray-400); font-variant-numeric: tabular-nums; }
+.cc-bar-track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.cc-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--tone-accent-solid, var(--tone-accent));
+  transition: width .16s ease;
+}
+.cc-range {
+  width: 100%;
+  height: 10px;
+  margin: 0;
+  accent-color: var(--tone-accent-solid, var(--tone-accent));
+  cursor: pointer;
+}
+
+/* ---------------------------------------------------------------- Notification Center Stacked Glass Cards */
+.cc-nc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+.cc-nc-note { font-size: 11.5px; color: var(--gray-400); }
+.cc-nc-acts { display: flex; align-items: center; gap: 4px; }
+.cc-nc-list { display: flex; flex-direction: column; gap: 8px; }
+.cc-nc-grp {
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--gray-400);
+  padding: 4px 2px 0;
+}
+.cc-nc-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 13px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--gray-800) 80%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  text-decoration: none;
+  color: inherit;
+  transition: background-color .14s ease, box-shadow .14s ease, transform .12s ease;
+}
+html[data-theme="report"] .cc-nc-card {
+  background: rgba(255, 255, 255, .92);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .05), inset 0 0 0 1px rgba(15, 23, 42, .08);
+}
+.cc-nc-card:hover {
+  box-shadow: inset 0 0 0 1px var(--line2);
+  transform: translateY(-1px);
+}
+.cc-nc-card.is-unread {
+  box-shadow: inset 3px 0 0 var(--tone-accent), inset 0 0 0 1px var(--line2);
+}
+.cc-nc-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 24px;
+}
+.cc-nc-src {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--gray-300);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-nc-time {
+  margin-left: auto;
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--gray-400);
+}
+.cc-nc-title { font-size: 13px; font-weight: 650; color: var(--white); line-height: 1.3; }
+.cc-nc-sum {
+  font-size: 12px;
+  color: var(--gray-400);
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cc-nc-dismiss {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--gray-400);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: .7;
+}
+.cc-nc-dismiss:hover { background: var(--hover); color: var(--white); opacity: 1; }
+.cc-nc-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--gray-400);
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.cc-nc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}

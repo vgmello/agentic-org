@@ -14,6 +14,7 @@ import "./pages/updates-actions.js";
 import { mountDevProcesses } from "./pages/dev-processes.js";
 import "./pages/dev-process-io.js";
 import "./pages/dev-process-choose.js";
+import { mountControlCenter } from "./shell/control-center.js";
 
 applyNavCollapsed();
 if (!location.hash) {
@@ -22,3 +23,4 @@ if (!location.hash) {
 loadWorkTasks();
 render(true);
 mountDevProcesses();
+mountControlCenter();
