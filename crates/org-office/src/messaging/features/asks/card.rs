@@ -43,12 +43,7 @@ pub(super) fn validate_ask_inputs(
             format!("wait_ms must be 1..={MAX_ASK_WAIT_MS}"),
         ));
     }
-    let body = params
-        .body
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    let body = optional_trimmed_text(params.body.as_deref())
         .unwrap_or_else(|| questions[0].prompt.clone());
     if json_string_len(&body) > MAX_BODY_BYTES {
         return Err(refusal(ErrorCode::TooLarge, "body exceeds 256 KiB limit"));
@@ -104,16 +99,15 @@ pub(super) fn build_ask_card(
         wait_until,
         default_at,
         addressed_to: addressed_to.map(|id| id.as_str().to_owned()),
-        blocks: normalize_blocks(blocks.as_deref()),
+        blocks: optional_trimmed_text(blocks.as_deref()),
         approval,
         options: legacy_opts,
         default_option: legacy_default,
     }
 }
 
-pub(super) fn normalize_blocks(blocks: Option<&str>) -> Option<String> {
-    blocks
-        .map(str::trim)
+pub(super) fn optional_trimmed_text(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
 }
@@ -182,69 +176,39 @@ pub(super) fn compute_wait_outcome(
     let (answer, withdrawal) = answer_file
         .map(decode_ask_answer_file)
         .unwrap_or((None, None));
-    if let Some(ans) = answer {
-        return ChatWaitAskResult {
-            status: AskStatus::Answered,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(0),
-            answer: Some(ans),
-            withdrawal: None,
-            defaults: Vec::new(),
-            required_notice: None,
-        };
-    }
-    if let Some(wd) = withdrawal {
-        return ChatWaitAskResult {
-            status: AskStatus::Withdrawn,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(0),
-            answer: None,
-            withdrawal: Some(wd),
-            defaults: Vec::new(),
-            required_notice: None,
-        };
-    }
     let wait_until_ms = time::parse_rfc3339_ms(&card.wait_until).unwrap_or(now_ms);
-    if now_ms < wait_until_ms {
-        return ChatWaitAskResult {
-            status: AskStatus::Waiting,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(wait_until_ms.saturating_sub(now_ms)),
-            answer: None,
-            withdrawal: None,
-            defaults: Vec::new(),
-            required_notice: None,
-        };
-    }
-    if card.required {
-        ChatWaitAskResult {
-            status: AskStatus::RequiredPending,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(0),
-            answer: None,
-            withdrawal: None,
-            defaults: Vec::new(),
-            required_notice: Some(REQUIRED_ASK_WIND_DOWN_NOTICE.to_owned()),
-        }
+    let status = if answer.is_some() {
+        AskStatus::Answered
+    } else if withdrawal.is_some() {
+        AskStatus::Withdrawn
+    } else if now_ms < wait_until_ms {
+        AskStatus::Waiting
+    } else if card.required {
+        AskStatus::RequiredPending
     } else {
-        ChatWaitAskResult {
-            status: AskStatus::TimedOut,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(0),
-            answer: None,
-            withdrawal: None,
-            defaults: defaults_for_card(card),
-            required_notice: None,
-        }
+        AskStatus::TimedOut
+    };
+    let remaining_ms = if status == AskStatus::Waiting {
+        wait_until_ms.saturating_sub(now_ms)
+    } else {
+        0
+    };
+    let defaults = if status == AskStatus::TimedOut {
+        defaults_for_card(card)
+    } else {
+        Vec::new()
+    };
+    let required_notice =
+        (status == AskStatus::RequiredPending).then(|| REQUIRED_ASK_WIND_DOWN_NOTICE.to_owned());
+    ChatWaitAskResult {
+        status,
+        ask_id: msg.id.clone(),
+        conversation_id: msg.conversation_id.as_str().to_owned(),
+        wait_until: Some(card.wait_until.clone()),
+        remaining_ms: Some(remaining_ms),
+        answer,
+        withdrawal,
+        defaults,
+        required_notice,
     }
 }

@@ -28,6 +28,7 @@ use crate::messaging::records::{
 use crate::organization::ports::OrganizationRead;
 use crate::organization::records::{Employee, EmployeeKind};
 
+use super::card::optional_trimmed_text;
 use super::{decode_ask_answer_file, parse_ask_card, AnswerCommitted, AskCard, AskOutcomeEnvelope};
 
 fn normalize_submitted_answers(
@@ -37,15 +38,9 @@ fn normalize_submitted_answers(
     if !params.answers.is_empty() {
         return Ok(params.answers.clone());
     }
-    if card.questions.len() == 1 {
-        let q = &card.questions[0];
+    if let [q] = card.questions.as_slice() {
         let option_ids = params.option_id.iter().cloned().collect::<Vec<_>>();
-        let text = params
-            .text
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+        let text = optional_trimmed_text(params.text.as_deref());
         if !option_ids.is_empty() || text.is_some() {
             return Ok(vec![QuestionAnswer {
                 question_id: q.id.clone(),
@@ -61,10 +56,10 @@ fn normalize_submitted_answers(
 }
 
 fn validate_one_answer(q: &AskQuestion, ans: &QuestionAnswer) -> Result<QuestionAnswer, Refusal> {
-    match q.question_type {
+    let text = ans.text.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let option_ids = match q.question_type {
         AskQuestionType::Choice | AskQuestionType::YesNo => {
-            if (ans.option_ids.is_empty()
-                && ans.text.as_deref().is_none_or(|t| t.trim().is_empty()))
+            if (ans.option_ids.is_empty() && text.is_none())
                 || ((!q.allow_multiple || q.question_type == AskQuestionType::YesNo)
                     && ans.option_ids.len() > 1)
             {
@@ -91,67 +86,43 @@ fn validate_one_answer(q: &AskQuestion, ans: &QuestionAnswer) -> Result<Question
                     clean_ids.push(oid.clone());
                 }
             }
-            let extra_text = ans
-                .text
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            if extra_text
-                .as_deref()
-                .is_some_and(|t| json_string_len(t) > MAX_BODY_BYTES)
-            {
-                return Err(refusal(
-                    ErrorCode::TooLarge,
-                    "answer text exceeds size limit",
-                ));
-            }
-            Ok(QuestionAnswer {
-                question_id: q.id.clone(),
-                option_ids: clean_ids,
-                text: extra_text,
-            })
+            clean_ids
         }
+        AskQuestionType::FreeText if text.is_some() && ans.option_ids.is_empty() => Vec::new(),
         AskQuestionType::FreeText => {
-            let trimmed = ans.text.as_deref().map(str::trim).unwrap_or("");
-            if trimmed.is_empty() || !ans.option_ids.is_empty() {
-                return Err(refusal(
-                    ErrorCode::InvalidRequest,
-                    format!("question `{}` requires non-empty text", q.id),
-                ));
-            }
-            if json_string_len(trimmed) > MAX_BODY_BYTES {
-                return Err(refusal(
-                    ErrorCode::TooLarge,
-                    "answer text exceeds size limit",
-                ));
-            }
-            Ok(QuestionAnswer {
-                question_id: q.id.clone(),
-                option_ids: Vec::new(),
-                text: Some(trimmed.to_owned()),
-            })
+            return Err(refusal(
+                ErrorCode::InvalidRequest,
+                format!("question `{}` requires non-empty text", q.id),
+            ));
         }
-        _ => Err(refusal(ErrorCode::InvalidRequest, "unsupported question")),
+        _ => return Err(refusal(ErrorCode::InvalidRequest, "unsupported question")),
+    };
+    if text.is_some_and(|t| json_string_len(t) > MAX_BODY_BYTES) {
+        return Err(refusal(
+            ErrorCode::TooLarge,
+            "answer text exceeds size limit",
+        ));
     }
+    Ok(QuestionAnswer {
+        question_id: q.id.clone(),
+        option_ids,
+        text: text.map(str::to_owned),
+    })
 }
 
 pub(crate) fn validate_answer_set(
     card: &AskCard,
     submitted: Vec<QuestionAnswer>,
 ) -> Result<Vec<QuestionAnswer>, Refusal> {
-    let by_id: BTreeMap<&str, &AskQuestion> =
-        card.questions.iter().map(|q| (q.id.as_str(), q)).collect();
-    let mut seen = BTreeSet::new();
     let mut validated = BTreeMap::new();
     for ans in submitted {
-        let Some(&q) = by_id.get(ans.question_id.as_str()) else {
+        let Some(q) = card.questions.iter().find(|q| q.id == ans.question_id) else {
             return Err(refusal(
                 ErrorCode::InvalidRequest,
                 format!("unknown question_id `{}`", ans.question_id),
             ));
         };
-        if !seen.insert(q.id.clone()) {
+        if validated.contains_key(&q.id) {
             return Err(refusal(
                 ErrorCode::InvalidRequest,
                 format!("duplicate answer for question `{}`", q.id),
@@ -303,24 +274,17 @@ where
             "the asker cannot answer their own ask",
         ));
     }
-    if let Some(target) = &card.addressed_to {
-        if target != caller.as_str() {
-            return Err(refusal(
-                ErrorCode::NotAuthorized,
-                "only the addressed recipient may answer this ask",
-            ));
-        }
-    }
-    if let Some(existing) = uow
-        .view()
-        .answer_for_message(&ask.id)
-        .map_err(|_| refusal(ErrorCode::StorageError, "failed to read existing answer"))?
+    if card
+        .addressed_to
+        .as_deref()
+        .is_some_and(|target| target != caller.as_str())
     {
-        let (a, w) = decode_ask_answer_file(&existing);
-        if a.is_some() || w.is_some() {
-            return Err(refusal(ErrorCode::Conflict, "ask is already closed"));
-        }
+        return Err(refusal(
+            ErrorCode::NotAuthorized,
+            "only the addressed recipient may answer this ask",
+        ));
     }
+    require_open_ask(uow.view(), &ask.id)?;
     let raw_answers = normalize_submitted_answers(&card, params)?;
     let validated = validate_answer_set(&card, raw_answers)?;
     org_proto::attachments::check_attachment_ids(&params.attachment_ids)
@@ -481,31 +445,39 @@ where
         reply_header = Some(hdr);
         affected.push(asker_id.as_str().to_owned());
     }
-    let question_summary = card
-        .questions
-        .iter()
-        .map(|q| q.prompt.as_str())
-        .collect::<Vec<_>>()
-        .join(" / ");
-    let answer_summary = render_answer_summary(card, &answer_record.answers);
     Ok((
         change,
-        AnswerCommitted {
-            result: ChatAnswerResult {
-                ask_id: ask.id.clone(),
-                conversation_id: ask.conversation_id.as_str().to_owned(),
-                answer: answer_record,
-            },
-            asker_id: ask
-                .sender_employee_id
-                .as_ref()
-                .map(|id| id.as_str().to_owned()),
-            question_summary,
-            answer_summary,
-            reply_header,
-            affected_members: affected,
-        },
+        committed_answer(ask, card, answer_record, reply_header, affected),
     ))
+}
+
+fn committed_answer(
+    ask: &MessageRecord,
+    card: &AskCard,
+    answer: AskAnswerRecord,
+    reply_header: Option<MessageHeader>,
+    affected_members: Vec<String>,
+) -> AnswerCommitted {
+    AnswerCommitted {
+        question_summary: card
+            .questions
+            .iter()
+            .map(|q| q.prompt.as_str())
+            .collect::<Vec<_>>()
+            .join(" / "),
+        answer_summary: render_answer_summary(card, &answer.answers),
+        result: ChatAnswerResult {
+            ask_id: ask.id.clone(),
+            conversation_id: ask.conversation_id.as_str().to_owned(),
+            answer,
+        },
+        asker_id: ask
+            .sender_employee_id
+            .as_ref()
+            .map(|id| id.as_str().to_owned()),
+        reply_header,
+        affected_members,
+    }
 }
 
 #[expect(
@@ -541,11 +513,10 @@ fn append_answer_reply_message(
         .max_local_seq()
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to allocate local_seq"))?
         .saturating_add(1);
-    let mut meta = BTreeMap::new();
-    meta.insert(
+    let meta = BTreeMap::from([(
         "answers".into(),
         serde_json::to_value(&answer_record.answers).expect("answers serialize"),
-    );
+    )]);
     let mut reply = MessageRecord {
         schema_version: SCHEMA_VERSION,
         organization_id: here.organization_id.clone(),
@@ -580,8 +551,7 @@ fn append_answer_reply_message(
         records::message_path(&ask.conversation_id, &reply.id)?,
         records::encode_json(&reply),
     );
-    let mut reasons = BTreeMap::new();
-    reasons.insert(asker_id.clone(), DeliveredBecause::Addressed);
+    let reasons = BTreeMap::from([(asker_id.clone(), DeliveredBecause::Addressed)]);
     let (change, states) = append_send_recipient_states(
         read,
         here,
@@ -595,6 +565,20 @@ fn append_answer_reply_message(
     )?;
     let hdr = to_wire_header(&reply, states.first().map(|(_, s)| s), local_seq);
     Ok((change, hdr))
+}
+
+fn require_open_ask(read: &impl MessagingRead, ask_id: &str) -> Result<(), Refusal> {
+    if read
+        .answer_for_message(ask_id)
+        .map_err(|_| refusal(ErrorCode::StorageError, "failed to read existing answer"))?
+        .is_some_and(|file| {
+            let (answer, withdrawal) = decode_ask_answer_file(&file);
+            answer.is_some() || withdrawal.is_some()
+        })
+    {
+        return Err(refusal(ErrorCode::Conflict, "ask is already closed"));
+    }
+    Ok(())
 }
 
 /// An origin office applies defaults only while the ask is still open.
@@ -620,17 +604,7 @@ where
             !c.required && !c.approval && c.default_at.as_deref().is_some_and(|at| at <= now_utc)
         })
         .ok_or_else(|| refusal(ErrorCode::Conflict, "ask is not due"))?;
-    if uow
-        .view()
-        .answer_for_message(&ask.id)
-        .map_err(|_| refusal(ErrorCode::StorageError, "failed to read answer"))?
-        .is_some_and(|file| {
-            let (answer, withdrawal) = decode_ask_answer_file(&file);
-            answer.is_some() || withdrawal.is_some()
-        })
-    {
-        return Err(refusal(ErrorCode::Conflict, "ask is already closed"));
-    }
+    require_open_ask(uow.view(), &ask.id)?;
     let asker = ask
         .sender_employee_id
         .as_ref()
@@ -689,27 +663,9 @@ where
     let (change, mut affected_members) =
         mark_ask_recipients_done(uow.view(), here, &ask, org_seq, now_utc, change)?;
     affected_members.push(asker.as_str().to_owned());
-    let question_summary = card
-        .questions
-        .iter()
-        .map(|q| q.prompt.as_str())
-        .collect::<Vec<_>>()
-        .join(" / ");
-    let answer_summary = render_answer_summary(&card, &answer.answers);
     Ok((
         change,
-        AnswerCommitted {
-            result: ChatAnswerResult {
-                ask_id: ask.id,
-                conversation_id: ask.conversation_id.as_str().to_owned(),
-                answer,
-            },
-            asker_id: Some(asker.as_str().to_owned()),
-            question_summary,
-            answer_summary,
-            reply_header: None,
-            affected_members,
-        },
+        committed_answer(&ask, &card, answer, None, affected_members),
     ))
 }
 

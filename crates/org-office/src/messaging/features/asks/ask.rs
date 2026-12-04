@@ -24,7 +24,7 @@ use crate::organization::records::Employee;
 use crate::time;
 
 use super::card::{
-    build_ask_card, compute_wait_outcome, normalize_blocks, resolve_addressed_to,
+    build_ask_card, compute_wait_outcome, optional_trimmed_text, resolve_addressed_to,
     validate_ask_inputs,
 };
 use super::{parse_ask_card, AskCard, AskCommitted, NON_REQUIRED_EXPIRE_MS};
@@ -72,7 +72,7 @@ fn ask_replay_matches(
                 && c.required == expected.params.required
                 && c.approval == expected.params.approval
                 && c.wait_ms == expected.wait_ms
-                && c.blocks == normalize_blocks(expected.params.blocks.as_deref())
+                && c.blocks == optional_trimmed_text(expected.params.blocks.as_deref())
                 && c.addressed_to.as_deref() == addressed_str
         })
 }

@@ -13,6 +13,7 @@ use crate::messaging::records::{self, MessageRecord, ParticipantAnswerFile, SCHE
 use crate::organization::ports::OrganizationRead;
 
 use super::answer::mark_ask_recipients_done;
+use super::card::optional_trimmed_text;
 use super::{decode_ask_answer_file, parse_ask_card, AskOutcomeEnvelope, WithdrawCommitted};
 
 fn authorize_withdraw_office(
@@ -116,12 +117,7 @@ where
     let withdrawal = AskWithdrawalRecord {
         by: caller.as_str().to_owned(),
         at: now_utc.to_owned(),
-        reason: params
-            .reason
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
+        reason: optional_trimmed_text(params.reason.as_deref()),
     };
     let envelope = AskOutcomeEnvelope::Withdrawal(withdrawal.clone());
     let file = ParticipantAnswerFile {
