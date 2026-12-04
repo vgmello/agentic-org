@@ -484,7 +484,7 @@ pub struct SessionManager {
     pub(crate) approval_change_hook: Arc<Mutex<Option<ApprovalChangeHook>>>,
     startup_recovery: Mutex<RecoveryReport>,
     command_cache: Mutex<HashMap<(String, String, String), CachedRpcResponse>>,
-    export_snapshots: Mutex<carryover::ExportSnapshots>,
+    export_snapshots: crate::transcript::ExportSnapshotCache,
     self_ref: Mutex<Option<std::sync::Weak<SessionManager>>>,
 }
 
@@ -553,7 +553,7 @@ impl SessionManager {
             approval_change_hook: Arc::new(Mutex::new(None)),
             startup_recovery: Mutex::new(RecoveryReport::default()),
             command_cache: Mutex::new(HashMap::new()),
-            export_snapshots: Mutex::default(),
+            export_snapshots: crate::transcript::ExportSnapshotCache::default(),
             self_ref: Mutex::new(None),
         }
     }

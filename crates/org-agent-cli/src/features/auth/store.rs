@@ -22,6 +22,7 @@ pub const DEV_ACCOUNT_BASE_ENV: &str = "ORG_DEV_ACCOUNT_BASE";
 
 const BINDING_FILE: &str = "binding.v1.json";
 const KEY_FILE: &str = "key.ed25519.pkcs8";
+const NOTICE_FILE: &str = "notice-session.v1";
 const TOKEN_FILE: &str = "token.v1";
 const MAX_STATE_FILE_BYTES: u64 = 16 * 1024;
 
@@ -380,6 +381,17 @@ impl WorkspaceState {
         self.write_file(TOKEN_FILE, &bytes)
     }
 
+    pub(crate) fn notice_session_matches(&self, session_id: &str) -> Result<bool, Refusal> {
+        self.verify()?;
+        Ok(self
+            .read_file(NOTICE_FILE)?
+            .is_some_and(|bytes| bytes.as_slice() == session_id.as_bytes()))
+    }
+
+    pub(crate) fn write_notice_session(&self, session_id: &str) -> Result<(), Refusal> {
+        self.write_file(NOTICE_FILE, session_id.as_bytes())
+    }
+
     /// Removes any cached fast token (`token.v1`), ignoring a missing file.
     pub fn remove_token(&self) -> Result<(), Refusal> {
         self.preflight()?;
@@ -392,7 +404,7 @@ impl WorkspaceState {
 
     /// Removes the binding, key and token (and the folder when it is then empty).
     pub fn remove(&self) -> Result<(), Refusal> {
-        for name in [TOKEN_FILE, KEY_FILE, BINDING_FILE] {
+        for name in [TOKEN_FILE, KEY_FILE, BINDING_FILE, NOTICE_FILE] {
             match std::fs::remove_file(self.dir.join(name)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
