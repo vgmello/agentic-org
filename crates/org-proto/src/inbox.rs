@@ -126,6 +126,9 @@ pub struct InboxItem {
     pub kind: InboxKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member: Option<String>,
+    /// Stored sender/member display name so historical items survive offboarding or deactivation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,6 +161,7 @@ pub struct InboxItem {
 
 impl InboxItem {
     pub fn bound_text(&mut self) {
+        self.member_name = self.member_name.as_ref().map(|s| bounded(s, 128));
         self.summary = bounded(&self.summary, 512);
         self.context = self.context.as_ref().map(|s| bounded(s, 2048));
         self.recommendation = self.recommendation.as_ref().map(|s| bounded(s, 1024));

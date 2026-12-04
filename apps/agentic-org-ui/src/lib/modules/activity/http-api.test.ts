@@ -869,4 +869,53 @@ describe('Activity feed positions', () => {
 			messaging: { incarnation: 'b', seq: 3 }
 		});
 	});
+
+	it('never exposes raw UUIDs for offboarded or missing members in Activity rows (TASK-438)', async () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const api = createHttpActivityApi({
+			http: {
+				read: async () => ({
+					status: 200,
+					body: {
+						result: {
+							conversations: [{ id: 'c-1', kind: 'dm', members: ['owner', FORMER_UUID] }]
+						}
+					}
+				}),
+				submit: async () => ({
+					status: 200,
+					body: {
+						result: {
+							messages: [
+								{
+									id: 'm-named',
+									conversation_id: 'c-1',
+									sender_employee_id: FORMER_UUID,
+									sender_display_name: 'Tess Admin',
+									body: 'Historical message',
+									created_at: '2026-11-20T10:00:00Z'
+								},
+								{
+									id: 'm-uuid-only',
+									conversation_id: 'c-1',
+									sender_employee_id: FORMER_UUID,
+									body: 'Older message without stored name',
+									created_at: '2026-11-20T09:00:00Z'
+								}
+							]
+						}
+					}
+				})
+			},
+			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+			workItemsApi: { queue: async () => ({ rows: [] }) as never },
+			inboxApi: { list: async () => [] }
+		});
+
+		const page = await api.feed('org-1', { kind: 'all' }, 50);
+		const byId = new Map(page.rows.map((r) => [r.id, r]));
+		expect(byId.get('chat:m-named')?.actor.name).toBe('Tess Admin');
+		expect(byId.get('chat:m-uuid-only')?.actor.name).toBe('Former member');
+		expect(byId.get('chat:m-uuid-only')?.text).not.toContain(FORMER_UUID);
+	});
 });

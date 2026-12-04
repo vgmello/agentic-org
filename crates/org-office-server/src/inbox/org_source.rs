@@ -74,6 +74,7 @@ impl Source for OrgSource {
                     source: "org".into(),
                     kind: InboxKind::Problem,
                     member: Some(member.id.clone()),
+                    member_name: (!member.name.is_empty()).then(|| member.name.clone()),
                     project: None,
                     team: None,
                     summary: format!("Place {} in an office", member.name),

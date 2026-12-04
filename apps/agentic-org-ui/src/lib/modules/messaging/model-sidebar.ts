@@ -1,4 +1,5 @@
 // Organization context, naming, sidebar, conversation views and times for Chat (CHAT-1..3, CHAT-8..12).
+import { isRawUuid } from '$lib/format';
 import type { OrgSnapshot } from '$lib/proto';
 import { isFormer } from '$lib/modules/organization/model';
 import { PRESENCE_WORD } from '$lib/platform/workspace/presence';
@@ -73,12 +74,12 @@ export function chatContext(
 /** Product notices show as System: display copy over `sender_kind: office`, never a member (chat-ux §4.2). */
 export const SYSTEM_NAME = 'System';
 
-export const nameOf = (ctx: ChatContext, id: string): string =>
-	id === 'default'
-		? 'Default'
-		: id === OFFICE
-			? SYSTEM_NAME
-			: (memberOf(ctx, id)?.name ?? 'Someone');
+export const nameOf = (ctx: ChatContext, id: string): string => {
+	if (id === 'default') return 'Default';
+	if (id === OFFICE) return SYSTEM_NAME;
+	const name = memberOf(ctx, id)?.name?.trim();
+	return name && !isRawUuid(name) ? name : 'Former member';
+};
 
 /** "you" for the viewer, the name for anyone else (chat-ux §2.1: app copy uses you). */
 export const whoOf = (ctx: ChatContext, id: string): string =>

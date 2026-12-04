@@ -261,6 +261,7 @@ fn every_optional_wire_field_omits_none_preserves_some_and_normalizes_null() {
         row,
         &[
             ("member", json!("member")),
+            ("member_name", json!("Tess Admin")),
             ("project", json!("project")),
             ("team", json!("team")),
             ("context", json!("why")),

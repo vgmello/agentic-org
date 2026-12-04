@@ -8,6 +8,7 @@ fn item(reference: &str) -> InboxItem {
         source: "org".into(),
         kind: InboxKind::Problem,
         member: None,
+        member_name: None,
         project: None,
         team: None,
         summary: "Place agent".into(),

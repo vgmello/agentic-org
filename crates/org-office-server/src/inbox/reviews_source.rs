@@ -594,6 +594,11 @@ fn build_review_inbox_item(
             .or_else(|| Some(review.created_by.clone())),
         _ => Some(review.created_by.clone()),
     };
+    let member_name = member
+        .as_deref()
+        .and_then(|id| ctx.members_by_id.get(id))
+        .map(|m| sanitize_display(&m.name))
+        .filter(|name| !name.is_empty());
     let team = ctx.review_team_id(review, &reason);
     let actions = build_review_actions(review, &reason, ctx.caller.id.as_str());
     let created_at_ms = org_office::parse_rfc3339_ms(&review.updated_at)
@@ -604,6 +609,7 @@ fn build_review_inbox_item(
         source: "reviews".into(),
         kind: InboxKind::Review,
         member,
+        member_name,
         project: review.project_id.clone(),
         team,
         summary,

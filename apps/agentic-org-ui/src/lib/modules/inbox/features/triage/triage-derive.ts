@@ -1,4 +1,5 @@
-import { badgeInitials as initialsOf, relativeAge } from '$lib/format';
+import { badgeInitials as initialsOf, relativeAge, resolveActorDisplayName } from '$lib/format';
+import { isFormer } from '$lib/modules/organization/model';
 import { familiarityInfo } from '$lib/platform/workspace/external-auth';
 import type { Area, Member, OrgSnapshot, Team, WorkItemSummary } from '$lib/proto';
 import {
@@ -64,7 +65,8 @@ function resolveMemberRole(
 	teamName: string | undefined
 ): string {
 	const title = member?.agent?.title?.trim();
-	const kindWord = isAgent ? 'Agent' : 'Person';
+	const former = member ? isFormer(member) : false;
+	const kindWord = former ? 'Offboarded' : isAgent ? 'Agent' : 'Person';
 	if (title) return `${title} · ${kindWord}`;
 	if (teamName) return `${teamName} · ${kindWord}`;
 	return kindWord;
@@ -289,7 +291,8 @@ function mapNonOpenInboxItem(
 	nowMs: number
 ): TriageItem {
 	const member = maps.memberMap.get(item.who.id);
-	const isAgent = item.who.kind === 'agent';
+	const isAgent = member ? member.kind === 'agent' : item.who.kind === 'agent';
+	const actorName = resolveActorDisplayName(item.who.name, item.who.id, member?.name);
 	const links = resolveWorkLinks({
 		rawOpenPath: item.open?.path,
 		openLabel: item.open?.label,
@@ -313,8 +316,8 @@ function mapNonOpenInboxItem(
 		kindDisplay: `${KIND_WORD[item.kind]} · ${item.source}`,
 		typeLabel: item.source,
 		actorId: item.who.id,
-		actorName: item.who.name,
-		actorInitials: initialsOf(item.who.name),
+		actorName,
+		actorInitials: initialsOf(actorName),
 		actorRole: resolveMemberRole(member, isAgent, teamLabel(item.team, maps)),
 		isAgent,
 		teamId: item.team?.id,

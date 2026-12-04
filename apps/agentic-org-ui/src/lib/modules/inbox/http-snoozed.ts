@@ -1,5 +1,6 @@
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
+import { resolveActorDisplayName } from '$lib/format';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import type { InboxItem, InboxKind, SnoozedChatCoverage } from './types';
 
@@ -82,7 +83,7 @@ function mapSnoozedChatInboxItem(
 	const rawKind = asStr(r.kind) ?? 'msg';
 	const kind: InboxKind = existing?.kind ?? 'question';
 	const fromId = asStr(r.from_member_id) ?? 'unknown';
-	const fromName = asStr(r.from_display_name) ?? fromId;
+	const fromName = resolveActorDisplayName(asStr(r.from_display_name), fromId, undefined);
 	const subject = asStr(r.subject)?.trim();
 	const reason = asStr(r.reason)?.trim();
 	const attachments = decodeAttachmentMetaList(r.attachments);

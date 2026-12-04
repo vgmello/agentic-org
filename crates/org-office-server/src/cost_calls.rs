@@ -423,6 +423,7 @@ fn build_budget_inbox_item(
         source: "budget".into(),
         kind: InboxKind::Problem,
         member: entry.budget.agent_id,
+        member_name: None,
         project: None,
         team: None,
         summary,

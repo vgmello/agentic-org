@@ -1797,4 +1797,42 @@ describe('createHttpChatApi lazy history, 1-RTT parallel fetch, and SWR cache (T
 		const nextListed = await api.listConversations(ORG);
 		expect(nextListed.map((c) => c.id)).toEqual(['c-1']);
 	});
+
+	it('preserves stored sender_display_name in directory for offboarded UUID senders and ignores raw UUID names (TASK-438)', async () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const OTHER_UUID = '99253d0c-4e12-7c9b-915c-ab6f55197b4e';
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'c-1', kind: 'channel', name: 'general' }] })
+						: ok({ channels: [] }),
+				submit: async () =>
+					ok({
+						messages: [
+							{
+								id: 'm-1',
+								conversation_id: 'c-1',
+								sender_employee_id: FORMER_UUID,
+								sender_display_name: 'Tess Admin',
+								body: 'Before offboarding'
+							},
+							{
+								id: 'm-2',
+								conversation_id: 'c-1',
+								sender_employee_id: OTHER_UUID,
+								sender_display_name: OTHER_UUID,
+								body: 'Degraded sender name'
+							}
+						]
+					})
+			}
+		});
+
+		const snap = await api.snapshot(ORG);
+		expect(snap.directory).toEqual(
+			expect.arrayContaining([expect.objectContaining({ id: FORMER_UUID, name: 'Tess Admin' })])
+		);
+		expect(snap.directory?.some((d) => d.id === OTHER_UUID)).toBe(false);
+	});
 });

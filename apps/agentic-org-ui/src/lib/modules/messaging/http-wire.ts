@@ -1,3 +1,4 @@
+import { isRawUuid } from '$lib/format';
 import {
 	asApiErrorCode,
 	gatewayStatusCode,
@@ -315,19 +316,13 @@ function extractCardFields(meta: Rec | undefined): Partial<ChatMessage> {
 	};
 }
 
-function isMemberSenderKind(kind: string | undefined): boolean {
-	return kind === 'agent' || kind === 'person' || kind === 'employee';
-}
-
 function resolveSender(r: Rec): { from: string; entry?: DirectoryEntry } {
 	const senderKind = asStr(r.sender_kind);
 	const senderId = asStr(r.sender_employee_id);
 	const senderName = asStr(r.sender_display_name);
-	const from =
-		senderKind === 'office' || senderKind === 'system'
-			? 'office'
-			: (senderId ?? senderName ?? 'unknown');
-	if (!senderId || !senderName || !isMemberSenderKind(senderKind)) {
+	const isOffice = senderKind === 'office' || senderKind === 'system';
+	const from = isOffice ? 'office' : (senderId ?? senderName ?? 'unknown');
+	if (isOffice || !senderId || !senderName || isRawUuid(senderName)) {
 		return { from };
 	}
 	return {

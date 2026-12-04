@@ -1,3 +1,4 @@
+import { isRawUuid, resolveActorDisplayName } from '$lib/format';
 import type { AppError, OrgSnapshot } from '$lib/proto';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import { earliestPositions, type FeedPositions } from '$lib/platform/http/event-cursor';
@@ -57,10 +58,14 @@ function resolveActor(
 	fallback?: ActivityActor
 ): ActivityActor {
 	const known = map.get(id);
-	if (known) return known;
-	if (fallback && fallback.name && fallback.name !== fallback.id) return fallback;
-	if (id === 'local-owner') return { id, name: 'You', kind: 'person' };
-	return fallback ?? { id, name: id, kind: 'agent' };
+	if (known && !isRawUuid(known.name)) return known;
+	const resolvedName = id === 'local-owner' ? 'You' : undefined;
+	const name = resolveActorDisplayName(fallback?.name, id, resolvedName);
+	return {
+		id,
+		name,
+		kind: known?.kind ?? (id === 'local-owner' ? 'person' : (fallback?.kind ?? 'agent'))
+	};
 }
 
 function taskVerb(row: TaskRow): { action: ActivityAction; verb: string } {

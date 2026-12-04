@@ -221,6 +221,7 @@ fn build_approval_inbox_item(
         source: "tool_approval".into(),
         kind: InboxKind::Approval,
         member: Some(approval.employee_id.clone()),
+        member_name: member.map(|_| safe_name).filter(|s| !s.is_empty()),
         project: None,
         team: member.and_then(|m| m.home_team_id.clone()),
         summary,
