@@ -37,18 +37,31 @@ describe('MEM-2 cold row presentation', () => {
 			expect(output.includes('aria-label="Reply in thread"')).toBe(!inThread && withThread);
 		});
 	}
-	for (const delivery of ['sending', 'failed'] as const) {
-		it(`retains ${delivery} feedback without offering row actions`, () => {
-			const output = html({
-				delivery: { status: delivery },
-				active: true,
-				onthread: () => undefined
-			});
-			expect(output).not.toContain('data-testid="message-menu"');
-			expect(output).not.toContain('role="toolbar"');
-			expect(output).toContain(delivery === 'sending' ? 'Sending…' : 'Not delivered:');
+	it('renders optimistic sending rows cleanly without row actions or a Sending… footer', () => {
+		const output = html({
+			delivery: { status: 'sending' },
+			active: true,
+			onthread: () => undefined
 		});
-	}
+		expect(output).not.toContain('data-testid="message-menu"');
+		expect(output).not.toContain('role="toolbar"');
+		expect(output).not.toContain('Sending…');
+		expect(output).not.toContain('data-testid="sending"');
+	});
+	it('renders failed rows dimmed with calm inline Retry and Dismiss without row actions', () => {
+		const output = html({
+			delivery: { status: 'failed', error: 'Retry later' },
+			active: true,
+			onthread: () => undefined
+		});
+		expect(output).not.toContain('data-testid="message-menu"');
+		expect(output).not.toContain('role="toolbar"');
+		expect(output).toContain("Couldn't deliver this message");
+		expect(output).toContain('title="Retry later"');
+		expect(output).toContain('Retry');
+		expect(output).toContain('Dismiss');
+		expect(output).toContain('opacity-60');
+	});
 	it('retains read-only rows without actions even when active', () => {
 		const output = html({ readOnly: true, active: true });
 		expect(output).not.toContain('data-testid="message-menu"');
@@ -84,8 +97,12 @@ describe('MEM-2 cold row presentation', () => {
 			'data-testid="replies-link"'
 		],
 		['navigation', { onopen: () => undefined }, 'Open in conversation'],
-		['sending', { delivery: { status: 'sending' } }, 'Sending…'],
-		['failure', { delivery: { status: 'failed', error: 'Retry later' } }, 'Retry later']
+		['checking', { delivery: { status: 'checking' } }, 'Checking status…'],
+		[
+			'failure',
+			{ delivery: { status: 'failed', error: 'Retry later' } },
+			"Couldn't deliver this message"
+		]
 	];
 	for (const [name, props, expected] of details) {
 		it(`retains ${name} when it is the only detail under the body`, () => {
