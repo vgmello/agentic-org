@@ -40,10 +40,10 @@
 				{/if}
 			</span>
 			<div class="min-w-0">
-				<div class="truncate text-xs font-semibold text-[var(--exec-ink)]">
+				<div class="truncate text-[0.8125rem] leading-[1.25] font-semibold text-[var(--exec-ink)]">
 					{cell.label}
 				</div>
-				<div class="truncate text-xs text-[var(--exec-muted)]">
+				<div class="truncate text-xs leading-[1.25] font-normal text-[var(--exec-muted)]">
 					{cell.sub}
 				</div>
 			</div>

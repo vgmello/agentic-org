@@ -119,7 +119,7 @@
 	</div>
 
 	{#if rows.length === 0}
-		<p class="bcol-empty px-2 py-4 text-xs/5">
+		<p class="bcol-empty px-2 py-4 text-[0.8125rem]/5">
 			{#if column === 'done' && hiddenDone > 0}
 				No items completed in {DONE_WINDOW_LABELS[doneWindow].toLowerCase()}.
 			{:else if writableStatus === null}
@@ -164,7 +164,7 @@
 		padding: 1px 8px;
 		border-radius: 999px;
 		background: var(--bd-pill);
-		font-size: 0.72rem;
+		font-size: var(--fs-xs);
 		font-weight: 600;
 		line-height: 1.5;
 		color: var(--bd-body);

@@ -379,8 +379,8 @@
 	}
 	.triage-title {
 		color: var(--exec-ink);
-		font-size: 0.9375rem;
-		font-weight: 600;
+		font-size: var(--item-title-size);
+		font-weight: var(--fw-item);
 		line-height: 1.44;
 		padding-inline-start: 32px;
 		overflow-wrap: anywhere;

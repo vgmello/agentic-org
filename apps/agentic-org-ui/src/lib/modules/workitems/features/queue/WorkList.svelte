@@ -128,8 +128,9 @@
 		justify-content: space-between;
 		gap: 8px;
 		padding: 6px 12px;
-		font-size: 0.8125rem;
+		font-size: var(--fs-sm);
 		font-weight: 600;
+		line-height: 1.5;
 		color: var(--exec-ink, var(--fg));
 	}
 	.work-group-title {
@@ -162,8 +163,8 @@
 	.work-group-title .cnt,
 	.work-subgroup-title .cnt {
 		color: var(--exec-muted, var(--fg-muted));
-		font-size: 0.75rem;
-		font-weight: 500;
+		font-size: var(--fs-xs);
+		font-weight: 400;
 		font-variant-numeric: tabular-nums;
 	}
 	.work-list {

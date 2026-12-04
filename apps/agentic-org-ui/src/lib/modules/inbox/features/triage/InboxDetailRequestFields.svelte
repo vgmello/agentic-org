@@ -153,7 +153,7 @@
 	}
 	.triage-context h3 {
 		color: var(--exec-ink);
-		font-size: 0.875rem;
+		font-size: var(--item-title-size);
 		font-weight: 600;
 	}
 	.triage-fields {
@@ -198,7 +198,6 @@
 		gap: 4px 8px;
 		min-width: 0;
 		color: var(--exec-ink);
-		font-size: 0.875rem;
 		overflow-wrap: anywhere;
 	}
 	.triage-fields dd.triage-expiry {
@@ -225,7 +224,7 @@
 		border-radius: 6px;
 		background: transparent;
 		color: var(--exec-ink);
-		font-size: 0.75rem;
+		font-size: var(--fs-sm);
 		font-weight: 500;
 		cursor: pointer;
 	}
