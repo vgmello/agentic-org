@@ -75,6 +75,12 @@ const VECTORS: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../.
 RS
 printf 'create table t (x);\n' >"$ws/docs/schema.sql"
 printf '{}\n' >"$ws/shared/vectors.json"
+# Two test targets compile the same test-only module without a production dependency.
+for name in beta org-office; do
+  mkdir -p "$ws/crates/$name/tests"
+  printf '#[path = "../../../shared/test_support.rs"]\nmod support;\n' >"$ws/crates/$name/tests/shared.rs"
+done
+printf 'pub(crate) fn helper() {}\n' >"$ws/shared/test_support.rs"
 printf '# Docs\n' >"$ws/docs/guide.md"
 printf 'x\n' >"$ws/apps/agentic-org-ui/src/app.ts"
 cp "$repo/.config/nextest.toml" "$ws/.config/nextest.toml"
@@ -175,6 +181,15 @@ reset
 printf '{"a":1}\n' >"$ws/shared/vectors.json"
 run --dry-run
 has '  org-office-sessions (includes shared/vectors.json)' 'include_bytes! of CARGO_MANIFEST_DIR'
+reset
+
+# A shared source module selected with #[path] selects both consuming packages.
+printf 'pub(crate) fn helper_two() {}\n' >>"$ws/shared/test_support.rs"
+run --dry-run --category gates
+has '  beta (includes shared/test_support.rs)' 'shared test module consumer'
+has '  org-office (includes shared/test_support.rs)' 'shared test module gate consumer'
+has '--test engine_boundary' 'shared module selects engine boundary gate'
+lacks '  alpha (' 'shared module does not select unrelated package'
 reset
 
 # A binary-only package gets no --lib, which cargo refuses for it.
