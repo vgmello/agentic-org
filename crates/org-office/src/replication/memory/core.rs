@@ -36,6 +36,7 @@ pub struct ReplicationCoreData {
     pub pending_relays: Vec<StoredRelayItem>,
     pub last_published_journal: Option<(String, u64)>,
     pub last_published_work_journal: Option<(String, u64)>,
+    pub quarantined_work: Vec<org_proto::federation::QuarantinedWorkEntry>,
     pub last_published_message_journal: Option<(String, u64)>,
     pub last_published_message_journal_by_dest: BTreeMap<String, (String, u64)>,
     pub replicated_op_ids: VecDeque<String>,
@@ -97,6 +98,7 @@ impl ReplicationCoreData {
             pending_relays: Vec::new(),
             last_published_journal: None,
             last_published_work_journal: None,
+            quarantined_work: Vec::new(),
             last_published_message_journal: None,
             last_published_message_journal_by_dest: BTreeMap::new(),
             replicated_op_ids: VecDeque::new(),
@@ -111,6 +113,30 @@ impl ReplicationCoreData {
             self.replicated_op_ids.pop_front();
         }
         self.replicated_op_ids.push_back(op_id.to_owned());
+    }
+
+    pub(crate) fn quarantine_work_entry(
+        &mut self,
+        incarnation: &str,
+        ordinal: u64,
+        task_id: &str,
+        reason: &str,
+    ) -> bool {
+        if self
+            .last_published_work_journal
+            .as_ref()
+            .is_some_and(|(inc, ord)| inc == incarnation && ordinal <= *ord)
+        {
+            return false;
+        }
+        self.quarantined_work
+            .push(org_proto::federation::QuarantinedWorkEntry {
+                ordinal,
+                task_id: task_id.to_owned(),
+                reason: reason.to_owned(),
+            });
+        self.last_published_work_journal = Some((incarnation.to_owned(), ordinal));
+        true
     }
 
     /// Atomically publishes one or more satellite work outbox entries for `(incarnation, ordinal)`
@@ -323,6 +349,7 @@ impl ReplicationCoreData {
             restore_pending: self.checkpoint.restore_pending,
             initial_snapshot_required: self.initial_snapshot_required,
             pending_work_count: self.work_outbox.pending().len(),
+            quarantined_work: self.quarantined_work.clone(),
             pending_message_count: self.message_queue.pending.len(),
         }
     }

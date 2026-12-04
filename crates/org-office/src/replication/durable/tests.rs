@@ -560,3 +560,22 @@ fn stored_events_at_sequence_zero_or_with_epochs_going_back_fail_closed() {
     // The same events in epoch order open.
     open_inline(vec![one, two]).unwrap();
 }
+
+#[test]
+fn quarantined_work_survives_reopen_and_retries_without_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    store
+        .quarantine_work_entry("journal", 12, "task", "too large")
+        .unwrap();
+    drop(store);
+    let store = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    store
+        .quarantine_work_entry("journal", 12, "task", "too large")
+        .unwrap();
+    let entries = store.sync_status().unwrap().quarantined_work;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].ordinal, 12);
+    assert_eq!(entries[0].task_id, "task");
+    assert_eq!(entries[0].reason, "too large");
+}

@@ -144,6 +144,13 @@ pub struct OfficeSyncStatus;
 pub struct OfficeSyncStatusParams {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuarantinedWorkEntry {
+    pub ordinal: u64,
+    pub task_id: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OfficeSyncStatusResult {
     pub org_id: String,
     pub local_office: String,
@@ -155,6 +162,8 @@ pub struct OfficeSyncStatusResult {
     pub restore_pending: bool,
     pub initial_snapshot_required: bool,
     pub pending_work_count: usize,
+    #[serde(default)]
+    pub quarantined_work: Vec<QuarantinedWorkEntry>,
     pub pending_message_count: usize,
 }
 

@@ -346,6 +346,18 @@ impl ReplicationStore for MemoryReplicationStore {
         Ok(count)
     }
 
+    fn quarantine_work_entry(
+        &self,
+        incarnation: &str,
+        ordinal: u64,
+        task_id: &str,
+        reason: &str,
+    ) -> Result<(), OfficeError> {
+        let mut guard = self.lock();
+        guard.quarantine_work_entry(incarnation, ordinal, task_id, reason);
+        Ok(())
+    }
+
     fn publish_satellite_work_entries(
         &self,
         codec: Codec,

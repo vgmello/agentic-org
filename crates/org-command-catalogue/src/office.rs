@@ -24,6 +24,12 @@ const OFFICE_SUMMARY_FIELDS: &[Field] = &[
     Field::required("role", Type::String, "hq or satellite"),
 ];
 
+const QUARANTINED_WORK: Type = Type::Object(&[
+    Field::required("ordinal", Type::Integer, "Native journal ordinal"),
+    Field::required("task_id", Type::String, "Affected task"),
+    Field::required("reason", Type::String, "Permanent publication failure"),
+]);
+
 const OFFICE_SYNC_OUTPUT: &[Field] = &[
     Field::required("org_id", Type::String, "Organization UUIDv7"),
     Field::required("local_office", Type::String, "Local office UUIDv7"),
@@ -50,6 +56,11 @@ const OFFICE_SYNC_OUTPUT: &[Field] = &[
         "pending_work_count",
         Type::Integer,
         "Queued outbound work mutations",
+    ),
+    Field::required(
+        "quarantined_work",
+        Type::List(&QUARANTINED_WORK),
+        "Unpublishable work entries",
     ),
     Field::required(
         "pending_message_count",
@@ -155,7 +166,7 @@ pub const COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: "{}",
-            output: r#"{"org_id":"0193a5c0-0000-7000-8000-000000000000","local_office":"0193a5c0-0000-7000-8000-000000000001","hq_office":"0193a5c0-0000-7000-8000-000000000001","epoch":1,"seq":10,"highest_epoch":1,"protocol_level":1,"restore_pending":false,"initial_snapshot_required":false,"pending_work_count":0,"pending_message_count":0}"#,
+            output: r#"{"org_id":"0193a5c0-0000-7000-8000-000000000000","local_office":"0193a5c0-0000-7000-8000-000000000001","hq_office":"0193a5c0-0000-7000-8000-000000000001","epoch":1,"seq":10,"highest_epoch":1,"protocol_level":1,"restore_pending":false,"initial_snapshot_required":false,"pending_work_count":0,"quarantined_work":[],"pending_message_count":0}"#,
         },
     },
     Command {

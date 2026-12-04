@@ -71,6 +71,8 @@ pub struct ReplicationStateFile {
     /// `org-sync` work outbox (`TASK-52` #6).
     #[serde(default)]
     pub last_published_work_journal: Option<(String, u64)>,
+    #[serde(default)]
+    pub quarantined_work: Vec<org_proto::federation::QuarantinedWorkEntry>,
     /// Last native messaging journal `(incarnation, ordinal)` atomically published into the
     /// durable message/relay outbox (`TASK-52` #10).
     #[serde(default)]
@@ -171,6 +173,8 @@ pub struct SyncStatusSnapshot {
     pub restore_pending: bool,
     pub initial_snapshot_required: bool,
     pub pending_work_count: usize,
+    #[serde(default)]
+    pub quarantined_work: Vec<org_proto::federation::QuarantinedWorkEntry>,
     pub pending_message_count: usize,
 }
 
@@ -324,6 +328,15 @@ pub trait ReplicationStore: OrgStore + MessageStore + Send + Sync {
         incarnation: &str,
         ordinal: u64,
     ) -> Result<usize, OfficeError>;
+
+    /// Durably records a permanent failure and the processed journal ordinal together.
+    fn quarantine_work_entry(
+        &self,
+        incarnation: &str,
+        ordinal: u64,
+        task_id: &str,
+        reason: &str,
+    ) -> Result<(), OfficeError>;
 
     /// Atomically appends one or more satellite work outbox entries for `(incarnation, ordinal)`
     /// in a single durable transaction (`TASK-52` #6), skipping already-published ordinals so a

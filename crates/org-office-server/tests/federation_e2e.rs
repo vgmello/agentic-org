@@ -256,6 +256,70 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
     let sat_team_id = sat.org_snapshot().unwrap().teams[0].id.clone();
     let offline_task_id = sat.mint_id().to_string();
     let offline_task_cmd = sat.mint_id().to_string();
+    let consumer = "org-sync-work-outbox";
+    let before = sat.store_for_test().consumer_watermark(consumer).unwrap();
+    let state = sat.durable_root().join(format!(
+        "local/offices/{sat_office_id}/replication/state.v1.json"
+    ));
+    let saved = state.with_extension("quarantine-test-saved");
+    std::fs::rename(&state, &saved).unwrap();
+    std::fs::create_dir(&state).unwrap();
+    let oversized_task_id = sat.mint_id().to_string();
+    sat.task_create(
+        &owner,
+        org_proto::tasks::TasksCreateParams {
+            command_id: sat.mint_id().to_string(),
+            task_id: oversized_task_id.clone(),
+            team_id: Some(sat_team_id.clone()),
+            project_id: None,
+            assigned_team_id: None,
+            assignee_id: None,
+            task_type: None,
+            work_type: None,
+            title: "Unpublishable Satellite Task".into(),
+            // 64k chars within TASK_BODY_MAX_CHARS, each JSON-escaped to 6 bytes (\u000e) in
+            // canonical task history (~384 KiB) plus front-matter refs (~24 KiB) -> >512 KiB
+            // once base64-encoded inside OrgDeltaPayload.
+            body_markdown: "\u{000e}".repeat(64_000),
+            priority: None,
+            effort: None,
+            severity: None,
+            rank_order: None,
+            labels: Vec::new(),
+            reference_files: (0..40)
+                .map(|i| {
+                    format!(
+                        "ref/{i:03}/{}/{}/{}",
+                        "a".repeat(200),
+                        "b".repeat(200),
+                        "c".repeat(200)
+                    )
+                })
+                .collect(),
+            modified_files: Vec::new(),
+            depends_on: Vec::new(),
+            attachment_ids: Vec::new(),
+            details: None,
+            dod: None,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    sat.sync_store().unwrap();
+    assert!(sat.sync_satellite_work_outbox().is_err());
+    assert_eq!(
+        sat.store_for_test().consumer_watermark(consumer),
+        Some(before)
+    );
+    assert!(sat.sync_status().unwrap().quarantined_work.is_empty());
+    std::fs::remove_dir(&state).unwrap();
+    std::fs::rename(&saved, &state).unwrap();
+    publish_satellite_journal(&sat);
+    assert_eq!(sat.sync_satellite_work_outbox().unwrap(), 0);
+    let quarantined = sat.sync_status().unwrap().quarantined_work;
+    assert_eq!(quarantined.len(), 1);
+    assert_eq!(quarantined[0].task_id, oversized_task_id);
+    assert!(quarantined[0].reason.contains("payload limit"));
     sat.task_create(
         &owner,
         org_proto::tasks::TasksCreateParams {
@@ -284,6 +348,9 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
     )
     .unwrap()
     .unwrap();
+    // Second create reuses the flushed task-number block (Ack::Committed); sync the store
+    // before asserting the outbox entry is published.
+    publish_satellite_journal(&sat);
     assert_eq!(
         sat.sync_status().unwrap().pending_work_count,
         1,
@@ -366,6 +433,10 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
                 .iter()
                 .any(|t| t.id == offline_task_id && t.title == "Offline Satellite Task 99"),
             "HQ task_list must contain satellite offline-created task; got {hq_tasks:?}"
+        );
+        assert!(
+            !hq_tasks.iter().any(|t| t.id == oversized_task_id),
+            "HQ task_list must not contain quarantined oversized satellite task"
         );
         assert!(
             hq.apply_replicated_work_files(
