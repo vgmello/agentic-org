@@ -63,7 +63,10 @@ fn normalize_submitted_answers(
 fn validate_one_answer(q: &AskQuestion, ans: &QuestionAnswer) -> Result<QuestionAnswer, Refusal> {
     match q.question_type {
         AskQuestionType::Choice => {
-            if ans.option_ids.is_empty() || (!q.allow_multiple && ans.option_ids.len() > 1) {
+            if (ans.option_ids.is_empty()
+                && ans.text.as_deref().is_none_or(|t| t.trim().is_empty()))
+                || (!q.allow_multiple && ans.option_ids.len() > 1)
+            {
                 return Err(refusal(
                     ErrorCode::InvalidRequest,
                     format!("question `{}` requires valid option selection", q.id),
@@ -573,4 +576,152 @@ fn append_answer_reply_message(
     )?;
     let hdr = to_wire_header(&reply, states.first().map(|(_, s)| s), local_seq);
     Ok((change, hdr))
+}
+
+/// An origin office applies defaults only while the ask is still open.
+pub fn decide_default_answer<E>(
+    uow: &UnitOfWork<'_, E>,
+    here: &OfficeIdentity,
+    ask_id: &str,
+    org_seq: u64,
+    now_utc: &str,
+) -> Result<(Change, AnswerCommitted), Refusal>
+where
+    E: Engine,
+    E::Tx: MessagingWrite,
+{
+    let ask = uow
+        .view()
+        .message(ask_id)
+        .map_err(|_| refusal(ErrorCode::StorageError, "failed to read ask"))?
+        .filter(|a| a.origin_office_id == here.office_id && a.kind == KIND_REQUEST)
+        .ok_or_else(|| refusal(ErrorCode::NotFound, "local ask not found"))?;
+    let card = parse_ask_card(&ask)
+        .filter(|c| !c.required && c.default_at.as_deref().is_some_and(|at| at <= now_utc))
+        .ok_or_else(|| refusal(ErrorCode::Conflict, "ask is not due"))?;
+    if uow
+        .view()
+        .answer_for_message(&ask.id)
+        .map_err(|_| refusal(ErrorCode::StorageError, "failed to read answer"))?
+        .is_some_and(|file| {
+            let (answer, withdrawal) = decode_ask_answer_file(&file);
+            answer.is_some() || withdrawal.is_some()
+        })
+    {
+        return Err(refusal(ErrorCode::Conflict, "ask is already closed"));
+    }
+    let asker = ask
+        .sender_employee_id
+        .as_ref()
+        .ok_or_else(|| refusal(ErrorCode::InvalidRequest, "ask has no employee sender"))?;
+    let answers: Vec<_> = card
+        .questions
+        .iter()
+        .filter_map(|q| {
+            q.default_value.as_ref().map(|value| QuestionAnswer {
+                question_id: q.id.clone(),
+                option_ids: vec![value.clone()],
+                text: None,
+            })
+        })
+        .collect();
+    if answers.is_empty() {
+        return Err(refusal(ErrorCode::Conflict, "ask has no defaults"));
+    }
+    let answer = AskAnswerRecord {
+        by: "default".to_owned(),
+        at: now_utc.to_owned(),
+        option_id: (answers.len() == 1).then(|| answers[0].option_ids[0].clone()),
+        text: None,
+        answers,
+        attachments: Vec::new(),
+    };
+    let file = ParticipantAnswerFile {
+        schema_version: SCHEMA_VERSION,
+        revision: 1,
+        organization_id: here.organization_id.clone(),
+        conversation_id: ask.conversation_id.clone(),
+        employee_id: asker.clone(),
+        message_id: ask.id.clone(),
+        accepted_by: None,
+        accepted_at: Some(now_utc.to_owned()),
+        reason: Some("origin-close".to_owned()),
+        answer: Some(
+            serde_json::to_value(AskOutcomeEnvelope::Answer(answer.clone()))
+                .expect("envelope serializes"),
+        ),
+        attachments: Vec::new(),
+    };
+    let path = records::participant_answer_path(&ask.conversation_id, asker, &ask.id);
+    let change = put_or_create_file(
+        uow,
+        Change::new(Ack::Committed),
+        path,
+        records::encode_json(&file),
+    )?;
+    let (change, mut affected_members) =
+        mark_ask_recipients_done(uow.view(), here, &ask, org_seq, now_utc, change)?;
+    affected_members.push(asker.as_str().to_owned());
+    let question_summary = card
+        .questions
+        .iter()
+        .map(|q| q.prompt.as_str())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let answer_summary = render_answer_summary(&card, &answer.answers);
+    Ok((
+        change,
+        AnswerCommitted {
+            result: ChatAnswerResult {
+                ask_id: ask.id,
+                conversation_id: ask.conversation_id.as_str().to_owned(),
+                answer,
+            },
+            asker_id: Some(asker.as_str().to_owned()),
+            question_summary,
+            answer_summary,
+            reply_header: None,
+            affected_members,
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use org_proto::ask::AskOption;
+
+    #[test]
+    fn choice_answer_requires_text_or_valid_selection() {
+        let question = AskQuestion {
+            id: "q".into(),
+            question_type: AskQuestionType::Choice,
+            prompt: "Choose".into(),
+            options: vec![AskOption {
+                id: "a".into(),
+                label: "A".into(),
+                description: None,
+            }],
+            allow_multiple: false,
+            optional: false,
+            default_value: None,
+        };
+        let mut answer = QuestionAnswer {
+            question_id: "q".into(),
+            option_ids: vec![],
+            text: Some("  ".into()),
+        };
+        assert!(validate_one_answer(&question, &answer).is_err());
+        answer.text = Some(" custom ".into());
+        let validated = validate_one_answer(&question, &answer).unwrap();
+        assert_eq!(validated.text.as_deref(), Some("custom"));
+        assert!(validated.option_ids.is_empty());
+        answer.option_ids.push("unknown".into());
+        assert!(validate_one_answer(&question, &answer).is_err());
+        answer.option_ids[0] = "a".into();
+        assert_eq!(
+            validate_one_answer(&question, &answer).unwrap().option_ids,
+            vec!["a"]
+        );
+    }
 }

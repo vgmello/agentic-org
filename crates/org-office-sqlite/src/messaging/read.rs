@@ -307,6 +307,23 @@ macro_rules! sqlite_messaging_read {
                 Ok(rows)
             }
 
+            fn due_default_ask_ids(&self, office_id: &Id, now_utc: &str) -> Result<Vec<String>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                all(
+                    db,
+                    "SELECT m.id FROM messages m
+                     WHERE m.organization_id = ?1 AND m.origin_office_id = ?2 AND m.kind = 'request'
+                       AND COALESCE(json_extract(m.metadata_json, '$.card.required'), 0) = 0
+                       AND json_type(m.metadata_json, '$.card.default_at') = 'text'
+                       AND json_extract(m.metadata_json, '$.card.default_at') <= ?3
+                       AND NOT EXISTS(SELECT 1 FROM messaging_answers a
+                           WHERE a.organization_id = m.organization_id AND a.message_id = m.id
+                             AND a.answer_json IS NOT NULL)",
+                    vec![text(scope), text(office_id.as_str()), text(now_utc)],
+                    |row| row.get(0),
+                )
+            }
+
             fn has_reply_kind(&self, message_id: &str, kind: &str) -> Result<bool, EngineError> {
                 let (db, scope) = self.msg_view()?;
                 db.query_row(
