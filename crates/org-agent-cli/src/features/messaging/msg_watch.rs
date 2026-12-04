@@ -182,7 +182,7 @@ pub(crate) fn collect_once_burst<T: OfficeTransport + ?Sized>(
     opts: &WatchOptions,
     hold_ms: u64,
 ) -> Result<Vec<Value>, Refusal> {
-    let mut cursor = opts.after_seq;
+    let mut cursor = Some(opts.after_seq.unwrap_or(0));
     let first = loop {
         if let Some(msg) = wait_one(
             transport,
@@ -242,7 +242,7 @@ pub(crate) fn stream_msg_watch_with_hold<W: Write, T: OfficeTransport + ?Sized>(
     writer: &mut W,
     transport: &mut T,
 ) -> u8 {
-    let mut cursor = opts.after_seq;
+    let mut cursor = Some(opts.after_seq.unwrap_or(0));
     loop {
         match wait_one(
             transport,

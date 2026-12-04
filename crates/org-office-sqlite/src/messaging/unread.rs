@@ -155,18 +155,6 @@ fn keys(
     } else {
         (ORIGIN_INDEX, String::new())
     };
-    let after_filter = if let Some(seq) = query.after_seq.filter(|_| !expired) {
-        let seq_i64 = i64::try_from(seq).unwrap_or(i64::MAX);
-        args.push(Value::Integer(seq_i64));
-        format!(
-            " AND EXISTS (SELECT 1 FROM messaging_history_order h \
-              WHERE h.organization_id = e.organization_id AND h.message_id = e.message_id \
-                AND h.wire_seq > ?{})",
-            args.len()
-        )
-    } else {
-        String::new()
-    };
     let urgency = if query.urgent_only {
         "(VALUES (1))"
     } else {
@@ -183,7 +171,7 @@ fn keys(
                     WHERE e.organization_id = ?1 AND e.employee_id = ?2
                       AND e.shift = json_extract(bounds.value, '$[0]')
                       AND e.bucket = json_extract(bounds.value, '$[1]')
-                      AND e.is_urgent = urgency.column1{sender_filter}{after_filter}
+                      AND e.is_urgent = urgency.column1{sender_filter}
                       AND (e.is_announcement = 0 OR e.sender = ?7)
                       AND CASE WHEN e.shift = -1 AND e.bucket = 1 THEN coalesce((
                            SELECT ?3 >= rfc3339_ms(m.expires_at) + min(coalesce(m.ttl_ms, 0) / 4, 2000)
@@ -199,6 +187,69 @@ fn keys(
     keys.sort_unstable();
     keys.truncate(usize::try_from(limit).expect("unread result limit is positive"));
     Ok(keys)
+}
+
+/// Seeks the earliest live unread delivery strictly after `after_seq` in ascending `wire_seq`
+/// (`local_seq`) order using `messaging_history_by_wire_sequence` so cursored `msg.wait` /
+/// `msg watch` callers stay O(log N) past old unreads and never skip multi-office messages whose
+/// `origin_sequence` differs from `wire_seq`.
+fn select_current_after_seq(
+    db: &Connection,
+    query: &UnreadPeekQuery<'_>,
+    after_seq: u64,
+    now: Option<i64>,
+) -> Result<Option<String>, EngineError> {
+    let seq_i64 = i64::try_from(after_seq).unwrap_or(i64::MAX);
+    let mut args = vec![
+        text(query.scope),
+        Value::Integer(seq_i64),
+        text(query.employee.as_str()),
+        text(query.owner.as_str()),
+        now.map_or(Value::Null, Value::Integer),
+    ];
+    let sender_filter = if let Some(from) = query.from {
+        args.push(text(from));
+        format!(
+            " AND coalesce(m.sender_employee_id, 'office') = ?{}",
+            args.len()
+        )
+    } else {
+        String::new()
+    };
+    let urgent_filter = if query.urgent_only {
+        " AND (m.kind = 'request' OR m.priority IN ('high', 'urgent'))"
+    } else {
+        ""
+    };
+    one(
+        db,
+        &format!(
+            "SELECT h.message_id
+               FROM messaging_history_order h INDEXED BY messaging_history_by_wire_sequence
+               JOIN message_recipient_states s
+                 ON s.organization_id = h.organization_id
+                AND s.message_id = h.message_id
+                AND s.employee_id = ?3
+               JOIN messages m
+                 ON m.organization_id = h.organization_id
+                AND m.id = h.message_id
+              WHERE h.organization_id = ?1
+                AND h.wire_seq > ?2
+                AND s.state = 'unread'
+                AND (s.delivered_because IS NOT 'announcement'
+                     OR (m.priority = 'urgent' AND coalesce(m.sender_employee_id, 'office') = ?4))
+                {sender_filter}{urgent_filter}
+                AND (s.expired_waiting_person != 0
+                     OR m.expires_at IS NULL
+                     OR (?5 IS NOT NULL
+                         AND rfc3339_ms(m.expires_at) IS NOT NULL
+                         AND ?5 < rfc3339_ms(m.expires_at) + min(coalesce(m.ttl_ms, 0) / 4, 2000)))
+              ORDER BY h.wire_seq ASC, h.message_id ASC
+              LIMIT 1"
+        ),
+        args,
+        |row| row.get(0),
+    )
 }
 
 pub(super) struct UnreadKeys {
@@ -235,9 +286,12 @@ pub(super) fn select(
         text(query.employee.as_str()),
         now.map_or(Value::Null, Value::Integer),
     ];
-    let current = keys(db, args.clone(), blocks(now, bounds, false), query, false)?
-        .pop()
-        .map(|(_, id)| id);
+    let current = match query.after_seq {
+        Some(after_seq) => select_current_after_seq(db, query, after_seq, now)?,
+        None => keys(db, args.clone(), blocks(now, bounds, false), query, false)?
+            .pop()
+            .map(|(_, id)| id),
+    };
     let expired = keys(db, args, blocks(now, bounds, true), query, true)?
         .into_iter()
         .map(|(_, id)| id)

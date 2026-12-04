@@ -3268,3 +3268,130 @@ fn page_statement_counts_do_not_grow_with_message_history() {
     // Peek reads deadline bounds, live and expired keys, then one live delivery.
     assert_eq!(counts, [(2, 2, 4, 2, 3, 1, 1); 2]);
 }
+
+#[test]
+fn unread_peek_after_seq_orders_by_wire_seq_and_uses_wire_sequence_index() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let (db, _dir) = fixture(20);
+    // Mark two messages unread and invert their wire_seq relative to origin_sequence to simulate
+    // multi-office replication arrival order: origin_sequence 1 arrives at wire_seq 200,
+    // origin_sequence 2 arrives earlier at wire_seq 150.
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'read'
+          WHERE organization_id = ?1 AND employee_id = ?2",
+        params![ORG, VIEWER],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'unread'
+          WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence IN (1, 2, 3)",
+        params![ORG, VIEWER],
+    )
+    .unwrap();
+    let id_for = |origin_seq: i64| -> String {
+        db.query_row(
+            "SELECT id FROM messages WHERE organization_id = ?1 AND origin_sequence = ?2",
+            params![ORG, origin_seq],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let id1 = id_for(1);
+    let id2 = id_for(2);
+    let id3 = id_for(3);
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 200
+          WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, id1],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 150
+          WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, id2],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 120
+          WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, id3],
+    )
+    .unwrap();
+    // Mark message 3 (wire_seq 120) already expired so `after_seq: Some(0)` skips it for `current`
+    // while still reporting it in `expired_ids`.
+    db.execute(
+        "UPDATE messages SET expires_at = '2020-01-01T00:00:00.000Z', ttl_ms = 0
+          WHERE organization_id = ?1 AND id = ?2",
+        params![ORG, id3],
+    )
+    .unwrap();
+
+    let peek = |after_seq: Option<u64>| {
+        inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq,
+                now_utc: NOW,
+            },
+        )
+        .unwrap()
+    };
+
+    // Starting at after_seq = Some(0) must return wire_seq 150 first (never jumping to 200),
+    // skip expired wire_seq 120, and report id3 in expired_ids.
+    let first = peek(Some(0));
+    assert_eq!(first.current.as_ref().map(|d| d.local_seq), Some(150));
+    assert_eq!(
+        first.current.as_ref().map(|d| d.message.id.as_str()),
+        Some(id2.as_str())
+    );
+    assert!(first.expired_ids.iter().any(|id| id.as_str() == id3));
+
+    // Advancing the cursor to 150 returns wire_seq 200 without skipping anything.
+    let second = peek(Some(150));
+    assert_eq!(second.current.as_ref().map(|d| d.local_seq), Some(200));
+    assert_eq!(
+        second.current.as_ref().map(|d| d.message.id.as_str()),
+        Some(id1.as_str())
+    );
+
+    // Advancing the cursor to 200 returns None.
+    assert!(peek(Some(200)).current.is_none());
+
+    // Confirm EXPLAIN QUERY PLAN seeks `messaging_history_by_wire_sequence` with no temp sort.
+    let plan: Vec<String> = db
+        .prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT h.message_id
+               FROM messaging_history_order h INDEXED BY messaging_history_by_wire_sequence
+               JOIN message_recipient_states s
+                 ON s.organization_id = h.organization_id
+                AND s.message_id = h.message_id
+                AND s.employee_id = ?3
+               JOIN messages m
+                 ON m.organization_id = h.organization_id
+                AND m.id = h.message_id
+              WHERE h.organization_id = ?1
+                AND h.wire_seq > ?2
+                AND s.state = 'unread'
+              ORDER BY h.wire_seq ASC, h.message_id ASC
+              LIMIT 1",
+        )
+        .unwrap()
+        .query_map(params![ORG, 150_i64, VIEWER], |row| row.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let joined = plan.join(" | ");
+    assert!(
+        joined.contains("messaging_history_by_wire_sequence"),
+        "{joined}"
+    );
+    assert!(!joined.contains("TEMP B-TREE"), "{joined}");
+    assert!(!joined.contains("SCAN "), "{joined}");
+}

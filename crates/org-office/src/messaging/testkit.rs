@@ -149,7 +149,15 @@ impl MessagingTables {
                 if result.expired_ids.len() < 100 {
                     result.expired_ids.push(row.message.id);
                 }
-            } else if result.current.is_none() && after_seq.is_none_or(|seq| row.local_seq > seq) {
+            } else if let Some(seq) = after_seq {
+                if row.local_seq > seq
+                    && result.current.as_ref().is_none_or(|cur| {
+                        (row.local_seq, &row.message.id) < (cur.local_seq, &cur.message.id)
+                    })
+                {
+                    result.current = Some(row);
+                }
+            } else if result.current.is_none() {
                 result.current = Some(row);
             }
         }
