@@ -17,6 +17,7 @@ fn ask_params(to: &str, files: Vec<String>) -> ChatAskParams {
         to: to.into(),
         body: Some("Which layout should ship?".into()),
         subject: None,
+        recommendation: None,
         questions: vec![AskQuestion {
             id: "q1".into(),
             question_type: AskQuestionType::FreeText,

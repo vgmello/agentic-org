@@ -3,7 +3,12 @@
 //!
 //! All mutations use `POST` (`agentic-org-web` ingress policy).
 
-use hyper::{http::request::Parts, StatusCode};
+use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
+use super::{failure, invalid, result, unavailable, Call, CallerAuth, Route, SessionApi};
+use crate::host::Failure;
+use crate::office::OfficeFailure;
+use crate::service::{ApiReply, PreparedCall};
+use hyper::http::request::Parts;
 use org_proto::budgets::{
     BudgetClear, BudgetClearParams, BudgetExtendOnce, BudgetExtendOnceParams, BudgetGet,
     BudgetGetParams, BudgetKeepPaused, BudgetKeepPausedParams, BudgetList, BudgetListParams,
@@ -17,14 +22,6 @@ use org_proto::costs::{
     CostSubscriptionUsageList, CostSubscriptionUsageListParams, CostUsageCorrect,
     CostUsageCorrectParams, CostUsageRecord, CostUsageRecordParams,
 };
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
-
-use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
-use super::{failure, invalid, result, unavailable, Call, CallerAuth, Route, SessionApi};
-use crate::host::Failure;
-use crate::office::OfficeFailure;
-use crate::service::{ApiReply, PreparedCall};
 
 pub enum CostRoute {
     PriceList(CallerAuth, String, CostPriceListParams),
@@ -380,32 +377,10 @@ pub(super) fn prepare(route: CostRoute, bytes: &[u8]) -> Result<PreparedCall<Cal
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest
-                | WebErrorCode::InvalidName
-                | WebErrorCode::Cycle
-                | WebErrorCode::UnknownRecipient => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => StatusCode::NOT_FOUND,
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::default(),
+    )
 }
 
 async fn run_office<C: org_proto::Call>(

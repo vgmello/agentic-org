@@ -392,7 +392,7 @@ impl SessionManager {
         let mut result = crate::transcript::list_agent_sessions(
             employee.id.as_str(),
             &home,
-            &self.config.runtimes,
+            &self.config.runtimes.transcript_parsers(),
             live_sid.as_deref(),
             params.limit,
             &refs,
@@ -457,7 +457,7 @@ impl SessionManager {
         crate::transcript::load_agent_transcript(
             employee.id.as_str(),
             &home,
-            &self.config.runtimes,
+            &self.config.runtimes.transcript_parsers(),
             params.session_id.as_deref(),
             live_sid.as_deref(),
             query,

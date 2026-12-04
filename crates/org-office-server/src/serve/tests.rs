@@ -3459,6 +3459,8 @@ fn a_published_event_wakes_a_follower_that_would_otherwise_sleep_its_whole_idle_
 
 fn presence(member: &str, status: &str) -> org_proto::directory::MemberPresenceChangedData {
     org_proto::directory::MemberPresenceChangedData {
+        session_mode: None,
+        external_session: None,
         member_id: member.to_owned(),
         presence: org_proto::directory::MemberPresence::Offline,
         last_seen_at: "2026-11-09T12:00:00.000Z".to_owned(),
@@ -3724,6 +3726,8 @@ fn a_subscription_ends_when_its_person_stops_being_bindable() {
     // Whatever happens now is not pushed to pat.
     ada.call::<MsgSend>(&send_params(71, "remy", "unseen"));
     live.publish_presence(org_proto::directory::MemberPresenceChangedData {
+        session_mode: None,
+        external_session: None,
         member_id: "X".into(),
         presence: org_proto::directory::MemberPresence::Offline,
         last_seen_at: "2026-11-09T12:00:00.000Z".into(),

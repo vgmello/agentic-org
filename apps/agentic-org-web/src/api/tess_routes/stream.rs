@@ -420,6 +420,8 @@ fn is_permanent_turn_denial(err: &OfficeFailure) -> bool {
             api.code,
             org_proto::ErrorCode::NotAuthorized
                 | org_proto::ErrorCode::NotBound
+                | org_proto::ErrorCode::PolicyViolation
+                | org_proto::ErrorCode::Unsupported
                 | org_proto::ErrorCode::NotFound
         ),
         _ => false,

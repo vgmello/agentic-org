@@ -644,6 +644,34 @@ fn msg_send_enforces_hr_message_guard_before_delivery() {
 }
 
 #[test]
+fn msg_send_to_hr_on_satellite_awaiting_snapshot_returns_unavailable_before_hr_guard() {
+    let mut shared = shared();
+    if let Some(office) = shared.hello.office.as_mut() {
+        office.office.role = org_proto::OfficeRole::Satellite;
+    }
+    shared.ports.snapshot = Box::new(|| Err(crate::serve::SnapshotFailure::Unavailable));
+    shared.ports.hr_message_guard = Some(Box::new(|_sender, _target| {
+        Ok(Err(ApiError::new(
+            ErrorCode::NotAuthorized,
+            "must not run before initial snapshot arrives",
+        )))
+    }));
+    let ctx = context();
+    let req = signed(
+        &shared,
+        "msg.send",
+        json!({
+            "id": "01900000-0000-7000-8000-000000000099",
+            "to": "hr",
+            "kind": "msg",
+            "body": "please hire",
+        }),
+    );
+    let resp = answer(&shared, &ctx, &req);
+    assert_eq!(resp["error"]["code"], "unavailable", "{resp}");
+}
+
+#[test]
 fn task140_host_channel_blocking_events_poll_avoids_hol_blocking_and_enforces_revocation() {
     let mut shared = shared();
     let entered = Arc::new((Mutex::new(false), std::sync::Condvar::new()));

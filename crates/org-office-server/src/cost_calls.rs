@@ -308,7 +308,19 @@ impl Source for BudgetInboxSource {
         let mut counts = InboxCounts::default();
         let mut items = Vec::new();
         for entry in notices {
-            let item = build_budget_inbox_item(&self.office_id, entry);
+            let member_name = entry
+                .budget
+                .agent_id
+                .as_deref()
+                .and_then(|id| self.office.load_employee(id).ok().flatten())
+                .map(|emp| {
+                    org_redact::sanitize::sanitize_single_line_display(&org_redact::redact_text(
+                        &emp.name,
+                        &[],
+                    ))
+                })
+                .filter(|name| !name.is_empty());
+            let item = build_budget_inbox_item(&self.office_id, entry, member_name);
             counts.problems = counts.problems.saturating_add(1);
             counts.total = counts.total.saturating_add(1);
             let include = query.state == InboxState::Open
@@ -329,6 +341,7 @@ impl Source for BudgetInboxSource {
 fn build_budget_inbox_item(
     office_id: &str,
     entry: org_office::budgets::OpenBudgetInboxNotice,
+    member_name: Option<String>,
 ) -> InboxItem {
     let created_at_ms = org_office::parse_rfc3339_ms(&entry.notice.created_at);
     let status_prefix = match entry.hold_state {
@@ -423,6 +436,7 @@ fn build_budget_inbox_item(
         source: "budget".into(),
         kind: InboxKind::Problem,
         member: entry.budget.agent_id,
+        member_name,
         project: None,
         team: None,
         summary,
@@ -439,5 +453,7 @@ fn build_budget_inbox_item(
         dismissable: false,
         actions,
         attachments: Vec::new(),
+        work_ref: None,
+        command_preview: None,
     }
 }

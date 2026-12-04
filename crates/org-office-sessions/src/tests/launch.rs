@@ -95,14 +95,10 @@ fn real_supervised_agent_completes_instruction_in_private_home_and_redacts_token
     let snap = office.org_snapshot().unwrap();
     let root_team_id = snap.teams[0].id.clone();
 
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: "claude-test".into(),
             name: "Claude Test".into(),
             provider_type: "anthropic".into(),
@@ -114,10 +110,13 @@ fn real_supervised_agent_completes_instruction_in_private_home_and_redacts_token
         },
     )
     .unwrap();
-    let conn_resp = office
+    let created = office
         .dispatch_hiring_rpc(Some(&owner_id), &conn_req)
-        .expect("provider connection dispatched");
-    assert!(matches!(conn_resp.outcome, org_proto::Outcome::Result(_)));
+        .expect("provider connection dispatched")
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap();
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     bind_and_refresh_test_connection(&office, &owner_id, &conn_id, "claude-sonnet-4-6");
 
     // Hire an agent through C2 HrHire
@@ -444,14 +443,10 @@ fn multi_turn_persists_second_objective_and_accepted_commands_survive_stop_and_d
     let snap = office.org_snapshot().unwrap();
     let root_team_id = snap.teams[0].id.clone();
 
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: "claude-t2".into(),
             name: "Claude T2".into(),
             provider_type: "anthropic".into(),
@@ -463,13 +458,13 @@ fn multi_turn_persists_second_objective_and_accepted_commands_survive_stop_and_d
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner_id), &conn_req)
-            .unwrap()
-            .outcome,
-        org_proto::Outcome::Result(_)
-    ));
+    let created = office
+        .dispatch_hiring_rpc(Some(&owner_id), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap();
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     bind_and_refresh_test_connection(&office, &owner_id, &conn_id, "claude-sonnet-4-6");
 
     let emp_id = new_uuid_v7();

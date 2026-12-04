@@ -211,6 +211,48 @@ fn unread_page() -> InboxQuery<'static> {
 }
 
 #[test]
+fn default_ask_projection_is_bounded_and_office_scoped() {
+    let (db, _dir) = fixture(140);
+    let foreign = "01900000-0000-7000-8000-000000000009";
+    db.execute(
+        "INSERT INTO messaging_offices VALUES (?1, ?2)",
+        [ORG, foreign],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messages SET kind = 'request', metadata_json = json_object('card', json_object('default_at', ?1, 'questions', json_array(json_object('default_value', 'yes'))))",
+        [NOW],
+    ).unwrap();
+    db.execute(
+        "UPDATE messages SET origin_office_id = ?1 WHERE origin_sequence = 1",
+        [foreign],
+    )
+    .unwrap();
+    let query = "SELECT message_id FROM messaging_default_asks
+                 WHERE organization_id = ?1 AND origin_office_id = ?2 AND default_at <= ?3
+                 ORDER BY default_at, message_id LIMIT 128";
+    let ids = db
+        .prepare(query)
+        .unwrap()
+        .query_map(params![ORG, OFFICE, NOW], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(ids.len(), 128);
+    let foreign_id: String = db
+        .query_row(query, params![ORG, foreign, NOW], |r| r.get(0))
+        .unwrap();
+    assert!(!ids.contains(&foreign_id));
+    db.execute(
+        "INSERT INTO messaging_answers (organization_id,conversation_id,message_id,employee_id,revision,answer_json)
+         SELECT organization_id,conversation_id,id,?1,1,'{}' FROM messages WHERE id = ?2",
+        params![VIEWER, ids[0]],
+    ).unwrap();
+    let first_exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM messaging_default_asks WHERE organization_id=?1 AND message_id=?2)", params![ORG, ids[0]], |r| r.get(0)).unwrap();
+    assert!(!first_exists);
+}
+
+#[test]
 fn history_uses_the_conversation_index_without_a_sort() {
     let (db, _dir) = fixture(10_000);
     let conv = conversation_ids().remove(0);

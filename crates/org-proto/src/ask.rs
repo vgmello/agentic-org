@@ -21,6 +21,8 @@ pub const REQUIRED_ASK_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 pub const MAX_ASK_WAIT_MS: u64 = 3_600_000;
 /// Maximum single-command short hold (`ADR-0020` decision 15 & `ASK-10`: 90 seconds).
 pub const MAX_SHORT_HOLD_MS: u64 = 90_000;
+/// Maximum JSON-encoded byte length of an ask's explicit human recommendation (`TASK-442`).
+pub const MAX_RECOMMENDATION_BYTES: usize = 1024;
 /// Notice returned when a required ask's bounded wait expires (`ADR-0020` decision 5).
 pub const REQUIRED_ASK_WIND_DOWN_NOTICE: &str = "The required answer has not arrived; finish or stop any background work you started, then end your turn; you will be started again when the answer arrives.";
 
@@ -155,6 +157,8 @@ pub struct ChatAskParams {
     pub body: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommendation: Option<String>,
     pub questions: Vec<AskQuestion>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
@@ -185,6 +189,7 @@ impl fmt::Debug for ChatAskParams {
             .field("required", &self.required)
             .field("wait_ms", &self.wait_ms)
             .field("hold_ms", &self.hold_ms)
+            .field("has_recommendation", &self.recommendation.is_some())
             .field("attachments", &self.attachment_ids.len())
             .finish()
     }
@@ -360,6 +365,7 @@ mod tests {
             to: "owner".into(),
             body: Some("SECRET-PROMPT-BODY".into()),
             subject: None,
+            recommendation: Some("SECRET-RECOMMENDATION".into()),
             questions: vec![q],
             required: true,
             wait_ms: Some(120_000),
@@ -371,6 +377,7 @@ mod tests {
             attachment_ids: Vec::new(),
         };
         assert!(!format!("{params:?}").contains("SECRET-PROMPT-BODY"));
+        assert!(!format!("{params:?}").contains("SECRET-RECOMMENDATION"));
         let decoded: ChatAskParams =
             serde_json::from_value(serde_json::to_value(&params).unwrap()).unwrap();
         assert_eq!(decoded, params);

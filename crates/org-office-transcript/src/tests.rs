@@ -2,12 +2,22 @@ use std::fs;
 use std::os::unix::fs::symlink;
 
 use org_agent_runtime::transcript::{LoadedSubagentTranscript, TranscriptEntryKind as RtEntryKind};
-use org_agent_runtime::AgentRuntime as _;
 use org_proto::sessions::{FileEventKind, TranscriptEntryKind, TranscriptFormat};
 
-use crate::runtime_registry::RuntimeRegistry;
+use org_agent_runtime::AgentRuntime;
 
 use super::{list_agent_sessions, load_agent_transcript, TranscriptQuery};
+
+fn production_adapters() -> Vec<Box<dyn AgentRuntime>> {
+    vec![
+        Box::new(org_agent_runtime_acp::AgyRuntime::new()),
+        Box::new(org_agent_runtime_claude::ClaudeRuntime::new()),
+        Box::new(org_agent_runtime_codex::CodexRuntime::new()),
+        Box::new(org_agent_runtime_acp::GeminiRuntime::new()),
+        Box::new(org_agent_runtime_acp::KimiRuntime::new()),
+        Box::new(org_agent_runtime_acp::PiRuntime::new()),
+    ]
+}
 
 fn temp_home(label: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -22,7 +32,11 @@ fn temp_home(label: &str) -> std::path::PathBuf {
 #[test]
 fn claude_parser_nests_subagent_applies_toggles_and_redacts_secrets() {
     let home = temp_home("claude");
-    let runtimes = RuntimeRegistry::production();
+    let adapters = production_adapters();
+    let runtimes: Vec<_> = adapters
+        .iter()
+        .filter_map(|adapter| adapter.transcript_parser())
+        .collect();
     let proj_dir = home.join(".claude/projects/-tmp-work");
     let sub_dir = proj_dir.join("sess-c1/subagents");
     fs::create_dir_all(&sub_dir).unwrap();
@@ -159,7 +173,11 @@ fn claude_parser_nests_subagent_applies_toggles_and_redacts_secrets() {
 #[test]
 fn codex_and_agy_parsers_extract_messages_files_usage_and_block_symlinks() {
     let home = temp_home("codex-agy");
-    let runtimes = RuntimeRegistry::production();
+    let adapters = production_adapters();
+    let runtimes: Vec<_> = adapters
+        .iter()
+        .filter_map(|adapter| adapter.transcript_parser())
+        .collect();
     let codex_dir = home.join(".codex/sessions/2026/11/22");
     fs::create_dir_all(&codex_dir).unwrap();
     let codex_log = [
@@ -440,7 +458,11 @@ fn pass1_redaction_and_parser_edge_cases() {
 fn symlinked_intermediate_parent_directory_is_rejected_fail_closed() {
     let home = temp_home("parent-symlink-toctou");
     let canon_home = home.canonicalize().unwrap();
-    let runtimes = RuntimeRegistry::production();
+    let adapters = production_adapters();
+    let runtimes: Vec<_> = adapters
+        .iter()
+        .filter_map(|adapter| adapter.transcript_parser())
+        .collect();
 
     // Outside directory holding a sensitive transcript-shaped file.
     let outside = temp_home("parent-symlink-outside");
@@ -530,7 +552,11 @@ fn symlinked_intermediate_parent_directory_is_rejected_fail_closed() {
 #[test]
 fn subagent_count_unsafe_ids_and_per_subagent_entries_are_capped() {
     let home = temp_home("subagent-caps");
-    let runtimes = RuntimeRegistry::production();
+    let adapters = production_adapters();
+    let runtimes: Vec<_> = adapters
+        .iter()
+        .filter_map(|adapter| adapter.transcript_parser())
+        .collect();
     let proj_dir = home.join(".claude/projects/-tmp-work");
     let sub_dir = proj_dir.join("sess-cap/subagents");
     fs::create_dir_all(&sub_dir).unwrap();
@@ -631,7 +657,11 @@ fn subagent_count_unsafe_ids_and_per_subagent_entries_are_capped() {
 #[test]
 fn agy_sibling_subagents_are_capped_and_mark_truncated() {
     let home = temp_home("agy-subagent-caps");
-    let runtimes = RuntimeRegistry::production();
+    let adapters = production_adapters();
+    let runtimes: Vec<_> = adapters
+        .iter()
+        .filter_map(|adapter| adapter.transcript_parser())
+        .collect();
     let agy_brain = home.join(".gemini/antigravity-cli/brain");
     let agy_main = agy_brain.join("agy-cap-main/.system_generated/logs");
     fs::create_dir_all(&agy_main).unwrap();
@@ -680,7 +710,11 @@ fn agy_sibling_subagents_are_capped_and_mark_truncated() {
 #[test]
 fn cumulative_transcript_byte_budget_stops_loading_subagents_at_16_mib() {
     let home = temp_home("subagent-byte-budget");
-    let runtimes = RuntimeRegistry::production();
+    let adapters = production_adapters();
+    let runtimes: Vec<_> = adapters
+        .iter()
+        .filter_map(|adapter| adapter.transcript_parser())
+        .collect();
     let proj_dir = home.join(".claude/projects/-tmp-work");
     let sub_dir = proj_dir.join("sess-big/subagents");
     fs::create_dir_all(&sub_dir).unwrap();
@@ -743,7 +777,11 @@ fn cumulative_transcript_byte_budget_stops_loading_subagents_at_16_mib() {
 #[test]
 fn secrets_in_subagent_agent_id_and_entry_id_are_redacted() {
     let home = temp_home("redact-ids");
-    let runtimes = RuntimeRegistry::production();
+    let adapters = production_adapters();
+    let runtimes: Vec<_> = adapters
+        .iter()
+        .filter_map(|adapter| adapter.transcript_parser())
+        .collect();
     let proj_dir = home.join(".claude/projects/-tmp-work");
     let sub_dir = proj_dir.join("sess-id-secret/subagents");
     fs::create_dir_all(&sub_dir).unwrap();

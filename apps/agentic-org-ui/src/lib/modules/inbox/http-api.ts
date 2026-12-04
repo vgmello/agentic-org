@@ -54,11 +54,12 @@ function unwrapInboxReply(reply: GatewayReply, fallbackMessage: string): Rec {
 	return result;
 }
 
-function mapPerson(raw: unknown): InboxPerson {
-	if (typeof raw === 'string' && raw) return { id: raw, name: raw, kind: 'agent' };
+function mapPerson(raw: unknown, storedName?: string): InboxPerson {
+	const nameHint = storedName?.trim() || undefined;
+	if (typeof raw === 'string' && raw) return { id: raw, name: nameHint ?? raw, kind: 'agent' };
 	const r = asRec(raw);
 	const id = asStr(r?.id) ?? 'unknown';
-	const name = asStr(r?.name) ?? asStr(r?.display_name) ?? id;
+	const name = asStr(r?.name) ?? asStr(r?.display_name) ?? nameHint ?? id;
 	const kind = r?.kind === 'person' ? 'person' : 'agent';
 	return { id, name, kind };
 }
@@ -179,6 +180,10 @@ function mapWireInboxItem(
 				}));
 	const recordedCreatedAt = msToIso(r.created_at_ms);
 	const attachments = decodeAttachmentMetaList(r.attachments);
+	const ref = rawSource === 'tool_approval' ? asRec(r.work_ref) : undefined;
+	const key = asStr(ref?.key)?.trim();
+	const title = asStr(ref?.title)?.trim();
+	const preview = rawSource === 'tool_approval' ? asStr(r.command_preview)?.trim() : undefined;
 	return {
 		rawSource,
 		optionIds,
@@ -186,11 +191,13 @@ function mapWireInboxItem(
 		item: {
 			id: reference,
 			fromOpenInbox: true,
+			...(key && title ? { work_ref: { key, title } } : {}),
+			...(preview ? { command_preview: preview } : {}),
 			...(attachments.length ? { attachments } : {}),
 			kind,
 			source: sourceLabel(rawSource, kind),
 			title: summary,
-			who: mapPerson(r.member),
+			who: mapPerson(r.member, asStr(r.member_name)),
 			...optField('team', mapRef(r.team)),
 			...optField('project', mapRef(r.project)),
 			why: asStr(r.context) ?? summary,

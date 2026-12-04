@@ -9,11 +9,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hyper::header::{HeaderValue, RETRY_AFTER};
-use hyper::StatusCode;
-use org_proto::web::{Milliseconds, ReadResponse, WebError, WebErrorCode};
 use org_proto::{Call, ErrorCode};
-use serde_json::Value;
 use tokio::time::Instant;
 
 use super::super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
@@ -147,45 +143,11 @@ impl HqOffice {
 /// message (written for people, never paths or SQL) is kept; a temporary refusal that
 /// says when to retry is `503` (or `429`) with `Retry-After`.
 pub(super) fn office_reply(error: OfficeFailure) -> ApiReply {
-    let error = match error {
-        OfficeFailure::BeforeDispatch(failed) => return failure(failed),
-        OfficeFailure::Transport => return unavailable(),
-        OfficeFailure::Refused(error) => error,
-    };
-    let retry_after = error.retry_after_ms;
-    let status = match error.code {
-        ErrorCode::InvalidRequest | ErrorCode::InvalidName | ErrorCode::ClockSkew => {
-            StatusCode::BAD_REQUEST
-        }
-        ErrorCode::NotAuthorized | ErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-        ErrorCode::NotFound => StatusCode::NOT_FOUND,
-        ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        ErrorCode::Unsupported => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        ErrorCode::Conflict | ErrorCode::AlreadyExists | ErrorCode::OperationReused => {
-            StatusCode::CONFLICT
-        }
-        ErrorCode::Expired => StatusCode::GONE,
-        ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-        ErrorCode::Unavailable | ErrorCode::NotReady if retry_after.is_some() => {
-            StatusCode::SERVICE_UNAVAILABLE
-        }
-        _ => return unavailable(),
-    };
-    let mut web = WebError::from(error);
-    if status == StatusCode::SERVICE_UNAVAILABLE {
-        web.code = WebErrorCode::Unavailable;
-        web.retry_after_ms = retry_after.and_then(|ms| Milliseconds::new(ms).ok());
-    }
-    let reply = ApiReply::json(
-        status,
-        serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-    );
-    match retry_after {
-        Some(ms) if matches!(status.as_u16(), 429 | 503) => {
-            // Whole seconds, rounded up, at least one.
-            let seconds = ms.div_ceil(1000).max(1);
-            reply.with_header(RETRY_AFTER, HeaderValue::from(seconds))
-        }
-        _ => reply,
-    }
+    super::super::office_error::map_office_failure(
+        error,
+        super::super::office_error::OfficeErrorOptions {
+            unsupported_as_media_type: true,
+            ..Default::default()
+        },
+    )
 }

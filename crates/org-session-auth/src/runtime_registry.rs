@@ -74,7 +74,7 @@ impl RuntimeRegistry {
 
     /// Test-only helper returning a registry populated with all dev-dependency runtime adapters.
     /// Production callers MUST inject adapters explicitly via [`Self::with_adapters`].
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn production() -> Self {
         Self::with_adapters([
             Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()) as Arc<dyn AgentRuntime>,
@@ -128,6 +128,13 @@ impl RuntimeRegistry {
     /// Iterates over all registered adapters in deterministic canonical ID order.
     pub fn adapters(&self) -> impl Iterator<Item = &Arc<dyn AgentRuntime>> {
         self.adapters.values()
+    }
+
+    /// Registered transcript parsers in canonical runtime ID order.
+    pub fn transcript_parsers(&self) -> Vec<&dyn org_agent_runtime::transcript::TranscriptParser> {
+        self.adapters()
+            .filter_map(|adapter| adapter.transcript_parser())
+            .collect()
     }
 
     /// Returns the default adapter (the first adapter registered), or `None` when empty.
@@ -365,6 +372,13 @@ mod tests {
 
         let agy = reg.resolve("agy").unwrap();
         assert_eq!(agy.host_profile().host_config_subdir, Some(".gemini"));
+        assert!(agy.host_profile().uses_mount_mask_sandbox);
+        assert!(!agy.host_profile().keeps_allow_on_mount_mask_prune);
+        assert!(agy.host_profile().uses_outer_os_sandbox);
+        assert_eq!(
+            agy.host_profile().outer_sandbox_superseded_flag,
+            Some("--sandbox")
+        );
         assert!(agy.host_profile().needs_explicit_sandbox_ro_dirs);
         assert!(!agy.host_profile().config_credential_files.is_empty());
         assert_eq!(agy.endpoint_env_var(), Some("GOOGLE_GEMINI_BASE_URL"));

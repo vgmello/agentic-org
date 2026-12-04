@@ -163,7 +163,7 @@ fn match_session_attach(args: &[String]) -> Option<(bool, &[String])> {
 }
 
 /// Runs `agent-os`, writing the single envelope or help output to stdout and returning the exit
-/// code. `login|whoami|logout|exec` are the external lifecycle; every other command binds
+/// code. `login|logout|exec` are the external lifecycle; every other command binds
 /// through `AGENT_OS_*` environment variables, else the signed-in workspace of the working
 /// folder.
 pub fn run(args: &[String]) -> u8 {

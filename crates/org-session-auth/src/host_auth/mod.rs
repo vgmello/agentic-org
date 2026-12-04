@@ -23,29 +23,29 @@ use crate::credentials::{
     format_rfc3339_ms, CredentialVault, EnrollmentVaultError, UnwrappedCredential,
 };
 
-pub(crate) use token::{
+#[cfg(any(test, feature = "testkit"))]
+pub use token::oauth_token_fingerprint;
+pub use token::{
     collect_vault_redaction_secrets, hex_short_sha256, is_oauth_expiring,
     parse_vault_oauth_credential, VaultAuthError, VaultOAuthCredential,
 };
 #[cfg(test)]
-pub(crate) use token::{
-    oauth_token_fingerprint, MAX_VAULT_OAUTH_CRED_BYTES, OAUTH_REFRESH_LEAD_MS,
-};
+pub(crate) use token::{MAX_VAULT_OAUTH_CRED_BYTES, OAUTH_REFRESH_LEAD_MS};
 
 const MAX_SHORT_TMPDIR_BYTES: usize = 70;
 const MAX_REFRESH_DETAIL_BYTES: usize = 200;
 const MAX_REFRESH_LOCK_ENTRIES: usize = 256;
 
-pub(crate) fn office_runtime_dir(office_socket: &Path) -> Option<&Path> {
+pub fn office_runtime_dir(office_socket: &Path) -> Option<&Path> {
     org_proto::location::runtime_dir_of_office_socket(office_socket)
         .or_else(|| office_socket.parent())
 }
 
-pub(crate) fn agent_tmpdir_slug(office_id: &str, employee_id: &str) -> String {
+pub fn agent_tmpdir_slug(office_id: &str, employee_id: &str) -> String {
     hex_short_sha256(format!("{office_id}:{employee_id}").as_bytes())[..8].to_owned()
 }
 
-pub(crate) fn resolve_agent_tmpdir(
+pub fn resolve_agent_tmpdir(
     office_socket: &Path,
     durable_fallback: &Path,
     office_id: &str,
@@ -66,7 +66,7 @@ pub(crate) fn resolve_agent_tmpdir(
     }
 }
 
-pub(crate) fn allows_host_subscription_auth(
+pub fn allows_host_subscription_auth(
     auth_env: &[(OsString, OsString)],
     auth_mode: Option<ProviderAuthMode>,
     uses_host_oauth_token_injection: bool,
@@ -76,10 +76,7 @@ pub(crate) fn allows_host_subscription_auth(
         && matches!(auth_mode, None | Some(ProviderAuthMode::SubscriptionCli))
 }
 
-pub(crate) fn host_config_dir_for(
-    host_config_subdir: Option<&str>,
-    allowed: bool,
-) -> Option<SpecPath> {
+pub fn host_config_dir_for(host_config_subdir: Option<&str>, allowed: bool) -> Option<SpecPath> {
     if !allowed {
         return None;
     }
@@ -93,7 +90,7 @@ pub(crate) fn host_config_dir_for(
     SpecPath::try_from(resolved.display().to_string().as_str()).ok()
 }
 
-pub(crate) struct ResolvedVaultOAuth {
+pub struct ResolvedVaultOAuth {
     pub access_token: Zeroizing<String>,
     pub expires_at_ms: Option<u64>,
     pub token_fp: String,
@@ -110,7 +107,7 @@ impl ResolvedVaultOAuth {
     }
 }
 
-pub(crate) trait VaultTokenRefresher: Send + Sync {
+pub trait VaultTokenRefresher: Send + Sync {
     fn refresh(
         &self,
         connection_id: &str,
@@ -120,7 +117,7 @@ pub(crate) trait VaultTokenRefresher: Send + Sync {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct NoopVaultTokenRefresher;
+pub struct NoopVaultTokenRefresher;
 
 impl VaultTokenRefresher for NoopVaultTokenRefresher {
     fn refresh(
@@ -133,31 +130,31 @@ impl VaultTokenRefresher for NoopVaultTokenRefresher {
     }
 }
 
-pub(crate) struct VaultRefreshCoordinator {
+pub struct VaultRefreshCoordinator {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     refresher: Mutex<Arc<dyn VaultTokenRefresher>>,
 }
 
 impl VaultRefreshCoordinator {
-    pub(crate) fn new(refresher: Arc<dyn VaultTokenRefresher>) -> Self {
+    pub fn new(refresher: Arc<dyn VaultTokenRefresher>) -> Self {
         Self {
             locks: Mutex::new(HashMap::new()),
             refresher: Mutex::new(refresher),
         }
     }
 
-    pub(crate) fn noop() -> Self {
+    pub fn noop() -> Self {
         Self::new(Arc::new(NoopVaultTokenRefresher))
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_refresher(&self, refresher: Arc<dyn VaultTokenRefresher>) {
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn set_refresher(&self, refresher: Arc<dyn VaultTokenRefresher>) {
         *self.refresher.lock().unwrap_or_else(|p| p.into_inner()) = refresher;
     }
 
     /// Resolves a connection's vault OAuth credential for launch, proactively refreshing once
     /// under per-connection single-flight serialization when expiring or expired.
-    pub(crate) fn resolve_for_launch(
+    pub fn resolve_for_launch(
         &self,
         vault: &CredentialVault,
         connection_id: &str,
@@ -188,7 +185,7 @@ impl VaultRefreshCoordinator {
 
     /// Reactive single-flight refresh invoked after a pre-side-effect `auth_expired` failure.
     /// Immediately adopts an already-rotated fresh vault token without calling the refresher.
-    pub(crate) fn refresh_reactive(
+    pub fn refresh_reactive(
         &self,
         vault: &CredentialVault,
         connection_id: &str,
@@ -290,14 +287,14 @@ impl VaultRefreshCoordinator {
 }
 
 /// Resolved vault-native auth environment and OAuth expiry metadata for an admitted connection.
-pub(crate) struct ConnectionVaultAuth {
+pub struct ConnectionVaultAuth {
     pub auth_env: Vec<(OsString, OsString)>,
     pub oauth_expires_at_ms: Option<u64>,
     pub oauth_token_fp: Option<String>,
 }
 
 /// Failure resolving a provider connection's vault credential at route admission.
-pub(crate) enum ConnectionAuthError {
+pub enum ConnectionAuthError {
     VaultAuth(VaultAuthError),
     Fatal(org_proto::ApiError),
 }
@@ -307,7 +304,7 @@ pub(crate) enum ConnectionAuthError {
 /// For `SubscriptionCli`, parses raw tokens or structured JSON envelopes, proactively refreshes
 /// expiring OAuth tokens under single-flight locking, and fails closed on missing credentials when
 /// the runtime requires injected OAuth tokens (`uses_host_oauth_token_injection`).
-pub(crate) fn resolve_connection_vault_auth(
+pub fn resolve_connection_vault_auth(
     vault: &CredentialVault,
     coordinator: &VaultRefreshCoordinator,
     adapter: &dyn AgentRuntime,
@@ -490,7 +487,7 @@ fn ensure_token_progressed(
 }
 
 fn redact_refresh_detail(raw: &str, access_token: &str, refresh_token: &str) -> String {
-    let scrubbed = crate::redact::redact_text(raw, &[access_token, refresh_token]);
+    let scrubbed = org_redact::redact_text(raw, &[access_token, refresh_token]);
     let trimmed = scrubbed.trim();
     if trimmed.is_empty() {
         return "OAuth token refresh failed".to_owned();

@@ -74,6 +74,8 @@ impl OfficeRuntime {
         entry.status_expires_at = expires_at.clone();
 
         let event = MemberPresenceChangedData {
+            session_mode: None,
+            external_session: None,
             member_id: member_id.to_owned(),
             presence: entry.presence,
             last_seen_at: now_rfc,
@@ -107,6 +109,8 @@ impl OfficeRuntime {
         entry.presence = presence;
         entry.last_seen_at = Some(now_rfc.clone());
         MemberPresenceChangedData {
+            session_mode: None,
+            external_session: None,
             member_id: member_id.to_owned(),
             presence: entry.presence,
             last_seen_at: now_rfc,

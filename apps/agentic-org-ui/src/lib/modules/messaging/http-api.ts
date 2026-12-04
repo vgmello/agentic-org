@@ -213,10 +213,8 @@ export function createHttpChatApi({
 
 		const positions = readFeedPositions(convRes);
 		const listedIds = conversationListingIds(convRes);
-		const { conversations, joinedIds, readAt, lastReadByConv, pinnedIds } = mergeConversations(
-			convRes,
-			chanRes
-		);
+		const { conversations, joinedIds, readAt, lastReadByConv, pinnedIds, memberDirectoryByConv } =
+			mergeConversations(convRes, chanRes);
 		const candidateIds = new Set([
 			...cache.fence.listedIds(),
 			...(knownConversationIds ?? []),
@@ -307,7 +305,8 @@ export function createHttpChatApi({
 			lastReadByConv,
 			readAt,
 			failed,
-			fullScope
+			fullScope,
+			memberDirectoryByConv
 		);
 		if (!fullScope && targetIds[0] && !denied.has(targetIds[0])) {
 			cache.lastActiveConversationId = targetIds[0];

@@ -91,14 +91,10 @@ fn create_conn(
     sub: &str,
     endpoint_url: Option<&str>,
 ) -> (String, String) {
-    let conn_id = next_uuid();
-    let prof_id = next_uuid();
     let req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: next_uuid(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: key.into(),
             name: format!("Conn {key}"),
             provider_type: "anthropic".into(),
@@ -110,9 +106,12 @@ fn create_conn(
         },
     )
     .unwrap();
-    let resp = office.dispatch_hiring_rpc(Some(owner), &req).unwrap();
-    assert!(matches!(resp.outcome, Outcome::Result(_)), "{resp:?}");
-    (conn_id, prof_id)
+    let created = office
+        .dispatch_hiring_rpc(Some(owner), &req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .expect("create connection");
+    (created.connection_id, created.default_profile_id)
 }
 
 fn seed_pool_fixture(engine: EngineChoice) -> PoolFixture {

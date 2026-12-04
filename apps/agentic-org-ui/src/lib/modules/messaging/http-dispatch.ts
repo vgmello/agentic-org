@@ -7,7 +7,13 @@ import {
 import { asRec, asStr, type Rec } from '$lib/platform/http/decode';
 import { stripConversationFromSnapshot, type CacheState } from './http-cache';
 import type { ChatAccepted, ChatCall, ChatRefusal, Conversation, MuteMode } from './types';
-import { buildAskQuestions, mapConversation, optField, unwrapChatReply } from './http-wire';
+import {
+	buildAskQuestions,
+	mapConversation,
+	optField,
+	unwrapChatReply,
+	type DirectoryEntry
+} from './http-wire';
 import {
 	attachmentFilterFields,
 	attachmentIdsField,
@@ -357,6 +363,7 @@ export function mergeConversations(convRes: Rec, chanRes: Rec) {
 	const readAt: Record<string, string> = {};
 	const lastReadByConv = new Map<string, string>();
 	const pinnedIds = new Set<string>();
+	const memberDirectoryByConv = new Map<string, DirectoryEntry[]>();
 	const joinedIds: string[] = [];
 	const rawConvs = Array.isArray(convRes.conversations) ? convRes.conversations : [];
 	for (const entry of rawConvs) {
@@ -368,13 +375,24 @@ export function mergeConversations(convRes: Rec, chanRes: Rec) {
 		if (mapped.readAt) readAt[cid] = mapped.readAt;
 		if (mapped.lastReadMessageId) lastReadByConv.set(cid, mapped.lastReadMessageId);
 		for (const pinId of mapped.pinIds) pinnedIds.add(pinId);
+		if (mapped.memberDirectory.length) memberDirectoryByConv.set(cid, mapped.memberDirectory);
 	}
 	const rawChans = Array.isArray(chanRes.channels) ? chanRes.channels : [];
 	for (const entry of rawChans) {
 		const mapped = mapConversation(entry, 'channel');
 		if (mapped && !byId.has(mapped.conversation.id)) {
 			byId.set(mapped.conversation.id, mapped.conversation);
+			if (mapped.memberDirectory.length) {
+				memberDirectoryByConv.set(mapped.conversation.id, mapped.memberDirectory);
+			}
 		}
 	}
-	return { conversations: [...byId.values()], joinedIds, readAt, lastReadByConv, pinnedIds };
+	return {
+		conversations: [...byId.values()],
+		joinedIds,
+		readAt,
+		lastReadByConv,
+		pinnedIds,
+		memberDirectoryByConv
+	};
 }
