@@ -469,7 +469,8 @@ pub(super) fn claim_live_drain_batch(
         "at": rfc3339_now(),
     });
     let attachment_ids = crate::wake::collect_wake_attachment_ids(&queue.items);
-    let requires_session_recycle = queue.items.iter().any(|i| i.session_affinity.is_some());
+    let requires_session_recycle = queue.items.iter().any(|i| i.session_affinity.is_some())
+        || ctx.store.has_carryover(employee_id);
     let Ok(turn_override) = crate::wake::extract_wake_model_override(&queue.items) else {
         queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None);
         let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);

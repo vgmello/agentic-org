@@ -92,7 +92,7 @@ pub use pump::is_allow_always_eligible;
 pub use recovery::{
     ActiveTurnRecord, PendingStartRecord, ProcessExitOracle, RecoveryAction, RecoveryReport,
     SessionAffinityEntry, SessionStore, StallWatchdog, DEFAULT_STALL_TIMEOUT,
-    MAX_CONSECUTIVE_STALLS, MAX_RESUME_ATTEMPTS,
+    DEFAULT_STALL_WARNING_AFTER, MAX_CONSECUTIVE_STALLS, MAX_RESUME_ATTEMPTS,
 };
 pub use router::{
     is_task_routing_label, parse_task_routing_labels, parse_task_routing_labels_or_default,

@@ -143,18 +143,42 @@ pub(super) fn attach_waiting_messages_hint(
     }
 }
 
+fn is_self_msg_send(request: &Request, shared: &Shared, binding: &Binding) -> bool {
+    let (Some(member), Ok(params)) = (
+        binding.member(),
+        request.params::<org_proto::msg::MsgSend>(),
+    ) else {
+        return false;
+    };
+    let to = org_office::directory::trim_address(&params.to);
+    let target = to.strip_prefix('@').unwrap_or(to);
+    if target == member {
+        return true;
+    }
+    shared
+        .ports
+        .directory
+        .resolve_member(target)
+        .ok()
+        .flatten()
+        .is_some_and(|(resolved, _)| resolved.id == member)
+}
+
 fn try_chat_override(request: &Request, shared: &Shared, binding: &Binding) -> Option<Response> {
     let Some(chat) = &shared.ports.chat else {
         return None;
     };
-    // `msg.send` naming files goes as `chat.send` does: the bare mailbox binds none (`TASK-98.2`).
-    let sends_files = request.is::<org_proto::msg::MsgSend>()
-        && request
+    // `msg.send` to another member (or naming files) goes through `ChatService` so it wakes
+    // recipient agents, binds files (`TASK-98.2`), and relays across offices (`TASK-333.90`).
+    // Plain self-sends stay on the bare mailbox, which records self-addressed notes in inbox.
+    let chat_msg_send = request.is::<org_proto::msg::MsgSend>()
+        && (request
             .params::<org_proto::msg::MsgSend>()
-            .is_ok_and(|params| !params.attachment_ids.is_empty());
+            .is_ok_and(|params| !params.attachment_ids.is_empty())
+            || !is_self_msg_send(request, shared, binding));
     if request.is::<org_proto::msg::MsgDone>()
         || request.is::<org_proto::msg::MsgReply>()
-        || sends_files
+        || chat_msg_send
     {
         return chat(
             binding.member(),
@@ -204,14 +228,15 @@ pub(super) fn answer_message(
             None => msg_calls::unsupported(request.id),
         });
     }
-    // When `ports.chat` is active, let `ChatService` handle `msg.done` (closing asker-owned
-    // channel watches), `msg.reply` (native conversation-aware reply with wakes & cross-office
-    // relay) and `msg.send` with files; when `ports.chat` is `None`, preserve the
-    // `msg_calls::answer` fallback.
-    if let Some(resp) = try_chat_override(request, shared, binding) {
+    // Enforce host-level HR messaging guard before either chat override or bare mailbox delivery.
+    if let Some(resp) = check_hr_message_guard(request, shared, binding) {
         return Some(resp);
     }
-    if let Some(resp) = check_hr_message_guard(request, shared, binding) {
+    // When `ports.chat` is active, let `ChatService` handle `msg.done` (closing asker-owned
+    // channel watches), `msg.reply` (native conversation-aware reply with wakes & cross-office
+    // relay) and `msg.send` to another member or with files; when `ports.chat` is `None`,
+    // preserve the `msg_calls::answer` fallback.
+    if let Some(resp) = try_chat_override(request, shared, binding) {
         return Some(resp);
     }
     if !msg_calls::is_mailbox_call(request) {

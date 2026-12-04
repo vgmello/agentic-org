@@ -71,8 +71,15 @@ impl SessionManager {
     /// Enqueues or immediately dispatches an autonomous wake item for `target_employee_id`
     /// (`WAKE-1..7`, `AVAIL-1..6`, `LIVE-1..8`).
     pub fn enqueue_wake(&self, target_employee_id: &str, item: PendingWakeItem) -> WakeOutcome {
-        self.enqueue_wake_durable(target_employee_id, item)
-            .unwrap_or(WakeOutcome::Ignored)
+        match self.enqueue_wake_durable(target_employee_id, item) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                eprintln!(
+                    "org-office-sessions: warning: failed to enqueue wake for {target_employee_id}: {err}"
+                );
+                WakeOutcome::Ignored
+            }
+        }
     }
 
     /// Persists a wake item durably before dispatching, returning `Err` if durable persistence
@@ -465,10 +472,14 @@ impl SessionManager {
         ) {
             return None;
         }
+        let status = state
+            .watchdog
+            .is_stall_warning()
+            .then(|| "Turn stalled (no runtime events)".to_owned());
         Some(MemberRuntime {
             presence,
             last_seen_at: state.suspended_since.clone(),
-            status: None,
+            status,
             status_expires_at: None,
             current_task_id: state.serving_task.clone(),
         })

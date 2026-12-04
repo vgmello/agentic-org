@@ -238,13 +238,37 @@ fn handle_start_failed(
     loop_state.stop_requested = true;
 }
 
+/// Real runtime progress events that reset the stall watchdog (`TASK-333.90`).
+/// Non-progress noise (stderr `Notice` warnings/retries, `Unknown` notifications, `Status`,
+/// `ProtocolError`, `Truncated`) must not mask a hung ACP/runtime turn.
+pub(super) fn is_progress_event(event: &SessionEvent) -> bool {
+    matches!(
+        event,
+        SessionEvent::Ready { .. }
+            | SessionEvent::SessionStarted { .. }
+            | SessionEvent::TurnStarted { .. }
+            | SessionEvent::TextDelta { .. }
+            | SessionEvent::Thinking
+            | SessionEvent::ToolStarted { .. }
+            | SessionEvent::ToolFinished { .. }
+            | SessionEvent::AssistantText { .. }
+            | SessionEvent::ApprovalRequested(_)
+            | SessionEvent::ApprovalCancelled { .. }
+            | SessionEvent::MidTurnDelivered { .. }
+            | SessionEvent::Usage(_)
+            | SessionEvent::TurnEnded { .. }
+    )
+}
+
 pub(super) fn handle_event(
     event: &SessionEvent,
     ctx: &PumpContext,
     loop_state: &mut PumpLoopState,
 ) -> Option<Control> {
     let mut state = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
-    state.watchdog.record_activity(Instant::now());
+    if is_progress_event(event) {
+        state.watchdog.record_activity(Instant::now());
+    }
     match event {
         SessionEvent::Ready { .. } => {
             loop_state.ready = true;

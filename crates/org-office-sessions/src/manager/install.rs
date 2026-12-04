@@ -29,6 +29,7 @@ impl SessionManager {
         let runtime_state = Arc::new(Mutex::new(build_initial_runtime_state(
             self.office.info().office_id.clone(),
             self.config.stall_timeout,
+            self.config.stall_warning_after,
             &prepared,
         )));
         let (tx, rx) = mpsc::channel();

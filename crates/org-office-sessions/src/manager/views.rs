@@ -111,6 +111,8 @@ pub(super) fn build_idle_session_view(
         sandbox_enabled,
         consecutive_stalls,
         stall_locked,
+        stall_suspected: false,
+        stall_suspected_since: None,
         recovery_required,
         last_reply: None,
         last_error: recovery_reason,

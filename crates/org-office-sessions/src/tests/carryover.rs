@@ -308,6 +308,134 @@ fn conversation_export_is_owner_or_self_only() {
     );
 }
 
+fn set_agent_paused(f: &Fixture, paused: bool) {
+    let expected_version = f
+        .office
+        .load_employee(&f.agent)
+        .unwrap()
+        .unwrap()
+        .meta
+        .revision;
+    let req = Request::new::<org_proto::hiring::AgentSetStatus>(
+        1,
+        &org_proto::hiring::AgentSetStatusParams {
+            command_id: new_uuid_v7(),
+            member_id: f.agent.clone(),
+            expected_version,
+            paused,
+        },
+    )
+    .unwrap();
+    let resp = f.office.dispatch_hiring_rpc(Some(&f.owner), &req).unwrap();
+    assert!(
+        matches!(resp.outcome, Outcome::Result(_)),
+        "agent.set_status failed: {resp:?}"
+    );
+    if paused {
+        let _ = f.manager.stop_session(&f.agent, "agent paused");
+    } else {
+        f.manager.on_agent_resumed(&f.agent);
+    }
+}
+
+fn dm_wake(f: &Fixture, body: &str) -> crate::wake::PendingWakeItem {
+    let msg_id = new_uuid_v7();
+    crate::wake::PendingWakeItem {
+        item_id: format!("msg:{msg_id}:{}", f.agent),
+        kind: crate::wake::WakeKind::DirectMessage,
+        sender_id: f.owner.clone(),
+        sender_name: "Owner".into(),
+        sender_handle: Some("owner".into()),
+        sender_relation: None,
+        sender_is_person: true,
+        conversation_id: Some(new_uuid_v7()),
+        source_id: msg_id,
+        summary: body.to_owned(),
+        attachment_ids: Vec::new(),
+        session_affinity: None,
+        enqueued_at_ms: crate::credentials::now_ms(),
+        model_override: None,
+        effort_override: None,
+    }
+}
+
+#[test]
+fn dm_to_just_resumed_agent_starts_turn_and_consumes_pending_carryover() {
+    let f = fixture(&[
+        user("previous work summary"),
+        assistant(serde_json::json!([{"type": "text", "text": "carried context"}])),
+    ]);
+    let doc = export(&f);
+
+    // Pause -> import carry-over -> resume -> DM sent after resume (`TASK-333.90` AC #1).
+    set_agent_paused(&f, true);
+    import(&f, &f.owner, &doc).unwrap();
+    assert!(f.manager.store().has_carryover(&f.agent));
+    set_agent_paused(&f, false);
+
+    let outcome = f
+        .manager
+        .enqueue_wake(&f.agent, dm_wake(&f, "please check task status"));
+    assert_eq!(outcome, crate::wake::WakeOutcome::Started);
+    let objective = f
+        .manager
+        .store()
+        .read_active_turn(&f.agent)
+        .unwrap()
+        .expect("active turn started")
+        .objective;
+    assert!(objective.contains("carried context"), "{objective}");
+    assert!(
+        objective.contains("please check task status"),
+        "{objective}"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while f.manager.store().has_carryover(&f.agent) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!f.manager.store().has_carryover(&f.agent));
+    let _ = f.manager.stop_session(&f.agent, "done");
+}
+
+#[test]
+fn dm_arriving_while_paused_starts_turn_with_carryover_on_resume() {
+    let f = fixture(&[
+        user("previous work summary"),
+        assistant(serde_json::json!([{"type": "text", "text": "held carry-over"}])),
+    ]);
+    let doc = export(&f);
+
+    set_agent_paused(&f, true);
+    let held = f
+        .manager
+        .enqueue_wake(&f.agent, dm_wake(&f, "wake once resumed"));
+    assert_eq!(
+        held,
+        crate::wake::WakeOutcome::Queued {
+            reason: crate::wake::WakeHoldReason::Paused
+        }
+    );
+    import(&f, &f.owner, &doc).unwrap();
+    set_agent_paused(&f, false);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while f.manager.store().has_carryover(&f.agent) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!f.manager.store().has_carryover(&f.agent));
+    let objective = f
+        .manager
+        .store()
+        .read_active_turn(&f.agent)
+        .unwrap()
+        .expect("resumed turn started")
+        .objective;
+    assert!(objective.contains("held carry-over"), "{objective}");
+    assert!(objective.contains("wake once resumed"), "{objective}");
+    let _ = f.manager.stop_session(&f.agent, "done");
+}
+
 fn add_person(office: &Office, owner: &str, name: &str) -> String {
     use org_office::rules::OrgCommand;
     use org_proto::org::MemberAddPersonParams;

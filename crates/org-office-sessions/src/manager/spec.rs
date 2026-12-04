@@ -146,6 +146,7 @@ pub(super) fn canonical_or_spec(path: &Path) -> Result<SpecPath, ApiError> {
 pub(super) fn build_initial_runtime_state(
     office_id: String,
     stall_timeout: Duration,
+    stall_warning_after: Duration,
     prepared: &PreparedSessionLaunch,
 ) -> SessionRuntimeState {
     SessionRuntimeState {
@@ -171,7 +172,8 @@ pub(super) fn build_initial_runtime_state(
             Instant::now(),
             prepared.persisted_stalls,
             false,
-        ),
+        )
+        .with_warning_after(stall_warning_after),
         recovery_required: false,
         last_reply: None,
         last_error: None,

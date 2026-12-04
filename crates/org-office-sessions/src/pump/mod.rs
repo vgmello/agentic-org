@@ -28,6 +28,8 @@ mod failover;
 mod outbox;
 mod queue;
 #[cfg(test)]
+mod stall_tests;
+#[cfg(test)]
 mod stdin_tests;
 #[cfg(test)]
 mod tests;
@@ -204,6 +206,7 @@ impl SessionRuntimeState {
     }
 
     pub(crate) fn to_view(&self) -> SessionView {
+        let stall_active = matches!(self.state, SessionState::Running | SessionState::Starting);
         SessionView {
             employee_id: self.employee_id.clone(),
             office_id: self.office_id.clone(),
@@ -218,6 +221,10 @@ impl SessionRuntimeState {
             sandbox_enabled: self.sandbox_enabled,
             consecutive_stalls: self.watchdog.consecutive_stalls(),
             stall_locked: self.watchdog.is_locked(),
+            stall_suspected: stall_active && self.watchdog.is_stall_warning(),
+            stall_suspected_since: stall_active
+                .then(|| self.watchdog.stall_warning_since().map(str::to_owned))
+                .flatten(),
             recovery_required: self.recovery_required,
             last_reply: self.last_reply.clone(),
             last_error: self.last_error.clone(),
