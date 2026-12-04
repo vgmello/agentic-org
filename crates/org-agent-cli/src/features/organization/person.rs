@@ -61,7 +61,7 @@ fn person_update_params(
     let name = opt_str(request, "name");
     let contact = opt_str(request, "contact");
     let clear_contact = opt_bool(request, "clear_contact").unwrap_or(false);
-    let reports_to = opt_str(request, "reports_to_member_id");
+    let reports_to = opt_str(request, "reports_to");
     let clear_reports_to = opt_bool(request, "clear_reports_to").unwrap_or(false);
     let title_in_team = opt_str(request, "title_in_team");
 
@@ -73,7 +73,7 @@ fn person_update_params(
             return Err(Refusal::new(
                 ErrorCode::InvalidRequest,
                 "Nothing to update on this person.",
-                "Pass --name/--contact/--clear-contact, --reports-to-member-id/--clear-reports-to, or --title-in-team.",
+                "Pass --name/--contact/--clear-contact, --reports-to/--clear-reports-to, or --title-in-team.",
             ))
         }
         1 => {}
@@ -105,8 +105,8 @@ fn person_update_params(
         if reports_to.is_some() && clear_reports_to {
             return Err(Refusal::new(
                 ErrorCode::InvalidRequest,
-                "--reports-to-member-id and --clear-reports-to cannot both be set.",
-                "Pass either --reports-to-member-id <id> or --clear-reports-to.",
+                "--reports-to and --clear-reports-to cannot both be set.",
+                "Pass either --reports-to <id> or --clear-reports-to.",
             ));
         }
         params.insert("member_id".into(), json!(member_id));
@@ -144,7 +144,7 @@ fn write_person_move<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     let member_id = require_str(request, "member")?;
-    let to_team_id = require_str(request, "to_team_id")?;
+    let to_team_id = require_str(request, "to_team")?;
     let expected = require_if_match(request)?;
     let new_membership_id = entity_id(request, None, "member.move.new_membership")?;
     let mut params = Map::new();

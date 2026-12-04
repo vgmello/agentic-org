@@ -191,7 +191,7 @@ fn parse_explicit_format(args: &[String]) -> Result<Option<ExplicitFormat>, CliE
     }
 }
 
-/// Validates `--bind-workspace <dir>` flags, `--format`, `--office-id`, and workspace path
+/// Validates `--bind-workspace <dir>` flags, `--format`, `--office`, and workspace path
 /// BEFORE calling `hr.hire` so invalid combinations never mutate organization state.
 pub(super) fn preflight_hr_bind(
     hire_args: &[String],
@@ -217,9 +217,9 @@ pub(super) fn preflight_hr_bind(
         ));
     }
     let explicit_format = parse_explicit_format(hire_args)?;
-    if let Some(hire_office) = extract_flag_value(hire_args, "--office-id")? {
+    if let Some(hire_office) = extract_flag_value(hire_args, "--office")? {
         if hire_office.is_empty() {
-            return Err(CliError::usage("--office-id needs a value"));
+            return Err(CliError::usage("--office needs a value"));
         }
         if target_office != Some(hire_office.as_str()) {
             let office_arg = shell_arg(&hire_office);
@@ -228,7 +228,7 @@ pub(super) fn preflight_hr_bind(
                 "--bind-workspace cannot hire onto office `{hire_office}` while targeting a different office"
             ))
             .with_help(format!(
-                "Run `agentic-org hr hire --office-id {office_arg} ...` first, then bind on that office with: \
+                "Run `agentic-org hr hire --office {office_arg} ...` first, then bind on that office with: \
                  agentic-org agent bind --member <employee-id> --office {office_arg} --workspace {quoted_ws}"
             )));
         }

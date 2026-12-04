@@ -172,6 +172,7 @@ impl OrganizationWrite for SqliteTx {
             optional_id_value(record.lead_employee_id.as_ref()),
             text(record.status.as_str()),
             whole(record.max_members)?,
+            text(&record.slug),
         ];
         meta_values(&record.meta, &mut values)?;
         let columns = format!("organization_id, {TEAM}, schema_version, {META}");

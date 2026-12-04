@@ -115,6 +115,7 @@ pub(crate) fn team(record: records::Team) -> Team {
     Team {
         id: record.id.to_string(),
         name: record.name,
+        slug: record.slug,
         owner_team_id: record.parent_team_id.map(String::from),
         lead_member_id: record.lead_employee_id.map(String::from),
         version: record.meta.revision,

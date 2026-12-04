@@ -142,6 +142,7 @@ fn create_team(store: &OfficeStore, op: u64, team: u64) -> Result<Reply, StoreEr
         by: Actor::Employee(id(CREATOR)),
         command: CreateTeam {
             id: id(team),
+            slug: None,
             name: format!("Team {team:x}"),
             parent: Some(id(TOP_TEAM)),
         },

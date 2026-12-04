@@ -44,7 +44,7 @@ impl<T: Clone> Edit<T> {
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct UpdatePerson {
-    pub id: Id,
+    pub id: String,
     pub expected_revision: u64,
     /// The new name; `None` keeps it.
     pub name: Option<String>,
@@ -55,14 +55,14 @@ pub struct UpdatePerson {
     pub title_in_team: Edit<String>,
     pub role: Edit<Id>,
     /// Who the person reports to.
-    pub manager: Edit<Id>,
+    pub manager: Edit<String>,
 }
 
 impl UpdatePerson {
     /// An update of `id` at `expected_revision` that changes nothing (and still counts).
-    pub fn new(id: Id, expected_revision: u64) -> Self {
+    pub fn new(id: impl ToString, expected_revision: u64) -> Self {
         Self {
-            id,
+            id: id.to_string(),
             expected_revision,
             name: None,
             contact: Edit::Keep,
@@ -113,28 +113,19 @@ pub fn decide<E: Engine>(
 where
     E::Tx: OrganizationRead,
 {
-    stable(&command.id, "the person's ID")?;
     if let Some(role) = command.role.set() {
         stable(role, "the role's ID")?;
     }
-    if let Some(manager) = command.manager.set() {
-        stable(manager, "the manager's ID")?;
-    }
     let admitted = admit(uow, here, owner, by)?;
     let view = uow.view();
-    let Some(person) = view.employee(&command.id)? else {
-        return reject(RejectCode::NotFound, "no such person");
-    };
+    let person = super::super::ops::employee_ref(view, &command.id, owner)?;
     if let Some(role) = command.role.set() {
         if view.role(role)?.is_none() {
             return reject(RejectCode::NotFound, "no such role");
         }
     }
     let manager = match command.manager.set() {
-        Some(id) => match view.employee(id)? {
-            Some(manager) => Some(manager),
-            None => return reject(RejectCode::NotFound, "no such manager"),
-        },
+        Some(raw) => Some(super::super::ops::employee_ref(view, raw, owner)?),
         None => None,
     };
     if person.kind != EmployeeKind::Person {
@@ -185,7 +176,10 @@ where
         role_text: command.role_text.applied(&person.role_text),
         title_in_team: command.title_in_team.applied(&person.title_in_team),
         role_id: command.role.applied(&person.role_id),
-        reports_to_employee_id: command.manager.applied(&person.reports_to_employee_id),
+        reports_to_employee_id: match command.manager {
+            Edit::Keep => person.reports_to_employee_id.clone(),
+            _ => manager.map(|m| m.id),
+        },
         meta: touched(&person.meta, &admitted.by, admitted.now),
         ..person
     };

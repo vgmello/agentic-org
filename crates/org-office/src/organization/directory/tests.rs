@@ -62,6 +62,7 @@ fn agent(n: &str, name: &str, handle: &str, status: AgentStatus) -> Member {
 fn team(tid: &str, name: &str, owner_team: Option<&str>) -> Team {
     Team {
         id: tid.into(),
+        slug: name.to_ascii_lowercase().replace(' ', "-"),
         name: name.into(),
         owner_team_id: owner_team.map(Into::into),
         lead_member_id: None,

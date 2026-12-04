@@ -92,6 +92,7 @@ impl Org {
                 by: by.clone(),
                 command: CreateTeam {
                     id: team.clone(),
+                    slug: None,
                     name: format!("Team {op}"),
                     parent: Some(parent.clone()),
                 },

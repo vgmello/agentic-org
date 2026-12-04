@@ -149,6 +149,9 @@ fn write_team_create<T: OfficeTransport + ?Sized>(
     let name = require_str(request, "name")?;
     let mut params = Map::new();
     params.insert("name".into(), json!(name));
+    if let Some(slug) = opt_str(request, "slug") {
+        params.insert("slug".into(), json!(slug));
+    }
     if let Some(parent) = opt_str(request, "parent_team_id") {
         params.insert("owner_team_id".into(), json!(parent));
     }

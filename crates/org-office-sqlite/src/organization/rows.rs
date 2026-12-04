@@ -80,7 +80,8 @@ pub(super) fn team_row(row: &Row<'_>) -> rusqlite::Result<Team> {
         lead_employee_id: optional_id(row, 4)?,
         status: one_of(row, 5, &STATUSES, TeamStatus::as_str)?,
         max_members: number(row, 6)?,
-        meta: meta(row, 7)?,
+        slug: row.get(7)?,
+        meta: meta(row, 8)?,
     })
 }
 

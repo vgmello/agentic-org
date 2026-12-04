@@ -180,6 +180,7 @@ fn setup_fixture() -> ReviewFixture {
                 &owner,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: uuid(cid),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(root_team.clone()),
                 }),

@@ -683,6 +683,7 @@ fn task126_org_topology_invalidates_warm_digest_and_expiring_oauth_triggers_stal
             &owner_id,
             org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                 command_id: new_uuid_v7(),
+                slug: None,
                 name: "New Team".into(),
                 owner_team_id: Some(root_team_id.clone()),
             }),

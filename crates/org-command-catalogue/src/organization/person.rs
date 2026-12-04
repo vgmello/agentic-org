@@ -13,15 +13,11 @@ const PERSON_ADD_INPUT: &[Field] = &[
 ];
 
 const PERSON_UPDATE_INPUT: &[Field] = &[
-    Field::required("member", Type::String, "Person UUIDv7"),
+    Field::required("member", Type::String, "Person @handle, me or UUIDv7"),
     Field::optional("name", Type::String, "Updated display name"),
     Field::optional("contact", Type::String, "Updated contact information"),
     Field::optional("clear_contact", Type::Boolean, "Clear contact information"),
-    Field::optional(
-        "reports_to_member_id",
-        Type::String,
-        "Manager employee UUIDv7",
-    ),
+    Field::optional("reports_to", Type::String, "Manager @handle, me or UUIDv7"),
     Field::optional(
         "clear_reports_to",
         Type::Boolean,
@@ -31,12 +27,19 @@ const PERSON_UPDATE_INPUT: &[Field] = &[
 ];
 
 const PERSON_MOVE_INPUT: &[Field] = &[
-    Field::required("member", Type::String, "Person UUIDv7"),
-    Field::required("to_team_id", Type::String, "Destination home team UUIDv7"),
+    Field::required("member", Type::String, "Person @handle, me or UUIDv7"),
+    Field::required(
+        "to_team",
+        Type::String,
+        "Destination team slug, TEAM key or UUIDv7",
+    ),
 ];
 
-const PERSON_DEACTIVATE_INPUT: &[Field] =
-    &[Field::required("member", Type::String, "Person UUIDv7")];
+const PERSON_DEACTIVATE_INPUT: &[Field] = &[Field::required(
+    "member",
+    Type::String,
+    "Person @handle, me or UUIDv7",
+)];
 
 /// The `person` rows.
 pub const PERSON_COMMANDS: &[Command] = &[
@@ -105,7 +108,7 @@ pub const PERSON_COMMANDS: &[Command] = &[
         output: MUTATION_OUTPUT,
         errors: WRITE_ERRORS,
         example: Example {
-            input: r#"{"member":"0193a5c0-0000-7000-8000-000000000020","to_team_id":"0193a5c0-0000-7000-8000-000000000010"}"#,
+            input: r#"{"member":"0193a5c0-0000-7000-8000-000000000020","to_team":"0193a5c0-0000-7000-8000-000000000010"}"#,
             output: r#"{"id":"0193a5c0-0000-7000-8000-000000000020","status":"committed","position":{"epoch":1,"seq":9}}"#,
         },
     },

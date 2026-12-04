@@ -265,6 +265,7 @@ fn validate(tx: &impl OrganizationWrite) -> Result<(), ProjectionError> {
         .collect();
     let mut chains: BTreeMap<&Id, Vec<Id>> = BTreeMap::new();
     let mut numbers = BTreeSet::new();
+    slugs.clear();
     for team in &teams {
         // Its own file may be unknown when a parent is missing: name the row instead.
         let Some(chain) = tx.team_chain(&team.id)? else {
@@ -276,6 +277,9 @@ fn validate(tx: &impl OrganizationWrite) -> Result<(), ProjectionError> {
         };
         let path =
             records::team_path(&chain).map_err(|e| refuse(&organization_path, e.to_string()))?;
+        if !slugs.insert(&team.slug) {
+            return Err(refuse(&path, "another team has this slug"));
+        }
         if !numbers.insert(team.number) {
             return Err(refuse(&path, "another team has this number"));
         }

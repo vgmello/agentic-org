@@ -60,6 +60,7 @@ fn append_team(office: &Office) -> String {
             by: Actor::Employee(office.owner.clone()),
             command: CreateTeam {
                 id: team_id.clone(),
+                slug: None,
                 name: format!("Batch {team_id}"),
                 parent: None,
             },

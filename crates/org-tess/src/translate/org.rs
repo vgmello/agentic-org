@@ -90,6 +90,7 @@ fn prep_team_create(
     let mut params = Map::new();
     params.insert("command_id".into(), json!(next_id()));
     params.insert("name".into(), json!(name));
+    insert_opt(&mut params, "slug", opt_str(input, "slug"));
     insert_opt(
         &mut params,
         "owner_team_id",
@@ -240,7 +241,7 @@ fn prep_person_update(
     let name = opt_str(input, "name");
     let contact = opt_str(input, "contact");
     let clear_contact = opt_bool(input, "clear_contact").unwrap_or(false);
-    let reports_to = opt_str(input, "reports_to_member_id");
+    let reports_to = opt_str(input, "reports_to");
     let clear_reports_to = opt_bool(input, "clear_reports_to").unwrap_or(false);
     let title_in_team = opt_str(input, "title_in_team");
 
@@ -271,7 +272,7 @@ fn prep_person_update(
     } else if wants_manager {
         if reports_to.is_some() && clear_reports_to {
             return Err(invalid(
-                "`reports_to_member_id` and `clear_reports_to` cannot both be set",
+                "`reports_to` and `clear_reports_to` cannot both be set",
             ));
         }
         params.insert("member_id".into(), json!(member_id));
@@ -297,7 +298,7 @@ fn prep_person_move(
     expected_revision: Option<u64>,
 ) -> Result<PreparedRpc, ApiError> {
     let member_id = require_str(input, "member")?;
-    let to_team_id = require_str(input, "to_team_id")?;
+    let to_team_id = require_str(input, "to_team")?;
     let expected = require_rev(expected_revision)?;
     Ok(PreparedRpc {
         method: "member.move",
@@ -532,8 +533,8 @@ fn build_hire_proposal(input: &Map<String, Value>) -> Result<HireProposalWire, A
         focus: opt_str(input, "focus").map(str::to_owned),
         role_text: opt_str(input, "role_text").map(str::to_owned),
         title_in_team: opt_str(input, "title_in_team").map(str::to_owned),
-        reports_to_employee_id: opt_str(input, "reports_to_member_id").map(str::to_owned),
-        office_id: opt_str(input, "office_id").map(str::to_owned),
+        reports_to_employee_id: opt_str(input, "reports_to").map(str::to_owned),
+        office_id: opt_str(input, "office").map(str::to_owned),
         model_profile_id: opt_str(input, "model_profile_id").map(str::to_owned),
         model_id: opt_str(input, "model_id").map(str::to_owned),
         permission_preset: opt_str(input, "permission_preset").map(str::to_owned),

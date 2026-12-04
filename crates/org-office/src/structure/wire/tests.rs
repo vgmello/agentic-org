@@ -5,6 +5,7 @@ use super::*;
 fn params() -> TeamCreateParams {
     TeamCreateParams {
         command_id: id(0x01).to_string(),
+        slug: None,
         name: "Core".into(),
         owner_team_id: Some(id(0x11).to_string()),
     }
@@ -25,6 +26,7 @@ fn the_request_is_the_mapped_operation_the_member_and_the_command() {
         by: Actor::Employee(id(0x12)),
         command: CreateTeam {
             id: id(0x21),
+            slug: None,
             name: "Core".into(),
             parent: Some(id(0x11)),
         },

@@ -54,6 +54,7 @@ fn task135_per_repo_vault_credential_lifecycle_isolation_and_fail_closed_securit
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(12),
+                slug: None,
                 name: "Workers".into(),
                 owner_team_id: Some(root_team),
             }),

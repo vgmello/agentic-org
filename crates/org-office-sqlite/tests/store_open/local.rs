@@ -587,6 +587,7 @@ fn command_id(n: u64) -> String {
 fn params(command: u64, team: u64, parent: Option<u64>) -> (TeamCreateParams, u64) {
     let params = TeamCreateParams {
         command_id: command_id(command),
+        slug: None,
         name: format!("Team {team:x}"),
         owner_team_id: parent.map(|parent| id(parent).to_string()),
     };

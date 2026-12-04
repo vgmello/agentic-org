@@ -11,6 +11,7 @@ use super::{
     stable, Feature, Op, RejectCode,
 };
 use crate::organization::{
+    ops::allocate_team_slug,
     ports::{OrganizationRead, TeamDependents},
     records::{self, Meta, Team, TeamAllocation, TeamStatus},
 };
@@ -21,6 +22,7 @@ pub struct CreateTeam {
     #[serde(skip_serializing)]
     pub id: Id,
     pub name: String,
+    pub slug: Option<String>,
     /// `None`: a top-level team.
     pub parent: Option<Id>,
 }
@@ -108,6 +110,7 @@ where
     let team = Team {
         id: command.id.clone(),
         name: command.name.clone(),
+        slug: allocate_team_slug(view, command.slug.as_deref(), &command.name)?,
         number,
         parent_team_id: command.parent.clone(),
         lead_employee_id: None,

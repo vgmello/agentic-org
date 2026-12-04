@@ -627,6 +627,7 @@ fn assert_ancestor_lead_touches_nothing(a: &Adec) {
             &a.f.owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
+                slug: None,
                 name: "Delivery".into(),
                 owner_team_id: Some(top),
             }),

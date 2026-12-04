@@ -48,6 +48,7 @@ pub(super) fn seed_org<E: OrganizationEngine>(tx: &mut E::Tx) {
     .unwrap();
     tx.put_team(&Team {
         id: id(TEAM),
+        slug: "top".into(),
         name: "Top".into(),
         number: 1,
         parent_team_id: None,
