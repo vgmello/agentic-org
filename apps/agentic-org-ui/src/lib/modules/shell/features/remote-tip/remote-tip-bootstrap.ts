@@ -51,6 +51,7 @@ export function attachRemoteTipBootstrap(onActivate: (trigger: RemoteTipTrigger)
 		hadKeyboard = false;
 	};
 	const onPointerover = (e: PointerEvent) => {
+		if (e.pointerType === 'touch') return;
 		const target = e.target as Element | null;
 		const trig = target?.closest?.<HTMLElement>('[data-remote-tip]');
 		if (trig) trigger(trig, 'pointer');

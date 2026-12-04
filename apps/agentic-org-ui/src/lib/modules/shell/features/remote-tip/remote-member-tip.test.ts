@@ -209,22 +209,37 @@ describe('RemoteTipController a11y, hover, keyboard focus, and Escape dismiss', 
 		}
 	}
 
-	let docListeners: Map<string, Set<(e: Event) => void>>;
-	let winListeners: Map<string, Set<(e: Event) => void>>;
+	type ListenerBucket = {
+		capture: Set<(e: Event) => void>;
+		bubble: Set<(e: Event) => void>;
+	};
+	let docListeners: Map<string, ListenerBucket>;
+	let winListeners: Map<string, ListenerBucket>;
 
 	beforeEach(() => {
 		vi.useFakeTimers();
 		docListeners = new Map();
 		winListeners = new Map();
-		const makeTarget = (map: Map<string, Set<(e: Event) => void>>) => ({
+		const isCapture = (opts?: boolean | AddEventListenerOptions) =>
+			typeof opts === 'boolean' ? opts : Boolean(opts?.capture);
+		const makeTarget = (map: Map<string, ListenerBucket>) => ({
 			activeElement: null as unknown,
-			addEventListener: (type: string, fn: (e: Event) => void) => {
-				const set = map.get(type) ?? new Set();
-				set.add(fn);
-				map.set(type, set);
+			addEventListener: (
+				type: string,
+				fn: (e: Event) => void,
+				opts?: boolean | AddEventListenerOptions
+			) => {
+				const bucket = map.get(type) ?? { capture: new Set(), bubble: new Set() };
+				(isCapture(opts) ? bucket.capture : bucket.bubble).add(fn);
+				map.set(type, bucket);
 			},
-			removeEventListener: (type: string, fn: (e: Event) => void) => {
-				map.get(type)?.delete(fn);
+			removeEventListener: (
+				type: string,
+				fn: (e: Event) => void,
+				opts?: boolean | AddEventListenerOptions
+			) => {
+				const bucket = map.get(type);
+				if (bucket) (isCapture(opts) ? bucket.capture : bucket.bubble).delete(fn);
 			}
 		});
 		(globalThis as { document?: unknown }).document = makeTarget(docListeners);
@@ -237,16 +252,47 @@ describe('RemoteTipController a11y, hover, keyboard focus, and Escape dismiss', 
 		delete (globalThis as { window?: unknown }).window;
 	});
 
-	const fireDoc = (type: string, event: Record<string, unknown>) => {
-		for (const fn of docListeners.get(type) ?? []) fn(event as unknown as Event);
+	const fireEvent = (type: string, event: Record<string, unknown>) => {
+		let stopped = false;
+		const prevStop = event.stopPropagation as (() => void) | undefined;
+		const wrapped = {
+			...event,
+			preventDefault: (event.preventDefault as (() => void) | undefined) ?? vi.fn(),
+			stopPropagation: () => {
+				stopped = true;
+				prevStop?.();
+			}
+		};
+		const phases = [
+			winListeners.get(type)?.capture,
+			docListeners.get(type)?.capture,
+			docListeners.get(type)?.bubble,
+			winListeners.get(type)?.bubble
+		];
+		for (const listeners of phases) {
+			if (!listeners) continue;
+			for (const fn of [...listeners]) fn(wrapped as unknown as Event);
+			if (stopped) break;
+		}
+		return wrapped;
 	};
+
+	const fireDoc = fireEvent;
 
 	const makeMockTip = () => ({ contains: () => false }) as unknown as HTMLElement;
 
-	it('opens on keyboard Tab + focusin, binds aria-describedby, and dismisses on Escape with stopPropagation', () => {
+	it('opens on keyboard Tab + focusin, binds aria-describedby, and dismisses on capture-phase Escape before pre-registered Sheet/Dialog bubble listeners', () => {
 		const trigger = new FakeTrigger('ada');
 		let shownId: string | null = null;
 		let tipEl: HTMLElement | null = null;
+
+		// Simulate Bits UI <Sheet.Content> / <Dialog.Content> registering bubble-phase Escape on document BEFORE lazy tooltip mount.
+		const sheetEscape = vi.fn();
+		const onSheetKeydown = (e: Event) => {
+			if ((e as KeyboardEvent).key === 'Escape') sheetEscape(e);
+		};
+		document.addEventListener('keydown', onSheetKeydown);
+
 		const ctrl = new RemoteTipController({
 			get tipElement() {
 				return tipEl;
@@ -268,13 +314,23 @@ describe('RemoteTipController a11y, hover, keyboard focus, and Escape dismiss', 
 		expect(shownId).toBe('ada');
 		expect(trigger.getAttribute('aria-describedby')).toBe(REMOTE_TIP_ID);
 
+		const preventDefault = vi.fn();
 		const stopPropagation = vi.fn();
-		fireDoc('keydown', { key: 'Escape', stopPropagation });
+		fireDoc('keydown', { key: 'Escape', preventDefault, stopPropagation });
+		expect(preventDefault).toHaveBeenCalledOnce();
 		expect(stopPropagation).toHaveBeenCalledOnce();
+		expect(sheetEscape).not.toHaveBeenCalled();
 		expect(shownId).toBeNull();
 		expect(trigger.getAttribute('aria-describedby')).toBeNull();
 
+		// A second Escape now reaches the enclosing Sheet/Dialog listener.
+		fireDoc('keydown', { key: 'Escape' });
+		expect(sheetEscape).toHaveBeenCalledOnce();
+
 		detach();
+		document.removeEventListener('keydown', onSheetKeydown);
+		// Verify capture-phase keydown listener was cleanly removed on detach.
+		expect(winListeners.get('keydown')?.capture.size ?? 0).toBe(0);
 	});
 
 	it('opens after hover delay and hides after pointerout delay', () => {
@@ -463,8 +519,11 @@ describe('RemoteTipController a11y, hover, keyboard focus, and Escape dismiss', 
 		fireDoc('focusin', { target: link });
 		expect(onActivate).not.toHaveBeenCalled();
 
-		// Hover on the heading still activates the bootstrap lazily.
-		fireDoc('pointerover', { target: heading });
+		// Hover on the heading still activates the bootstrap lazily, while touch pointerover is ignored.
+		fireDoc('pointerover', { target: heading, pointerType: 'touch' });
+		expect(onActivate).not.toHaveBeenCalled();
+
+		fireDoc('pointerover', { target: heading, pointerType: 'mouse' });
 		expect(onActivate).toHaveBeenCalledWith({
 			anchor: heading,
 			memberId: 'ada',
@@ -472,5 +531,39 @@ describe('RemoteTipController a11y, hover, keyboard focus, and Escape dismiss', 
 		});
 
 		bootstrap.dispose();
+	});
+
+	it('ignores touch pointerover and cancels pending hover timers on fast pointerdown or scroll', () => {
+		const trigger = new FakeTrigger('ada');
+		let shownId: string | null = null;
+		const ctrl = new RemoteTipController({
+			tipElement: null,
+			onShow: (_anchor, id) => {
+				shownId = id;
+			},
+			onHide: () => {
+				shownId = null;
+			}
+		});
+		const detach = ctrl.attach();
+
+		// Touch pointerover never schedules the hover tooltip.
+		fireDoc('pointerover', { target: trigger, pointerType: 'touch' });
+		vi.advanceTimersByTime(REMOTE_TIP_DELAY_MS);
+		expect(shownId).toBeNull();
+
+		// Fast click (pointerdown) within the 120ms delay cancels the pending show timer.
+		fireDoc('pointerover', { target: trigger, pointerType: 'mouse' });
+		fireDoc('pointerdown', { target: trigger });
+		vi.advanceTimersByTime(REMOTE_TIP_DELAY_MS);
+		expect(shownId).toBeNull();
+
+		// Fast scroll within the 120ms delay cancels the pending show timer.
+		fireDoc('pointerover', { target: trigger, pointerType: 'mouse' });
+		fireDoc('scroll', {});
+		vi.advanceTimersByTime(REMOTE_TIP_DELAY_MS);
+		expect(shownId).toBeNull();
+
+		detach();
 	});
 });

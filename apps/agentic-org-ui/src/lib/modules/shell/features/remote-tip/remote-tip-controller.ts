@@ -92,6 +92,7 @@ export class RemoteTipController {
 		if (typeof document === 'undefined' || typeof window === 'undefined') return () => {};
 
 		const onPointerover = (e: Event) => {
+			if ((e as PointerEvent).pointerType === 'touch') return;
 			const target = e.target as Element | null;
 			const trig = target?.closest?.<HTMLElement>('[data-remote-tip]');
 			if (!trig) return;
@@ -155,20 +156,25 @@ export class RemoteTipController {
 		const onPointerdown = () => {
 			this.hadKeyboard = false;
 			if (this.activeAnchor) this.hide();
+			else this.clearTimers();
 		};
 
-		const onKeydown = (e: Event) => {
+		const onKeydownCapture = (e: Event) => {
 			const ke = e as KeyboardEvent;
 			if (ke.key === 'Tab' || ke.key.startsWith('Arrow')) this.hadKeyboard = true;
 			if (ke.key === 'Escape' && this.activeAnchor) {
 				const visible = this.host.tipElement !== null;
 				this.hide();
-				if (visible) ke.stopPropagation();
+				if (visible) {
+					ke.preventDefault();
+					ke.stopPropagation();
+				}
 			}
 		};
 
 		const onScroll = () => {
 			if (this.activeAnchor) this.hide();
+			else this.clearTimers();
 		};
 
 		const onHashchange = () => {
@@ -180,7 +186,7 @@ export class RemoteTipController {
 		document.addEventListener('focusin', onFocusin);
 		document.addEventListener('focusout', onFocusout);
 		document.addEventListener('pointerdown', onPointerdown);
-		document.addEventListener('keydown', onKeydown);
+		window.addEventListener('keydown', onKeydownCapture, { capture: true });
 		window.addEventListener('scroll', onScroll, { capture: true, passive: true });
 		window.addEventListener('hashchange', onHashchange);
 
@@ -209,7 +215,7 @@ export class RemoteTipController {
 			document.removeEventListener('focusin', onFocusin);
 			document.removeEventListener('focusout', onFocusout);
 			document.removeEventListener('pointerdown', onPointerdown);
-			document.removeEventListener('keydown', onKeydown);
+			window.removeEventListener('keydown', onKeydownCapture, { capture: true });
 			window.removeEventListener('scroll', onScroll, { capture: true });
 			window.removeEventListener('hashchange', onHashchange);
 		};
