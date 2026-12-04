@@ -461,9 +461,16 @@ impl SessionManager {
     }
 
     /// Returns `true` when `employee_id` has a starting/running/approval-waiting managed turn, an
+    /// unmanaged socket binding, or an active external BYOA lease at `at_ms`.
+    pub(crate) fn has_active_turn_or_lease_at(&self, employee_id: &str, at_ms: u64) -> bool {
+        self.has_active_managed_turn(employee_id)
+            || self.has_active_external_lease_at(employee_id, at_ms)
+    }
+
+    /// Returns `true` when `employee_id` has a starting/running/approval-waiting managed turn, an
     /// unmanaged socket binding, or an active external BYOA lease (`TASK-333.85`).
     pub fn has_active_turn_or_lease(&self, employee_id: &str) -> bool {
-        self.has_active_managed_turn(employee_id) || self.has_active_external_lease(employee_id)
+        self.has_active_turn_or_lease_at(employee_id, now_ms())
     }
 
     fn live_pump_presence(&self, employee_id: &str) -> Option<MemberRuntime> {
