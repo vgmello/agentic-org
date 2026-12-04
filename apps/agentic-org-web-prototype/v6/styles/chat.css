@@ -17,8 +17,9 @@
   letter-spacing: 0.005em;
 }
 /* Desktop inline list runs full height on the left; the conversation header sits above the stream/thread pane.
-   Row 1 (Find bar + channel/DM header) shares one continuous top-bar background and top-left light wash across both
-   columns so there is no vertical seam or cut-off glow between Find and the chat title. */
+   The L-shaped Chat chrome (Find bar + channel/DM header across row 1, plus Mentions/Threads/Channels rail down col 1)
+   shares one continuous base surface and top-left radial light wash via ::before so the glow flows unbroken horizontally
+   from Find into the chat title and fades gently downward from Find into Mentions/Threads with no hard cut. */
 #main .chat > .chlist { grid-column: 1; grid-row: 1 / -1; }
 #main .chat > .chmain { grid-column: 2; grid-row: 2; }
 /* The shared interior header (operations.css) is a grid; Chat names its areas so the list button,
@@ -27,17 +28,19 @@
 #main .chat:not(.list-overlay)::before {
   content: "";
   grid-column: 1 / -1;
-  grid-row: 1;
+  grid-row: 1 / -1;
   z-index: 0;
   pointer-events: none;
-  background-color: var(--ocean-header, var(--graphite-canvas, transparent));
-  border-bottom: 1px solid var(--line);
+  background-color: var(--ocean-list, var(--graphite-rail, var(--cozy-summary-surface, var(--workspace-secondary-surface, transparent))));
+}
+html[data-theme="report"] #main .chat:not(.list-overlay)::before {
+  background-color: #F9FAFC;
 }
 @media (min-width: 640px) and (forced-colors: none) {
   html:not([data-theme="cozy"]) #main .chat:not(.list-overlay)::before {
     background-image:
       radial-gradient(ellipse 46rem 16rem at 0 0, var(--page-header-light), var(--page-header-light) 35%, transparent 100%),
-      radial-gradient(ellipse 30rem 10rem at 0 0, var(--page-header-light), transparent 100%);
+      radial-gradient(ellipse 30rem 11rem at 0 0, var(--page-header-light), transparent 100%);
     background-repeat: no-repeat;
   }
 }
@@ -46,7 +49,17 @@
   z-index: 1;
   background: transparent !important;
   background-image: none !important;
-  border-bottom-color: transparent;
+  border-bottom: 1px solid var(--line);
+}
+#main .chat:not(.list-overlay) > :is(.chmain, .thread) {
+  position: relative;
+  z-index: 1;
+}
+html:not([data-theme="cozy"]) #main .chat:not(.list-overlay):not([data-chat-surface="light"]) > .chmain {
+  background: var(--ocean-canvas, var(--graphite-canvas, var(--card-surface, var(--gray-900))));
+}
+html[data-theme="report"] #main .chat:not(.list-overlay):not([data-chat-surface="light"]) > .chmain {
+  background: #FFFFFF;
 }
 #main .chat:not(.list-overlay) > .chlist {
   display: grid;
@@ -70,12 +83,14 @@
 #main .chat:not(.list-overlay) > .chlist > .chlist-tools > .chat-find-row { width: 100%; }
 #main .chat:not(.list-overlay) > .chlist > nav {
   grid-row: 2;
+  position: relative;
+  z-index: 1;
   min-height: 0;
   overflow-y: auto;
   margin-inline: 0;
-  padding: 4px 12px 12px;
+  padding: 2px 12px 12px;
   border-right: 1px solid var(--line);
-  background: var(--ocean-list, var(--graphite-rail, var(--cozy-summary-surface, var(--workspace-secondary-surface, rgb(0 0 0 / .1)))));
+  background: transparent;
 }
 #main .chat:not(.list-overlay) > .chlist > .chat-picker {
   grid-row: 1 / -1;
@@ -88,7 +103,7 @@
   border-right: 1px solid var(--line);
   background: var(--ocean-list, var(--graphite-rail, var(--cozy-summary-surface, var(--workspace-secondary-surface, rgb(0 0 0 / .1)))));
 }
-html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > :is(nav, .chat-picker) {
+html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picker {
   background: #F9FAFC;
 }
 #main .chat > .chhead > .ph-t { grid-area: title; }
