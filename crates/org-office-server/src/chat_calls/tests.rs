@@ -1208,6 +1208,50 @@ fn agent_reads_choice_ids_and_answers_ask() {
         cli(&["msg", "read", "--id", id])["data"]["ask"]["status"],
         "answered"
     );
+    let expired_id = uuidv7(304);
+    let req = sample_yes_no_ask(expired_id.clone(), "hr", 0, None);
+    let result = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+    assert!(matches!(result.outcome, Outcome::Result(_)), "{result:?}");
+    fx.office
+        .mailbox_update_state_local(org_office::LocalTransitionInput {
+            id: expired_id.clone(),
+            to_member_id: org_store::Id::parse(&fx.hr_id).unwrap(),
+            state: org_proto::msg::MessageLifecycleState::Expired,
+            snoozed_until: None,
+            snooze_after_task: false,
+            reason: None,
+            now_utc: fx.office.info().created_at.clone(),
+            owner_office_id: org_store::Id::parse(&fx.office.info().office_id).unwrap(),
+            origin_incarnation: String::new(),
+            org_position: fx.office.org_snapshot().unwrap().position,
+            expired_waiting_person: false,
+        })
+        .unwrap()
+        .unwrap();
+    let stored = fx
+        .office
+        .mailbox_claim_read(&fx.hr_id, Some(&expired_id), &fx.office.info().created_at)
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.message.meta["ask_answer_status"], "expired");
+
+    let withdrawn_id = uuidv7(305);
+    let req = sample_yes_no_ask(withdrawn_id.clone(), "hr", 0, None);
+    let result = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+    assert!(matches!(result.outcome, Outcome::Result(_)), "{result:?}");
+    let req = Request::new::<org_proto::ask::MsgWithdraw>(
+        306,
+        &org_proto::ask::MsgWithdrawParams {
+            ask_id: withdrawn_id.clone(),
+            reason: None,
+        },
+    )
+    .unwrap();
+    let result = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+    assert!(matches!(result.outcome, Outcome::Result(_)), "{result:?}");
+    let read = cli(&["msg", "read", "--id", &withdrawn_id]);
+    assert_eq!(read["data"]["ask"]["status"], "withdrawn", "{read}");
 }
 
 #[test]

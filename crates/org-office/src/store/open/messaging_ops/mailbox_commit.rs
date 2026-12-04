@@ -494,6 +494,8 @@ impl StoreOp for ClaimMailboxReadOp {
                     "answered"
                 } else if withdrawal.is_some() {
                     "withdrawn"
+                } else if st.state == MessageLifecycleState::Expired {
+                    "expired"
                 } else {
                     "unanswered"
                 };
