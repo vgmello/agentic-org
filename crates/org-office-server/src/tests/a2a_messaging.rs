@@ -917,10 +917,20 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
         ],
     );
     let ada_before_chan = node.recorded.count_for("ada");
-    let announcement = owner_announcement(
-        &node,
-        "planned maintenance",
-        org_proto::msg::MessagePriority::Normal,
+    let announcement = node.cli_ok(
+        &ada,
+        &[
+            "msg",
+            "send",
+            "--to",
+            "#general",
+            "--kind",
+            "announcement",
+            "--reason",
+            "FYI",
+            "--body",
+            "planned maintenance",
+        ],
     );
     thread::sleep(Duration::from_millis(250));
     assert_eq!(
@@ -931,7 +941,30 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
 
     assert_eq!(node.recorded.count_for("ada"), ada_before_chan);
     let announcement_id = announcement["id"].as_str().unwrap();
-    for member in [&ada, &ben] {
+    let sender_inbox = node.cli_ok(&ada, &["msg", "inbox"]);
+    assert!(!sender_inbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["id"] == announcement_id));
+    let req = Request::new::<org_proto::chat::ChatInbox>(1, &Default::default()).unwrap();
+    let chat = node
+        .shared
+        .answer_for_test(&req, &owner, true)
+        .into_result::<org_proto::chat::ChatInbox>()
+        .unwrap();
+    assert!(chat.items.iter().any(|item| item.id == announcement_id
+        && item.delivered_because == org_proto::chat::DeliveredBecause::Announcement));
+    let wait = node.cli_ok(
+        &ben,
+        &["msg", "wait", "--from", "@ada", "--timeout-ms", "20"],
+    );
+    assert_eq!(
+        wait["woken"], false,
+        "ordinary announcement must not satisfy msg.wait"
+    );
+    {
+        let member = &ben;
         let inbox = node.cli_ok(member, &["msg", "inbox"]);
         assert!(
             inbox.as_array().unwrap().iter().any(|entry| {
@@ -948,10 +981,37 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
             .any(|entry| entry["id"] == announcement_id));
     }
 
-    let mention = owner_announcement(
-        &node,
-        "Hey @ben please review",
-        org_proto::msg::MessagePriority::Normal,
+    let (code, denied) = node.cli(
+        &ada,
+        &[
+            "msg",
+            "send",
+            "--to",
+            "#general",
+            "--kind",
+            "announcement",
+            "--reason",
+            "FYI",
+            "--body",
+            "Hey @hr please hire",
+        ],
+    );
+    assert_eq!(code, 1, "{denied}");
+    assert_eq!(denied["error"]["code"], "not_authorized");
+    let mention = node.cli_ok(
+        &ada,
+        &[
+            "msg",
+            "send",
+            "--to",
+            "#general",
+            "--kind",
+            "announcement",
+            "--reason",
+            "FYI",
+            "--body",
+            "Hey @ben please review",
+        ],
     );
     let mention_id = mention["id"].as_str().unwrap().to_owned();
     let chan_conv_id = mention["conversation_id"].as_str().unwrap().to_owned();
@@ -1099,6 +1159,19 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
             }),
             "{handle} inbox: {inbox}"
         );
+        let wait = node.cli_ok(
+            member,
+            &[
+                "msg",
+                "wait",
+                "--from",
+                "owner",
+                "--urgent-only",
+                "--timeout-ms",
+                "20",
+            ],
+        );
+        assert_eq!(wait["id"], urgent_id, "{wait}");
     }
 }
 
@@ -1306,10 +1379,20 @@ fn verify_cross_office_channel_wakes(
     // 3. Cross-office channel wake fidelity: announcement + ordinary do NOT wake Ben; @ben DOES wake Ben,
     //    and a thread reply on Ben's own ordinary post only wakes Ben when `@ben` is explicitly mentioned (`LIVE-7`).
     let ben_before_chan = sat1_node.recorded.count_for("ben");
-    let ann = owner_announcement(
-        hq_node,
-        "global fyi",
-        org_proto::msg::MessagePriority::Normal,
+    let ann = hq_node.cli_ok(
+        ada,
+        &[
+            "msg",
+            "send",
+            "--to",
+            "#general",
+            "--kind",
+            "announcement",
+            "--reason",
+            "FYI",
+            "--body",
+            "global fyi",
+        ],
     );
     let ann_id = ann["id"].as_str().unwrap().to_owned();
     let ordinary = hq_node.cli_ok(
@@ -1348,6 +1431,14 @@ fn verify_cross_office_channel_wakes(
             .iter()
             .any(|entry| { entry["id"] == ann_id && entry["delivered_because"] == "announcement" }),
         "Ben satellite inbox: {inbox}"
+    );
+    let wait = sat1_node.cli_ok(
+        ben,
+        &["msg", "wait", "--from", "@ada", "--timeout-ms", "20"],
+    );
+    assert_eq!(
+        wait["woken"], false,
+        "relayed passive announcement must not satisfy msg.wait"
     );
     sat1_node.cli_ok(ben, &["msg", "done", "--id", &ann_id]);
     let inbox = sat1_node.cli_ok(ben, &["msg", "inbox"]);

@@ -104,6 +104,7 @@ impl MessagingTables {
     fn peek_unread(
         &self,
         employee_id: &Id,
+        owner: &Id,
         from: Option<&str>,
         urgent_only: bool,
         now_utc: &str,
@@ -120,6 +121,10 @@ impl MessagingTables {
                     .map(Id::as_str)
                     .unwrap_or(OFFICE_SENDER);
                 row.delivery.state == MessageLifecycleState::Unread
+                    && (row.delivery.delivered_because
+                        != org_proto::chat::DeliveredBecause::Announcement
+                        || (sender == owner.as_str()
+                            && row.message.priority == org_proto::msg::MessagePriority::Urgent))
                     && from.is_none_or(|f| f == sender)
                     && (!urgent_only || is_urgent(&row.message.kind, row.message.priority))
             })
@@ -831,11 +836,12 @@ macro_rules! memory_messaging_read {
             fn peek_unread(
                 &self,
                 employee_id: &Id,
+                owner: &Id,
                 from: Option<&str>,
                 urgent_only: bool,
                 now_utc: &str,
             ) -> Result<super::ports::UnreadPeek, EngineError> {
-                read(self.table(), |t| t.peek_unread(employee_id, from, urgent_only, now_utc))
+                read(self.table(), |t| t.peek_unread(employee_id, owner, from, urgent_only, now_utc))
             }
 
             fn read_marker(

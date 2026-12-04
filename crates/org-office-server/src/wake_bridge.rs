@@ -84,6 +84,8 @@ pub(crate) fn on_chat_send_committed(
         .collect();
     let ts = now_ms();
     let mut woke = Vec::new();
+    let owner_urgent = committed.message.priority == org_proto::msg::MessagePriority::Urgent
+        && sender_id == office.effective_owner_member_id();
     for (recip_id, state) in &committed.recipients {
         let target_id = recip_id.as_str();
         if target_id == sender_id || state.owner_office_id.as_str() != office.info().office_id {
@@ -99,9 +101,7 @@ pub(crate) fn on_chat_send_committed(
                 None
             } else if is_mentioned {
                 Some(WakeKind::Mention)
-            } else if sender_id == office.owner_member_id()
-                && committed.message.priority == org_proto::msg::MessagePriority::Urgent
-            {
+            } else if owner_urgent {
                 Some(WakeKind::DirectMessage)
             } else {
                 None

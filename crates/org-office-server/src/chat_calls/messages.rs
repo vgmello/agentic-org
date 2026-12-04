@@ -2,7 +2,9 @@
 
 use crate::live::Live;
 use org_proto::ask::{AskStatus, ChatAnswerParams};
-use org_proto::chat::{header_only_received, ChatSend, ChatSendParams, ChatSendResult, MsgAccept};
+use org_proto::chat::{
+    header_only_received, ChatSend, ChatSendParams, ChatSendResult, DeliveredBecause, MsgAccept,
+};
 use org_proto::msg::{MsgSend, SendResult};
 use org_proto::{ApiError, Call, ErrorCode, Request, Response};
 
@@ -16,8 +18,18 @@ impl ChatService {
     ) {
         if committed.inserted {
             let mut owner_touched = false;
-            for header in committed.delivered_headers() {
-                self.mailbox.notify_member(&header.to_member_id);
+            let owner_urgent = committed.message.priority
+                == org_proto::msg::MessagePriority::Urgent
+                && member == self.office.effective_owner_member_id();
+            for (header, (_, state)) in committed
+                .delivered_headers()
+                .into_iter()
+                .zip(&committed.recipients)
+            {
+                let announcement = state.delivered_because == DeliveredBecause::Announcement;
+                if !announcement || owner_urgent {
+                    self.mailbox.notify_member(&header.to_member_id);
+                }
                 if header.to_member_id == self.owner_id {
                     owner_touched = true;
                 }

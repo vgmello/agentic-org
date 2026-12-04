@@ -17,18 +17,20 @@ pub(super) fn install_deadlines(db: &Connection) -> rusqlite::Result<()> {
     let levels = DEADLINE_SHIFTS.map(|shift| format!("({shift})")).join(", ");
     let select = format!(
         "SELECT d.organization_id, d.employee_id, d.message_id, d.origin_sequence,
-                d.sender, d.is_urgent, levels.column1,
+                d.sender, d.is_urgent, d.is_announcement, levels.column1,
                 CASE WHEN d.always_live THEN 0 WHEN d.due_ms IS NULL THEN 1
                      ELSE d.due_ms >> levels.column1 END
            FROM (SELECT s.organization_id, s.employee_id, s.message_id, s.origin_sequence,
                         coalesce(m.sender_employee_id, 'office') AS sender,
                         coalesce(m.kind = 'request' OR m.priority IN ('high', 'urgent'), 0) AS is_urgent,
+                        (s.delivered_because IS 'announcement') AS is_announcement,
                         (s.expired_waiting_person != 0 OR m.expires_at IS NULL) AS always_live,
                         CASE WHEN s.expired_waiting_person = 0 AND m.expires_at >= '1970-01-01T00:00:00'
                              THEN ({canonical_ms}) + min(coalesce(m.ttl_ms, 0) / 4, 2000) END AS due_ms
                    FROM message_recipient_states s JOIN messages m
                      ON m.organization_id = s.organization_id AND m.id = s.message_id
-                  WHERE s.state = 'unread') d
+                  WHERE s.state = 'unread'
+                    AND (s.delivered_because IS NOT 'announcement' OR m.priority = 'urgent')) d
            CROSS JOIN (VALUES (-1), {levels}) levels
           WHERE (d.due_ms IS NULL) = (levels.column1 = -1)"
     );
@@ -45,6 +47,7 @@ pub(super) fn install_deadlines(db: &Connection) -> rusqlite::Result<()> {
            organization_id TEXT NOT NULL, employee_id TEXT NOT NULL,
            message_id TEXT NOT NULL, origin_sequence INTEGER NOT NULL,
            sender TEXT NOT NULL, is_urgent INTEGER NOT NULL CHECK (is_urgent IN (0, 1)),
+           is_announcement INTEGER NOT NULL CHECK (is_announcement IN (0, 1)),
            shift INTEGER NOT NULL, bucket INTEGER NOT NULL,
            PRIMARY KEY (organization_id, employee_id, message_id, shift),
            FOREIGN KEY (organization_id, message_id, employee_id)
@@ -60,11 +63,11 @@ pub(super) fn install_deadlines(db: &Connection) -> rusqlite::Result<()> {
          CREATE TRIGGER messaging_unread_deadlines_delivery_insert AFTER INSERT ON message_recipient_states
            WHEN new.state = 'unread' BEGIN {put_delivery} END;
          CREATE TRIGGER messaging_unread_deadlines_delivery_update
-           AFTER UPDATE OF state, expired_waiting_person, origin_sequence,
+           AFTER UPDATE OF state, delivered_because, expired_waiting_person, origin_sequence,
                            organization_id, employee_id, message_id ON message_recipient_states
-           WHEN (old.state, old.expired_waiting_person, old.origin_sequence,
+           WHEN (old.state, old.delivered_because, old.expired_waiting_person, old.origin_sequence,
                  old.organization_id, old.employee_id, old.message_id)
-              IS NOT (new.state, new.expired_waiting_person, new.origin_sequence,
+              IS NOT (new.state, new.delivered_because, new.expired_waiting_person, new.origin_sequence,
                       new.organization_id, new.employee_id, new.message_id)
            BEGIN
              DELETE FROM messaging_unread_deadlines WHERE organization_id = new.organization_id
@@ -127,6 +130,7 @@ fn keys(
     mut args: Vec<Value>,
     blocks: Vec<(i64, i64)>,
     from: Option<&str>,
+    owner: &Id,
     urgent_only: bool,
     expired: bool,
 ) -> Result<Vec<(i64, String)>, EngineError> {
@@ -136,9 +140,10 @@ fn keys(
         text(&serde_json::json!(blocks).to_string()),
         Value::Integer(limit),
     ]);
+    args.push(text(owner.as_str()));
     let (index, sender_filter) = if let Some(from) = from {
         args.push(text(from));
-        (SENDER_INDEX, " AND e.sender = ?7")
+        (SENDER_INDEX, " AND e.sender = ?8")
     } else {
         (ORIGIN_INDEX, "")
     };
@@ -159,6 +164,7 @@ fn keys(
                       AND e.shift = json_extract(bounds.value, '$[0]')
                       AND e.bucket = json_extract(bounds.value, '$[1]')
                       AND e.is_urgent = urgency.column1{sender_filter}
+                      AND (e.is_announcement = 0 OR e.sender = ?7)
                       AND CASE WHEN e.shift = -1 AND e.bucket = 1 THEN coalesce((
                            SELECT ?3 >= rfc3339_ms(m.expires_at) + min(coalesce(m.ttl_ms, 0) / 4, 2000)
                              FROM messages m WHERE m.organization_id = e.organization_id AND m.id = e.message_id
@@ -184,6 +190,7 @@ pub(super) fn select(
     db: &Connection,
     scope: &str,
     employee: &Id,
+    owner: &Id,
     from: Option<&str>,
     urgent_only: bool,
     now_utc: &str,
@@ -214,14 +221,23 @@ pub(super) fn select(
         args.clone(),
         blocks(now, bounds, false),
         from,
+        owner,
         urgent_only,
         false,
     )?
     .pop()
     .map(|(_, id)| id);
-    let expired = keys(db, args, blocks(now, bounds, true), from, urgent_only, true)?
-        .into_iter()
-        .map(|(_, id)| id)
-        .collect();
+    let expired = keys(
+        db,
+        args,
+        blocks(now, bounds, true),
+        from,
+        owner,
+        urgent_only,
+        true,
+    )?
+    .into_iter()
+    .map(|(_, id)| id)
+    .collect();
     Ok(UnreadKeys { current, expired })
 }

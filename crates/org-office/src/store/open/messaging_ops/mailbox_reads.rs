@@ -31,6 +31,7 @@ pub struct PeekUnreadOut {
 
 pub struct PeekUnreadRead {
     pub to_member_id: Id,
+    pub owner: Id,
     pub from_member_id: Option<String>,
     pub urgent_only: bool,
     pub now_utc: String,
@@ -41,6 +42,7 @@ impl ReadOp for PeekUnreadRead {
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
         let result = snapshot.peek_unread(
             &self.to_member_id,
+            &self.owner,
             self.from_member_id.as_deref(),
             self.urgent_only,
             &self.now_utc,

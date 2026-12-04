@@ -321,6 +321,7 @@ fn read_timings(store: &OfficeStore, owner: &Id) -> [(&'static str, Duration); 5
                 let (result, _) = store
                     .read(PeekUnreadRead {
                         to_member_id: owner.clone(),
+                        owner: owner.clone(),
                         from_member_id: None,
                         urgent_only: false,
                         now_utc: NOW.to_owned(),

@@ -103,8 +103,17 @@ pub(crate) fn build_federation_delivery_notifier(
         }
         let mut owner_touched = outcome.handoff_accepted;
         for header in &outcome.local_delivered_headers {
-            if let Some(mb) = mailbox.upgrade() {
-                mb.notify_member(&header.to_member_id);
+            let announcement = outcome
+                .local_announcement_recipients
+                .contains(&header.to_member_id);
+            if !announcement
+                || outcome
+                    .local_agent_recipients
+                    .contains(&header.to_member_id)
+            {
+                if let Some(mb) = mailbox.upgrade() {
+                    mb.notify_member(&header.to_member_id);
+                }
             }
             if header.to_member_id == owner_id {
                 owner_touched = true;

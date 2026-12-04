@@ -1102,6 +1102,41 @@ fn announcement_deliveries_survive_filtered_inbox_and_snoozed_pages() {
 }
 
 #[test]
+fn passive_announcements_are_not_wait_candidates() {
+    let (db, _dir) = fixture(4);
+    let viewer = Id::parse(VIEWER).unwrap();
+    let sender = Id::parse(SENDER).unwrap();
+    db.execute(
+        "UPDATE messages SET kind = 'announcement',
+             priority = CASE WHEN origin_sequence = 2 THEN 'urgent' ELSE 'normal' END
+         WHERE organization_id = ?1",
+        [ORG],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'unread',
+             delivered_because = CASE WHEN origin_sequence = 4 THEN 'mention' ELSE 'announcement' END
+         WHERE organization_id = ?1",
+        [ORG],
+    ).unwrap();
+    // All passive rows remain in the ordinary inbox, but the oldest wait candidate is the
+    // mention unless the urgent announcement actually came from the verified owner.
+    assert_eq!(
+        inbox::page(&db, ORG, &viewer, unread_page()).unwrap().len(),
+        4
+    );
+    let peek = |owner| {
+        inbox::peek(&db, ORG, &viewer, owner, None, false, NOW)
+            .unwrap()
+            .current
+            .unwrap()
+            .local_seq
+    };
+    assert_eq!(peek(&viewer), 4);
+    assert_eq!(peek(&sender), 2);
+}
+
+#[test]
 fn snoozed_pages_seek_deadlines_and_filtered_offsets() {
     let viewer = Id::parse(VIEWER).unwrap();
     let sender = Id::parse(SENDER).unwrap();
@@ -2647,7 +2682,7 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         )
         .unwrap();
         let steps = profile_steps(&mut db);
-        let peek = |now| inbox::peek(&db, ORG, &viewer, Some(SENDER), false, now).unwrap();
+        let peek = |now| inbox::peek(&db, ORG, &viewer, &viewer, Some(SENDER), false, now).unwrap();
         let first = peek("2026-12-01T00:00:01.000Z");
         assert!(first.expired_ids.is_empty());
         assert_eq!(first.current.unwrap().local_seq, 1);
@@ -2732,6 +2767,7 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         let filtered = inbox::peek(
             &db,
             ORG,
+            &viewer,
             &viewer,
             Some(VIEWER),
             true,
@@ -3075,7 +3111,7 @@ fn page_statement_counts_do_not_grow_with_message_history() {
             20
         );
         let inbox_count = counter.swap(0, Ordering::Relaxed);
-        assert!(inbox::peek(&db, ORG, &viewer, None, false, NOW)
+        assert!(inbox::peek(&db, ORG, &viewer, &viewer, None, false, NOW)
             .unwrap()
             .current
             .is_some());

@@ -351,10 +351,11 @@ pub trait MessagingRead: ProjectsRead {
         sweep_before_utc: &str,
         visit: &mut dyn FnMut(InboxDelivery),
     ) -> Result<(), EngineError>;
-    /// The oldest live unread delivery plus the first 100 expired matches.
+    /// The oldest wake-eligible unread delivery plus the first 100 expired matches.
     fn peek_unread(
         &self,
         employee_id: &Id,
+        owner: &Id,
         from: Option<&str>,
         urgent_only: bool,
         now_utc: &str,

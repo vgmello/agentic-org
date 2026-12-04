@@ -572,11 +572,12 @@ pub(super) fn peek(
     db: &Connection,
     scope: &str,
     employee: &Id,
+    owner: &Id,
     from: Option<&str>,
     urgent_only: bool,
     now_utc: &str,
 ) -> Result<UnreadPeek, EngineError> {
-    let keys = unread::select(db, scope, employee, from, urgent_only, now_utc)?;
+    let keys = unread::select(db, scope, employee, owner, from, urgent_only, now_utc)?;
     let current = match keys.current {
         Some(id) => one(
             db,
