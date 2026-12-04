@@ -25,7 +25,7 @@
 			<button
 				type="button"
 				onclick={() => toast.info('Calendar view is coming in a future release.')}
-				class="hor-cal-btn inline-flex items-center gap-1.5 text-xs font-semibold"
+				class="hor-cal-btn inline-flex items-center gap-1.5 text-[0.8125rem] font-medium"
 			>
 				<Calendar class="size-3.5" aria-hidden="true" />
 				<span>View calendar</span>
@@ -58,7 +58,9 @@
 									<span class="hor-name inline-flex items-center gap-1.5">
 										<span class="truncate">{m.title}</span>
 										{#if m.releaseTag}
-											<span class="rel-tag shrink-0 font-mono text-xs">{m.releaseTag}</span>
+											<span class="rel-tag hb-rel-tag shrink-0 font-mono text-xs font-semibold">
+												{m.releaseTag}
+											</span>
 										{/if}
 									</span>
 									<span class="hor-note truncate">{m.note}</span>
@@ -80,7 +82,9 @@
 									<span class="hor-name inline-flex items-center gap-1.5">
 										<span class="truncate">{m.title}</span>
 										{#if m.releaseTag}
-											<span class="rel-tag shrink-0 font-mono text-xs">{m.releaseTag}</span>
+											<span class="rel-tag hb-rel-tag shrink-0 font-mono text-xs font-semibold">
+												{m.releaseTag}
+											</span>
 										{/if}
 									</span>
 									<span class="hor-note truncate">{m.note}</span>
@@ -143,19 +147,17 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.hor-month {
-		font-size: 0.625rem;
-		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
+		font-size: var(--fs-xs);
+		font-weight: 500;
 		color: var(--exec-hor-date-month-ink);
 	}
 	.hor-day {
-		font-size: 0.875rem;
-		font-weight: 700;
+		font-size: var(--fs-base);
+		font-weight: 600;
 		color: var(--exec-hor-date-day-ink);
 	}
 	.hor-name {
-		font-size: 0.8125rem;
+		font-size: var(--fs-sm);
 		font-weight: 600;
 		color: var(--exec-ink);
 		max-width: 100%;
@@ -168,13 +170,13 @@
 		box-shadow: inset 0 0 0 1px var(--exec-border);
 	}
 	.hor-note {
-		font-size: 0.72rem;
+		font-size: var(--fs-xs);
 		color: var(--exec-muted);
 	}
 	.hor-pill {
 		padding: 2px 8px;
 		border-radius: var(--exec-pill-radius);
-		font-size: 0.7rem;
+		font-size: var(--fs-xs);
 		font-weight: 600;
 		white-space: nowrap;
 	}

@@ -28,7 +28,7 @@
 			onclick={onToggle}
 			aria-expanded={open}
 			aria-controls="panel-spot-ctx-{decisionId}"
-			class="ctx-toggle inline-flex w-fit items-center gap-1.5 rounded-md px-1.5 text-xs font-semibold"
+			class="ctx-toggle inline-flex w-fit items-center gap-1.5 rounded-md px-1.5 text-[0.8125rem] font-medium"
 		>
 			<ChevronRight
 				class={['size-3.5 transition-transform', open && 'rotate-90']}
@@ -46,7 +46,10 @@
 		</button>
 	</div>
 	{#if open}
-		<div id="panel-spot-ctx-{decisionId}" class="ctx-body px-3.5 py-2.5 text-xs leading-relaxed">
+		<div
+			id="panel-spot-ctx-{decisionId}"
+			class="ctx-body px-3.5 py-2.5 text-[0.8125rem] leading-[1.55]"
+		>
 			<SafeMarkdown body={backgroundContext} />
 			{#if auditChecks.length > 0}
 				<div

@@ -29,7 +29,7 @@
 		<Info class="rec-ico mt-0.5 size-4 shrink-0" aria-hidden="true" />
 	{/if}
 	<div class="min-w-0 flex-1">
-		<p class="rec-lbl mb-0.5 text-xs font-semibold tracking-wider uppercase">
+		<p class="rec-lbl mb-1 text-xs font-semibold">
 			Recommendation{riskLabel ? ` · ${riskLabel}` : ''}
 		</p>
 		<SafeMarkdown body={recommendation} />

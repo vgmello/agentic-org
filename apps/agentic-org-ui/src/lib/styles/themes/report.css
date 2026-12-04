@@ -131,7 +131,7 @@ html[data-ui-theme='report'] {
 	--exec-sidebar-blur: none;
 	--exec-sidebar-sheen: none;
 	--exec-logo-weight: 700;
-	--exec-logo-tracking: -0.025em;
+	--exec-logo-tracking: var(--ls-display);
 	--exec-surface: #ffffff;
 	--exec-surface-hi: #f8fafc;
 	--exec-well: #f7f8fa;
@@ -324,7 +324,7 @@ html[data-ui-theme='report'] .assembly-release {
 
 /* ── Shared Modern 2D Executive Report Layout Tokens (Day & Night) ── */
 html[data-ui-theme^='report'] {
-	--exec-nav-label-size: 0.65rem;
+	--exec-nav-label-size: var(--fs-xs);
 	--exec-nav-label-tracking: 0.11em;
 	--exec-topbar-height: 56px;
 	--exec-cmdk-radius: 6px;
@@ -337,15 +337,13 @@ html[data-ui-theme^='report'] {
 	--exec-hero-align: flex-end;
 	--exec-hero-pad-b: 18px;
 	--exec-hero-border: 1.5px solid var(--report-masthead-rule);
-	--exec-h1-size: clamp(1.55rem, 2.4vw, 2.05rem);
 	--exec-h1-em-decoration: underline;
 
-	--exec-section-title-size: 1.25rem;
-	--exec-section-title-weight: 700;
-	--exec-section-title-tracking: -0.028em;
-	--exec-section-sub-size: 0.8125rem;
-	--exec-spot-title-size: 1.125rem;
-	--exec-spot-title-weight: 650;
+	--exec-section-title-size: var(--section-title-size);
+	--exec-section-title-weight: var(--fw-heading);
+	--exec-section-title-tracking: var(--ls-display);
+	--exec-section-sub-size: var(--fs-sm);
+	--exec-spot-title-weight: 600;
 	--exec-section-gap: 0px;
 	--exec-stage-gap: 0px;
 	--exec-stage-row-gap: 0px;
@@ -369,14 +367,6 @@ html[data-ui-theme^='report'] {
 	--exec-pillar-pad: 4px 28px;
 	--exec-pillar-pad-sm: 16px 0;
 	--exec-pillar-edge-pad: 0px;
-	--exec-kpi-num-size: 2.35rem;
-	--exec-kpi-num-lh: 1.05;
-	--exec-kpi-num-weight: 750;
-	--exec-kpi-num-tracking: -0.045em;
-	--exec-kpi-sub-lbl-size: 0.68rem;
-	--exec-kpi-sub-lbl-weight: 550;
-	--exec-kpi-sub-lbl-transform: uppercase;
-	--exec-kpi-sub-lbl-tracking: 0.05em;
 
 	--exec-bar-height: 6px;
 	--exec-bar-radius: 1px;
@@ -427,7 +417,10 @@ html[data-ui-theme='report'] {
 	--exec-hor-date-day-ink: #ffffff;
 }
 
-html[data-ui-theme^='report'] .exec-lbl-std {
+html[data-ui-theme^='report'] .exec-lbl-std,
+html[data-ui-theme^='report'] .brief-title-ico,
+html[data-ui-theme^='report'] .exec-canvas::before,
+html[data-ui-theme^='report'] .exec-canvas::after {
 	display: none;
 }
 
@@ -435,8 +428,21 @@ html[data-ui-theme^='report'] .exec-lbl-rep {
 	display: inline;
 }
 
-html[data-ui-theme^='report'] .brief-title-ico {
-	display: none;
+html[data-ui-theme^='report']
+	:is(
+		.hb-step-ctr,
+		.hb-cu-window,
+		.hb-dig-time,
+		.hb-rel-tag,
+		.hb-time-unit,
+		.stage-head-brief .ao-sec-head-count,
+		.time-sec .ao-sec-head-count
+	) {
+	font-family: var(--font-mono);
+}
+
+html[data-ui-theme^='report'] .hb-card-name {
+	font-weight: 700;
 }
 
 html[data-ui-theme^='report'] .exec-cos-mark {
@@ -447,11 +453,6 @@ html[data-ui-theme^='report'] .exec-cos-mark {
 }
 
 /* ── Shared Modern 2D Executive Report Structural Primitives (Day & Night) ── */
-html[data-ui-theme^='report'] .exec-canvas::before,
-html[data-ui-theme^='report'] .exec-canvas::after {
-	display: none;
-}
-
 html[data-ui-theme^='report'] .exec-well {
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
@@ -554,11 +555,7 @@ html[data-ui-theme='report']
 	color: #0f5d2c;
 }
 
-html[data-ui-theme^='report'] .act-head {
-	padding-bottom: 16px;
-	border-bottom: 1.5px solid var(--report-masthead-rule);
-}
-
+html[data-ui-theme^='report'] .act-head,
 html[data-ui-theme^='report'] .inbox-head:not(.queue-header) {
 	padding-bottom: 16px;
 	border-bottom: 1.5px solid var(--report-masthead-rule);

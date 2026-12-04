@@ -55,8 +55,8 @@
 	--exec-sidebar-sheen: none;
 	--exec-logo-weight: 600;
 	--exec-logo-tracking: 0em;
-	--exec-nav-label-size: 0.6875rem;
-	--exec-nav-label-tracking: 0.07em;
+	--exec-nav-label-size: var(--fs-xs);
+	--exec-nav-label-tracking: 0em;
 	--exec-surface: #243144;
 	--exec-surface-hi: #29384d;
 	--exec-well: #1a2433;
@@ -208,12 +208,12 @@
 	--exec-h1-em-ul-ok: transparent;
 	--exec-h1-em-ul-bad: transparent;
 
-	--exec-section-title-size: 1.25rem;
-	--exec-section-title-weight: 600;
-	--exec-section-title-tracking: -0.01em;
-	--exec-section-sub-size: 0.9375rem;
-	--exec-spot-title-size: clamp(1.125rem, 1.6vw, 1.375rem);
-	--exec-spot-title-weight: 600;
+	--exec-section-title-size: 1.125rem;
+	--exec-section-title-weight: var(--fw-heading);
+	--exec-section-title-tracking: var(--ls-display);
+	--exec-section-sub-size: var(--fs-sm);
+	--exec-spot-title-size: clamp(1.25rem, 1.8vw, 1.5rem);
+	--exec-spot-title-weight: var(--fw-heading);
 	--exec-section-gap: 1rem;
 	--exec-stage-gap: 1.25rem;
 	--exec-stage-row-gap: 0.75rem;
@@ -237,12 +237,12 @@
 	--exec-pillar-pad: 1.25rem 1.375rem;
 	--exec-pillar-pad-sm: 1.125rem;
 	--exec-pillar-edge-pad: 1.375rem;
-	--exec-kpi-num-size: 2.125rem;
-	--exec-kpi-num-lh: 1.05;
-	--exec-kpi-num-weight: 700;
-	--exec-kpi-num-tracking: -0.04em;
-	--exec-kpi-sub-lbl-size: 0.72rem;
-	--exec-kpi-sub-lbl-weight: 500;
+	--exec-kpi-num-size: clamp(1.625rem, 2vw, var(--fs-kpi));
+	--exec-kpi-num-lh: 1;
+	--exec-kpi-num-weight: var(--fw-kpi);
+	--exec-kpi-num-tracking: var(--ls-kpi);
+	--exec-kpi-sub-lbl-size: var(--fs-xs);
+	--exec-kpi-sub-lbl-weight: 400;
 	--exec-kpi-sub-lbl-transform: none;
 	--exec-kpi-sub-lbl-tracking: 0em;
 

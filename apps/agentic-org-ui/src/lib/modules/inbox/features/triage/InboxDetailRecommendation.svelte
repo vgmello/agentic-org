@@ -57,7 +57,7 @@
 		border-radius: var(--exec-inset-radius);
 		background: var(--recommendation-fill);
 		color: var(--exec-ink);
-		font-size: 0.875rem;
+		font-size: var(--item-title-size);
 		line-height: 1.5;
 		overflow-wrap: anywhere;
 	}
@@ -86,11 +86,9 @@
 		margin-top: 1px;
 	}
 	.recommendation-label {
-		margin-bottom: 3px;
-		font-size: 0.75rem;
-		font-weight: 650;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
+		margin-bottom: 4px;
+		font-size: var(--fs-xs);
+		font-weight: 600;
 	}
 	@media (forced-colors: active) {
 		.recommendation {

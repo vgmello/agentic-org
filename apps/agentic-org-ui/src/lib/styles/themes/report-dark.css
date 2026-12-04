@@ -109,7 +109,7 @@ html[data-ui-theme='report-dark'] {
 	--exec-sidebar-blur: none;
 	--exec-sidebar-sheen: none;
 	--exec-logo-weight: 700;
-	--exec-logo-tracking: -0.025em;
+	--exec-logo-tracking: var(--ls-display);
 	--exec-surface: #1e2939;
 	--exec-surface-hi: #243144;
 	--exec-well: #1a2433;

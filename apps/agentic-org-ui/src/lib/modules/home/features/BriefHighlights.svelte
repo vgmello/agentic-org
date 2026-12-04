@@ -70,7 +70,7 @@
 				{highlightLayout.leadSec.kicker}
 			</span>
 		{/if}
-		<p class="brief-lead text-[0.9375rem] leading-[1.58] text-[var(--exec-body)]">
+		<p class="brief-lead text-sm leading-[1.6] text-pretty text-[var(--exec-body)]">
 			{highlightLayout.leadText}
 		</p>
 	</div>
@@ -89,10 +89,12 @@
 					{/if}
 				</span>
 				<div class="flex min-w-0 flex-col gap-0.5">
-					<span class="dg-title text-sm font-semibold text-[var(--exec-ink)]">
+					<span class="dg-title text-sm leading-[1.4] font-semibold text-[var(--exec-ink)]">
 						{row.kicker}
 					</span>
-					<span class="dg-detail text-xs leading-relaxed text-[var(--exec-muted)]">
+					<span
+						class="dg-detail text-[0.8125rem] leading-[1.45] text-pretty text-[var(--exec-muted)]"
+					>
 						{row.detail}
 					</span>
 				</div>
@@ -103,14 +105,12 @@
 
 <style>
 	.brief-lead {
-		font-weight: 500;
+		font-weight: 400;
 	}
 	.brief-kicker {
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		font-size: 0.72rem;
-		font-weight: 700;
-		letter-spacing: 0.1em;
-		text-transform: uppercase;
+		font-size: var(--fs-xs);
+		line-height: 1rem;
+		font-weight: 500;
 		color: var(--exec-accent-ink);
 	}
 	.brief-kicker.tone-ok {
