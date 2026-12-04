@@ -89,7 +89,7 @@ html[data-theme="report"] #main .chat:not(.list-overlay):not([data-chat-surface=
   min-height: 0;
   overflow-y: auto;
   margin-inline: 0;
-  padding: 2px 12px 12px;
+  padding: 0 12px 12px;
   border-right: 1px solid var(--line2);
   background: transparent;
 }
@@ -344,7 +344,7 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 #main .chat .chlist a[aria-current="page"] { color: var(--white); font-weight: 700; box-shadow: inset 3px 0 0 var(--tone-accent); }
 .chat .chlist a[aria-current="page"] .chat-row-word { color: var(--gray-300); }
 /* Mentions and Threads sit above the sections. */
-.chat .chlist .chat-views { padding-block: 8px 4px; border-block-end: 1px solid var(--line2); margin-block-end: 4px; }
+.chat .chlist .chat-views { padding-block: 0 6px; margin-block-start: -4px; border-block-end: 1px solid var(--line2); margin-block-end: 4px; }
 /* While finding: what matched, when the name doesn't show it. */
 .chat-row-why { display: block; margin-block-start: 1px; font-size: var(--fs-xs); font-weight: 500; color: var(--gray-400); overflow-wrap: anywhere; }
 /* The Mentions view's "@" mark, in place of an icon. */
