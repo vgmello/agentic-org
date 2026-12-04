@@ -211,12 +211,13 @@ function applyProfileIdentityFields(id) {
   if (mgrEl) m.mgr = mgrEl.value || null;
   const goalEl = document.getElementById("p-goal");
   if (goalEl) m.goal = goalEl.value.trim();
-  const teamInputs = [...document.querySelectorAll("[data-p-team]")];
-  if (teamInputs.length) {
-    const nextTeams = teamInputs.filter((el) => el.checked).map((el) => el.dataset.pTeam);
+  const teamEl = document.getElementById("p-team");
+  if (teamEl) {
+    const nextTeam = teamEl.value || "";
+    const nextTeams = nextTeam ? [nextTeam] : [];
     m.teams = nextTeams;
     for (const [tk, team] of Object.entries(TEAMS)) {
-      const has = nextTeams.includes(tk);
+      const has = tk === nextTeam;
       const idx = team.members.indexOf(id);
       if (has && idx === -1) team.members.push(id);
       if (!has && idx !== -1) team.members.splice(idx, 1);

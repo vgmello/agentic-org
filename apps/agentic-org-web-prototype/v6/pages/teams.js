@@ -153,16 +153,15 @@ function pageOrgChart() {
 function profileIdentityFieldsHtml(id) {
   const m = M[id];
   const managers = Object.keys(M).filter((k) => k !== id && (M[k].owner || M[k].kind === "person" || /manager|lead|chief/i.test(M[k].role || "")));
-  const teamChips = Object.entries(TEAMS).map(([tk, t]) => {
-    const checked = (m.teams || []).includes(tk);
-    return `<label class="prof-team-chk"><input type="checkbox" data-p-team="${esc(tk)}" ${checked ? "checked" : ""}><span>${esc(t.name)}</span></label>`;
-  }).join("");
+  const curTeam = (m.teams || [])[0] || "";
   return `<div class="prof-edit-grid">
     <div><label for="p-name">Display name</label><input class="field" id="p-name" value="${esc(m.name)}" autocomplete="off"></div>
     <div><label for="p-role">Role title</label><input class="field" id="p-role" value="${esc(m.role || "")}" autocomplete="off"></div>
   </div>
-  <div><label for="p-mgr">Reports to</label><select class="field" id="p-mgr" style="width:100%"><option value="">None (top-level)</option>${managers.map((k) => `<option value="${esc(k)}" ${k === m.mgr ? "selected" : ""}>${esc(M[k].name)}${M[k].role ? " · " + esc(M[k].role) : ""}</option>`).join("")}</select></div>
-  <div><label>Teams</label><div class="prof-team-chks">${teamChips}</div></div>
+  <div class="prof-edit-grid">
+    <div><label for="p-team">Team</label><select class="field" id="p-team" style="width:100%"><option value="">No team</option>${Object.entries(TEAMS).map(([tk, t]) => `<option value="${esc(tk)}" ${tk === curTeam ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>
+    <div><label for="p-mgr">Reports to</label><select class="field" id="p-mgr" style="width:100%"><option value="">None (top-level)</option>${managers.map((k) => `<option value="${esc(k)}" ${k === m.mgr ? "selected" : ""}>${esc(M[k].name)}${M[k].role ? " · " + esc(M[k].role) : ""}</option>`).join("")}</select></div>
+  </div>
   ${m.kind === "agent" ? `<div><label for="p-goal">Operating mandate &amp; profile notes</label><textarea class="field" id="p-goal" rows="3" placeholder="What this agent owns, operating guidelines, and focus…">${esc(m.goal || "")}</textarea><p class="help">Editable agent profile details shown across Directory, Overview, and Org Chart.</p></div>` : ""}`;
 }
 
@@ -189,7 +188,7 @@ function agentProfileTabHtml(id, m, sub) {
   const active = ["runtime", "lifecycle"].includes(sub) ? sub : "identity";
   const subtabs = [
     ["identity", "Agent Profile", `#/members/${id}/profile`],
-    ["runtime", "Runtime & Setup", `#/members/${id}/profile/runtime`],
+    ["runtime", "Runtime", `#/members/${id}/profile/runtime`],
     ["lifecycle", "Lifecycle", `#/members/${id}/profile/lifecycle`],
   ];
   const bar = `<div class="subbar">
@@ -202,7 +201,7 @@ function agentProfileTabHtml(id, m, sub) {
 
   if (active === "runtime") {
     return `${bar}
-      <div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Runtime &amp; Setup</h2></div><p class="muted" style="font-size:0.8125rem">Office placement, runtime engine, model profile, schedule, and workspace folder for ${esc(m.name)}.</p></div>
+      <div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Runtime</h2></div><p class="muted" style="font-size:0.8125rem">Office placement, runtime engine, model profile, schedule, and workspace folder for ${esc(m.name)}.</p></div>
       ${agentSetupFields(id, true)}`;
   }
   if (active === "lifecycle") {
@@ -228,7 +227,7 @@ function agentProfileTabHtml(id, m, sub) {
       </div>`;
   }
   return `${bar}
-    <div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Agent Profile</h2></div><p class="muted" style="font-size:0.8125rem">Edit display name, role title, reporting line, team memberships, and operating mandate for ${esc(m.name)}.</p></div>
+    <div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Agent Profile</h2></div><p class="muted" style="font-size:0.8125rem">Edit display name, role title, team, reporting line, and operating mandate for ${esc(m.name)}.</p></div>
     <div class="form">
       ${profileIdentityFieldsHtml(id)}
       <div><button class="btn primary" type="button" data-act="save-person-profile" data-id="${id}">Save profile</button></div>
@@ -236,7 +235,7 @@ function agentProfileTabHtml(id, m, sub) {
 }
 
 function personProfileTabHtml(id, m) {
-  return `<div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Profile</h2></div><p class="muted" style="font-size:0.8125rem">Edit identity, role, reporting line, and team memberships for ${esc(m.name)}.</p></div>
+  return `<div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Profile</h2></div><p class="muted" style="font-size:0.8125rem">Edit display name, role title, team, and reporting line for ${esc(m.name)}.</p></div>
   <div class="form">
     ${profileIdentityFieldsHtml(id)}
     <div><button class="btn primary" type="button" data-act="save-person-profile" data-id="${id}">Save profile</button></div>
