@@ -111,7 +111,11 @@ export function decodeExecution(raw: unknown): WireExecution | null {
 		effort: asStr(r.effort),
 		enabled: r.enabled !== false,
 		revision: asNum(r.revision) ?? 1,
-		toolsConfig: asStrList(r.tools_config),
+		toolsConfig: asStrList(
+			Array.isArray(r.tools_config)
+				? r.tools_config.map((tool: unknown) => asStr(tool) ?? asStr(asRec(tool)?.name))
+				: []
+		),
 		permissionPreset: asStr(r.permission_preset),
 		systemPromptMarkdown: asStr(r.system_prompt_markdown) ?? ''
 	};

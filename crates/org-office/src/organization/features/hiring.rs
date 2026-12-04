@@ -546,7 +546,13 @@ fn build_provisioned_change(
             employee_id: agent.id.clone(),
             model_profile_id,
             model_id: model_id.clone(),
-            tools_config: req.proposal.tools_config.clone(),
+            tools_config: req
+                .proposal
+                .tools_config
+                .iter()
+                .cloned()
+                .map(org_proto::hiring::ExecutionTool::Legacy)
+                .collect(),
             permission_preset: req
                 .proposal
                 .permission_preset

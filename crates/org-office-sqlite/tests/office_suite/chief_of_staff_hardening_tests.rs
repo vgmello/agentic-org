@@ -198,7 +198,7 @@ fn only_the_owner_manages_a_built_in_member_not_even_the_lead_of_her_team() {
                 expected_version: None,
                 model_profile_id: "01900000-0000-7000-8000-000000000399".into(),
                 model_id: "any-model".into(),
-                tools_config: Vec::new(),
+                tools_config: Some(Vec::new()),
                 permission_preset: None,
                 effort: None,
                 enabled: false,

@@ -664,7 +664,9 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
                 expected_version: Some(1),
                 model_profile_id: PROF_1.into(),
                 model_id: "claude-opus-4-6".into(),
-                tools_config: vec!["read".into()],
+                tools_config: Some(vec![org_proto::hiring::ExecutionTool::Legacy(
+                    "read".into(),
+                )]),
                 permission_preset: Some("read_only".into()),
                 enabled: true,
                 system_prompt_markdown: "Strict mode.".into(),
@@ -1232,7 +1234,9 @@ fn effort_set(n: u32, expected: Option<u64>, effort: Option<&str>) -> AgentExecu
         expected_version: expected,
         model_profile_id: PROF_1.into(),
         model_id: "claude-opus-4-6".into(),
-        tools_config: vec!["read".into()],
+        tools_config: Some(vec![org_proto::hiring::ExecutionTool::Legacy(
+            "read".into(),
+        )]),
         permission_preset: Some("workspace_edits".into()),
         effort: effort.map(str::to_owned),
         enabled: true,
@@ -1283,24 +1287,7 @@ fn agent_execution_effort_round_trips_on_every_engine_and_unknown_levels_are_ref
     for engine in engines() {
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
-        call_c2::<ProviderConnectionCreate>(
-            &office,
-            CREATOR,
-            &ProviderConnectionCreateParams {
-                command_id: cmd_id(400),
-                connection_id: CONN_1.into(),
-                default_profile_id: PROF_1.into(),
-                key: "claude-main".into(),
-                name: "Claude Main".into(),
-                provider_type: "anthropic".into(),
-                auth_mode: "api_key".into(),
-                subscription_identity: None,
-                runtime_driver: "claude-code".into(),
-                endpoint_url: None,
-                max_concurrent_turns: 1,
-            },
-        )
-        .unwrap();
+        create_execution_test_profile(&office);
 
         // A hire proposal names an unknown effort: refused before anything is written.
         let mut bad = base_proposal("Atlas", "atlas");
@@ -2308,5 +2295,109 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
         )
         .unwrap_err();
         assert_eq!(offboard_bob.code, ErrorCode::NotAuthorized);
+    }
+}
+
+fn create_execution_test_profile(office: &Office) {
+    call_c2::<ProviderConnectionCreate>(
+        office,
+        CREATOR,
+        &ProviderConnectionCreateParams {
+            command_id: cmd_id(400),
+            connection_id: CONN_1.into(),
+            default_profile_id: PROF_1.into(),
+            key: "claude-main".into(),
+            name: "Claude Main".into(),
+            provider_type: "anthropic".into(),
+            auth_mode: "api_key".into(),
+            subscription_identity: None,
+            runtime_driver: "claude-code".into(),
+            endpoint_url: None,
+            max_concurrent_turns: 1,
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn only_owner_changes_stdio_tools_and_omission_preserves_them() {
+    for engine in engines() {
+        let site = Site::new();
+        let office = site.provision(engine.clone()).unwrap();
+        create_execution_test_profile(&office);
+        let lead = org_write(
+            &office,
+            CREATOR,
+            OrgCommand::MemberAddPerson(MemberAddPersonParams {
+                command_id: cmd_id(451),
+                name: "Team Lead".into(),
+                handle: Some("team-lead".into()),
+                home_team_id: Some(TOP_TEAM.into()),
+                contact: None,
+            }),
+        )
+        .unwrap();
+        org_write(
+            &office,
+            CREATOR,
+            OrgCommand::TeamSetLead(TeamSetLeadParams {
+                command_id: cmd_id(452),
+                team_id: TOP_TEAM.into(),
+                expected_version: 1,
+                lead_member_id: Some(lead.clone()),
+            }),
+        );
+        let launcher =
+            r#"{"kind":"stdio_mcp","name":"example","command":"/usr/bin/true","args":[]}"#;
+        let mut proposal = base_proposal("Engineer", "engineer");
+        proposal.tools_config = vec![launcher.to_owned()];
+        call_c2::<HrHire>(
+            &office,
+            CREATOR,
+            &HrHireParams {
+                command_id: cmd_id(453),
+                request_id: REQ_1.into(),
+                employee_id: AGENT_1.into(),
+                home_team_id: TOP_TEAM.into(),
+                role_id: None,
+                proposal,
+                reason: "Engineering".into(),
+            },
+        )
+        .unwrap();
+        let get_tools = |office: &Office| {
+            call_c2::<AgentExecutionGet>(
+                office,
+                CREATOR,
+                &AgentExecutionGetParams {
+                    employee_id: AGENT_1.into(),
+                },
+            )
+            .unwrap()
+            .tools_config
+        };
+        assert_eq!(
+            get_tools(&office),
+            vec![org_proto::hiring::ExecutionTool::Legacy(launcher.into())]
+        );
+        let tools = vec![serde_json::from_str(launcher).unwrap()];
+        let set = |n, tools_config| AgentExecutionSetParams {
+            tools_config,
+            ..effort_set(n, None, None)
+        };
+        let denied = call_c2::<AgentExecutionSet>(&office, &lead, &set(454, Some(tools.clone())))
+            .unwrap_err();
+        assert_eq!(denied.code, ErrorCode::NotAuthorized);
+        call_c2::<AgentExecutionSet>(&office, CREATOR, &set(455, Some(tools.clone()))).unwrap();
+        call_c2::<AgentExecutionSet>(&office, &lead, &set(456, None)).unwrap();
+        let denied =
+            call_c2::<AgentExecutionSet>(&office, &lead, &set(457, Some(vec![]))).unwrap_err();
+        assert_eq!(denied.code, ErrorCode::NotAuthorized);
+        drop(office);
+        let _ = std::fs::remove_dir_all(site.runtime_folder());
+        let office = site.open(engine.clone()).unwrap();
+        assert_eq!(get_tools(&office), tools);
+        call_c2::<AgentExecutionSet>(&office, CREATOR, &set(458, Some(vec![]))).unwrap();
+        assert!(get_tools(&office).is_empty());
     }
 }

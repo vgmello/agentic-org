@@ -800,3 +800,66 @@ use org_office_launch::FirstLine;
 
 #[path = "launch/inbox_hint.rs"]
 mod inbox_hint;
+
+/// Run on a Linux host that permits unprivileged user and network namespaces.
+#[cfg(target_os = "linux")]
+#[test]
+fn confined_mcp_reads_only_mounted_workspace_and_has_private_network() {
+    let probe = std::process::Command::new("/usr/bin/bwrap")
+        .args([
+            "--unshare-all",
+            "--ro-bind",
+            "/",
+            "/",
+            "--",
+            "/usr/bin/true",
+        ])
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&probe.stderr);
+    if !probe.status.success()
+        && (diagnostic.contains("namespace") || diagnostic.contains("NETLINK_ROUTE"))
+        && (diagnostic.contains("Operation not permitted") || diagnostic.contains("No permissions"))
+    {
+        eprintln!("Skipping nested namespace test: {diagnostic}");
+        return;
+    }
+    assert!(probe.status.success(), "{diagnostic}");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let tree = root.join("tree");
+    std::fs::create_dir(&tree).unwrap();
+    std::fs::write(tree.join("visible"), "fixture").unwrap();
+    std::fs::write(root.join("private"), "private fixture").unwrap();
+    let host_net = std::fs::read_link("/proc/self/ns/net").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_agentic-org-office"))
+        .arg("--confined-mcp")
+        .arg(&tree)
+        .arg(&tree)
+        .args([
+            "/usr/bin/python3",
+            "-c",
+            r#"
+import os, pathlib, sys
+assert pathlib.Path('visible').read_text() == 'fixture'
+assert not pathlib.Path('../private').exists()
+assert 'MCP_HOST_FIXTURE' not in os.environ
+assert os.readlink('/proc/self/ns/net') != sys.argv[1]
+try:
+    pathlib.Path('visible').write_text('unexpected')
+except OSError:
+    pass
+else:
+    raise AssertionError('worktree writable')
+"#,
+        ])
+        .arg(host_net)
+        .env("MCP_HOST_FIXTURE", "fixture")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

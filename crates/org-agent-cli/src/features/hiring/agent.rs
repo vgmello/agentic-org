@@ -2,8 +2,9 @@
 //! directory card, profile, placement, lifecycle and execution settings.
 
 use org_command::{Answer, Request};
-use org_proto::hiring::AgentExecutionRecord;
+use org_proto::hiring::{AgentExecutionRecord, ExecutionTool};
 use org_proto::providers::AgentReadinessResult;
+use org_proto::ErrorCode;
 use serde_json::{json, Map};
 
 use crate::runtime::card::inspect_member;
@@ -158,6 +159,15 @@ fn write_agent_execution_set<T: OfficeTransport + ?Sized>(
         "permission_preset",
         "permission_preset",
     );
+    if let Some(tools) = request.input.get("tools_config") {
+        let tools: Vec<ExecutionTool> = serde_json::from_str(tools.as_str().unwrap_or_default())
+            .map_err(|_| Refusal::new(
+                ErrorCode::InvalidRequest,
+                "Invalid --tools-config JSON list.",
+                r#"Use a JSON array with legacy tool names or {"kind":"stdio_mcp","name":"...","command":"/absolute/path","args":[]} entries."#,
+            ))?;
+        params.insert("tools_config".into(), json!(tools));
+    }
     copy_opt_str(request, &mut params, "effort", "effort");
     if let Some(enabled) = opt_bool(request, "enabled") {
         params.insert("enabled".into(), json!(enabled));

@@ -65,6 +65,15 @@ fn main() {
     // moved or created.
     let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let raw: Vec<&OsStr> = raw.iter().map(|arg| arg.as_os_str()).collect();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let [flag, args @ ..] = raw.as_slice() {
+        if *flag == "--confined-mcp" {
+            if let Err(error) = org_platform::confinement::exec_confined_mcp(args) {
+                eprintln!("cannot launch confined MCP server: {error}");
+            }
+            std::process::exit(1);
+        }
+    }
     if let Some(text) = standalone_answer(&raw) {
         std::process::exit(print(&text));
     }
