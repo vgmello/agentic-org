@@ -81,7 +81,7 @@ html[data-theme="report"] #main .chat:not(.list-overlay):not([data-chat-surface=
   border-right: 1px solid var(--line2);
   background: transparent;
 }
-#main .chat:not(.list-overlay) > .chlist > .chlist-tools > .chat-find-row { width: 100%; }
+#main .chat:not(.list-overlay) > .chlist > .chlist-tools > :is(.chat-find-row, .chat-rail-bar) { width: 100%; }
 #main .chat:not(.list-overlay) > .chlist > nav {
   grid-row: 2;
   position: relative;
@@ -362,10 +362,16 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 /* New message is a compose icon beside Find (owner) */
 .chat-find-row { display: flex; align-items: center; gap: 6px; }
 .chat-find-row > .chat-find { flex: 1 1 auto; min-width: 0; }
-/* Compose sits inside the right end of Find, so the two read as one control (owner) */
-#main .chat .chat-find .field { padding-inline-end: 40px; }
-#main .chat .chat-find > .chat-new { position: absolute; z-index: 1; inset-inline-end: 4px; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; justify-content: center; color: var(--gray-300); border-radius: calc(var(--radius-md) - 2px); }
-#main .chat .chat-find > .chat-new:hover { color: var(--white); background: var(--hover); }
+/* Compact rail header: "Chat" title + Search & New-message notepad icon buttons; expands to inline Find input on click. */
+.chat-rail-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--control-height); padding-inline: 6px 2px; }
+.chat-rail-title { font-size: var(--fs-md); font-weight: 700; color: var(--white); letter-spacing: 0.005em; }
+.chat-rail-acts { display: inline-flex; align-items: center; gap: 2px; }
+#main .chat .chat-rail-acts > .btn.icon { width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; justify-content: center; color: var(--gray-300); border-radius: var(--radius-md); }
+#main .chat .chat-rail-acts > .btn.icon:hover { color: var(--white); background: var(--hover); }
+/* Close button sits inside the right end of the expanded Find field */
+#main .chat .chat-find .field { padding-inline-end: 34px; }
+#main .chat .chat-find > :is(.chat-new, .chat-find-close) { position: absolute; z-index: 1; inset-inline-end: 4px; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; justify-content: center; color: var(--gray-300); border-radius: calc(var(--radius-md) - 2px); }
+#main .chat .chat-find > :is(.chat-new, .chat-find-close):hover { color: var(--white); background: var(--hover); }
 /* Header side info (owner): a channel's project and members, a DM's kind and request status, beside Files and Search.
    Project and members are identical ghost buttons: icon + text, background on hover only. */
 #main .chat .chat-head-meta { display: flex; align-items: center; gap: 4px; margin-inline-end: 4px; }
