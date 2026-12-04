@@ -1,7 +1,7 @@
 import { badgeInitials, relativeAge } from '$lib/format';
 import { memberById } from '$lib/modules/organization/model';
 import type { Member, OrgSnapshot, WorkItemSummary } from '$lib/proto';
-import type { InboxItem } from './types';
+import type { InboxItem, InboxWorkRef } from './types';
 
 export type SpotlightSignalTone = 'ok' | 'warn' | 'bad' | 'sky' | 'muted';
 
@@ -34,6 +34,8 @@ export interface SpotlightDecision {
 	category: 'approval' | 'decision' | 'problem' | 'question' | 'request' | 'bug' | 'task';
 	item?: WorkItemSummary;
 	inboxItem?: InboxItem;
+	workRef?: InboxWorkRef;
+	commandPreview?: string;
 	kindLabel: string;
 	urgent: boolean;
 	badgeText: string;
