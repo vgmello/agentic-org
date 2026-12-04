@@ -3,8 +3,9 @@
 
 use org_command::{Answer, Refusal, Request};
 use org_proto::sessions::SessionListResult;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
+use crate::runtime::card::{is_recovery_required, recovery_next_action};
 use crate::runtime::domain::CommandCue;
 use crate::runtime::input::{decode_err, encode, opt_str};
 use crate::runtime::transport::{paginate, parse_cursor, OfficeTransport};
@@ -28,7 +29,20 @@ pub(super) fn read_session_inspect<T: OfficeTransport + ?Sized>(
     if let Some(emp) = opt_str(request, "employee_id") {
         params.insert("employee_id".into(), Value::String(emp.to_owned()));
     }
-    let raw = transport.call_method("member.session_inspect", Value::Object(params))?;
+    let mut raw = transport.call_method("member.session_inspect", Value::Object(params))?;
+    if is_recovery_required(&raw) {
+        let target = raw
+            .get("session")
+            .and_then(|session| session.get("employee_id"))
+            .and_then(Value::as_str)
+            .or_else(|| opt_str(request, "employee_id"))
+            .filter(|target| !target.is_empty())
+            .map(str::to_owned);
+        if let (Some(target), Value::Object(ref mut map)) = (target, &mut raw) {
+            map.entry("next_action")
+                .or_insert_with(|| json!(recovery_next_action(&target)));
+        }
+    }
     Ok(Answer::completed(raw))
 }
 

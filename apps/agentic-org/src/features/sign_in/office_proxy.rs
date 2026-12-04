@@ -904,3 +904,7 @@ mod tests {
         .is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "clear_stall_tests.rs"]
+mod clear_stall_tests;
