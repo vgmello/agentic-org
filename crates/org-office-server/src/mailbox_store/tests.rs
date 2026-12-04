@@ -793,20 +793,59 @@ fn non_approval_choice_and_yes_no_asks_expose_structured_options_inline_calls_an
         let size_err = office.msg_ask(&sender, oversized_rec).unwrap().unwrap_err();
         assert_eq!(size_err.code, org_proto::ErrorCode::TooLarge);
 
-        // 3. Single-question non-approval yes_no ask with default_value: emits inline Yes/No Calls and structured options.
+        // 3. Single-question non-approval yes_no ask with default_value and whitespace-only
+        //    recommendation: normalizes recommendation to None (and matches None on replay),
+        //    emits inline Yes/No Calls and structured options.
+        let yes_no_uuid = uuid();
+        let yes_no_params = ChatAskParams {
+            id: yes_no_uuid.clone(),
+            to: "owner".into(),
+            body: None,
+            subject: Some("Nightly run".into()),
+            recommendation: Some("   \t  ".into()),
+            questions: vec![AskQuestion {
+                id: "nightly".into(),
+                question_type: AskQuestionType::YesNo,
+                prompt: "Enable nightly run?".into(),
+                options: Vec::new(),
+                allow_multiple: false,
+                default_value: Some("yes".into()),
+                optional: false,
+            }],
+            required: false,
+            wait_ms: None,
+            hold_ms: None,
+            blocks: None,
+            approval: false,
+            addressed_to: None,
+            meta: Default::default(),
+            attachment_ids: Vec::new(),
+        };
         let yes_no_id = office
+            .msg_ask(&sender, yes_no_params.clone())
+            .unwrap()
+            .unwrap()
+            .result
+            .ask_id;
+        let mut yes_no_none_rec = yes_no_params;
+        yes_no_none_rec.recommendation = None;
+        let replayed_yes_no = office.msg_ask(&sender, yes_no_none_rec).unwrap().unwrap();
+        assert_eq!(replayed_yes_no.result.ask_id, yes_no_id);
+
+        // 3b. Approval yes_no ask with explicit recommendation keeps Approve/Deny, options: None.
+        let approval_yn_id = office
             .msg_ask(
                 &sender,
                 ChatAskParams {
                     id: uuid(),
                     to: "owner".into(),
                     body: None,
-                    subject: Some("Nightly run".into()),
-                    recommendation: None,
+                    subject: Some("Prod deploy approval".into()),
+                    recommendation: Some("All gates passed; safe to approve.".into()),
                     questions: vec![AskQuestion {
-                        id: "nightly".into(),
+                        id: "deploy".into(),
                         question_type: AskQuestionType::YesNo,
-                        prompt: "Enable nightly run?".into(),
+                        prompt: "Approve deploy?".into(),
                         options: Vec::new(),
                         allow_multiple: false,
                         default_value: Some("yes".into()),
@@ -816,7 +855,7 @@ fn non_approval_choice_and_yes_no_asks_expose_structured_options_inline_calls_an
                     wait_ms: None,
                     hold_ms: None,
                     blocks: None,
-                    approval: false,
+                    approval: true,
                     addressed_to: None,
                     meta: Default::default(),
                     attachment_ids: Vec::new(),
@@ -968,6 +1007,40 @@ fn non_approval_choice_and_yes_no_asks_expose_structured_options_inline_calls_an
             .unwrap();
         assert_eq!(multi.options, None);
         assert!(multi
+            .actions
+            .iter()
+            .all(|a| !matches!(a, Action::Call { .. })));
+
+        let approval_yn = page
+            .items
+            .iter()
+            .find(|i| i.reference.ends_with(&approval_yn_id))
+            .unwrap();
+        assert_eq!(approval_yn.kind, InboxKind::Approval);
+        assert_eq!(approval_yn.options, None);
+        assert_eq!(
+            approval_yn.recommendation.as_deref(),
+            Some("All gates passed; safe to approve.")
+        );
+        assert_eq!(call_action(approval_yn, "Approve").1["option_id"], "yes");
+        assert_eq!(call_action(approval_yn, "Deny").1["option_id"], "no");
+
+        // Past reply cutoff clears inline choice Calls, leaving only Open.
+        let choice_entry = office
+            .open_owner_inbox_entries(100)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.header.id == choice_rec_id)
+            .unwrap();
+        let cutoff = choice_entry
+            .card
+            .as_ref()
+            .unwrap()
+            .inbox_cutoff_ms(&choice_entry.header.created_at)
+            .unwrap();
+        let expired_choice = build_inbox_item(&office.info().office_id, choice_entry, cutoff);
+        assert!(expired_choice.dismissable);
+        assert!(expired_choice
             .actions
             .iter()
             .all(|a| !matches!(a, Action::Call { .. })));
