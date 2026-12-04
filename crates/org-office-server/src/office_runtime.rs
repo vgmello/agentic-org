@@ -410,6 +410,7 @@ fn run_serve_loop(
     serve::run(listener, shared, stop);
     wake_stop.store(true, Ordering::SeqCst);
     if let Some(t) = wake_thread {
+        t.thread().unpark();
         let _ = t.join();
     }
     let _ = watch_thread.join();
