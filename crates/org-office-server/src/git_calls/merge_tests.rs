@@ -78,6 +78,25 @@ fn seed_bare_origin(dir: &Path) -> (PathBuf, PathBuf) {
     (bare, seed)
 }
 
+#[test]
+fn missing_task_ref_is_refused_even_when_the_approved_commit_is_the_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, seed) = seed_bare_origin(dir.path());
+    let base = run_git(&origin, &["rev-parse", "main"]);
+    let missing = try_git(&origin, &["rev-parse", "--verify", "refs/heads/task"]);
+    assert!(!missing.status.success());
+    run_git(
+        &seed,
+        &["commit", "--allow-empty", "-m", "Unpublished change"],
+    );
+    let unpublished = run_git(&seed, &["rev-parse", "HEAD"]);
+    for head in [base, unpublished] {
+        let err = super::merge::require_reviewed_tip(None, &head).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict);
+        assert!(err.message.starts_with("head_moved"));
+    }
+}
+
 fn uuid(n: u64) -> String {
     format!("018bce83-1200-7000-8000-{n:012x}")
 }
@@ -401,6 +420,21 @@ fn review_merge_bare_repo_e2e_checks_gates_merges_cleans_up_and_replays() {
         )
         .unwrap()
         .unwrap();
+
+    let task_ref = format!("refs/heads/{}", prepared.worktree.branch);
+    run_git(&bare_origin, &["update-ref", "-d", &task_ref, &head1]);
+    let err = dispatch_merge(
+        &svc,
+        &lead_merger,
+        &ReviewMergeParams {
+            command_id: uuid(101),
+            review: rev.review.key.clone(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Conflict);
+    assert!(err.message.starts_with("head_moved"), "{err:?}");
+    assert_eq!(run_git(&bare_origin, &["rev-parse", "main"]), main_before);
 
     // Advance task branch past approved head -> Conflict("head_moved: ...").
     std::fs::write(wt.join("feature.txt"), "v2\n").unwrap();

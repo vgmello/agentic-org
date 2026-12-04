@@ -2,6 +2,7 @@
 
 pub mod findings;
 pub mod mutate;
+pub mod receipt;
 pub mod request;
 
 use org_proto::reviews::{

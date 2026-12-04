@@ -5,6 +5,8 @@
 //! Lives outside `tasks::features` so sibling domains and store adapters (`store/open/git_ops`,
 //! `office/satellite`) never reach into `tasks::features`.
 
+pub use super::features::TransitionTask;
+
 use std::collections::BTreeSet;
 
 use org_proto::attachments::{AttachmentTargetKind, TASK_ATTACHMENTS_MAX};

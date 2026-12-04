@@ -7,15 +7,16 @@ use org_proto::reviews::{
     ReviewRouteParams, ReviewRouteResult, ReviewVerdictParams, ReviewVerdictResult,
 };
 use org_proto::{ApiError, ErrorCode};
+use org_reviews::features::receipt::review_merge_fingerprint;
 use org_store::{Actor, Id, Outcome, Refusal};
 
 use crate::error::OfficeError;
 use crate::reviews::features::{decode_refusal, ReviewInspectSections};
 use crate::reviews::records::{ResolvedCodePin, ReviewEventRecord, ReviewReviewerRecord};
 use crate::store::open::review_ops::{
-    review_merge_fingerprint, ReviewCloseOp, ReviewEventsRead, ReviewFindingOpCmd,
-    ReviewInspectRead, ReviewListRead, ReviewMergeAuthorizeRead, ReviewMergeOp, ReviewRequestOp,
-    ReviewResubmitOp, ReviewReviewerRecordsRead, ReviewRouteOp, ReviewVerdictOp,
+    ReviewCloseOp, ReviewEventsRead, ReviewFindingOpCmd, ReviewInspectRead, ReviewListRead,
+    ReviewMergeAuthorizeRead, ReviewMergeOp, ReviewRequestOp, ReviewResubmitOp,
+    ReviewReviewerRecordsRead, ReviewRouteOp, ReviewVerdictOp,
 };
 use crate::store::open::{ReadOp, ReceiptById, StoreOp};
 

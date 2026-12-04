@@ -27,6 +27,13 @@ fn conflict(msg: &str) -> ApiError {
     ApiError::new(ErrorCode::Conflict, msg)
 }
 
+pub(super) fn require_reviewed_tip(branch_tip: Option<&str>, head: &str) -> Result<(), ApiError> {
+    if branch_tip != Some(head) {
+        return Err(conflict("head_moved: the task branch is missing or moved past the approved head; resubmit and re-approve"));
+    }
+    Ok(())
+}
+
 fn bad_review(msg: &str) -> ApiError {
     ApiError::new(ErrorCode::InvalidRequest, msg)
 }
@@ -155,10 +162,8 @@ impl GitService {
                     )));
                 };
                 let branch_tip = commit_of(&format!("refs/remotes/origin/{branch}"))?;
-                if commit_of(&head)?.is_none() || branch_tip.is_some_and(|t| t != head) {
-                    return Ok(Err(conflict(
-                        "head_moved: the task branch moved past the approved head; resubmit and re-approve",
-                    )));
+                if let Err(error) = require_reviewed_tip(branch_tip.as_deref(), &head) {
+                    return Ok(Err(error));
                 }
                 if is_ancestor(&head, &tip)? {
                     return Ok(Ok(tip));
@@ -225,6 +230,7 @@ impl GitService {
             .review_merge(member, params, &head, &sha, &integration, false)
             .map_err(map_office_error)??;
         self.live.record_mailbox_change();
+        self.live.record_org_changed();
 
         self.best_effort_post_merge_cleanup(
             &runner,
