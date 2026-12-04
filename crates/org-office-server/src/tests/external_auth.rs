@@ -2382,3 +2382,37 @@ fn external_byoa_agent_cannot_set_or_modify_task_routing_labels() {
     assert!(byoa_updated.task.labels.contains(&"frontend".to_owned()));
     assert!(byoa_updated.task.labels.contains(&"effort:low".to_owned()));
 }
+
+#[test]
+fn external_agent_reaches_review_calls_through_dispatch_but_not_host_administration() {
+    let w = world();
+    let (_pkcs8, _session_id, token) = signed_in(&w, "@ada");
+    let (code, out) = agent_os(&w, token_binding(&w, &w.ada, &token), &["review", "list"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["ok"], true, "{out}");
+    // Unknown reviews reach the review handler, rather than failing the external gate.
+    for args in [
+        vec!["review", "inspect", "--review", "RV-A9999"],
+        vec!["review", "diff", "--review", "RV-A9999"],
+        vec![
+            "review",
+            "verdict",
+            "--review",
+            "RV-A9999",
+            "--verdict",
+            "approve",
+            "--round",
+            "1",
+        ],
+    ] {
+        let (code, out) = agent_os(&w, token_binding(&w, &w.ada, &token), &args);
+        assert_ne!(code, 0, "{args:?}: {out}");
+        assert_eq!(out["error"]["code"], "not_found", "{args:?}: {out}");
+    }
+    // Non-collaboration methods stay refused for external sessions.
+    for args in [vec!["grant", "list"], vec!["worktree", "list"]] {
+        let (code, out) = agent_os(&w, token_binding(&w, &w.ada, &token), &args);
+        assert_ne!(code, 0, "{args:?}: {out}");
+        assert_eq!(out["error"]["code"], "not_authorized", "{args:?}: {out}");
+    }
+}
