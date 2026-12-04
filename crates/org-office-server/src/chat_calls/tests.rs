@@ -2682,3 +2682,89 @@ fn expired_mixed_default_ask_stays_open_for_recipient_reply() {
         .unwrap();
     assert_eq!(status.answer.unwrap().answers.len(), 2);
 }
+
+#[test]
+fn yes_no_accepts_explicit_custom_text_with_optional_selection() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    for (seed, selection) in [(0x516, None), (0x517, Some("yes".to_owned()))] {
+        let ask_id = uuidv7(seed);
+        let ask = sample_yes_no_ask(ask_id.clone(), "owner", 0, None);
+        assert!(matches!(
+            fx.shared.answer_for_test(&ask, &fx.hr_id, false).outcome,
+            Outcome::Result(_)
+        ));
+        let answer = org_proto::ask::ChatAnswerParams {
+            ask_id: ask_id.clone(),
+            answers: Vec::new(),
+            option_id: selection.clone(),
+            text: Some("  more context  ".into()),
+            attachment_ids: Vec::new(),
+        };
+        let req = Request::new::<org_proto::ask::ChatAnswer>(307, &answer).unwrap();
+        assert!(matches!(
+            fx.shared.answer_for_test(&req, &fx.owner_id, false).outcome,
+            Outcome::Result(_)
+        ));
+        let status = fx
+            .office
+            .inspect_ask_status(&fx.hr_id, &ask_id)
+            .unwrap()
+            .unwrap();
+        let answer = status.answer.unwrap();
+        assert_eq!(answer.option_id, selection);
+        assert_eq!(answer.text.as_deref(), Some("more context"));
+    }
+}
+
+#[test]
+fn plain_thread_replies_remain_conversation_messages_for_selectable_asks() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    for (seed, approval) in [(0x518, false), (0x519, true)] {
+        let ask_id = uuidv7(seed);
+        let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
+            .params::<org_proto::ask::ChatAsk>()
+            .unwrap();
+        params.approval = approval;
+        if !approval {
+            params.questions[0].question_type = org_proto::ask::AskQuestionType::Choice;
+            params.questions[0].options = vec![org_proto::ask::AskOption {
+                id: "a".into(),
+                label: "A".into(),
+                description: None,
+            }];
+        }
+        let ask = Request::new::<org_proto::ask::ChatAsk>(308, &params).unwrap();
+        assert!(matches!(
+            fx.shared.answer_for_test(&ask, &fx.hr_id, false).outcome,
+            Outcome::Result(_)
+        ));
+        let reply = Request::new::<org_proto::msg::MsgReply>(
+            309,
+            &org_proto::msg::MsgReplyParams {
+                id: uuidv7(seed + 16),
+                to_id: ask_id.clone(),
+                priority: None,
+                subject: None,
+                body: "Could you clarify?".into(),
+                meta: Default::default(),
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            fx.shared
+                .answer_for_test(&reply, &fx.owner_id, false)
+                .outcome,
+            Outcome::Result(_)
+        ));
+        let status = fx
+            .office
+            .inspect_ask_status(&fx.hr_id, &ask_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.status, org_proto::ask::AskStatus::Waiting);
+        assert!(status.answer.is_none());
+    }
+}

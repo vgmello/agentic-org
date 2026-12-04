@@ -62,10 +62,11 @@ fn normalize_submitted_answers(
 
 fn validate_one_answer(q: &AskQuestion, ans: &QuestionAnswer) -> Result<QuestionAnswer, Refusal> {
     match q.question_type {
-        AskQuestionType::Choice => {
+        AskQuestionType::Choice | AskQuestionType::YesNo => {
             if (ans.option_ids.is_empty()
                 && ans.text.as_deref().is_none_or(|t| t.trim().is_empty()))
-                || (!q.allow_multiple && ans.option_ids.len() > 1)
+                || ((!q.allow_multiple || q.question_type == AskQuestionType::YesNo)
+                    && ans.option_ids.len() > 1)
             {
                 return Err(refusal(
                     ErrorCode::InvalidRequest,
@@ -75,7 +76,12 @@ fn validate_one_answer(q: &AskQuestion, ans: &QuestionAnswer) -> Result<Question
             let mut dedup = BTreeSet::new();
             let mut clean_ids = Vec::new();
             for oid in &ans.option_ids {
-                if !q.options.iter().any(|o| o.id == *oid) {
+                let valid = if q.question_type == AskQuestionType::YesNo {
+                    matches!(oid.as_str(), "yes" | "no")
+                } else {
+                    q.options.iter().any(|o| o.id == *oid)
+                };
+                if !valid {
                     return Err(refusal(
                         ErrorCode::InvalidRequest,
                         format!("unknown option `{oid}` for question `{}`", q.id),
@@ -104,19 +110,6 @@ fn validate_one_answer(q: &AskQuestion, ans: &QuestionAnswer) -> Result<Question
                 question_id: q.id.clone(),
                 option_ids: clean_ids,
                 text: extra_text,
-            })
-        }
-        AskQuestionType::YesNo => {
-            if ans.option_ids.len() != 1 || !matches!(ans.option_ids[0].as_str(), "yes" | "no") {
-                return Err(refusal(
-                    ErrorCode::InvalidRequest,
-                    format!("question `{}` requires `yes` or `no`", q.id),
-                ));
-            }
-            Ok(QuestionAnswer {
-                question_id: q.id.clone(),
-                option_ids: ans.option_ids.clone(),
-                text: None,
             })
         }
         AskQuestionType::FreeText => {
@@ -164,6 +157,12 @@ pub(crate) fn validate_answer_set(
                 format!("duplicate answer for question `{}`", q.id),
             ));
         }
+        if card.approval && ans.option_ids.is_empty() {
+            return Err(refusal(
+                ErrorCode::InvalidRequest,
+                "approval requires an explicit option selection",
+            ));
+        }
         validated.insert(q.id.clone(), validate_one_answer(q, &ans)?);
     }
     let mut ordered = Vec::new();
@@ -176,6 +175,12 @@ pub(crate) fn validate_answer_set(
                 format!("question `{}` requires an answer", q.id),
             ));
         }
+    }
+    if card.approval && ordered.is_empty() {
+        return Err(refusal(
+            ErrorCode::InvalidRequest,
+            "approval requires an explicit option selection",
+        ));
     }
     let answers_bytes = serde_json::to_vec(&ordered)
         .map_err(|_| refusal(ErrorCode::InvalidRequest, "answers cannot be serialized"))?;
@@ -234,6 +239,7 @@ pub fn decide_chat_answer<E>(
     owner: &Id,
     caller: &Id,
     params: &ChatAnswerParams,
+    plain_reply: bool,
     files: &MessageFiles,
     reply_id: &str,
     org_seq: u64,
@@ -264,6 +270,16 @@ where
     }
     let card = parse_ask_card(&ask)
         .ok_or_else(|| refusal(ErrorCode::InvalidRequest, "message is not a structured ask"))?;
+    if plain_reply
+        && (card.approval
+            || card.questions.len() != 1
+            || card.questions[0].question_type != AskQuestionType::FreeText)
+    {
+        return Err(refusal(
+            ErrorCode::InvalidRequest,
+            "plain replies only answer free-text asks",
+        ));
+    }
     let employees = uow
         .view()
         .employees()
@@ -597,7 +613,9 @@ where
         .filter(|a| a.origin_office_id == here.office_id && a.kind == KIND_REQUEST)
         .ok_or_else(|| refusal(ErrorCode::NotFound, "local ask not found"))?;
     let card = parse_ask_card(&ask)
-        .filter(|c| !c.required && c.default_at.as_deref().is_some_and(|at| at <= now_utc))
+        .filter(|c| {
+            !c.required && !c.approval && c.default_at.as_deref().is_some_and(|at| at <= now_utc)
+        })
         .ok_or_else(|| refusal(ErrorCode::Conflict, "ask is not due"))?;
     if uow
         .view()
@@ -729,5 +747,43 @@ mod tests {
             validate_one_answer(&question, &answer).unwrap().option_ids,
             vec!["a"]
         );
+    }
+
+    #[test]
+    fn approval_answers_require_a_valid_selection() {
+        let question = AskQuestion {
+            id: "q".into(),
+            question_type: AskQuestionType::YesNo,
+            prompt: "Proceed?".into(),
+            options: Vec::new(),
+            allow_multiple: false,
+            optional: false,
+            default_value: None,
+        };
+        let card = AskCard {
+            questions: vec![question],
+            required: false,
+            wait_ms: 20,
+            wait_until: "".into(),
+            default_at: None,
+            addressed_to: None,
+            blocks: None,
+            approval: true,
+            options: Vec::new(),
+            default_option: None,
+        };
+        let mut answer = QuestionAnswer {
+            question_id: "q".into(),
+            option_ids: Vec::new(),
+            text: Some("note".into()),
+        };
+        assert!(validate_answer_set(&card, vec![answer.clone()]).is_err());
+        for decision in ["yes", "no"] {
+            answer.option_ids = vec![decision.into()];
+            assert_eq!(
+                validate_answer_set(&card, vec![answer.clone()]).unwrap(),
+                vec![answer.clone()]
+            );
+        }
     }
 }

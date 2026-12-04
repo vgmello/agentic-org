@@ -117,6 +117,23 @@ impl Office {
     }
 
     pub fn chat_answer(&self, caller: &str, params: ChatAnswerParams) -> Answer<AnswerCommitted> {
+        self.answer_ask(caller, params, false)
+    }
+
+    pub fn answer_plain_reply(
+        &self,
+        caller: &str,
+        params: ChatAnswerParams,
+    ) -> Answer<AnswerCommitted> {
+        self.answer_ask(caller, params, true)
+    }
+
+    fn answer_ask(
+        &self,
+        caller: &str,
+        params: ChatAnswerParams,
+        plain_reply: bool,
+    ) -> Answer<AnswerCommitted> {
         let Ok(caller_id) = parse_member_id(caller) else {
             return Ok(Err(ApiError::new(ErrorCode::NotBound, "invalid caller")));
         };
@@ -141,6 +158,7 @@ impl Office {
                     owner: self.effective_owner_for_ops(),
                     caller: caller_id,
                     params,
+                    plain_reply,
                     files: files.clone(),
                     reply_id,
                     org_seq,
