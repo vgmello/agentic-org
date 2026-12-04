@@ -71,7 +71,6 @@ pub struct ReplicationStateFile {
     /// `org-sync` work outbox (`TASK-52` #6).
     #[serde(default)]
     pub last_published_work_journal: Option<(String, u64)>,
-    #[serde(default)]
     pub quarantined_work: Vec<org_proto::federation::QuarantinedWorkEntry>,
     /// Last native messaging journal `(incarnation, ordinal)` atomically published into the
     /// durable message/relay outbox (`TASK-52` #10).
@@ -173,7 +172,6 @@ pub struct SyncStatusSnapshot {
     pub restore_pending: bool,
     pub initial_snapshot_required: bool,
     pub pending_work_count: usize,
-    #[serde(default)]
     pub quarantined_work: Vec<org_proto::federation::QuarantinedWorkEntry>,
     pub pending_message_count: usize,
 }

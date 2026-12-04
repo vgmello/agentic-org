@@ -658,3 +658,46 @@ fn quarantined_work_evicts_oldest_at_cap_and_fits_in_sync_status_frame() {
     );
     assert!(loaded.iter().all(|e| e.reason.len() <= 512));
 }
+
+#[test]
+fn quarantined_work_truncates_multibyte_utf8_fields_at_char_boundaries() {
+    use org_proto::federation::QuarantinedWorkEntry;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    // 1 ASCII byte + 4-byte emoji forces byte 128 to fall inside the 32nd emoji (bytes 125..129).
+    let long_utf8_task_id = format!("a{}", "🦀".repeat(40));
+    // 1 ASCII byte + 3-byte CJK forces byte 512 to fall inside the 171st char (bytes 511..514).
+    let long_utf8_reason = format!("b{}", "中".repeat(200));
+
+    store
+        .quarantine_work_entry("journal", 1, &long_utf8_task_id, &long_utf8_reason)
+        .unwrap();
+    let entries = store.sync_status().unwrap().quarantined_work;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].task_id.len(), 125);
+    assert_eq!(entries[0].task_id, format!("a{}", "🦀".repeat(31)));
+    assert_eq!(entries[0].reason.len(), 511);
+    assert_eq!(entries[0].reason, format!("b{}", "中".repeat(170)));
+
+    // Verify load-time truncation in core_from_file also preserves UTF-8 boundaries.
+    drop(store);
+    let state_path = replication_dir(dir.path()).join("state.v1.json");
+    let mut state = read_json(&state_path);
+    state["quarantined_work"] = serde_json::to_value(vec![QuarantinedWorkEntry {
+        ordinal: 2,
+        task_id: long_utf8_task_id,
+        reason: long_utf8_reason,
+    }])
+    .unwrap();
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+
+    let reopened = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    let loaded = reopened.sync_status().unwrap().quarantined_work;
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].ordinal, 2);
+    assert_eq!(loaded[0].task_id.len(), 125);
+    assert_eq!(loaded[0].task_id, format!("a{}", "🦀".repeat(31)));
+    assert_eq!(loaded[0].reason.len(), 511);
+    assert_eq!(loaded[0].reason, format!("b{}", "中".repeat(170)));
+}

@@ -162,7 +162,6 @@ pub struct OfficeSyncStatusResult {
     pub restore_pending: bool,
     pub initial_snapshot_required: bool,
     pub pending_work_count: usize,
-    #[serde(default)]
     pub quarantined_work: Vec<QuarantinedWorkEntry>,
     pub pending_message_count: usize,
 }
