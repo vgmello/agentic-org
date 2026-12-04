@@ -1,13 +1,43 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { viewerMemberId } from '$lib/platform/auth/viewer-member';
+import {
+	resolveExternalSessions,
+	type ExternalSessionSummary,
+	type PresenceId
+} from '$lib/platform/workspace/presence';
 import type { OrgSnapshot } from '$lib/proto';
 import {
 	chatContext,
+	withChatPresence,
 	type ChatMessage,
 	type ChatSnapshot,
+	type ChatState,
 	type LinkedChatThread
 } from '$lib/modules/messaging';
 import type { ChatAccepted, PendingMessage } from '../../types';
+
+/** Overlays live presence words and fail-closed external sessions onto the loaded chat state. */
+export function liveChatState(
+	chat: ChatSnapshot | undefined,
+	organizationId: string,
+	snapshot: OrgSnapshot,
+	presence: {
+		words(orgId: string): Readonly<Record<string, PresenceId>>;
+		externalSessions(orgId: string): Readonly<Record<string, ExternalSessionSummary>>;
+		ready(orgId: string): boolean;
+	}
+): ChatState | undefined {
+	if (!chat) return undefined;
+	return withChatPresence(
+		chat.state,
+		presence.words(organizationId),
+		resolveExternalSessions(
+			presence.externalSessions(organizationId),
+			presence.ready(organizationId),
+			snapshot.members
+		)
+	);
+}
 
 /**
  * Keeps the previous messages, read marker and senders of each listed conversation whose history
@@ -115,7 +145,8 @@ export function reconcileAcceptedMessage(
 		thread_root_id: p.thread_root_id,
 		also_in_channel: p.also_in_channel,
 		from: authorId,
-		kind: 'msg',
+		kind: p.announcementReason ? 'announcement' : 'msg',
+		...(p.announcementReason ? { reason: p.announcementReason } : {}),
 		body: p.body,
 		created_at: createdAt,
 		attachments: p.attachments,

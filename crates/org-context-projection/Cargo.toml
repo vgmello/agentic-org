@@ -1,6 +1,6 @@
 [package]
-name = "org-office-transcript"
-description = "Office-side conversation transcript discovery, redaction and carryover export."
+name = "org-context-projection"
+description = "Office-side conversation transcript discovery, redaction, and deterministic context projection (ADR-0048)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

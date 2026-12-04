@@ -59,6 +59,9 @@ impl GenericParseState {
             ("tool_call" | "tool_use", _) => self.handle_tool_call(val, ts),
             ("tool_result" | "tool_response", _) | ("", "tool") => self.handle_tool_result(val, ts),
             ("usage", _) => self.record_usage(val.get("usage").unwrap_or(val), ts),
+            ("compaction" | "compaction_summary" | "checkpoint" | "context_summary", _) => {
+                self.handle_compaction(val, ts);
+            }
             ("notice" | "system", _) | ("", "system") => self.handle_notice(val, ts),
             _ => {
                 let tag = if !kind.is_empty() {
@@ -70,6 +73,28 @@ impl GenericParseState {
                 };
                 self.push_raw(line_idx, ts, tag, &val.to_string());
             }
+        }
+    }
+
+    fn handle_compaction(&mut self, val: &Value, ts: Option<String>) {
+        let text = val
+            .get("summary")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| extract_text(val));
+        if let Some(summary) = text {
+            let mut entry = base_entry(
+                self.next_id("cmp"),
+                self.turn_index.max(1),
+                TranscriptEntryKind::Notice,
+                ts,
+                Some("system"),
+                Some(summary),
+            );
+            entry.raw_type = Some("compaction_summary".to_owned());
+            self.entries.push(entry);
         }
     }
 

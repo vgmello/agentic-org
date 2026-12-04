@@ -155,6 +155,7 @@ impl Mailbox {
                 header,
                 body: params.body,
                 meta: params.meta,
+                attachments: Vec::new(),
             },
             origin_office_id: self.office.office_id.clone(),
             origin_incarnation: self.office.incarnation.clone(),

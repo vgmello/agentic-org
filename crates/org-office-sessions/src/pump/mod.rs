@@ -36,11 +36,13 @@ mod tests;
 mod turn;
 
 use activity::settle_activity_idle;
-pub use approval::is_allow_always_eligible;
-use approval::{begin_pump_teardown, check_and_handle_stall, persist_turn_update};
+use approval::{
+    begin_pump_teardown, check_and_handle_stall, drain_expired_approvals, persist_turn_update,
+};
 pub(crate) use approval::{
     finalize_child, remove_pending_approval_locked, safe_preview, PendingApprovalEntry,
 };
+pub use approval::{is_allow_always_eligible, DEFAULT_APPROVAL_TIMEOUT};
 use commands::{
     drain_commands, enqueue_background_wakes, mark_active_permit_release_pending,
     release_active_permit,
@@ -344,11 +346,13 @@ pub(crate) struct PumpContext {
     /// The carry-over this run opens with: cleared once the opening turn's bytes are fully
     /// written to the runtime, and kept if that write fails.
     pub carryover: Option<CarryoverDelivery>,
+    /// Maximum time an unanswered tool approval waits before expiring (`doc-29` §7, `TASK-333.55`).
+    pub approval_timeout: Duration,
 }
 
-pub use org_office_transcript::delivery::CarryoverDelivery;
+pub use org_context_projection::delivery::CarryoverDelivery;
 #[cfg(test)]
-use org_office_transcript::delivery::CarryoverPart;
+use org_context_projection::delivery::CarryoverPart;
 
 impl PumpContext {
     /// The partition this run serves, for a [`FailoverRequest`].
@@ -781,6 +785,11 @@ fn drive_deadlines(
 ) {
     let now = Instant::now();
     check_permit_heartbeat(ctx, loop_state, now);
+    for ctrl in drain_expired_approvals(ctx, loop_state, now) {
+        if let Ok(outs) = session.control(ctrl, now) {
+            apply_outputs(outs, stdin, ctx, loop_state, session);
+        }
+    }
     if session.next_deadline().is_some_and(|d| now >= d) {
         let outs = session.on_tick(now);
         apply_outputs(outs, stdin, ctx, loop_state, session);

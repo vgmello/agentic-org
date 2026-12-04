@@ -107,9 +107,7 @@
 		margin: 0 0 8px;
 		color: var(--exec-muted, var(--fg-muted));
 		font-size: 0.75rem;
-		font-weight: 650;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
+		font-weight: 500;
 	}
 	.kbd-help-grp dl {
 		display: grid;

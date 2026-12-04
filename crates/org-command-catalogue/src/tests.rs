@@ -15,8 +15,8 @@ fn command_table_passes_all_org_command_contract_checks() {
     );
     assert_eq!(
         live.rows().len(),
-        152,
-        "the agent-os catalogue has 152 commands"
+        153,
+        "the agent-os catalogue has 153 commands"
     );
 }
 
@@ -154,6 +154,7 @@ fn mutation_policy_classifies_every_command_and_every_override_targets_a_live_ro
     }
     for (resource, verb) in [
         ("repo", "push"),
+        ("agent", "clear-stall"),
         ("agent", "execution-set"),
         ("agent", "approve"),
         ("agent", "revoke"),
@@ -223,5 +224,64 @@ fn mutation_policy_classifies_every_command_and_every_override_targets_a_live_ro
     assert_eq!(
         live.mutation_policy_for_call("git.push"),
         Some(MutationPolicy::ForbiddenForAgent)
+    );
+    assert_eq!(
+        live.mutation_policy_for_call("member.session_clear_stall"),
+        Some(MutationPolicy::ForbiddenForAgent)
+    );
+}
+
+#[test]
+fn clear_stall_and_recovery_next_action_schema_invariants() {
+    let live = table();
+
+    let clear_stall = live
+        .find("agent", "clear-stall")
+        .expect("agent clear-stall row");
+    assert_eq!(clear_stall.call, "member.session_clear_stall");
+    assert_eq!(
+        clear_stall.kind,
+        org_command::Kind::Write {
+            ack: org_command::Ack::Committed,
+            if_match: org_command::IfMatch::No,
+        }
+    );
+    assert!(
+        clear_stall
+            .input
+            .iter()
+            .any(|f| f.name == "member" && f.required),
+        "agent clear-stall must require --member"
+    );
+    for expected in ["employee_id", "state", "stall_locked", "recovery_required"] {
+        assert!(
+            clear_stall.output.iter().any(|f| f.name == expected),
+            "agent clear-stall output missing `{expected}`"
+        );
+    }
+
+    for (resource, verb) in [("session", "inspect"), ("agent", "inspect")] {
+        let cmd = live
+            .find(resource, verb)
+            .unwrap_or_else(|| panic!("missing `{resource} {verb}`"));
+        let next_action = cmd
+            .output
+            .iter()
+            .find(|f| f.name == "next_action")
+            .unwrap_or_else(|| panic!("`{resource} {verb}` output must document next_action"));
+        assert!(
+            !next_action.required,
+            "`{resource} {verb}` next_action must be optional"
+        );
+        assert!(matches!(next_action.ty, Type::String));
+    }
+
+    let person_inspect = live.find("person", "inspect").expect("person inspect");
+    assert!(
+        person_inspect
+            .output
+            .iter()
+            .all(|f| f.name != "next_action"),
+        "person inspect must not expose agent recovery next_action"
     );
 }

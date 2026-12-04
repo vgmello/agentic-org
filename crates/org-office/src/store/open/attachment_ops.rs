@@ -151,6 +151,39 @@ macro_rules! attachment_read {
 attachment_read!(AttachmentById(Id) => Option<AttachmentRecord> : attachment);
 attachment_read!(MessageFileById(String) => Option<BoundMessageFile> : message_file);
 
+/// Every file bound to one message (`TASK-405`), in message attachment order.
+pub struct MessageFilesForMessage(pub String);
+
+impl ReadOp for MessageFilesForMessage {
+    type Out = Vec<BoundMessageFile>;
+
+    fn read<S: TasksRead + AttachmentsRead>(self, read: &S) -> Result<Self::Out, StoreError> {
+        let Some(msg) = read.message(&self.0)? else {
+            return Ok(Vec::new());
+        };
+        let message_id = msg.id;
+        let sender = msg.sender_employee_id;
+        let msg_created_at = msg.created_at;
+        Ok(msg
+            .attachments
+            .into_iter()
+            .map(|mut file| {
+                if file.uploaded_by_employee_id.is_none() {
+                    file.uploaded_by_employee_id = sender.clone();
+                }
+                if file.created_at.is_none() {
+                    file.created_at = Some(msg_created_at.clone());
+                }
+                BoundMessageFile {
+                    message_id: message_id.clone(),
+                    file,
+                    answerer: None,
+                }
+            })
+            .collect())
+    }
+}
+
 /// One page of a target's shared attachments.
 pub struct AttachmentsForTarget {
     pub kind: AttachmentTargetKind,

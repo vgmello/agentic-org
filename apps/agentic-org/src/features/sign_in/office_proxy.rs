@@ -187,7 +187,47 @@ fn hoist(scanned: &Selectors, ctx: &mut ExecutionContext) -> Result<(), CliError
 
 /// Runs office command `words` (`<resource> <verb> ...`) for the selected office.
 pub(crate) fn run(words: Vec<String>, ctx: &mut ExecutionContext) -> Result<(), CliError> {
-    let scanned = prepare(&words, ctx)?;
+    run_with_server(words, ctx, None, None)
+}
+
+pub(crate) fn run_with_server(
+    words: Vec<String>,
+    ctx: &mut ExecutionContext,
+    server: Option<String>,
+    tls_pin: Option<String>,
+) -> Result<(), CliError> {
+    let mut scanned = prepare(&words, ctx)?;
+    if server.is_some() && scanned.server.is_some()
+        || tls_pin.is_some() && scanned.tls_pin.is_some()
+    {
+        return Err(CliError::usage("Remote selector is given more than once"));
+    }
+    scanned.server = scanned.server.or(server);
+    scanned.tls_pin = scanned.tls_pin.or(tls_pin);
+    if let Some(mut remote) = super::remote::RemoteTransport::from_selection(&scanned)? {
+        if resource_and_verb(&scanned.forwarded) == Some(("msg", "watch")) {
+            let mut check_args = scanned.forwarded.clone();
+            if ctx.modes().dry_run && !has_flag(&check_args, &["--dry-run"]) {
+                let at = command_path_len(&check_args);
+                check_args.insert(at, "--dry-run".to_owned());
+            }
+            if let MsgWatchPlan::Stream(opts) =
+                org_agent_cli::prepare_msg_watch_stream("agentic-org", &check_args, None)
+            {
+                let code = org_agent_cli::run_msg_watch_stream(
+                    &opts,
+                    &mut std::io::stdout().lock(),
+                    &mut remote,
+                );
+                return if code == 0 {
+                    Ok(())
+                } else {
+                    Err(CliError::Exited(code))
+                };
+            }
+        }
+        return execute(scanned.forwarded, ctx, &mut TransportOffice(remote));
+    }
     let (bind_workspace, hire_args) = super::hr_bind::split_bind_workspace(&scanned.forwarded)?;
     let target = crate::selection::select(scanned.instance.as_deref(), scanned.office.as_deref())?;
     let mut transport =
@@ -864,3 +904,7 @@ mod tests {
         .is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "clear_stall_tests.rs"]
+mod clear_stall_tests;
