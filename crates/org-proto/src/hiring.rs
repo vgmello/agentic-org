@@ -64,7 +64,7 @@ pub struct HireProposalWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<ExecutionTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt_markdown: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +95,25 @@ pub struct HireRequestRecord {
     pub updated_at: String,
 }
 
+/// A host-provisioned stdio MCP server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionTool {
+    pub kind: StdioToolKind,
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_subdir: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StdioToolKind {
+    StdioMcp,
+}
+
 /// Agent execution configuration returned by `agent.execution.get`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentExecutionRecord {
@@ -102,7 +121,7 @@ pub struct AgentExecutionRecord {
     pub model_profile_id: String,
     pub model_id: String,
     #[serde(default)]
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<ExecutionTool>,
     pub permission_preset: String,
     /// One of [`AGENT_EFFORT_LEVELS`]; absent when the runtime's default applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -469,8 +488,9 @@ pub struct AgentExecutionSetParams {
     pub expected_version: Option<u64>,
     pub model_profile_id: String,
     pub model_id: String,
-    #[serde(default)]
-    pub tools_config: Vec<String>,
+    /// Omit to keep the current tools. An empty list clears them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_config: Option<Vec<ExecutionTool>>,
     #[serde(default)]
     pub permission_preset: Option<String>,
     /// One of [`AGENT_EFFORT_LEVELS`]. A full replacement like the rest: absent (or `null`)

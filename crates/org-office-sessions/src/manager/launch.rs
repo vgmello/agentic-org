@@ -121,7 +121,7 @@ impl SessionManager {
             let snapshot = self.snapshot_warm_handle(emp_id)?;
             let freshness = snapshot
                 .as_ref()
-                .map(|snap| self.warm_handle_freshness(emp_id, snap));
+                .map(|snap| self.warm_handle_freshness(emp_id, snap, task_ref));
             let decision = self.decide_start_or_send(
                 emp_id,
                 snapshot.as_ref(),
@@ -214,12 +214,21 @@ impl SessionManager {
 
     /// Disk (`read_dir`) and SQLite (`list_employees`, `load_agent_execution`) checks, run
     /// with no lock held.
-    fn warm_handle_freshness(&self, emp_id: &str, snap: &WarmHandleSnapshot) -> WarmFreshness {
+    fn warm_handle_freshness(
+        &self,
+        emp_id: &str,
+        snap: &WarmHandleSnapshot,
+        task_ref: Option<&str>,
+    ) -> WarmFreshness {
         WarmFreshness {
             sandbox_topology_stale: self.sandbox_runner.is_plan_stale(
                 &self.office,
                 emp_id,
                 &snap.sandbox_plan,
+            ) || snap.sandbox_plan.task_binding_stale(
+                &self.office,
+                emp_id,
+                task_ref,
             ),
             route_stale: !snap.has_connection
                 && self
