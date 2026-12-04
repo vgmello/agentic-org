@@ -646,6 +646,23 @@ pub fn cleanup_worktree(
         ));
     }
 
+    let registrations = worktree_dir.join(admin_dir_name).join("worktrees");
+    match fs::read_dir(&registrations) {
+        Ok(mut entries) => {
+            if entries
+                .next()
+                .transpose()
+                .map_err(|e| GitError::io(&registrations, e))?
+                .is_some()
+            {
+                return Err(GitError::Conflict(
+                    "remove registered secondary worktrees before cleanup".into(),
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(GitError::io(&registrations, e)),
+    }
     verify_cleanup_refs(
         runner,
         &worktree_dir.join(admin_dir_name),

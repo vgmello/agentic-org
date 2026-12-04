@@ -426,6 +426,30 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &wt_dir,
         &["push", remote.url.as_str(), "refs/notes/commits"],
     );
+    let secondary = tmp.path().join("secondary");
+    let path = secondary.to_str().unwrap();
+    git_raw(&wt_dir, &["worktree", "add", "--detach", path]);
+    fs::write(secondary.join("draft"), "secondary edit").unwrap();
+    git_raw(&secondary, &["add", "draft"]);
+    git_raw(&secondary, &["commit", "-m", "Unpublished secondary edit"]);
+    let err = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        &created.admin_dir_name,
+        &remote,
+        &created.branch,
+        "main",
+        &head_sha,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, GitError::Conflict(message) if message.contains("secondary worktrees")));
+    assert_eq!(
+        git_raw(&secondary, &["show", "HEAD:draft"]),
+        "secondary edit"
+    );
+    git_raw(&wt_dir, &["worktree", "remove", path]);
     // An agent's Cargo build output inside its worktree is ignored, so it neither blocks the
     // cleanup nor outlives it: tearing the worktree down reclaims its `target/` too.
     let build = wt_dir.join("target/debug/deps");
