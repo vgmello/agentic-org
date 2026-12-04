@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Tooltip } from 'bits-ui';
 	import { resolve } from '$app/paths';
-	import { isBuiltInHandle } from '$lib/proto';
+	import { isBuiltInHandle, type ExternalSessionSummary } from '$lib/proto';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import X from '@lucide/svelte/icons/x';
@@ -15,6 +15,7 @@
 		parentItem,
 		directChildren,
 		teamMembers,
+		externalSessions,
 		canMove = false,
 		onClose,
 		onJumpTo,
@@ -24,19 +25,40 @@
 		parentItem: CanvasNodeData | undefined;
 		directChildren: readonly CanvasNodeData[];
 		teamMembers: readonly ChartEmployee[];
+		externalSessions?: Readonly<Record<string, ExternalSessionSummary>>;
 		canMove?: boolean;
 		onClose: () => void;
 		onJumpTo: (id: string) => void;
 		onAction?: (action: NodeAction, employee: ChartEmployee) => void;
 	} = $props();
+
+	const selectedRemote = $derived(
+		selectedData.employee ? externalSessions?.[selectedData.employee.id]?.lease_state : undefined
+	);
 </script>
 
 <aside class="org-inspector" aria-label="Selected node details">
 	<div class="org-insp-head">
 		<div class="flex min-w-0 items-center gap-2.5">
-			<Avatar name={selectedData.avatarName} size="md" />
+			{#if selectedRemote && selectedData.employee}
+				<button
+					type="button"
+					data-remote-tip={selectedData.employee.id}
+					aria-label="External hybrid session details for {selectedData.title}"
+					class="inline-flex shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+				>
+					<Avatar name={selectedData.avatarName} size="md" remote={selectedRemote} />
+				</button>
+			{:else}
+				<Avatar name={selectedData.avatarName} size="md" />
+			{/if}
 			<div class="min-w-0">
-				<h3 class="truncate text-sm font-semibold text-[var(--exec-ink)]">
+				<h3
+					data-remote-tip={selectedRemote && selectedData.employee
+						? selectedData.employee.id
+						: undefined}
+					class="truncate text-sm font-semibold text-[var(--exec-ink)]"
+				>
 					{selectedData.title}
 				</h3>
 				<p class="truncate text-xs text-[var(--exec-muted)]">{selectedData.subtitle}</p>
@@ -109,12 +131,14 @@
 				<span class="org-insp-k">Members ({teamMembers.length})</span>
 				<ul class="org-insp-members" role="list">
 					{#each teamMembers.slice(0, 8) as m (m.id)}
+						{@const memberRemote = externalSessions?.[m.id]?.lease_state}
 						<li>
 							<a
 								href={resolve(`/members/${encodeURIComponent(m.id)}` as '/')}
+								data-remote-tip={memberRemote ? m.id : undefined}
 								class="org-insp-member-link"
 							>
-								<Avatar name={m.name} size="sm" />
+								<Avatar name={m.name} size="sm" remote={memberRemote} />
 								<span class="min-w-0 flex-1 truncate">{m.name}</span>
 								<span class="text-[11px] text-[var(--exec-muted)]">
 									{m.kind === 'agent' ? 'Agent' : 'Person'}

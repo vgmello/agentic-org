@@ -1108,4 +1108,72 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(noName.who.name).toBe(ACTIVE_UUID);
 		expect(noName.title).toBe('Snoozed message from Former member');
 	});
+
+	it('decodes delivered_because=announcement on unified and snoozed Inbox items and drops unknown reasons', async () => {
+		const api = createHttpInboxApi({
+			http: {
+				read: vi.fn().mockResolvedValue(
+					ok({
+						items: [
+							{
+								ref: 'off-1:msg:ann-open',
+								source: 'mailbox',
+								kind: 'question',
+								delivered_because: 'announcement',
+								summary: 'Release ready for review',
+								state: 'open',
+								dismissable: true,
+								actions: []
+							},
+							{
+								ref: 'off-1:msg:unknown-reason',
+								source: 'mailbox',
+								kind: 'question',
+								delivered_because: 'future_reason',
+								summary: 'Plain message with unknown delivery reason',
+								state: 'open',
+								dismissable: true,
+								actions: []
+							}
+						]
+					})
+				),
+				submit: vi.fn().mockResolvedValue(
+					ok({
+						items: [
+							{
+								id: 'ann-snoozed',
+								conversation_id: 'c-general',
+								from_member_id: 'm-1',
+								from_display_name: 'Ada',
+								kind: 'announcement',
+								delivered_because: 'announcement',
+								reason: 'ready_for_review',
+								subject: 'Snoozed announcement',
+								state: 'snoozed',
+								snoozed_until: '2026-12-05T10:00:00Z'
+							}
+						]
+					})
+				)
+			}
+		});
+
+		const items = await api.list(ORG);
+		const openAnn = items.find((i) => i.id === 'off-1:msg:ann-open')!;
+		const unknownItem = items.find((i) => i.id === 'off-1:msg:unknown-reason')!;
+		const snoozedAnn = items.find((i) => i.snoozedChatMessageId === 'ann-snoozed')!;
+
+		expect(openAnn).toMatchObject({
+			source: 'Chat announcement',
+			delivered_because: 'announcement'
+		});
+		expect(unknownItem.source).toBe('Chat message');
+		expect(unknownItem.delivered_because).toBeUndefined();
+		expect(snoozedAnn).toMatchObject({
+			source: 'Chat announcement',
+			delivered_because: 'announcement',
+			state: 'snoozed'
+		});
+	});
 });

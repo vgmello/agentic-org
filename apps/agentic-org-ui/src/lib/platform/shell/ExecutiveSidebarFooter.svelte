@@ -203,9 +203,8 @@
 	.exec-nav-label {
 		font-size: var(--exec-nav-label-size);
 		line-height: 1.125rem;
-		font-weight: 650;
+		font-weight: 500;
 		letter-spacing: var(--exec-nav-label-tracking);
-		text-transform: uppercase;
 		color: var(--exec-dim);
 	}
 	.exec-sidebar-foot {

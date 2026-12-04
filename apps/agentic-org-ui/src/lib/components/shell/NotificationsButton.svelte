@@ -474,12 +474,10 @@
 		padding-top: 4px;
 	}
 	.notif-sec-hd {
-		padding: 6px 14px 4px;
+		padding: 8px 16px 4px;
 		color: var(--exec-muted, var(--fg-muted));
 		font-size: 0.75rem;
-		font-weight: 650;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
+		font-weight: 500;
 	}
 	.notif-list {
 		display: grid;

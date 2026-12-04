@@ -297,7 +297,6 @@ html[data-ui-theme='cozy'] {
 	--exec-cos-bg: var(--cozy-well);
 	--exec-cos-fade: #2c241e;
 	--exec-cos-border: var(--cozy-well-edge);
-	--exec-cos-rule: var(--tone-accent);
 
 	/* Unread rail dot */
 	--exec-nav-dot: var(--tone-warn);

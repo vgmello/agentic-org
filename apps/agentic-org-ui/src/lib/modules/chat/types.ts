@@ -1,4 +1,4 @@
-import type { AttachmentMeta } from '$lib/modules/messaging/types';
+import type { AnnouncementReason, AttachmentMeta } from '$lib/modules/messaging/types';
 
 export type {
 	AskOption,
@@ -33,6 +33,7 @@ export interface PendingMessage {
 	also_in_channel?: boolean;
 	body: string;
 	created_at?: string;
+	announcementReason?: AnnouncementReason;
 	attachments: string[];
 	attachment_ids?: readonly string[];
 	attachment_meta?: readonly AttachmentMeta[];

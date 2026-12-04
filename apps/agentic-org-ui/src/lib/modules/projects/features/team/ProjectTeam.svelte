@@ -23,7 +23,7 @@
 	);
 
 	const gutters = 'px-4 min-[640px]:px-6 min-[1024px]:px-8';
-	const h4 = 'text-xs/5 font-semibold tracking-wider uppercase text-fg-muted';
+	const h4 = 'text-xs/5 font-medium text-fg-muted';
 </script>
 
 {#snippet teamRow(t: ProjectTeamEntry, role: 'Accountable' | 'Contributor')}

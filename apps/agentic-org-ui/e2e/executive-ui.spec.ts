@@ -107,11 +107,13 @@ test('Executive UI v6 (always-on): 6 themes, Home KPIs, 3-lens Executive Brief, 
 	await expect(page.getByTestId('nav-key-hint')).toBeHidden();
 	await switchThemeViaPalette(page, 'Ocean', 'ocean');
 
-	// Capture Ocean Home canvas backgroundImage (3-orb radial gradients) before visiting interior pages
+	// Verify Ocean Home uses flat stepped navy canvas (#08101e, no dot-grid/aurora orbs) and 5px CTA radius
+	await expect(page.locator('.exec-canvas')).toHaveCSS('background-color', 'rgb(8, 16, 30)');
 	const oceanHomeCanvasBg = await page.locator('.exec-canvas').evaluate((el) => {
 		return getComputedStyle(el, '::before').backgroundImage;
 	});
-	expect(oceanHomeCanvasBg).toContain('radial-gradient');
+	expect(oceanHomeCanvasBg).toBe('none');
+	await expect(page.locator('.exec-cta').first()).toHaveCSS('border-radius', '5px');
 
 	await openOrgNav(page);
 	// Verify Workspace defaults include Insights (5 pinned) & Organization pins Teams + Settings with Processes under More
@@ -209,12 +211,11 @@ test('Executive UI v6 (always-on): 6 themes, Home KPIs, 3-lens Executive Brief, 
 	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Inbox/ }).click();
 	await expect(page).toHaveURL(/\/inbox$/);
 	await expect(page.locator('html')).toHaveAttribute('data-interior-page');
+	await expect(page.locator('.exec-canvas')).toHaveCSS('background-color', 'rgb(8, 16, 30)');
 	const oceanInteriorCanvasBg = await page.locator('.exec-canvas').evaluate((el) => {
 		return getComputedStyle(el, '::before').backgroundImage;
 	});
-	expect(oceanInteriorCanvasBg).not.toBe(oceanHomeCanvasBg);
-	expect(oceanInteriorCanvasBg).toContain('linear-gradient');
-	expect(oceanInteriorCanvasBg).not.toContain('radial-gradient');
+	expect(oceanInteriorCanvasBg).toBe('none');
 	await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
 	await expect(page.getByRole('main').getByText('waiting on you')).toBeVisible();
 	if (captureDir) {
