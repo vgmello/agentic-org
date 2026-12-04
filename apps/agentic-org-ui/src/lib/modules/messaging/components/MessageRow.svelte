@@ -54,7 +54,6 @@
 		onwithdraw,
 		onopen,
 		onretry,
-		oncheck,
 		ondismiss
 	}: {
 		message: ChatMessage;
@@ -92,7 +91,6 @@
 		onwithdraw?: (m: ChatMessage, reason: string) => Promise<void> | void;
 		onopen?: (m: ChatMessage) => void;
 		onretry?: (button: HTMLButtonElement) => void;
-		oncheck?: (button: HTMLButtonElement) => void;
 		ondismiss?: () => void;
 	} = $props();
 
@@ -149,8 +147,7 @@
 			hasReactions ||
 			(replies.length && onthread) ||
 			onopen ||
-			delivery ||
-			message.queued
+			delivery?.status === 'failed'
 	);
 </script>
 
@@ -164,7 +161,10 @@
 		onfocusout={(event) =>
 			(focusWithin =
 				event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))}
-		class="group relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 rounded-md px-2 py-2 transition-colors [@media(width<=640px)]:gap-x-[12px] [@media(width<=640px)]:px-[8px] hover:bg-surface-raised focus-within:bg-surface-raised"
+		class={[
+			'group relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 rounded-md px-2 py-2 transition-colors [@media(width<=640px)]:gap-x-[12px] [@media(width<=640px)]:px-[8px] hover:bg-surface-raised focus-within:bg-surface-raised',
+			delivery?.status === 'failed' && 'grayscale opacity-70'
+		]}
 		data-testid="message"
 		data-kind={message.kind}
 		data-id={message.id}
@@ -304,26 +304,9 @@
 					>
 				{/if}
 
-				{#if delivery?.status === 'sending' || delivery?.status === 'checking' || message.queued}
-					<p class="mt-1 text-xs/5 text-fg-muted" data-testid="sending">
-						{delivery?.status === 'checking' ? 'Checking status…' : 'Sending…'}
-					</p>
-				{:else if delivery?.status === 'unknown'}
-					<p
-						class="mt-1 text-xs/5 text-warning-text-strong"
-						role="alert"
-						data-testid="not-confirmed"
-					>
-						Delivery not confirmed
-						<button
-							type="button"
-							class="font-semibold underline"
-							onclick={(event) => oncheck?.(event.currentTarget)}>Check status</button
-						>
-					</p>
-				{:else if delivery?.status === 'failed'}
-					<p class="mt-1 text-xs/5 text-danger" role="alert" data-testid="not-delivered">
-						Not delivered: {delivery.error}
+				{#if delivery?.status === 'failed'}
+					<p class="mt-1 text-xs/5 text-fg-muted" role="alert" data-testid="not-delivered">
+						Couldn't deliver this message ·
 						<button
 							type="button"
 							class="font-semibold underline"

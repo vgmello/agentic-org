@@ -114,7 +114,7 @@
 	>
 		{#snippet undelivered()}
 			{#each pending.filter((p) => p.thread_root_id === root.id) as p (p.key)}
-				{@const message = pendingToMessage(p, ctx.actor, now)}
+				{@const message = pendingToMessage(p, ctx.actor)}
 				<MessageRow
 					{message}
 					{ctx}
@@ -123,7 +123,6 @@
 					inThread={true}
 					{officeRunning}
 					delivery={{ status: p.status, error: p.error }}
-					oncheck={() => void actions.checkStatus(p)}
 					onretry={(button) => void actions.deliver(p, true, button)}
 					ondismiss={() => onRemovePending(p.key)}
 				/>

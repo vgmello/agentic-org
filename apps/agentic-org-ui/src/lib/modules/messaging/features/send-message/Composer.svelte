@@ -465,7 +465,9 @@
 				class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
 				disabled={!canSend}
 				onclick={() => void send()}
-				><SendHorizontal aria-hidden="true" /> Send<span class="sr-only"> (⌘ Enter)</span></Button
+				><SendHorizontal aria-hidden="true" /> Send<span class="sr-only">
+					({enterSends ? 'Enter' : '⌘ Enter'})</span
+				></Button
 			>
 		</div>
 	{/if}

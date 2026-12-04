@@ -59,16 +59,16 @@ export function isTextInputTarget(field: EventTarget | null): boolean {
 	return false;
 }
 
-export function pendingToMessage(p: PendingMessage, authorId: string, now: string): ChatMessage {
+export function pendingToMessage(p: PendingMessage, authorId: string): ChatMessage {
 	return {
-		id: `pending-${p.key}`,
+		id: p.delivered_id ?? p.change_id,
 		conversation_id: p.conversation_id,
 		thread_root_id: p.thread_root_id,
 		also_in_channel: p.also_in_channel,
 		from: authorId,
 		kind: 'msg',
 		body: p.body,
-		created_at: now,
+		created_at: p.created_at,
 		attachments: p.attachments,
 		...(p.attachment_meta?.length ? { attachment_meta: p.attachment_meta } : {})
 	};

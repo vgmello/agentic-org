@@ -432,8 +432,6 @@ for (const place of ['conversation', 'thread'] as const) {
 		await composer.fill(text);
 		await composer.press('Control+Enter');
 		const failed = area.getByTestId('message').filter({ hasText: text });
-		await expect(failed.getByTestId('not-confirmed')).toBeVisible();
-		await failed.getByRole('button', { name: 'Check status', exact: true }).click();
 		await expect(failed.getByTestId('not-delivered')).toBeVisible();
 		await failed.getByRole('button', { name: 'Retry', exact: true }).click();
 		await expect(area.getByTestId('not-delivered')).toHaveCount(0);

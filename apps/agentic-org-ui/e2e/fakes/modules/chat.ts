@@ -26,7 +26,7 @@ export { chatSender, type ChatApi, type ChatDraft };
  * - `offline`: read-only from the last copy (with `copy_at` freshness)
  * - `nocopy`: offline with no copy (unavailable error with Retry)
  * - `hq`: HQ unreachable (messages to members outside this office wait as "Sending…")
- * - `fail`: send answer lost before the office got it (Check status -> not_found -> Retry sends once)
+ * - `fail`: send answer lost before the office got it (automatic status -> not_found -> Retry sends once)
  * - `lost`: office applied it but the answer was lost (Check status -> applied -> reconciles)
  * - `hr-down`: the HR lead can't run right now
  * - `error`: first snapshot fails once so Retry can be exercised

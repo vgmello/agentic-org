@@ -32,6 +32,8 @@ export interface PendingMessage {
 	thread_root_id?: string;
 	also_in_channel?: boolean;
 	body: string;
+	/** Captured once when the composer submits; never advances with the screen clock. */
+	created_at: string;
 	attachments: string[];
 	attachment_ids?: readonly string[];
 	attachment_meta?: readonly AttachmentMeta[];

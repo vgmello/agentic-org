@@ -1,5 +1,4 @@
 import { tick } from 'svelte';
-import { toast } from 'svelte-sonner';
 import { toAppError } from '$lib/proto';
 import {
 	locate,
@@ -168,7 +167,25 @@ export async function deliverPendingMessage(input: {
 	const area = (input.retryButton ?? origin)?.closest('[data-focus-scope]');
 	const place = input.focusPlace();
 	let deliveredId: string | undefined;
+	const background: { refresh?: Promise<ChatLoadResult> } = {};
+	const reload = () => (background.refresh = Promise.resolve().then(input.reload));
+	const restore = origin
+		? () =>
+				restoreTemporaryFocus(
+					origin,
+					place,
+					input.focusPlace,
+					() =>
+						area?.querySelector<HTMLElement>(
+							`[data-id="${CSS.escape(deliveredId ?? p.change_id)}"]`
+						) ?? null,
+					input.listEl
+				)
+		: undefined;
 	p.status = 'sending';
+	p.error = undefined;
+	// Retry hides its button. Focus the still-visible optimistic row while the request runs.
+	if (restore) void restore();
 	try {
 		const accepted = await input.chatApi.command(input.organizationId, {
 			method: 'msg.send',
@@ -181,35 +198,30 @@ export async function deliverPendingMessage(input: {
 			attachments: p.attachments.length ? p.attachments : undefined,
 			attachment_ids: p.attachment_ids?.length ? p.attachment_ids : undefined
 		} satisfies ChatCall);
-		deliveredId = accepted.id;
-		p.delivered_id = accepted.id;
-		// The snapshot drops the row once it holds the server copy. The office accepted the send, so a failed or
-		// superseded read (whose newer read may itself fail) is only our refresh failing: the row is delivered, never
-		// stuck on "Sending…". A finished read without the message stays unconfirmed.
-		p.status = (await input.reload()) === 'ok' ? 'unknown' : 'delivered';
+		deliveredId = accepted.id ?? p.change_id;
+		p.delivered_id = deliveredId;
+		p.status = 'delivered';
+		// Display the ACK immediately; refresh is background reconciliation, not part of delivery.
+		void reload().catch(() => {});
 	} catch (e) {
 		const error = toAppError(e);
-		if (error.code === 'unavailable') p.status = 'unknown';
-		else {
+		if (error.code === 'unavailable') {
+			await checkPendingMessageStatus({ ...input, reload });
+			deliveredId = p.delivered_id;
+		} else {
 			p.status = 'failed';
 			p.error = error.message;
 		}
 	}
-	if (origin) {
-		await restoreTemporaryFocus(
-			origin,
-			place,
-			input.focusPlace,
-			() =>
-				area?.querySelector<HTMLElement>(
-					`[data-id="${CSS.escape(deliveredId ?? `pending-${p.key}`)}"]`
-				) ?? null,
-			input.listEl
-		);
+	if (restore) {
+		await restore();
+		// A background snapshot may replace the optimistic row. Restore again only if
+		// focus was lost, never if the user moved elsewhere while waiting.
+		void background.refresh?.then(restore, restore);
 	}
 }
 
-export async function checkPendingMessageStatus(input: {
+async function checkPendingMessageStatus(input: {
 	chatApi: ChatApi;
 	organizationId: string;
 	p: PendingMessage;
@@ -221,16 +233,15 @@ export async function checkPendingMessageStatus(input: {
 	try {
 		const known = await input.chatApi.status(input.organizationId, p.change_id);
 		if (known.state === 'applied') {
-			p.delivered_id = known.accepted.id;
-			// A failed reload must not leave "Checking status…" beside the toast: the office confirmed delivery.
-			const read = await input.reload();
-			p.status = read === 'ok' ? 'unknown' : 'delivered';
-			toast.success('Delivered.');
+			p.delivered_id = known.accepted.id ?? p.change_id;
+			p.status = 'delivered';
+			void input.reload().catch(() => {});
 		} else {
 			p.status = 'failed';
 			p.error = 'the office has no record of it. Retry sends it once.';
 		}
 	} catch {
-		p.status = 'unknown';
+		p.status = 'failed';
+		p.error = 'Delivery could not be confirmed. Retry uses the same message ID.';
 	}
 }

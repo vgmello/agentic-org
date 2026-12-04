@@ -430,7 +430,7 @@ test('CHAT-17: a bridged message shows its platform, and asks to the owner and a
 });
 
 test(
-	'states: the office is not running, a message that fails reconciles via Check status and Retry, and an empty organization has a welcome card',
+	'states: the office is not running, a failed send auto-checks then offers Retry, and an empty organization has a welcome card',
 	{ tag: '@journey' },
 	async ({ page }) => {
 		await open(page, '?chat=offline');
@@ -445,11 +445,7 @@ test(
 		await visit(page, '/chat?chat=fail');
 		await go(page, 'general');
 		await send(page, 'Will this arrive?');
-		await expect(page.getByTestId('not-confirmed')).toContainText('Delivery not confirmed');
-		await page.getByRole('button', { name: 'Check status' }).click();
-		await expect(page.getByTestId('not-delivered')).toContainText(
-			'Not delivered: the office has no record of it. Retry sends it once.'
-		);
+		await expect(page.getByTestId('not-delivered')).toContainText("Couldn't deliver this message");
 		await shot(page, 'chat-delivery-failed');
 		await page.getByRole('button', { name: 'Retry' }).click();
 		await expect(page.getByTestId('not-delivered')).toHaveCount(0);
@@ -556,10 +552,11 @@ test('Step 8: ?chat=lost reconciles delivered send, ?chat=hr-down shows HR guida
 }) => {
 	await open(page, '?chat=lost');
 	await send(page, 'Lost response but delivered');
-	await expect(page.getByTestId('not-confirmed')).toBeVisible();
-	await page.getByRole('button', { name: 'Check status' }).click();
-	await expect(page.getByTestId('not-confirmed')).toHaveCount(0);
+	await expect(page.getByTestId('not-delivered')).toHaveCount(0);
 	await expect(messages(page).filter({ hasText: 'Lost response but delivered' })).toHaveCount(1);
+	await expect(
+		messages(page).filter({ hasText: 'Lost response but delivered' }).getByTestId('message-menu')
+	).toHaveCount(1);
 
 	await visit(page, '/chat?chat=hr-down');
 	await composer(page).fill('Hey @hr please help');

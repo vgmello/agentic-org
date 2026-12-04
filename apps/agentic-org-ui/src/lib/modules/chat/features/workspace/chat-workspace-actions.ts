@@ -19,11 +19,7 @@ import { toAppError } from '$lib/proto';
 import type { ChatApi, sender } from '../../api';
 import type { ChatLoadResult } from './chat-loader';
 import type { PendingMessage } from '../../types';
-import {
-	checkPendingMessageStatus,
-	deliverPendingMessage,
-	restoreTemporaryFocus
-} from './chat-workspace-helpers';
+import { deliverPendingMessage, restoreTemporaryFocus } from './chat-workspace-helpers';
 
 export interface ChatActionDeps {
 	chatApi: ChatApi;
@@ -88,14 +84,6 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			listEl: deps.getListEl
 		});
 
-	const checkStatus = (p: PendingMessage) =>
-		checkPendingMessageStatus({
-			chatApi: deps.chatApi,
-			organizationId: deps.getOrganizationId(),
-			p,
-			reload: deps.load
-		});
-
 	async function submit(
 		text: string,
 		options: {
@@ -123,6 +111,7 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			thread_root_id: thread,
 			also_in_channel: thread && options.alsoInChannel ? true : undefined,
 			body: text.trim(),
+			created_at: new Date().toISOString(),
 			attachments: options.attachments,
 			attachment_ids: options.attachmentIds?.length ? options.attachmentIds : undefined,
 			attachment_meta: options.attachmentMeta?.length ? options.attachmentMeta : undefined,
@@ -228,7 +217,6 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 	return {
 		act,
 		deliver,
-		checkStatus,
 		submit,
 		react,
 		pin,
