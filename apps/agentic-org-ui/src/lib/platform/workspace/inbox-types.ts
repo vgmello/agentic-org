@@ -1,6 +1,7 @@
 /** Shared inbox item contract used across shell data context and domain modules. */
 import type { AttachmentMeta } from '$lib/platform/http/attachments';
 import type { AskQuestion } from '$lib/platform/http/ask-questions';
+import type { DeliveredBecause } from '$lib/platform/http/delivery-reason';
 import type { PendingExternalAuthView, WorkspaceFamiliarity } from './external-auth';
 
 export type InboxKind = 'approval' | 'question' | 'decision' | 'problem';
@@ -41,6 +42,7 @@ export interface InboxItem {
 	kind: InboxKind;
 	/** The source in words: "Run approval", "Task question", "Run crashed". */
 	source: string;
+	delivered_because?: DeliveredBecause;
 	/** What it is. */
 	title: string;
 	/** Who it comes from. */

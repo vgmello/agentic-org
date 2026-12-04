@@ -24,6 +24,7 @@ pub struct BoundOffice {
     client: Option<Client>,
     /// Per-command `waiting_messages` hint returned by the most recent office RPC call.
     waiting_messages: Option<u32>,
+    last_waiting_messages: Option<u32>,
     /// Whether the caller asked for a binding ([`OfficeTransport::is_bound`]).
     bound: bool,
     /// The employee the office bound the connection to (`msg.bind`), once connected.
@@ -41,6 +42,7 @@ impl BoundOffice {
             binding,
             client: None,
             waiting_messages: None,
+            last_waiting_messages: None,
             bound,
             bound_member: None,
             workspace: None,
@@ -61,6 +63,14 @@ impl BoundOffice {
     pub fn with_binding_requested(mut self, requested: bool) -> Self {
         self.bound |= requested;
         self
+    }
+
+    pub(crate) fn external_state(&self) -> Option<&std::path::Path> {
+        self.binding.external_state.as_deref()
+    }
+
+    pub(crate) fn last_waiting_messages(&self) -> Option<u32> {
+        self.last_waiting_messages
     }
 
     fn connect_selected(&self, office_id: &str) -> Result<Client, Refusal> {
@@ -179,6 +189,7 @@ impl BoundOffice {
         F: FnMut(&mut Client) -> Result<org_client::CallOutcome<Value>, org_client::ClientError>,
     {
         self.waiting_messages = None;
+        self.last_waiting_messages = None;
         let first = {
             let client = self.client()?;
             call(client).map_err(map_client_error)
@@ -186,6 +197,7 @@ impl BoundOffice {
         match first {
             Ok(outcome) => {
                 self.waiting_messages = outcome.meta.waiting_messages;
+                self.last_waiting_messages = self.waiting_messages;
                 Ok(outcome.value)
             }
             Err(refusal)
@@ -202,6 +214,7 @@ impl BoundOffice {
                 let client = self.client()?;
                 let outcome = call(client).map_err(map_client_error)?;
                 self.waiting_messages = outcome.meta.waiting_messages;
+                self.last_waiting_messages = self.waiting_messages;
                 Ok(outcome.value)
             }
             Err(refusal) => Err(refusal),

@@ -213,7 +213,7 @@ pub(crate) fn fetch_attachment_to_path<T: OfficeTransport + ?Sized>(
         return Err(Refusal::new(
             ErrorCode::InvalidRequest,
             "Attachment `--id` must be a canonical lowercase UUIDv7.",
-            "Pass an attachment ID returned by `file upload` or `file list`.",
+            "Pass an attachment ID returned by `msg read`, `msg list`, `file upload`, or `file list`.",
         ));
     }
     let prepared = prepare_output_path(output_path, roots)?;

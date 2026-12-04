@@ -28,7 +28,6 @@
 		deriveProjectCards,
 		deriveTaskTimeBreakdown,
 		deriveUpcomingMilestones,
-		greetingForHour,
 		type BriefLens,
 		type HomeDomainData,
 		type HomeInboxState
@@ -181,7 +180,6 @@
 	const taskTime = $derived(
 		deriveTaskTimeBreakdown(workItems, ownerId, kpis.offlineOffices, domain)
 	);
-	const greeting = $derived(greetingForHour(new Date(live.nowMs).getHours()));
 	const isDayOne = $derived(
 		usableWorkItems !== undefined &&
 			hydratedInboxLoaded &&
@@ -204,34 +202,32 @@
 <svelte:head><title>{pageTitle('Home')}</title></svelte:head>
 
 <div class="home-page mx-auto flex w-full flex-col px-6 pt-3 pb-12 sm:px-8">
-	<!-- Zone 1: Executive Greeting Header -->
+	<!-- Zone 1: Executive Briefing Header -->
 	<section class="home-hero flex flex-wrap justify-between gap-4">
 		<div class="home-brief flex min-w-0 flex-col gap-1">
 			<h1 id="shell-page-title" tabindex="-1" class="home-h1 focus:outline-none">
 				{#if liveLoadError}
-					{greeting} <em class="tone-bad">Office unreachable.</em>
+					<em class="tone-bad">Office unreachable</em>
 				{:else if loading}
-					{greeting} Preparing your briefing…
+					Preparing your briefing…
 				{:else if isDayOne}
-					{greeting} <em class="tone-calm">Welcome</em> to {data.connection.organization.name}.
+					Set up {data.connection.organization.name}
 				{:else if urgentSpotlightCount > 0}
-					{greeting}
 					<em class="tone-warn">
 						{urgentSpotlightCount}
 						{urgentSpotlightCount === 1 ? 'time-sensitive decision' : 'time-sensitive decisions'}
 					</em>
-					{urgentSpotlightCount === 1 ? 'needs' : 'need'} you.
+					{urgentSpotlightCount === 1 ? 'needs' : 'need'} you
 				{:else if spotlight.length > 0}
-					{greeting}
 					<em class="tone-calm">
 						{spotlight.length}
 						{spotlight.length === 1 ? 'item' : 'items'}
 					</em>
-					waiting when you're ready.
+					waiting when you're ready
 				{:else if usableWorkItems !== undefined && hydratedInboxLoaded}
-					{greeting} <em class="tone-ok">All clear</em> across your organization.
+					<em class="tone-ok">All clear</em> across your organization
 				{:else}
-					{greeting}
+					Executive overview
 				{/if}
 			</h1>
 		</div>

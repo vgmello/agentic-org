@@ -14,6 +14,7 @@ pub mod bind;
 pub mod client;
 mod exec;
 mod login;
+pub(crate) mod notice;
 pub mod store;
 
 use std::path::{Path, PathBuf};

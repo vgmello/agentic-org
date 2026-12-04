@@ -944,7 +944,7 @@ fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progres
     // carryover parts stay bounded by frame overhead and the launch turn is left to queue next.
     let huge_objective = "O".repeat(agy_limit + 16 * 1024);
     let atts = vec!["att-huge".to_owned()];
-    let (delivery, folded) = org_office_transcript::delivery::carryover_delivery(
+    let (delivery, folded) = org_context_projection::delivery::carryover_delivery(
         make_record(doc.clone()),
         crate::sha256_hex(doc.as_bytes()),
         crate::recovery::CarryoverProgress::default(),
@@ -972,7 +972,7 @@ fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progres
     }
 
     // A small objective + attachments + task_ref folds cleanly onto the last part only.
-    let (delivery, folded) = org_office_transcript::delivery::carryover_delivery(
+    let (delivery, folded) = org_context_projection::delivery::carryover_delivery(
         make_record(doc.clone()),
         crate::sha256_hex(doc.as_bytes()),
         crate::recovery::CarryoverProgress::default(),
@@ -1003,7 +1003,7 @@ fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progres
         parts: 6,
         bytes: doc.len() as u64,
     };
-    assert!(org_office_transcript::delivery::carryover_delivery(
+    assert!(org_context_projection::delivery::carryover_delivery(
         make_record(doc.clone()),
         crate::sha256_hex(doc.as_bytes()),
         exhausted,

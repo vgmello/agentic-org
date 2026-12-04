@@ -1,8 +1,11 @@
-//! Conversation export (`TASK-391`): the latest (or named) session of an agent, rendered by
-//! the runtime-neutral carry-over renderer and redacted with the office's live secrets.
+//! Conversation export (`TASK-391`, `ADR-0048`): the latest (or named) session of an agent,
+//! rendered once per export snapshot by the runtime-neutral carry-over renderer and redacted with
+//! the office's live secrets.
 
+use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use org_agent_runtime::carryover::render_carryover;
 use org_agent_runtime::transcript::TranscriptParser;
@@ -14,6 +17,44 @@ use super::{find_parser, format_from_id, select_session};
 
 /// Most bytes read from the end of a transcript for an export (16 MiB).
 const MAX_EXPORT_READ_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum number of rendered export snapshots retained simultaneously (at most 4 x 4 MiB).
+const MAX_EXPORT_SNAPSHOTS: usize = 4;
+
+/// Bounded cache of rendered export snapshots held between paged reads, oldest first, so a live
+/// session writing new transcript lines cannot cause digest drift across parts (`TASK-433.1`).
+#[derive(Debug, Default)]
+pub struct ExportSnapshotCache {
+    entries: Mutex<VecDeque<(String, Arc<RenderedConversation>)>>,
+}
+
+impl ExportSnapshotCache {
+    /// Looks up a previously rendered snapshot for `(employee_id, digest)`.
+    pub fn get(&self, employee_id: &str, digest: &str) -> Option<Arc<RenderedConversation>> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .find(|(emp, doc)| emp == employee_id && doc.digest == digest)
+            .map(|(_, doc)| Arc::clone(doc))
+    }
+
+    /// Refreshes or inserts `rendered` as the newest snapshot for `employee_id`, evicting the
+    /// oldest cached snapshot when full.
+    pub fn retain(&self, employee_id: &str, rendered: Arc<RenderedConversation>) {
+        let mut guard = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        guard.retain(|(emp, doc)| !(emp == employee_id && doc.digest == rendered.digest));
+        if guard.len() == MAX_EXPORT_SNAPSHOTS {
+            guard.pop_front();
+        }
+        guard.push_back((employee_id.to_owned(), rendered));
+    }
+
+    /// Removes a specific `(employee_id, digest)` snapshot if present.
+    pub fn remove(&self, employee_id: &str, digest: &str) {
+        let mut guard = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        guard.retain(|(emp, doc)| !(emp == employee_id && doc.digest == digest));
+    }
+}
 
 /// An agent's conversation rendered once for one export; every part is cut from it, so a
 /// session still writing its transcript cannot change the document between parts.
@@ -98,4 +139,34 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
             let _ = write!(out, "{b:02x}");
             out
         })
+}
+
+#[cfg(test)]
+mod snapshot_cache_tests {
+    use super::*;
+
+    fn rendered(digest: &str) -> Arc<RenderedConversation> {
+        Arc::new(RenderedConversation {
+            document: format!("doc-{digest}"),
+            digest: digest.to_owned(),
+            turns: 1,
+            dropped_turns: 0,
+            format: TranscriptFormat::Codex,
+        })
+    }
+
+    #[test]
+    fn snapshot_cache_retains_most_recent_four_and_scopes_by_employee() {
+        let cache = ExportSnapshotCache::default();
+        for i in 0..5 {
+            cache.retain("emp-a", rendered(&format!("d{i}")));
+        }
+        assert!(cache.get("emp-a", "d0").is_none());
+        for i in 1..5 {
+            assert!(cache.get("emp-a", &format!("d{i}")).is_some());
+        }
+        assert!(cache.get("emp-b", "d4").is_none());
+        cache.remove("emp-a", "d4");
+        assert!(cache.get("emp-a", "d4").is_none());
+    }
 }

@@ -247,7 +247,6 @@ html[data-ui-theme='graphite'] {
 	--exec-cos-bg: var(--graphite-canvas);
 	--exec-cos-fade: var(--graphite-canvas);
 	--exec-cos-border: #35373d;
-	--exec-cos-rule: var(--tone-accent);
 	--exec-lens-on-bg: var(--graphite-active);
 	--exec-lens-on-ink: #f1f1f3;
 	--exec-lens-on-shadow: none;

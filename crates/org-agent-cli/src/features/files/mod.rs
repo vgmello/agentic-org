@@ -21,7 +21,7 @@ pub(crate) const DOMAIN: Domain = Domain {
     commands: org_command_catalogue::files::ALL,
     resources: &[(
         "file",
-        "uploading, rendering to PDF, listing, inspecting, fetching, and updating org, project, task, or private files.",
+        "uploading, rendering to PDF, listing, inspecting, fetching, and updating org, project, task, message, or private files.",
     )],
     cues: &[handlers::CUES],
     dispatch,

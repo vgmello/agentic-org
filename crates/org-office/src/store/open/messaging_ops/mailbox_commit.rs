@@ -64,6 +64,11 @@ pub(super) fn stored_from_records(
             header,
             body: msg.body_markdown.clone(),
             meta: msg.metadata.clone(),
+            attachments: crate::messaging::files::metas(
+                &msg.attachments,
+                &msg.created_at,
+                msg.sender_employee_id.as_ref(),
+            ),
         },
         origin_office_id: msg.origin_office_id.as_str().to_owned(),
         origin_incarnation: msg.origin_incarnation.clone(),

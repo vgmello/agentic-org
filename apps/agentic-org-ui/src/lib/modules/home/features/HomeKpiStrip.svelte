@@ -99,7 +99,7 @@
 		index={0}
 	>
 		{#snippet icon()}
-			<Folder class="size-3.5 text-[var(--exec-accent-ink)]" aria-hidden="true" />
+			<Folder class="size-3.5" aria-hidden="true" />
 		{/snippet}
 		{#snippet hero()}
 			<div class="flex items-baseline justify-between gap-2">
@@ -191,7 +191,7 @@
 		index={1}
 	>
 		{#snippet icon()}
-			<CheckCircle2 class="size-3.5 text-[var(--exec-ok)]" aria-hidden="true" />
+			<CheckCircle2 class="size-3.5" aria-hidden="true" />
 		{/snippet}
 		{#snippet hero()}
 			<div class="flex items-end justify-between gap-2">
@@ -273,7 +273,7 @@
 		index={2}
 	>
 		{#snippet icon()}
-			<Users class="size-3.5 text-[var(--exec-accent-ink)]" aria-hidden="true" />
+			<Users class="size-3.5" aria-hidden="true" />
 		{/snippet}
 		{#snippet hero()}
 			<div class="flex items-baseline justify-between gap-2">
@@ -365,7 +365,7 @@
 		index={3}
 	>
 		{#snippet icon()}
-			<DollarSign class="size-3.5 text-[var(--exec-warn)]" aria-hidden="true" />
+			<DollarSign class="size-3.5" aria-hidden="true" />
 		{/snippet}
 		{#snippet hero()}
 			<div class="flex items-baseline justify-between gap-2">

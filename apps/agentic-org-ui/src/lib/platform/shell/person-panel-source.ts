@@ -1,5 +1,6 @@
 import { membersApi } from '$lib/modules/members/api';
 import { memberPresence } from '$lib/platform/auth/presence-api';
+import { resolveExternalSessions } from '$lib/platform/workspace/presence';
 import { PRESENCE, headerPresence, kindWord, presenceLabel } from '$lib/modules/members/present';
 import type { MemberProfile } from '$lib/modules/members/types';
 import { workItemsApi } from '$lib/modules/workitems/api';
@@ -223,6 +224,14 @@ export function createPersonPanelDataSource(
 		currentTask(organizationId, memberId) {
 			const key = memberPresence.tasks(organizationId)[memberId];
 			return key ? { key, href: taskHref(key) } : undefined;
+		},
+		externalSession(organizationId, memberId) {
+			const sessions = resolveExternalSessions(
+				memberPresence.externalSessions(organizationId),
+				memberPresence.ready(organizationId),
+				getContext?.()?.snapshot?.members
+			);
+			return sessions[memberId];
 		}
 	};
 }

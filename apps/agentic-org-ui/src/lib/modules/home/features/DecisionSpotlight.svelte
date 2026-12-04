@@ -397,9 +397,7 @@
 		box-shadow: var(--exec-panel-shadow-hover);
 	}
 	.spot-panel.is-pulse {
-		box-shadow:
-			inset 0 0 0 1.5px var(--tone-accent),
-			var(--exec-panel-shadow-hover);
+		box-shadow: inset 0 0 0 1.5px var(--tone-accent-ring);
 	}
 	@media (min-width: 640px) {
 		.spot-panel {

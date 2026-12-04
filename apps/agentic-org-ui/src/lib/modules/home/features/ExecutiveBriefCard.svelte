@@ -9,8 +9,8 @@
 	import Clipboard from '@lucide/svelte/icons/clipboard';
 	import Clock from '@lucide/svelte/icons/clock';
 	import FileCheck from '@lucide/svelte/icons/file-check';
+	import FileText from '@lucide/svelte/icons/file-text';
 	import List from '@lucide/svelte/icons/list';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import type { BriefLens, CatchUpRow, ExecutiveBrief } from '$lib/modules/home/model';
 	import { openPersonOnClick } from '$lib/platform/workspace/person-panel.svelte';
 	import BriefHighlights from './BriefHighlights.svelte';
@@ -163,7 +163,7 @@
 					class="exec-cos-mark inline-flex size-7 shrink-0 items-center justify-center rounded-[7px]"
 					aria-hidden="true"
 				>
-					<Sparkles class="size-3.5" />
+					<FileText class="size-3.5" />
 				</span>
 				<span class="flex min-w-0 flex-col leading-tight">
 					<span class="truncate text-sm font-semibold text-[var(--exec-ink)]">{sigName}</span>
