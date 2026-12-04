@@ -849,7 +849,7 @@ fn non_approval_choice_and_yes_no_asks_expose_structured_options_inline_calls_an
                         prompt: "Approve deploy?".into(),
                         options: Vec::new(),
                         allow_multiple: false,
-                        default_value: Some("yes".into()),
+                        default_value: None,
                         optional: false,
                     }],
                     required: false,

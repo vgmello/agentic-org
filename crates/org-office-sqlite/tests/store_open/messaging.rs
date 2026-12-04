@@ -1898,6 +1898,7 @@ fn default_selection_and_commit_agree_across_engines() {
                         to: "owner".into(),
                         body: None,
                         subject: None,
+                        recommendation: None,
                         questions: vec![AskQuestion {
                             id: "q".into(),
                             question_type: AskQuestionType::YesNo,

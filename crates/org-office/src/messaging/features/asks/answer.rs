@@ -738,6 +738,7 @@ mod tests {
             approval: true,
             options: Vec::new(),
             default_option: None,
+            recommendation: None,
         };
         let mut answer = QuestionAnswer {
             question_id: "q".into(),
