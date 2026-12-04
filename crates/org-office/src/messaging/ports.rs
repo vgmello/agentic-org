@@ -359,6 +359,7 @@ pub trait MessagingRead: ProjectsRead {
         owner: &Id,
         from: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<UnreadPeek, EngineError>;
     fn read_marker(
