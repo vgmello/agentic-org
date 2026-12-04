@@ -510,3 +510,75 @@ fn adapter_declared_auth_and_exact_agent_os_context_and_probe_config_dir_switche
     .expect("prepare_with_auth accepts adapter-declared auth variable");
     assert!(root.join("must-not-write").exists());
 }
+
+#[test]
+fn prepare_with_auth_and_sandbox_validates_runtime_path_and_gates_outer_sandbox() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let make_env = || {
+        Environment::new(
+            SearchPath::new(
+                Path::new("/usr/bin"),
+                "/bin".as_ref(),
+                std::slice::from_ref(&root),
+            )
+            .unwrap(),
+            &[],
+        )
+        .unwrap()
+    };
+    let mut random = [0u8; 16];
+    fs::File::open("/dev/urandom")
+        .unwrap()
+        .read_exact(&mut random)
+        .unwrap();
+    let mark =
+        SessionMark::new(format!("outer-test-{:032x}", u128::from_ne_bytes(random))).unwrap();
+    let cfg = org_platform::confinement::OuterSandboxConfig {
+        writable_roots: vec![root.clone()],
+        deny_write: Vec::new(),
+        deny_read: Vec::new(),
+        cwd: root.clone(),
+    };
+
+    // Mismatched executable is always refused before wrapping or writing files.
+    let mut mismatched = plan(&root);
+    mismatched.program = PathBuf::from("/bin/sh");
+    mismatched
+        .files
+        .push(file("must-not-write-mismatch", b"no"));
+    let err = runtime::prepare_with_auth_and_sandbox(
+        mismatched,
+        &context(&root),
+        make_env(),
+        &[],
+        Some(&cfg),
+        mark.clone(),
+    )
+    .err()
+    .expect("mismatched program must fail");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(!root.join("must-not-write-mismatch").exists());
+
+    // On hosts without outer OS sandbox support, supplying a config fails closed before writing files.
+    let mut matching = plan(&root);
+    matching.files.push(file("outer-sandbox-planned", b"ok"));
+    let res = runtime::prepare_with_auth_and_sandbox(
+        matching,
+        &context(&root),
+        make_env(),
+        &[],
+        Some(&cfg),
+        mark,
+    );
+    if org_platform::confinement::outer_sandbox_available() {
+        assert!(res.is_ok(), "expected outer OS sandbox wrap to succeed");
+        assert!(root.join("outer-sandbox-planned").exists());
+    } else {
+        assert!(
+            res.is_err(),
+            "expected outer OS sandbox to fail closed when unsupported"
+        );
+        assert!(!root.join("outer-sandbox-planned").exists());
+    }
+}

@@ -457,6 +457,7 @@ impl SessionManager {
             model_supports_vision,
             allow_host_auth,
             sandbox_plan,
+            outer_sandbox,
             connection_id,
             route_digest,
             oauth_expires_at_ms,
@@ -513,13 +514,20 @@ impl SessionManager {
         })?;
         let mark = SessionMark::new(mark_str.clone())
             .map_err(|_| ApiError::new(ErrorCode::StorageError, "invalid session mark"))?;
-        let launch = org_supervise::runtime::prepare_with_auth(plan, &ctx, env, &auth_env, mark)
-            .map_err(|_| {
-                ApiError::new(
-                    ErrorCode::Unavailable,
-                    "failed to prepare supervised session",
-                )
-            })?;
+        let launch = org_supervise::runtime::prepare_with_auth_and_sandbox(
+            plan,
+            &ctx,
+            env,
+            &auth_env,
+            outer_sandbox.as_ref(),
+            mark,
+        )
+        .map_err(|_| {
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "failed to prepare supervised session",
+            )
+        })?;
         let persisted_stalls = self
             .store
             .read_active_turn(&emp_id)
