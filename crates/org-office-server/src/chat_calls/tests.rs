@@ -4,7 +4,7 @@
 
 use std::io::{BufReader, Cursor};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,24 @@ fn uuidv7(seed: u16) -> String {
     )
 }
 
+struct TestClock(AtomicU64);
+
+impl TestClock {
+    fn new() -> Self {
+        Self(AtomicU64::new(1_700_000_000_000))
+    }
+
+    fn advance(&self, ms: u64) {
+        self.0.fetch_add(ms, Ordering::Relaxed);
+    }
+}
+
+impl org_store::Clock for TestClock {
+    fn now(&self) -> org_store::Timestamp {
+        org_store::Timestamp(self.0.load(Ordering::Relaxed))
+    }
+}
+
 struct LiveOfficeFixture {
     _dir: tempfile::TempDir,
     socket: std::path::PathBuf,
@@ -59,11 +77,16 @@ struct LiveOfficeFixture {
 
 impl LiveOfficeFixture {
     fn start() -> Self {
+        Self::start_with_clock(Arc::new(TestClock::new()))
+    }
+
+    fn start_with_clock(clock: Arc<dyn org_store::Clock>) -> Self {
         let dir = tempfile::Builder::new().prefix("b6").tempdir().unwrap();
         let socket = dir.path().join("office.sock");
-        let office = Arc::new(Office::for_test(TestOffice::sqlite(
-            org_office_sqlite::sqlite_backend(),
-        )));
+        let office = Arc::new(Office::for_test_with_clock(
+            TestOffice::sqlite(org_office_sqlite::sqlite_backend()),
+            clock,
+        ));
         let info = office.info().clone();
         let owner_id = office.owner_member_id().to_owned();
         let snap = office.org_snapshot().unwrap();
@@ -2498,7 +2521,8 @@ mod session_controls;
 #[test]
 fn expired_default_reply_closes_ask_and_wakes_once() {
     let _spawn = crate::transfer::tests::without_process_spawn();
-    let fx = LiveOfficeFixture::start();
+    let clock = Arc::new(TestClock::new());
+    let fx = LiveOfficeFixture::start_with_clock(clock.clone());
     fx.sessions.set_budget_hold(Some("inspect".into()));
     let ask_id = uuidv7(0x510);
     let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
@@ -2532,7 +2556,7 @@ fn expired_default_reply_closes_ask_and_wakes_once() {
         Outcome::Result(_)
     ));
 
-    std::thread::sleep(Duration::from_millis(50));
+    clock.advance(50);
     fx.chat.sweep_default_asks();
     for id in [&required_id, &no_default_id] {
         let status = fx
@@ -2652,7 +2676,8 @@ fn choice_ask_accepts_custom_reply_and_selected_option_with_note() {
 #[test]
 fn expired_mixed_default_ask_stays_open_for_recipient_reply() {
     let _spawn = crate::transfer::tests::without_process_spawn();
-    let fx = LiveOfficeFixture::start();
+    let clock = Arc::new(TestClock::new());
+    let fx = LiveOfficeFixture::start_with_clock(clock.clone());
     let ask_id = uuidv7(0x515);
     let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
         .params::<org_proto::ask::ChatAsk>()
@@ -2670,7 +2695,7 @@ fn expired_mixed_default_ask_stays_open_for_recipient_reply() {
             .outcome,
         Outcome::Result(_)
     ));
-    std::thread::sleep(Duration::from_millis(50));
+    clock.advance(50);
     fx.chat.sweep_default_asks();
     let status = fx
         .office
