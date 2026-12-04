@@ -82,3 +82,36 @@ fn host_hello_checks_both_range_edges_and_malformed_params_before_version_lock()
 
 #[path = "tests/policy.rs"]
 mod policy;
+
+#[test]
+fn held_poll_worker_answers_panicking_handler_and_serves_next_request() {
+    let (writer, reader) = UnixStream::pair().unwrap();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let writer = Mutex::new(writer);
+    let mut reader = std::io::BufReader::new(reader);
+    std::thread::scope(|scope| {
+        let mut pool = RequestPool::new("test-held-poll", 1, 1);
+        for id in [7, 8] {
+            let request = serde_json::from_value(serde_json::json!({
+                "id": id, "method": "chat.events_poll", "params": {"wait_ms": 1}
+            }))
+            .unwrap();
+            pool.submit(scope, request, &writer, |request| {
+                assert_ne!(request.id, 7, "injected handler panic");
+                Response::ok::<Hello>(request.id, &context().hello).unwrap()
+            })
+            .unwrap();
+            let response = frame::read_message::<serde_json::Value>(&mut reader)
+                .unwrap()
+                .unwrap();
+            assert_eq!(response["id"], id);
+            if id == 7 {
+                assert_eq!(response["error"]["code"], "storage_error");
+            } else {
+                assert_eq!(response["result"]["api_version"], 2);
+            }
+        }
+    });
+}

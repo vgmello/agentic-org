@@ -157,7 +157,8 @@ impl RequestPool {
         &mut self,
         scope: &'scope std::thread::Scope<'scope, 'env>,
         request: Request,
-        handle: impl Fn(Request) + Send + 'scope,
+        out: &'scope Mutex<UnixStream>,
+        handle: impl Fn(&Request) -> Response + Send + 'scope,
     ) -> Result<(), u64> {
         let id = request.id;
         let active = self.outstanding.fetch_add(1, Ordering::SeqCst);
@@ -176,8 +177,10 @@ impl RequestPool {
                     let _slot = RequestSlot {
                         active: &outstanding,
                     };
-                    let _ =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(request)));
+                    let response =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&request)))
+                            .unwrap_or_else(|_| internal(request.id));
+                    let _ = send(out, request.id, &response, Timing::default());
                 })
                 .is_err()
             {
@@ -245,19 +248,11 @@ fn serve_with_dispatch(
                 }
             } else {
                 let result = if is_blocking_events_poll(&request) {
-                    polls.submit(scope, request, |request| {
-                        let response = answer_held_poll(&request, shared, context, &channel_stop);
-                        let _ = send(&out, request.id, &response, Timing::default());
+                    polls.submit(scope, request, &out, |request| {
+                        answer_held_poll(request, shared, context, &channel_stop)
                     })
                 } else {
-                    ordinary.submit(scope, request, |request| {
-                        let response =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                answer(&request)
-                            }))
-                            .unwrap_or_else(|_| internal(request.id));
-                        let _ = send(&out, request.id, &response, Timing::default());
-                    })
+                    ordinary.submit(scope, request, &out, &answer)
                 };
                 match result {
                     Ok(()) => continue,
