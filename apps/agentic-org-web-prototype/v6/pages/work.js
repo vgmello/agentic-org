@@ -400,7 +400,27 @@ function workRow(w, isSubtask = false, hideOwner = false) {
 }
 /* One rule for the Needs you filter, the card's amber signal and its badge */
 const showsNeedsYou = needsMe;
-const WORK_STATUS_ORDER = ["Blocked", "Draft", ...ALL_STATUSES.filter((status) => status !== "Blocked")];
+const WORK_STATUS_RANK = [
+  "Blocked",
+  "In progress",
+  "To do",
+  "Draft",
+  "Scoped",
+  "Rowan is scoping",
+  "Triaged",
+  "New",
+  "Not routed",
+  "Done",
+  "Fixed",
+  "Approved",
+  "Closed",
+  "Declined",
+];
+const WORK_STATUS_ORDER = [...new Set([...WORK_STATUS_RANK, ...ALL_STATUSES])];
+const workStatusRank = (status) => {
+  const idx = WORK_STATUS_ORDER.indexOf(status);
+  return idx === -1 ? WORK_STATUS_ORDER.length : idx;
+};
 function workGroups(items, field) {
   const groups = new Map();
   for (const item of items) {
@@ -1527,7 +1547,10 @@ function workFilteredItems(archivedOnly = false) {
 function sortWorkItems(items, sortKey = S.workSort, order = S.workOrder) {
   const descending = order === "desc";
   const read = { title: (w) => w.title, priority: (w) => -boardRank(w), eta: (w) => w.etaHours }[sortKey];
-  if (!read) return descending ? [...items].reverse() : items;
+  if (!read) {
+    const ordered = [...items].sort((left, right) => workStatusRank(left.status) - workStatusRank(right.status));
+    return descending ? ordered.reverse() : ordered;
+  }
   return [...items].sort((left, right) => {
     const a = read(left), b = read(right);
     if (a == null || b == null) return Number(a == null) - Number(b == null);
