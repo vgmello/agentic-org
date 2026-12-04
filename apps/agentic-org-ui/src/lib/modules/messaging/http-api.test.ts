@@ -1861,6 +1861,9 @@ describe('createHttpChatApi lazy history, 1-RTT parallel fetch, and SWR cache (T
 				expect.objectContaining({ id: DM_FORMER_UUID, name: 'Noor Former', former: true })
 			])
 		);
+		const activeOwner = snap.directory?.find((d) => d.id === 'owner-1');
+		expect(activeOwner).toMatchObject({ id: 'owner-1', name: 'Owner' });
+		expect(activeOwner?.former).toBeUndefined();
 		expect(snap.directory?.some((d) => d.id === OTHER_UUID)).toBe(false);
 	});
 });

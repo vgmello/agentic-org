@@ -216,7 +216,7 @@ function extractActiveMembers(raw: unknown): { members: string[]; directory: Dir
 				kind: 'agent',
 				name: displayName,
 				handle: displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || id,
-				former: true
+				...(rec?.former === true ? { former: true } : {})
 			});
 		}
 	}

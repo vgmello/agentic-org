@@ -194,7 +194,10 @@ fn build_approval_inbox_item(
     } else {
         safe_tool.as_str()
     };
-    let safe_name = sanitize_single_line_display(member.map_or("Agent", |m| m.name.as_str()));
+    let safe_name = sanitize_single_line_display(&org_redact::redact_text(
+        member.map_or("Agent", |m| m.name.as_str()),
+        &[],
+    ));
     let employee_name = if safe_name.is_empty() {
         "Agent"
     } else {

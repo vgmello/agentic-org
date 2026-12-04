@@ -188,7 +188,13 @@ export function mergeAndCollectMessages(
 			if (matched) readAt[convId] = matched.created_at;
 			else if (entry.readAt) readAt[convId] = entry.readAt;
 		}
-		for (const sender of entry.directory) dirMap.set(sender.id, sender);
+		for (const sender of entry.directory) {
+			const existing = dirMap.get(sender.id);
+			dirMap.set(
+				sender.id,
+				existing && !existing.former ? { ...sender, former: undefined } : sender
+			);
+		}
 	}
 
 	return { messages, maxSeq, directory: dirMap.size ? [...dirMap.values()] : undefined };
