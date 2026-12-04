@@ -802,9 +802,11 @@ use org_office_launch::FirstLine;
 mod inbox_hint;
 
 /// Run on a Linux host that permits unprivileged user and network namespaces.
-#[cfg(target_os = "linux")]
 #[test]
 fn confined_mcp_reads_only_mounted_workspace_and_has_private_network() {
+    if !org_platform::confinement::mcp_uses_bubblewrap() {
+        return;
+    }
     let probe = std::process::Command::new("/usr/bin/bwrap")
         .args([
             "--unshare-all",

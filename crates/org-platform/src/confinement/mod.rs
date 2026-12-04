@@ -313,6 +313,19 @@ pub fn mcp_tool_roots() -> &'static [&'static str] {
     return &[];
 }
 
+/// Whether the native stdio MCP isolation mechanism is bubblewrap.
+pub fn mcp_uses_bubblewrap() -> bool {
+    cfg!(target_os = "linux")
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn exec_confined_mcp(_: &[&std::ffi::OsStr]) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "MCP confinement unavailable",
+    ))
+}
+
 /// Whether the local OS has a supported MCP wrapper installed. A denied namespace
 /// operation still fails closed at process startup.
 pub fn mcp_wrapper_available() -> bool {
