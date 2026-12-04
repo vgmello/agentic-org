@@ -49,8 +49,6 @@ fn seed_provider_and_profile(office: &Office, owner: &str) {
         1,
         &ProviderConnectionCreateParams {
             command_id: office.mint_id().to_string(),
-            connection_id: office.mint_id().to_string(),
-            default_profile_id: office.mint_id().to_string(),
             key: "copilot-conn".into(),
             name: "Copilot Conn".into(),
             provider_type: "anthropic".into(),

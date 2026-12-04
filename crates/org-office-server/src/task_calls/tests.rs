@@ -1433,14 +1433,10 @@ fn task_routing_labels_require_active_person_with_verified_grant() {
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
     // Hire an active managed agent.
-    let conn_id = uuid(300);
-    let prof_id = uuid(301);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: uuid(302),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "claude-authz".into(),
             name: "Claude Authz".into(),
             provider_type: "anthropic".into(),
@@ -1452,13 +1448,12 @@ fn task_routing_labels_require_active_person_with_verified_grant() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
     let agent_id = uuid(303);
     let hire_req = Request::new::<HrHire>(
         2,
@@ -1717,14 +1712,10 @@ fn legacy_task_with_malformed_routing_label_still_wakes_assignee_with_default_ov
     let owner = office.owner_member_id().to_owned();
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let conn_id = uuid(400);
-    let prof_id = uuid(401);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: uuid(402),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "claude-legacy".into(),
             name: "Claude Legacy".into(),
             provider_type: "anthropic".into(),
@@ -1736,13 +1727,12 @@ fn legacy_task_with_malformed_routing_label_still_wakes_assignee_with_default_ov
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
     let agent_id = uuid(403);
     let hire_req = Request::new::<HrHire>(
         2,
@@ -1856,14 +1846,10 @@ fn routing_label_update_fails_closed_on_future_revision_or_missing_task() {
     let owner = office.owner_member_id().to_owned();
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let conn_id = uuid(500);
-    let prof_id = uuid(501);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: uuid(502),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "claude-toctou".into(),
             name: "Claude TOCTOU".into(),
             provider_type: "anthropic".into(),
@@ -1875,13 +1861,12 @@ fn routing_label_update_fails_closed_on_future_revision_or_missing_task() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
 
     let agent_id = uuid(503);
     let hire_req = Request::new::<HrHire>(

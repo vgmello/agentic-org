@@ -4,10 +4,10 @@
 // runtime signs in on the office host.
 //
 // Idempotency (docs/architecture/identity-and-idempotency.md): one command ID per user action, kept for every retry
-// of an unconfirmed submit. The office returns the created connection's id.
-// shortcut: the wire still requires client-chosen connection_id/default_profile_id; remove when the backend mints them (TASK-421, raised with @backend-lead).
+// of an unconfirmed submit. The office mints and returns `connection_id` and `default_profile_id`.
 //
-// Validation mirrors `check_provider_fields` in crates/org-office/src/organization/features/agent_lifecycle.rs.
+// Validation mirrors `check_provider_fields` in crates/org-office/src/organization/features/agent_lifecycle.rs
+// (`key` and `name` use the single canonical `records::is_line` rule).
 import { newId } from '$lib/modules/organization/commands';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { GatewayReply } from '$lib/platform/http/gateway-errors';
@@ -98,12 +98,6 @@ const isLine = (text: string) => {
 const MAX_TURNS = 1000;
 const LINE_PROBLEM = `Use a single line of at most ${MAX_TEXT_CHARS} characters.`;
 
-interface Attempt {
-	commandId: string;
-	connectionId: string;
-	profileId: string;
-}
-
 export class ProviderWizard {
 	step = $state<WizardStep>('provider');
 	status = $state<WizardStatus>('editing');
@@ -122,7 +116,7 @@ export class ProviderWizard {
 
 	#deps: ProviderWizardDeps;
 	#organizationId: () => string;
-	#attempt: Attempt | undefined;
+	#commandId: string | undefined;
 	#request: AbortController | undefined;
 	#stopSessionEnd: () => void;
 
@@ -134,7 +128,7 @@ export class ProviderWizard {
 
 	/** The idempotency key of the submit in progress or awaiting a retry; none before a submit or after it ended. */
 	get commandId(): string | undefined {
-		return this.#attempt?.commandId;
+		return this.#commandId;
 	}
 
 	get stepIndex(): number {
@@ -171,11 +165,7 @@ export class ProviderWizard {
 		this.#request?.abort();
 		const request = new AbortController();
 		this.#request = request;
-		const attempt = (this.#attempt ??= {
-			commandId: this.#deps.newId(),
-			connectionId: this.#deps.newId(),
-			profileId: this.#deps.newId()
-		});
+		const commandId = (this.#commandId ??= this.#deps.newId());
 		this.status = 'submitting';
 		this.formError = undefined;
 		this.fieldErrors = {};
@@ -183,7 +173,7 @@ export class ProviderWizard {
 		try {
 			const reply = await this.#deps.submit(
 				`/api/v1/organizations/${encodeURIComponent(this.#organizationId())}/provider-connections`,
-				this.#body(attempt),
+				this.#body(commandId),
 				request.signal
 			);
 			if (!live()) return false;
@@ -219,7 +209,7 @@ export class ProviderWizard {
 			if (id) {
 				this.createdId = id;
 				this.status = 'created';
-				this.#attempt = undefined;
+				this.#commandId = undefined;
 				return true;
 			}
 			this.status = 'editing';
@@ -235,7 +225,7 @@ export class ProviderWizard {
 			return false;
 		}
 		// A definite refusal ends the action: a corrected resubmit is a new action with a new key.
-		this.#attempt = undefined;
+		this.#commandId = undefined;
 		const field = error.field ? WIRE_FIELDS[error.field] : undefined;
 		if (field) {
 			this.fieldErrors = { [field]: error.message || 'The office refused this value.' };
@@ -246,14 +236,12 @@ export class ProviderWizard {
 		return false;
 	}
 
-	#body(attempt: Attempt): Record<string, unknown> {
+	#body(commandId: string): Record<string, unknown> {
 		const kind = PROVIDER_KINDS.find((k) => k.runtime === this.kind);
 		const identity = this.subscriptionIdentity.trim();
 		const endpoint = this.endpointUrl.trim();
 		return {
-			command_id: attempt.commandId,
-			connection_id: attempt.connectionId,
-			default_profile_id: attempt.profileId,
+			command_id: commandId,
 			key: this.key.trim(),
 			name: this.name.trim(),
 			provider_type: kind?.providerType,
@@ -311,5 +299,7 @@ function createdId(body: unknown): string | undefined {
 	const root = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
 	const result =
 		root.result && typeof root.result === 'object' ? (root.result as Record<string, unknown>) : {};
-	return typeof result.id === 'string' && result.id ? result.id : undefined;
+	return typeof result.connection_id === 'string' && result.connection_id
+		? result.connection_id
+		: undefined;
 }

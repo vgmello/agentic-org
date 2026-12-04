@@ -408,3 +408,101 @@ fn cli_runtimes_route_enforces_auth_office_scope_query_validation_and_forwarding
             .all(|c| c.params == json!({"installed_only": true})));
     });
 }
+
+#[test]
+fn provider_connection_create_route_rejects_client_ids_and_preserves_error_field() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut invalid_key = ApiError::new(ErrorCode::InvalidName, "key must be a single line");
+        invalid_key.field = Some("key".into());
+        let mut duplicate_key = ApiError::new(
+            ErrorCode::AlreadyExists,
+            "a provider connection or model profile with that key already exists",
+        );
+        duplicate_key.field = Some("key".into());
+
+        let created_payload = json!({
+            "connection_id": "0193a5c0-0000-7000-8000-000000000101",
+            "default_profile_id": "0193a5c0-0000-7000-8000-000000000102",
+            "revision": 1,
+            "generation": 4
+        });
+        let office = Arc::new(FakeOffice::new(vec![
+            Ok(created_payload.clone()),
+            Err(OfficeFailure::Refused(invalid_key)),
+            Err(OfficeFailure::Refused(duplicate_key)),
+        ]));
+        let svc = build_service(Arc::clone(&office));
+        let (cookie, proof) = sign_in(&svc).await;
+        let auth = Some((cookie.as_str(), proof.as_str()));
+        let path = format!("/api/v1/organizations/{ORG_ID}/provider-connections");
+        let cmd = "0193a5c0-0000-7000-8000-000000000201";
+
+        // 1. Client-supplied connection_id or default_profile_id is rejected strictly with 400
+        // and never reaches the office.
+        for extra in ["connection_id", "default_profile_id"] {
+            let body = json!({
+                "command_id": cmd,
+                extra: "0193a5c0-0000-7000-8000-000000000999",
+                "key": "claude-team",
+                "name": "Claude Team",
+                "provider_type": "anthropic",
+                "auth_mode": "subscription_cli",
+                "subscription_identity": "team@example.com",
+                "runtime_driver": "claude",
+                "max_concurrent_turns": 1
+            })
+            .to_string();
+            let resp = send(&svc, Method::POST, &path, &body, auth).await;
+            assert_eq!(
+                resp.status,
+                StatusCode::BAD_REQUEST,
+                "{extra}: {}",
+                resp.body
+            );
+            assert_eq!(resp.body["error"]["code"], "invalid_request");
+        }
+        assert!(office.take_calls().is_empty());
+
+        // 2. Command-id-only create succeeds and returns office-minted connection_id + default_profile_id.
+        let valid_body = json!({
+            "command_id": cmd,
+            "key": "claude-team",
+            "name": "Claude Team",
+            "provider_type": "anthropic",
+            "auth_mode": "subscription_cli",
+            "subscription_identity": "team@example.com",
+            "runtime_driver": "claude",
+            "max_concurrent_turns": 1
+        })
+        .to_string();
+        let ok = send(&svc, Method::POST, &path, &valid_body, auth).await;
+        assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
+        assert_eq!(ok.body["result"], created_payload);
+        let calls = office.take_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].office_id, HQ_OFFICE_ID);
+        assert_eq!(calls[0].method, "provider.connection.create");
+        assert!(calls[0].params.get("connection_id").is_none());
+        assert!(calls[0].params.get("default_profile_id").is_none());
+
+        // 3. Field-attributed office refusals preserve `error.field` on both 400 and 409.
+        let bad_name = send(&svc, Method::POST, &path, &valid_body, auth).await;
+        assert_eq!(
+            bad_name.status,
+            StatusCode::BAD_REQUEST,
+            "{}",
+            bad_name.body
+        );
+        assert_eq!(bad_name.body["error"]["code"], "invalid_name");
+        assert_eq!(bad_name.body["error"]["field"], "key");
+
+        let dup = send(&svc, Method::POST, &path, &valid_body, auth).await;
+        assert_eq!(dup.status, StatusCode::CONFLICT, "{}", dup.body);
+        assert_eq!(dup.body["error"]["code"], "already_exists");
+        assert_eq!(dup.body["error"]["field"], "key");
+    });
+}
