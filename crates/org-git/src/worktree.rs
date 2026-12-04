@@ -553,6 +553,58 @@ fn verify_cleanup_head_and_status(
     Ok((head_oid, is_merged, on_remote))
 }
 
+/// Keep the clone when removing it would discard a locally named branch or tag.
+fn verify_cleanup_refs(
+    runner: &GitRunner,
+    git_dir: &Path,
+    remote: &RemoteSpec,
+    branch: &str,
+    approved_head: &str,
+) -> Result<(), GitError> {
+    let local = runner.run_checked(
+        Some(git_dir),
+        None,
+        AllowedProtocol::None,
+        &GitCredential::None,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)%09%(refname)",
+            "refs/heads",
+            "refs/tags",
+        ],
+    )?;
+    // Cleanup archives the approved task tip itself. Every other ref needs a durable copy.
+    let task_tip = format!("{approved_head}\trefs/heads/{branch}");
+    let mut remaining: BTreeSet<_> = local.lines().filter(|line| *line != task_tip).collect();
+    if remaining.is_empty() {
+        return Ok(());
+    }
+    let published = runner.run_checked(
+        None,
+        None,
+        remote.protocol,
+        &remote.credential,
+        &[
+            "ls-remote",
+            "--refs",
+            "--",
+            &remote.url,
+            "refs/heads/*",
+            "refs/tags/*",
+        ],
+    )?;
+    for line in published.lines() {
+        remaining.remove(line);
+    }
+    if remaining.is_empty() {
+        return Ok(());
+    }
+    Err(GitError::Conflict(format!(
+        "archive these local refs before cleanup: {}",
+        remaining.into_iter().collect::<Vec<_>>().join(", ")
+    )))
+}
+
 /// Cleans up a closed task's worktree after confirming zero uncommitted changes and zero unpushed
 /// commits, pushing a `merged/<branch>` or `archive/<branch>` tag and compare-and-swap deleting
 /// remote and local refs (`doc-35` §When a task is done).
@@ -592,6 +644,14 @@ pub fn cleanup_worktree(
             "worktree HEAD differs from the approved commit".into(),
         ));
     }
+
+    verify_cleanup_refs(
+        runner,
+        &worktree_dir.join(admin_dir_name),
+        remote,
+        branch,
+        approved_head,
+    )?;
 
     let tag_name = if is_merged {
         format!("merged/{branch}")

@@ -358,6 +358,31 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
             .get(&created.branch),
         Some(&head_sha)
     );
+    git_raw(&wt_dir, &["checkout", "-b", "side"]);
+    git_raw(
+        &wt_dir,
+        &["commit", "--allow-empty", "-m", "Unpublished work"],
+    );
+    let side_tip = git_raw(&wt_dir, &["rev-parse", "HEAD"]);
+    git_raw(&wt_dir, &["checkout", &created.branch]);
+    let err = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        &created.admin_dir_name,
+        &remote,
+        &created.branch,
+        "main",
+        &head_sha,
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, GitError::Conflict(message) if message.contains("refs/heads/side") && message.contains("refs/tags/workspace-only"))
+    );
+    assert_eq!(git_raw(&wt_dir, &["rev-parse", "side"]), side_tip);
+    git_raw(&wt_dir, &["branch", "-D", "side"]);
+    git_raw(&wt_dir, &["tag", "-d", "workspace-only"]);
     // An agent's Cargo build output inside its worktree is ignored, so it neither blocks the
     // cleanup nor outlives it: tearing the worktree down reclaims its `target/` too.
     let build = wt_dir.join("target/debug/deps");
