@@ -4,15 +4,100 @@ import { toAppError } from '$lib/proto';
 import {
 	locate,
 	repliesTo,
+	titleOf,
 	type ChatCall,
+	type ChatContext,
 	type ChatMessage,
+	type ChatSnapshot,
+	type ChatSnapshotOptions,
 	type ChatState,
-	type ChatView
+	type ChatView,
+	type CommandEnv,
+	type Conversation
 } from '$lib/modules/messaging';
+import type { OrgSnapshot } from '$lib/proto';
 import type { ChatApi } from '../../api';
+import { linkedThreadIn, urlLocation } from '../../helpers';
 import type { ChatLoadResult } from './chat-loader';
-import type { ChatLocation, PendingMessage } from '../../types';
+import type { ChatLocation, ChatPanelKind, PendingMessage } from '../../types';
 import { scrollMessageBelowStickyHeader } from './chat-scroll';
+
+/** Resolves whether Chat should fetch only the active conversation (1 RTT) or full history (Search/Mentions/Threads). */
+export function resolveChatHistoryTarget(
+	search: string,
+	view: ChatView,
+	searching: boolean,
+	started: boolean
+): ChatSnapshotOptions {
+	const loc = urlLocation(search);
+	if (searching || loc.query) return { historyScope: 'all' };
+	if (started ? view.type !== 'conversation' : loc.view === 'mentions' || loc.view === 'threads') {
+		return { historyScope: 'all' };
+	}
+	const activeConversationId =
+		view.type === 'conversation'
+			? view.id
+			: (loc.conversation ?? linkedThreadIn(search)?.conversationId);
+	return { activeConversationId, historyScope: 'active' };
+}
+
+export function chatViewChanged(current: ChatView, next: ChatView): boolean {
+	return (
+		next.type !== current.type ||
+		(next.type === 'conversation' && current.type === 'conversation' && next.id !== current.id)
+	);
+}
+
+export function chatViewTitle(
+	searching: boolean,
+	view: ChatView,
+	conversation: Conversation | undefined,
+	ctx: ChatContext
+): string {
+	if (searching) return 'Search';
+	if (view.type === 'mentions') return 'Mentions';
+	if (view.type === 'threads') return 'Threads';
+	return conversation ? titleOf(conversation, ctx, ctx.actor) : 'Chat';
+}
+
+export function chatCommandEnv(
+	snapshot: OrgSnapshot,
+	ctx: ChatContext,
+	conversation: Conversation | undefined,
+	chatState: ChatState | undefined
+): CommandEnv {
+	return {
+		projects: (snapshot.projects ?? []).map((p) => ({ id: p.id, name: p.name })),
+		members: ctx.members,
+		conversationTitle:
+			conversation && chatState ? titleOf(conversation, ctx, ctx.actor) : 'this conversation'
+	};
+}
+
+export function findThreadAnchorHighlight(
+	search: string,
+	currentHighlight: string | undefined,
+	snap: ChatSnapshot,
+	viewId: string | undefined
+): string | undefined {
+	const anchor = urlLocation(search).message;
+	if (!anchor || currentHighlight === anchor) return undefined;
+	return snap.state.messages.some((m) => m.id === anchor && m.conversation_id === viewId)
+		? anchor
+		: undefined;
+}
+
+export function resolveChatPanelKind(
+	conversation: Conversation | undefined,
+	shownRoot: ChatMessage | undefined,
+	showMembers: boolean,
+	showPins: boolean
+): ChatPanelKind | undefined {
+	if (!conversation) return undefined;
+	if (shownRoot) return 'thread';
+	if (showMembers) return 'members';
+	return showPins ? 'pins' : undefined;
+}
 
 export function buildChatPlaceUrl(
 	baseUrl: URL,

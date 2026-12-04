@@ -301,7 +301,7 @@ Both harnesses get the same tools from committed configuration:
 | Required-tools check (`.agents/check-tools.sh`) | session start and Edit/Write hooks in `.agents/settings.json` | run with `--codex` before work |
 | Svelte MCP, pinned `@sveltejs/mcp` | `.mcp.json` | `.codex/config.toml` |
 | Skills (`.agents/skills`) | via `.claude -> .agents` symlink | `.agents/skills` |
-| Rust, TypeScript and Svelte language servers | LSP plugins in `.agents/settings.json` (Svelte: the repository's `svelte-lsp` plugin in `.agents/marketplace`) | `mcp-language-server` entries in `.codex/config.toml` |
+| Rust, TypeScript and Svelte language servers | LSP plugins in `.agents/settings.json` (Svelte: the repository's `svelte-lsp` plugin in `.agents/marketplace`) | `scripts/lsp-mcp-bridge.mjs` entries in `.codex/config.toml` |
 
 Trust the project when Claude Code asks, so it installs the plugins and starts the
 servers. Install the binaries both harnesses run:
@@ -309,12 +309,12 @@ servers. Install the binaries both harnesses run:
 ```sh
 rustup component add rust-analyzer rust-src
 bun add --global --exact typescript@6.0.3 typescript-language-server@6.1.0 svelte-language-server@0.18.6
-go install github.com/isaacphi/mcp-language-server@v0.1.1
 ```
 
-Codex needs `mcp-language-server`; Claude Code does not. Run `bun install` in
-`apps/agentic-org-ui` before the Svelte MCP starts. `bun run mcp:svelte` starts the
-same pinned server by hand.
+Codex and Antigravity bridge those language servers through the committed zero-dependency
+`scripts/lsp-mcp-bridge.mjs` script (runs on the pinned Node version; no separate Go/bridge install
+is required). Run `bun install` in `apps/agentic-org-ui` before the Svelte MCP starts.
+`bun run mcp:svelte` starts the same pinned server by hand.
 
 The browser skill uses a separate global CLI so its Playwright dependency cannot
 change the application's test runner. Install its pinned version:

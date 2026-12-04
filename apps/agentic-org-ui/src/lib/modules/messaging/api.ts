@@ -8,10 +8,22 @@ import type {
 	ChatCall,
 	ChatCallStatus,
 	ChatSnapshot,
+	Conversation,
 	LinkedChatThread
 } from './types';
 
 export type { LinkedChatThread };
+
+export interface ChatSnapshotOptions {
+	/** Active conversation ID to fetch in parallel with `/conversations` and `/channels` (1 RTT). */
+	activeConversationId?: string;
+	/**
+	 * `'active'` fetches `POST /chat/messages/list` only for the active/default conversation
+	 * (plus any `linkedThread`) while reusing session-cached histories for other listed conversations.
+	 * `'all'` fetches every joined conversation (used for global Mentions/Threads/Search views).
+	 */
+	historyScope?: 'active' | 'all';
+}
 
 /**
  * What the Chat screen needs from an office: a snapshot, the chat calls, delivery reconciliation,
@@ -25,8 +37,13 @@ export interface ChatApi {
 		signal?: AbortSignal,
 		linkedThread?: LinkedChatThread,
 		onConversationDenied?: (id: string) => void,
-		knownConversationIds?: readonly string[]
+		knownConversationIds?: readonly string[],
+		options?: ChatSnapshotOptions
 	): Promise<ChatSnapshot>;
+	/** Lightweight conversation/channel metadata without fetching message histories. */
+	listConversations?(organizationId: string, signal?: AbortSignal): Promise<Conversation[]>;
+	/** Session-scoped retained snapshot for 0ms stale-while-revalidate paints across route navigations. */
+	cachedSnapshot?(organizationId: string): ChatSnapshot | undefined;
 	/** Resolve a message-only permalink through authorized conversation history. */
 	resolveMessageLink?(
 		organizationId: string,
@@ -99,17 +116,38 @@ const gatewayChatApi = createHttpChatApi({
 		signedInSession()?.organizations.find((o) => o.org_id === organizationId)?.employee_id
 });
 
+appSession.onStateChanged?.((state) => {
+	if (state.kind === 'signed-out') gatewayChatApi.clearCache();
+});
+appSession.onSessionEnded?.(() => {
+	gatewayChatApi.clearCache();
+});
+
 export const chatApi: ChatApi = Object.freeze<ChatApi>({
-	snapshot: (organizationId, signal, linkedThread, onConversationDenied, knownConversationIds) =>
+	snapshot: (
+		organizationId,
+		signal,
+		linkedThread,
+		onConversationDenied,
+		knownConversationIds,
+		options
+	) =>
 		signedInSession()
 			? gatewayChatApi.snapshot(
 					organizationId,
 					signal,
 					linkedThread,
 					onConversationDenied,
-					knownConversationIds
+					knownConversationIds,
+					options
 				)
 			: unavailableCall(),
+	listConversations: (organizationId, signal) =>
+		signedInSession()
+			? gatewayChatApi.listConversations(organizationId, signal)
+			: unavailableCall(),
+	cachedSnapshot: (organizationId) =>
+		signedInSession() ? gatewayChatApi.cachedSnapshot(organizationId) : undefined,
 	resolveMessageLink: (organizationId, messageId, signal) =>
 		signedInSession()
 			? gatewayChatApi.resolveMessageLink(organizationId, messageId, signal)
