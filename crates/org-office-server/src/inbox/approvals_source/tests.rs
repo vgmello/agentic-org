@@ -669,7 +669,7 @@ fn pending_tool_approval_surfaces_in_owner_inbox_with_safe_metadata_and_actions(
     for secret in [bearer_tok.as_str(), url_pass.as_str(), api_key.as_str()] {
         assert!(!wire.contains(secret), "leaked `{secret}` in {wire}");
     }
-    let _ = private_body;
+    assert!(!wire.contains(private_body));
 
     let bash_item = items
         .iter()

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use org_proto::sessions::SessionState;
 use org_proto::ApiError;
 
-use crate::pump::{is_allow_always_eligible, PendingApprovalEntry};
+use crate::pump::{is_allow_always_eligible, safe_preview, PendingApprovalEntry};
 use crate::redact::redact_text;
 use crate::redact::sanitize::sanitize_single_line_display;
 
@@ -165,6 +165,9 @@ fn to_pending_tool_approval(
         requested_at: entry.view.requested_at,
         allow_always_eligible,
         task_key: task_key.map(str::to_owned),
-        input_preview: entry.input_preview,
+        input_preview: entry
+            .input_preview
+            .as_deref()
+            .and_then(|preview| safe_preview(preview, active_tokens)),
     }
 }

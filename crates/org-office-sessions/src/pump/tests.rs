@@ -977,3 +977,52 @@ fn allow_always_rejects_wildcard_capability_tokens_and_invalid_tool_names() {
     assert_eq!(st.policy.allow[0].tool.as_str(), "Bash");
     assert_eq!(st.policy.version, initial_version + 1);
 }
+
+#[test]
+fn approval_preview_respects_command_shapes_and_redacts_normalized_display() {
+    use super::approval::{input_preview, safe_preview};
+    use serde_json::json;
+    for key in ["command", "cmd", "CommandLine"] {
+        let input = json!({ (key): "echo hello", "unrelated": "metadata" });
+        assert_eq!(input_preview(&input, &[]).as_deref(), Some("echo hello"));
+        let argv = json!({ (key): ["echo", "hello world"] });
+        assert_eq!(
+            input_preview(&argv, &[]).as_deref(),
+            Some(r#"["echo","hello world"]"#)
+        );
+    }
+    for input in [
+        json!({"command": "one", "cmd": "two"}),
+        json!({"command": "one", "CommandLine": 42}),
+    ] {
+        let preview = input_preview(&input, &[]).unwrap();
+        assert!(preview.contains("one") && preview.contains("command"));
+        assert!(preview.contains("cmd") || preview.contains("CommandLine"));
+    }
+    assert_eq!(
+        input_preview(&json!({"command": null, "cmd": "one"}), &[]).as_deref(),
+        Some("one")
+    );
+    let secret = "sample-test-marker";
+    let colored = "sample-\x1b[31mtest-marker\x1b[0m";
+    let invisible = "sample-\u{200b}test-marker";
+    for raw in [colored, invisible] {
+        for input in [
+            json!({"command": raw}),
+            json!({"cmd": ["echo", raw]}),
+            json!({"message": raw}),
+        ] {
+            let preview = input_preview(&input, &[secret]).unwrap();
+            assert!(!preview.contains(secret));
+            assert!(!preview.contains(['\x1b', '\u{200b}']));
+        }
+    }
+    let preview = input_preview(&json!({"credentials": {"value": "nested-example"}, "api_key": ["array-example"], "private_note": "note-example", "description": "safe"}), &[]).unwrap();
+    for absent in ["nested-example", "array-example", "note-example"] {
+        assert!(!preview.contains(absent));
+    }
+    assert!(preview.contains("safe"));
+    let preview = safe_preview(&format!("{} {secret}", "a".repeat(490)), &[secret]).unwrap();
+    assert!(preview.chars().count() <= 500);
+    assert!(!preview.contains(secret));
+}

@@ -13,8 +13,8 @@ use org_supervise::StopMode;
 
 use crate::credentials::{format_rfc3339_ms, now_ms, rfc3339_now};
 use crate::preset::{decide_escalation_with_roots, EscalationDisposition};
-use crate::redact::redact_text;
 use crate::redact::sanitize::sanitize_single_line_display;
+use crate::redact::{redact_json, redact_text};
 
 use super::{PumpContext, SessionRuntimeState};
 
@@ -48,15 +48,12 @@ pub(crate) struct PendingApprovalEntry {
 /// Longest preview of a tool's input, in characters.
 pub(crate) const INPUT_PREVIEW_MAX_CHARS: usize = 500;
 
-/// Redacts, flattens to one display-safe line and bounds the tool `input` (the shell command
-/// when it has one, else its JSON).
-pub(crate) fn input_preview(input: &serde_json::Value, active_tokens: &[&str]) -> Option<String> {
-    let raw = match input.get("command").and_then(serde_json::Value::as_str) {
-        Some(command) => command.to_owned(),
-        None if input.is_null() || input.as_object().is_some_and(|o| o.is_empty()) => return None,
-        None => input.to_string(),
-    };
-    let line = sanitize_single_line_display(&redact_text(&raw, active_tokens));
+/// Redact again after display normalization, then bound the final preview.
+pub(crate) fn safe_preview(raw: &str, active_tokens: &[&str]) -> Option<String> {
+    let line = redact_text(
+        &sanitize_single_line_display(&redact_text(raw, active_tokens)),
+        active_tokens,
+    );
     if line.is_empty() {
         return None;
     }
@@ -66,6 +63,55 @@ pub(crate) fn input_preview(input: &serde_json::Value, active_tokens: &[&str]) -
     let mut cut: String = line.chars().take(INPUT_PREVIEW_MAX_CHARS - 1).collect();
     cut.push('…');
     Some(cut)
+}
+
+/// Normalizes JSON strings and keys before structural redaction; private note bodies are excluded.
+fn display_json(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => Value::String(sanitize_single_line_display(s)),
+        Value::Array(items) => Value::Array(items.iter().map(display_json).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let key = sanitize_single_line_display(key);
+                    let value = if key.eq_ignore_ascii_case("private_note") {
+                        Value::Null
+                    } else {
+                        display_json(value)
+                    };
+                    (key, value)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Only extract an unambiguous command, following the permission policy's key selection.
+pub(crate) fn input_preview(input: &serde_json::Value, active_tokens: &[&str]) -> Option<String> {
+    use serde_json::Value;
+    if input.is_null() || input.as_object().is_some_and(|o| o.is_empty()) {
+        return None;
+    }
+    let mut commands = ["command", "cmd", "CommandLine"]
+        .into_iter()
+        .filter_map(|key| input.get(key))
+        .filter(|value| !value.is_null());
+    let raw = match (commands.next(), commands.next()) {
+        (Some(Value::String(command)), None) => command.clone(),
+        (Some(Value::Array(argv)), None) if argv.iter().all(Value::is_string) => redact_json(
+            &display_json(&redact_json(&Value::Array(argv.clone()), active_tokens)),
+            active_tokens,
+        )
+        .to_string(),
+        _ => redact_json(
+            &display_json(&redact_json(input, active_tokens)),
+            active_tokens,
+        )
+        .to_string(),
+    };
+    safe_preview(&raw, active_tokens)
 }
 
 /// Validates whether `(escalation, tool)` may insert an `allow_always` rule (`TASK-102` P2-1):
@@ -114,7 +160,9 @@ fn build_pending_approval_entry(
             requested_at: format_rfc3339_ms(now_ms()),
         },
         allow_always_tool,
-        input_preview: input_preview(&req.input, active_tokens),
+        input_preview: (!req.tool.eq_ignore_ascii_case("ExitPlanMode"))
+            .then(|| input_preview(&req.input, active_tokens))
+            .flatten(),
     }
 }
 
