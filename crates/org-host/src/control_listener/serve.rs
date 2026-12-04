@@ -53,7 +53,6 @@ fn root_may_call(request: &Request) -> bool {
     request.is::<org_proto::Hello>()
         || request.is::<org_host_control::admin::AdminReset>()
         || request.is::<org_host_control::local_domain::LocalDomainStatus>()
-        || request.is::<org_host_control::local_domain::LocalDomainPrepare>()
         || request.is::<org_host_control::local_domain::LocalDomainEnable>()
         || request.is::<org_host_control::local_domain::LocalDomainDisable>()
 }

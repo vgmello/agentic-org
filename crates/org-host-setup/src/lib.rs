@@ -51,10 +51,11 @@ pub mod cli_error;
 pub(crate) mod cli_session;
 pub(crate) mod domain_command;
 pub(crate) mod federation_command;
+pub(crate) mod local_ca_provider;
 pub(crate) mod recovery_command;
 pub use domain_command::{
-    domain_apply_root, domain_disable, domain_doctor, domain_enable, domain_fd_holder,
-    domain_status, DomainDoctorReport,
+    domain_apply_root, domain_disable, domain_doctor, domain_enable, domain_router, domain_status,
+    domain_uninstall_router, DomainDoctorReport,
 };
 pub use org_host_control::local_domain::LocalDomainView;
 pub use org_local_ingress::bootstrap::DoctorCheck as DomainDoctorCheck;

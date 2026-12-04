@@ -270,18 +270,25 @@ impl Host {
         let legacy_listen = instance
             .as_ref()
             .and_then(|i| i.legacy_browser().ok().flatten());
-        let saved_dns_port = instance
-            .as_ref()
-            .and_then(|i| i.local_domain_dns_port().ok().flatten());
         let browser_origin = active_listen
             .as_ref()
             .map(|l| l.origin().as_str().to_owned());
         maybe_init_local_authless(instance.as_ref(), authentication.as_ref());
         let instance = instance.map(Arc::new);
         let creating = provisioning.clone();
+        let state_dir = instance
+            .as_ref()
+            .map(|i| i.locator_dir().join("local-ingress"))
+            .unwrap_or_else(|| layout.home.join("local-ingress"));
         let local_domain = Arc::new(LocalDomainController::new(
             &layout.run,
-            instance.as_ref().map(|i| i.name().to_owned()),
+            state_dir,
+            instance
+                .as_ref()
+                .map(|i| i.id().to_owned())
+                .unwrap_or_default(),
+            org_local_ingress::instance_route_slug(instance.as_ref().map(|i| i.name()))
+                .unwrap_or_else(|_| org_local_ingress::DEFAULT_HQ_SLUG.to_owned()),
         ));
         let service = Arc::new(
             Service::new(
@@ -346,14 +353,7 @@ impl Host {
             .take()
             .and_then(|listener| listener.take());
         local_domain
-            .start_initial(
-                web_template,
-                active_listen,
-                legacy_listen,
-                saved_dns_port,
-                web_tls,
-                held,
-            )
+            .start_initial(web_template, active_listen, legacy_listen, web_tls, held)
             .map_err(io("starting the browser web supervisor"))?;
         Ok(Self {
             _runtime_release: config.runtime_release,

@@ -8,11 +8,10 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use org_host_control::listen::{ListenConfig, ListenFailure, ListenOrigin};
+use org_host_control::listen::{ListenFailure, ListenOrigin};
 use org_host_control::ops::TlsRefusal;
 use org_host_control::TlsPrivateKey;
 
-use super::local_ca::{mint_initial_local_ca_leaf, renew_local_ca_leaf};
 use super::storage::{install_pair_row, key_text, secret_name, wall_ms};
 use super::{
     check, leaf_fingerprint, make, read_supplied, refusal_text, Checked, Fingerprint, Source,
@@ -98,15 +97,6 @@ impl WebTls {
                 read_supplied(cert, key, &self.origin, now).map_err(StartRefusal)?,
                 Source::Supplied,
             ),
-            None if ListenConfig::local_domain_host(&self.origin).is_some() => {
-                let domain = ListenConfig::local_domain_host(&self.origin)
-                    .unwrap_or(org_local_ingress::LOCAL_DOMAIN);
-                (
-                    mint_initial_local_ca_leaf(&*self.secrets, domain, now)
-                        .map_err(StartRefusal)?,
-                    Source::LocalCa,
-                )
-            }
             None => (make(&self.origin, now).map_err(StartRefusal)?, Source::Made),
         };
         self.install(&checked, source, None).map_err(StartRefusal)?;
@@ -148,7 +138,7 @@ impl WebTls {
                 }
                 checked.pair()
             }
-            (Source::Made | Source::LocalCa, Some(Ok(checked))) if !checked.expiring(now) => {
+            (Source::Made, Some(Ok(checked))) if !checked.expiring(now) => {
                 drop(key);
                 log(&format!(
                     "the TLS certificate for {}: {}",
@@ -157,7 +147,7 @@ impl WebTls {
                 ));
                 checked.pair()
             }
-            (Source::LocalCa | Source::Made, verified) => {
+            (Source::Made, verified) => {
                 self.reconcile_self_managed_pair(stored, key, verified, now)?
             }
             (Source::Supplied, None) => {
@@ -193,41 +183,18 @@ impl WebTls {
         verified: Option<Result<Checked, TlsRefusal>>,
         now: i64,
     ) -> Result<[u8; 32], StartRefusal> {
-        let existing_leaf_key = key.as_ref().and_then(key_text).map(str::to_owned);
         drop(key);
         let (checked, label) = match stored.source {
-            Source::LocalCa => {
-                let domain = ListenConfig::local_domain_host(&self.origin)
-                    .unwrap_or(org_local_ingress::LOCAL_DOMAIN);
-                (
-                    renew_local_ca_leaf(
-                        &*self.secrets,
-                        stored,
-                        domain,
-                        existing_leaf_key.as_deref(),
-                        now,
-                    )
-                    .map_err(StartRefusal)?,
-                    "local CA leaf",
-                )
-            }
             Source::Made => (
                 make(&self.origin, now).map_err(StartRefusal)?,
                 "the instance's own certificate",
             ),
             Source::Supplied => return Ok(stored.pair_fp),
         };
-        let why = match (stored.source, verified) {
-            (Source::LocalCa, None) => {
-                "its key is missing from the host's secrets; re-issued by local CA"
-            }
-            (Source::LocalCa, Some(Ok(_))) => {
-                "fewer than 30 days of its validity remain; renewed (same key)"
-            }
-            (Source::LocalCa, Some(Err(_))) => "it no longer verifies; re-issued by local CA",
-            (_, None) => "its key is missing from the host's secrets; made again",
-            (_, Some(Ok(_))) => "fewer than 30 days of its validity remain; renewed",
-            (_, Some(Err(_))) => "it no longer verifies; made again",
+        let why = match verified {
+            None => "its key is missing from the host's secrets; made again",
+            Some(Ok(_)) => "fewer than 30 days of its validity remain; renewed",
+            Some(Err(_)) => "it no longer verifies; made again",
         };
         self.install(&checked, stored.source, Some(stored))
             .map_err(StartRefusal)?;
@@ -455,17 +422,15 @@ impl WebTls {
         }
     }
 
-    /// Renews the instance's own certificate (`Made` or `LocalCa`) when fewer than 30 days of
-    /// validity remain at `now`, or when its key is missing or it no longer verifies. For
-    /// `LocalCa`, re-signs using the existing leaf key pair to preserve SPKI pins (`ADR-0045`).
+    /// Renews the instance's own certificate (`Made`) when fewer than 30 days of
+    /// validity remain at `now`, or when its key is missing or it no longer verifies.
     pub(crate) fn renew_if_expiring(&self, now: i64) -> Result<bool, String> {
         let _writing = crate::sync::lock(&self.writing);
         let stored = self
             .db
             .web_tls_pair()
             .map_err(|e| format!("reading the stored TLS pair: {e:?}"))?;
-        let Some(stored) = stored.filter(|s| matches!(s.source, Source::Made | Source::LocalCa))
-        else {
+        let Some(stored) = stored.filter(|s| matches!(s.source, Source::Made)) else {
             return Ok(false);
         };
         let key = self
@@ -480,29 +445,9 @@ impl WebTls {
                 return Ok(false);
             }
         }
-        let (checked, source) = match stored.source {
-            Source::LocalCa => {
-                let existing_leaf = key.as_ref().and_then(key_text).map(str::to_owned);
-                drop(key);
-                let domain = ListenConfig::local_domain_host(&self.origin)
-                    .unwrap_or(org_local_ingress::LOCAL_DOMAIN);
-                (
-                    renew_local_ca_leaf(
-                        &*self.secrets,
-                        &stored,
-                        domain,
-                        existing_leaf.as_deref(),
-                        now,
-                    )?,
-                    Source::LocalCa,
-                )
-            }
-            Source::Made => {
-                drop(key);
-                (make(&self.origin, now)?, Source::Made)
-            }
-            Source::Supplied => return Ok(false),
-        };
+        drop(key);
+        let checked = make(&self.origin, now)?;
+        let source = Source::Made;
         self.install(&checked, source, Some(&stored))?;
         *crate::sync::lock(&self.verified) =
             Some((checked.pair(), checked.not_before(), checked.not_after()));

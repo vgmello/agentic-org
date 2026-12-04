@@ -1,6 +1,6 @@
-//! Control-plane ops for ADR-0046 Main HQ Local Domain & HTTPS Ingress
-//! (`https://agentic-org.internal`), served over both `host.sock` (CLI) and the admitted
-//! `agentic-org-web` control connection (browser settings API).
+//! Control-plane ops for ADR-0047 Machine-Wide Shared Local Ingress Router
+//! (`https://<name>.agentic-org.internal` + `https://agentic-org.internal/__hqs`), served over
+//! both `host.sock` (CLI) and the admitted `agentic-org-web` control connection.
 
 use org_proto::Call;
 use serde::{Deserialize, Serialize};
@@ -16,12 +16,11 @@ pub struct LocalDomainView {
     pub domain: String,
     pub origin: String,
     pub active_origin: String,
+    pub switcher_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loopback_ip: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns_port: Option<u16>,
-    pub dns_running: bool,
-    pub redirect_http_active: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect_legacy_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -32,7 +31,8 @@ pub struct LocalDomainView {
     pub os_socket_activation_installed: bool,
     pub os_socket_activation_active: bool,
     pub os_ca_trusted: bool,
-    pub bridge_socket_present: bool,
+    pub router_running: bool,
+    pub route_registered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headless_fallback_command: Option<String>,
     /// `true` while an asynchronous browser-triggered local-domain swap is running.
@@ -45,23 +45,7 @@ pub struct LocalDomainView {
     pub issues: Vec<String>,
 }
 
-/// Public installation metadata minted/prepared by `org-host` for privileged root setup
-/// (`sudo agentic-org domain enable`). Contains ONLY the public CA certificate PEM — never keys.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LocalDomainPrepareResult {
-    pub ca_cert_pem: String,
-    pub ca_fingerprint: String,
-    pub bridge_socket_path: String,
-    pub target_user: String,
-    pub target_group: String,
-    pub domain: String,
-    pub loopback_ip: String,
-    pub dns_port: u16,
-    pub slot: u8,
-}
-
-/// `local_domain.status` (`host.sock` only): inspect live host and OS local-domain state.
+/// `local_domain.status` (`host.sock` only): inspect live HQ and shared machine-router state.
 pub struct LocalDomainStatus;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -74,36 +58,14 @@ impl Call for LocalDomainStatus {
     type Result = LocalDomainView;
 }
 
-/// `local_domain.prepare` (`host.sock` only): ensures the Local Root CA exists in `HostSecrets`
-/// and returns its public certificate PEM and bridge socket metadata for privileged OS setup.
-pub struct LocalDomainPrepare;
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LocalDomainPrepareParams {}
-
-impl Call for LocalDomainPrepare {
-    const METHOD: &'static str = "local_domain.prepare";
-    type Params = LocalDomainPrepareParams;
-    type Result = LocalDomainPrepareResult;
-}
-
-/// `local_domain.enable` (`host.sock` only): enables `https://agentic-org.internal` and performs
-/// a live `web::Supervisor` swap without restarting `agentic-org-office`.
+/// `local_domain.enable` (`host.sock` only): unprivileged HQ route registration + live
+/// `web::Supervisor` swap onto `LocalRouterUnix` (`<run>/web-ingress.sock`) without restarting
+/// `agentic-org-office`.
 pub struct LocalDomainEnable;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LocalDomainEnableParams {
-    /// When `true`, skips OS elevation/install because the caller already applied OS artifacts
-    /// (e.g. `sudo agentic-org domain enable` on headless SSH).
-    #[serde(default)]
-    pub skip_os_install: bool,
-    /// Lowercase 64-hex SHA-256 fingerprint of the prepared Local Root CA installed into OS trust
-    /// stores. When present, `enable` fails closed (`Conflict`) if the stored Local CA differs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_ca_fingerprint: Option<String>,
-}
+pub struct LocalDomainEnableParams {}
 
 impl Call for LocalDomainEnable {
     const METHOD: &'static str = "local_domain.enable";
@@ -111,18 +73,14 @@ impl Call for LocalDomainEnable {
     type Result = LocalDomainView;
 }
 
-/// `local_domain.disable` (`host.sock` only): swaps back to Tier-1 loopback HTTP without
-/// restarting `agentic-org-office` and tears down OS local-domain artifacts.
+/// `local_domain.disable` (`host.sock` only): unprivileged HQ route unregistration + live swap
+/// back to Tier-1 loopback HTTP without restarting `agentic-org-office` or tearing down the
+/// shared machine router.
 pub struct LocalDomainDisable;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LocalDomainDisableParams {
-    /// When `true`, skips OS teardown because the privileged CLI runs teardown directly after
-    /// the host releases the FD bridge lease.
-    #[serde(default)]
-    pub skip_os_uninstall: bool,
-}
+pub struct LocalDomainDisableParams {}
 
 impl Call for LocalDomainDisable {
     const METHOD: &'static str = "local_domain.disable";

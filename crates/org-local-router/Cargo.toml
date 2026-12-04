@@ -1,0 +1,25 @@
+[package]
+name = "org-local-router"
+description = "Machine-wide shared local HTTPS ingress router, reverse proxy, and HQ switcher (ADR-0047)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+org-local-ingress = { path = "../org-local-ingress" }
+org-socket = { path = "../org-socket", features = ["tokio"] }
+tokio.workspace = true
+hyper = { workspace = true, features = ["client"] }
+hyper-util.workspace = true
+http-body-util.workspace = true
+tokio-rustls.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+org-platform = { path = "../org-platform" }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

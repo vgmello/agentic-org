@@ -1,4 +1,4 @@
-//! Hidden internal `agentic-org domain` helpers (`_apply-root` and `_fd-holder`).
+//! Hidden internal `agentic-org domain` helpers (`_apply-root` and `_router`).
 
 use std::path::PathBuf;
 
@@ -14,10 +14,10 @@ pub(super) struct ApplyRootArgs {
 }
 
 #[derive(Args, Debug)]
-pub(super) struct FdHolderArgs {
-    /// Path to the owner-only Unix bridge socket served to `org-host`.
+pub(super) struct RouterArgs {
+    /// Path to the machine-wide local-ingress state directory (`<app_base>/local-ingress`).
     #[arg(long, value_name = "PATH")]
-    socket: PathBuf,
+    state_dir: PathBuf,
 }
 
 pub(super) fn apply_root(args: ApplyRootArgs) -> Result<(), CliError> {
@@ -25,7 +25,7 @@ pub(super) fn apply_root(args: ApplyRootArgs) -> Result<(), CliError> {
     Ok(())
 }
 
-pub(super) fn fd_holder(args: FdHolderArgs) -> Result<(), CliError> {
-    org_host_setup::domain_fd_holder(&args.socket)?;
+pub(super) fn router(args: RouterArgs) -> Result<(), CliError> {
+    org_host_setup::domain_router(&args.state_dir)?;
     Ok(())
 }

@@ -1847,7 +1847,9 @@ dependencies = [
  "org-host-control",
  "org-host-setup",
  "org-host-sqlite",
+ "org-host-tls",
  "org-local-ingress",
+ "org-local-router",
  "org-office-launch",
  "org-platform",
  "org-platform-host",
@@ -1861,6 +1863,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "time",
+ "zeroize",
 ]
 
 [[package]]
@@ -1905,15 +1908,32 @@ version = "0.0.0"
 dependencies = [
  "org-host-control",
  "org-host-tls",
- "org-socket",
+ "org-platform",
  "rcgen",
  "ring",
  "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "time",
  "x509-parser",
  "zeroize",
+]
+
+[[package]]
+name = "org-local-router"
+version = "0.0.0"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "org-local-ingress",
+ "org-platform",
+ "org-socket",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
@@ -2214,6 +2234,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "org-platform",
+ "tokio",
 ]
 
 [[package]]

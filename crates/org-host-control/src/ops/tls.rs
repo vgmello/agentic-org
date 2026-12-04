@@ -61,6 +61,9 @@ pub enum TlsFetchResult {
     /// Plain HTTP on a published port of a foreground instance
     /// ([`ListenMode::HttpPublished`]): no pair.
     HttpPublished { origin: ListenOrigin, hsts: Hsts },
+    /// Plain HTTP/1.1 over `0600` Unix socket fronted by the shared machine-wide local HTTPS
+    /// router (`ADR-0047`): no TLS pair in the gateway, HTTPS origin semantics preserved.
+    LocalRouterUnix { origin: ListenOrigin, hsts: Hsts },
     /// The host can't serve the snapshot (a host bug).
     Unavailable(ListenFailure),
 }
@@ -76,6 +79,9 @@ impl TlsFetchResult {
             }
             TlsFetchResult::HttpPublished { origin, hsts } => {
                 Some((ListenMode::HttpPublished, origin, *hsts))
+            }
+            TlsFetchResult::LocalRouterUnix { origin, hsts } => {
+                Some((ListenMode::LocalRouterUnix, origin, *hsts))
             }
             TlsFetchResult::Unavailable(_) => None,
         }
@@ -158,6 +164,13 @@ impl Serialize for TlsFetchResult {
                 origin,
                 hsts: *hsts,
             }),
+            TlsFetchResult::LocalRouterUnix { origin, hsts } => TlsFetchOut::Ok(TlsFetchRef {
+                mode: ListenMode::LocalRouterUnix,
+                cert: None,
+                key: None,
+                origin,
+                hsts: *hsts,
+            }),
             TlsFetchResult::Unavailable(failed) => TlsFetchOut::Unavailable(failed),
         }
         .serialize(s)
@@ -196,6 +209,9 @@ impl<'de> Deserialize<'de> for TlsFetchResult {
             (ListenMode::HttpPublished, None, None) => {
                 Ok(TlsFetchResult::HttpPublished { origin, hsts })
             }
+            (ListenMode::LocalRouterUnix, None, None) => {
+                Ok(TlsFetchResult::LocalRouterUnix { origin, hsts })
+            }
             (ListenMode::Https, _, _) => {
                 Err(D::Error::custom("https needs a non-empty cert and key"))
             }
@@ -204,6 +220,9 @@ impl<'de> Deserialize<'de> for TlsFetchResult {
             }
             (ListenMode::HttpPublished, _, _) => {
                 Err(D::Error::custom("http_published takes no cert or key"))
+            }
+            (ListenMode::LocalRouterUnix, _, _) => {
+                Err(D::Error::custom("local_router_unix takes no cert or key"))
             }
         }
     }

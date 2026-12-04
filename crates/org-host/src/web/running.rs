@@ -38,7 +38,7 @@ use super::control::{
 };
 use super::listener::bind;
 
-use super::image::{Configuration, Image};
+use super::image::{Configuration, Image, PrimaryListenerFd};
 use super::stderr::{confined_by, not_the_reader, shown, with_refusal, Stderr, STDERR_GRACE};
 use super::supervise::Serving;
 
@@ -205,27 +205,39 @@ impl Running {
             .may_spawn()
             .map_err(refused("the pre-spawn check"))?;
         // Validated configuration is frozen before bind. No port-zero substitution.
-        let (listener, http_redirect, legacy_redirect) = match (&config.held_listeners, held) {
+        let (listener, legacy_redirect) = match (&config.held_listeners, held) {
             (Some(held_set), _) => {
                 let cloned = held_set
                     .try_clone()
                     .map_err(os_failed("clone pre-bound local-ingress listeners"))?;
-                (cloned.primary, cloned.http_redirect, cloned.legacy_redirect)
+                (cloned.primary, cloned.legacy_redirect)
             }
-            (None, Some(listener)) => (listener, None, None),
+            (None, Some(listener)) => (PrimaryListenerFd::Tcp(listener), None),
             (None, None) => (
-                bind(&config.listen).map_err(os_failed("bind the browser listener"))?,
-                None,
+                PrimaryListenerFd::Tcp(
+                    bind(&config.listen).map_err(os_failed("bind the browser listener"))?,
+                ),
                 None,
             ),
         };
-        let bound = listener
-            .local_addr()
-            .map_err(os_failed("read the browser listener address"))?;
-        if bound.ip() != config.listen.address() || bound.port() != config.listen.port() {
-            return Err(failed(
-                "the browser listener is not on its configured address and port",
-            ));
+        match &listener {
+            PrimaryListenerFd::Tcp(tcp) => {
+                let bound = tcp
+                    .local_addr()
+                    .map_err(os_failed("read the browser listener address"))?;
+                if bound.ip() != config.listen.address() || bound.port() != config.listen.port() {
+                    return Err(failed(
+                        "the browser listener is not on its configured address and port",
+                    ));
+                }
+            }
+            PrimaryListenerFd::Unix(_) => {
+                if config.listen.scheme() != org_host_control::listen::ListenMode::LocalRouterUnix {
+                    return Err(failed(
+                        "Unix ingress listener requires local_router_unix listen mode",
+                    ));
+                }
+            }
         }
         let rendezvous =
             Rendezvous::bind(&config.runtime).map_err(os_failed("bind the rendezvous"))?;
@@ -338,7 +350,6 @@ impl Running {
             &mut stream,
             &child,
             &listener,
-            http_redirect.as_ref(),
             legacy_redirect.as_ref(),
             until,
         )
@@ -347,7 +358,6 @@ impl Running {
         drop(receiver);
         drop(child);
         drop(listener);
-        drop(http_redirect);
         drop(legacy_redirect);
         drop(rendezvous);
         stream
@@ -406,31 +416,24 @@ pub(super) fn transfer_pair() -> io::Result<(UnixDatagram, UnixDatagram)> {
 }
 
 /// One [`WebHandoff`] line, then one `sendmsg` with the host.sock marker and the declared
-/// descriptors in order: transfer, primary listener, and optional confined redirect listeners.
+/// descriptors in order: transfer, primary listener (`Listener` or `LocalIngress`), and optional
+/// confined legacy redirect listener.
 pub(super) fn send_handoff(
     stream: &mut UnixStream,
     child: &UnixDatagram,
-    listener: &TcpListener,
-    http_redirect: Option<&TcpListener>,
+    listener: &PrimaryListenerFd,
     legacy_redirect: Option<&TcpListener>,
     until: Instant,
 ) -> io::Result<()> {
     let handoff = WebHandoff {
-        http_redirect: http_redirect.is_some(),
+        local_ingress: listener.is_unix(),
         legacy_redirect: legacy_redirect.is_some(),
     };
-    let mut fds = Vec::with_capacity(4);
+    let mut fds = Vec::with_capacity(3);
     for fd in handoff.fds() {
         match fd {
             WebFd::Transfer => fds.push(child.as_fd()),
-            WebFd::Listener => fds.push(listener.as_fd()),
-            WebFd::HttpRedirect => {
-                fds.push(
-                    http_redirect
-                        .expect("present when http_redirect is true")
-                        .as_fd(),
-                );
-            }
+            WebFd::Listener | WebFd::LocalIngress => fds.push(listener.as_borrowed_fd()),
             WebFd::LegacyRedirect => {
                 fds.push(
                     legacy_redirect

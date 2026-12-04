@@ -4,6 +4,7 @@
 use std::{
     io,
     net::TcpListener,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -20,12 +21,36 @@ use crate::{
 
 use super::stderr::shown;
 
+/// Primary browser listener descriptor passed to confined `agentic-org-web`.
+pub(crate) enum PrimaryListenerFd {
+    Tcp(TcpListener),
+    Unix(OwnedFd),
+}
+
+impl PrimaryListenerFd {
+    pub(crate) fn try_clone(&self) -> io::Result<Self> {
+        match self {
+            Self::Tcp(tcp) => tcp.try_clone().map(Self::Tcp),
+            Self::Unix(fd) => fd.try_clone().map(Self::Unix),
+        }
+    }
+
+    pub(crate) fn as_borrowed_fd(&self) -> BorrowedFd<'_> {
+        match self {
+            Self::Tcp(tcp) => tcp.as_fd(),
+            Self::Unix(fd) => fd.as_fd(),
+        }
+    }
+
+    pub(crate) fn is_unix(&self) -> bool {
+        matches!(self, Self::Unix(_))
+    }
+}
+
 /// Pre-bound listeners handed to confined `agentic-org-web` on every supervisor start/restart
-/// (used for ADR-0046 privileged `:443` / `:80` listeners adopted from the FD holder and the
-/// optional legacy Tier-1 redirect listener).
+/// (used for ADR-0047 `LocalRouterUnix` ingress socket and optional legacy Tier-1 redirect).
 pub(crate) struct WebListeners {
-    pub primary: TcpListener,
-    pub http_redirect: Option<TcpListener>,
+    pub primary: PrimaryListenerFd,
     pub legacy_redirect: Option<TcpListener>,
 }
 
@@ -33,11 +58,6 @@ impl WebListeners {
     pub(crate) fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             primary: self.primary.try_clone()?,
-            http_redirect: self
-                .http_redirect
-                .as_ref()
-                .map(TcpListener::try_clone)
-                .transpose()?,
             legacy_redirect: self
                 .legacy_redirect
                 .as_ref()
