@@ -43,6 +43,17 @@ fn refused(table: &CommandTable, line: &[&str]) -> String {
 }
 
 #[test]
+fn unknown_flag_suggests_the_enum_flag_that_accepts_its_value() {
+    let table = sample_table();
+    for flags in [vec!["--to", "closed"], vec!["--to=closed"]] {
+        let mut line = vec!["sample", "list"];
+        line.extend(flags);
+        assert!(refused(&table, &line).contains("Did you mean --state?"));
+    }
+    assert!(!refused(&table, &["sample", "list", "--to", "other"]).contains("Did you mean"));
+}
+
+#[test]
 fn the_contract_holds_for_every_row() {
     let snapshots = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
     check_contract(&sample_table(), &snapshots);

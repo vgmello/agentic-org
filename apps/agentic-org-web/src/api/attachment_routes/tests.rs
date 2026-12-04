@@ -619,7 +619,8 @@ fn office_refusals_map_to_http_classes() {
         (ErrorCode::TooLarge, StatusCode::PAYLOAD_TOO_LARGE),
         (ErrorCode::InvalidRequest, StatusCode::BAD_REQUEST),
         (ErrorCode::OperationReused, StatusCode::CONFLICT),
-        (ErrorCode::NotBound, StatusCode::SERVICE_UNAVAILABLE),
+        (ErrorCode::NotBound, StatusCode::FORBIDDEN),
+        (ErrorCode::PolicyViolation, StatusCode::FORBIDDEN),
     ] {
         assert_eq!(reply(code, None).status(), status, "{code:?}");
     }

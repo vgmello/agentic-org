@@ -372,14 +372,10 @@ fn add_person(office: &Office, owner: &str, team_id: &str, name: &str, handle: &
 }
 
 fn seed_provider(office: &Office, owner: &str) -> String {
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "rev-inbox-conn".into(),
             name: "Review Inbox Conn".into(),
             provider_type: "anthropic".into(),
@@ -391,9 +387,12 @@ fn seed_provider(office: &Office, owner: &str) -> String {
         },
     )
     .unwrap();
-    let resp = office.dispatch_hiring_rpc(Some(owner), &req).unwrap();
-    assert!(matches!(resp.outcome, Outcome::Result(_)), "{resp:?}");
-    prof_id
+    office
+        .dispatch_hiring_rpc(Some(owner), &req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id
 }
 
 fn hire_agent(office: &Office, owner: &str, team_id: &str, prof_id: &str, handle: &str) -> String {

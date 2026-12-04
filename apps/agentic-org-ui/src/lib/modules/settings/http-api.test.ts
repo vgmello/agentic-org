@@ -160,4 +160,90 @@ describe('createHttpSettingsApi', () => {
 			password: 'secret-password-123'
 		});
 	});
+
+	it('reads local domain status and accepts 202 Accepted on enable and disable', async () => {
+		const sampleView = {
+			enabled: false,
+			domain: 'app.agentic-org.internal',
+			origin: 'https://app.agentic-org.internal',
+			active_origin: 'http://127.0.0.1:4190',
+			switcher_url: 'https://agentic-org.internal/__hqs',
+			loopback_ip: '127.0.0.2',
+			dns_port: 15353,
+			os_dns_configured: true,
+			os_socket_activation_installed: true,
+			os_socket_activation_active: true,
+			os_ca_trusted: true,
+			router_running: true,
+			route_registered: false,
+			pending: false,
+			issues: []
+		};
+		const read = vi.fn(async (path: string) => {
+			if (path === '/api/v1/instance/local-domain') {
+				return { status: 200, body: { result: sampleView } };
+			}
+			return { status: 404, body: { error: { code: 'not_found', message: 'not found' } } };
+		});
+		const submit = vi.fn(async (path: string) => {
+			if (path === '/api/v1/instance/local-domain/enable') {
+				return { status: 202, body: { result: { ...sampleView, pending: true } } };
+			}
+			if (path === '/api/v1/instance/local-domain/disable') {
+				return { status: 202, body: { result: { ...sampleView, enabled: false, pending: true } } };
+			}
+			return { status: 404, body: { error: { code: 'not_found', message: 'not found' } } };
+		});
+		const api = createHttpSettingsApi({
+			http: { read, submit },
+			orgApi: { view: async () => ({ snapshot, position: snapshot.position, sample: false }) },
+			session: () => ({ accountAdmin: true, login: 'vini' })
+		});
+
+		const controller = new AbortController();
+		const status = await api.localDomainStatus(controller.signal);
+		expect(status.domain).toBe('app.agentic-org.internal');
+		expect(read).toHaveBeenCalledWith('/api/v1/instance/local-domain', controller.signal);
+
+		const enabling = await api.localDomainEnable(controller.signal);
+		expect(enabling.pending).toBe(true);
+		expect(submit).toHaveBeenCalledWith(
+			'/api/v1/instance/local-domain/enable',
+			{},
+			controller.signal
+		);
+
+		const disabling = await api.localDomainDisable();
+		expect(disabling.pending).toBe(true);
+		expect(submit).toHaveBeenCalledWith('/api/v1/instance/local-domain/disable', {});
+	});
+
+	it('rejects malformed local domain payloads and maps 403 not_authorized', async () => {
+		const read = vi
+			.fn()
+			.mockResolvedValueOnce({ status: 200, body: { result: { enabled: true } } })
+			.mockResolvedValueOnce({
+				status: 403,
+				body: {
+					error: {
+						code: 'not_authorized',
+						message: 'Only the instance administrator can configure HTTPS.'
+					}
+				}
+			});
+		const api = createHttpSettingsApi({
+			http: { read, submit: vi.fn() },
+			orgApi: { view: async () => ({ snapshot, position: snapshot.position, sample: false }) },
+			session: () => ({ accountAdmin: false, login: 'bob' })
+		});
+
+		await expect(api.localDomainStatus()).rejects.toMatchObject({
+			source: 'api',
+			code: 'unavailable'
+		});
+		await expect(api.localDomainStatus()).rejects.toMatchObject({
+			source: 'api',
+			code: 'not_authorized'
+		});
+	});
 });

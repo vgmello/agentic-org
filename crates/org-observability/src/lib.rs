@@ -24,16 +24,20 @@ pub enum Event {
     SessionStart,
     SessionStartFailed,
     SessionReap,
+    TurnStallSuspected,
+    TurnStalled,
     WakeHoldBegin,
     WakeHoldEnd,
     AdmissionRefused,
 }
 
 impl Event {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 8] = [
         Self::SessionStart,
         Self::SessionStartFailed,
         Self::SessionReap,
+        Self::TurnStallSuspected,
+        Self::TurnStalled,
         Self::WakeHoldBegin,
         Self::WakeHoldEnd,
         Self::AdmissionRefused,
@@ -45,6 +49,8 @@ impl Event {
             Self::SessionStart => "session.start",
             Self::SessionStartFailed => "session.start_failed",
             Self::SessionReap => "session.reap",
+            Self::TurnStallSuspected => "turn.stall_suspected",
+            Self::TurnStalled => "turn.stalled",
             Self::WakeHoldBegin => "wake.hold_begin",
             Self::WakeHoldEnd => "wake.hold_end",
             Self::AdmissionRefused => "admission.refused",

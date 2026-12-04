@@ -315,6 +315,11 @@ pub trait MessagingRead: ProjectsRead {
         conversation_id: &Id,
     ) -> Result<Vec<MessageRecord>, EngineError>;
     fn all_messages(&self) -> Result<Vec<MessageRecord>, EngineError>;
+    fn due_default_ask_ids(
+        &self,
+        office_id: &Id,
+        now_utc: &str,
+    ) -> Result<Vec<String>, EngineError>;
     fn has_reply_kind(&self, message_id: &str, kind: &str) -> Result<bool, EngineError>;
     fn recipient_state(
         &self,
@@ -359,6 +364,7 @@ pub trait MessagingRead: ProjectsRead {
         owner: &Id,
         from: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<UnreadPeek, EngineError>;
     fn read_marker(

@@ -47,3 +47,30 @@ export interface GeneralSettings {
 	/** Accounts tied to a person in one of the administrator's organizations: who the role can be handed to. */
 	handOverCandidates: HandOverCandidate[];
 }
+
+/**
+ * Current local-domain ingress state returned by `/api/v1/instance/local-domain`
+ * (`GET`, `/enable`, `/disable`). Never carries private keys, session handles, or secrets.
+ */
+export interface LocalDomainView {
+	enabled: boolean;
+	domain: string;
+	origin: string;
+	active_origin: string;
+	switcher_url: string;
+	loopback_ip?: string;
+	dns_port?: number;
+	redirect_legacy_port?: number;
+	ca_fingerprint?: string;
+	leaf_fingerprint?: string;
+	os_dns_configured: boolean;
+	os_socket_activation_installed: boolean;
+	os_socket_activation_active: boolean;
+	os_ca_trusted: boolean;
+	router_running: boolean;
+	route_registered: boolean;
+	headless_fallback_command?: string;
+	pending: boolean;
+	last_error?: string;
+	issues: string[];
+}

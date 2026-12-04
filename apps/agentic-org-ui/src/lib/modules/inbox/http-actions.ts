@@ -6,20 +6,29 @@ export function requestAction(params: {
 	request: InboxRequest;
 	rawSource?: string;
 	choices?: { id: string; label: string }[];
+	optionIds?: Partial<Record<'approve' | 'deny', string>>;
 	newId: () => string;
-}): { path: string; body: unknown; outcome: string } {
-	const { base, msgId, request, rawSource, choices, newId } = params;
+}): { path: string; body: unknown; outcome: string } | undefined {
+	const { base, msgId, request, rawSource, choices, optionIds, newId } = params;
 	switch (request.type) {
-		case 'approve':
+		case 'answer':
 			return {
 				path: `${base}/chat/answer`,
-				body: { ask_id: msgId, option_id: 'approve' },
+				body: { ask_id: msgId, answers: request.answers },
+				outcome: 'Answered'
+			};
+		case 'approve':
+			if (!optionIds?.approve) return undefined;
+			return {
+				path: `${base}/chat/answer`,
+				body: { ask_id: msgId, option_id: optionIds.approve },
 				outcome: 'Approved'
 			};
 		case 'deny':
+			if (!optionIds?.deny) return undefined;
 			return {
 				path: `${base}/chat/answer`,
-				body: { ask_id: msgId, option_id: 'reject', text: request.reason },
+				body: { ask_id: msgId, option_id: optionIds.deny, text: request.reason },
 				outcome: `Denied: ${request.reason}`
 			};
 		case 'choose': {

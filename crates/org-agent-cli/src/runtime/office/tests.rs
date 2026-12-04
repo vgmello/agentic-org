@@ -126,3 +126,98 @@ fn bound_office_propagates_per_call_waiting_messages_without_stale_leaks() {
     drop(office);
     server.join().unwrap();
 }
+
+#[test]
+fn bound_office_refreshes_workspace_connector_on_not_bound_and_fails_closed_on_revoke() {
+    use std::io::BufReader;
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use org_client::Client;
+    use org_command::Refusal;
+    use org_proto::{frame, ApiError, Request as WireRequest, Response as WireResponse};
+    use serde_json::json;
+
+    use crate::runtime::binding::map_connect_error;
+    use crate::runtime::transport::OfficeTransport;
+
+    let dir = tempfile::Builder::new().prefix("oac-rf").tempdir().unwrap();
+    let sock_path = dir.path().join("office.sock");
+    let listener = UnixListener::bind(&sock_path).unwrap();
+
+    // Fake office: connection #1 answers `msg.wait` with `NotBound` (simulating 1h fast-token
+    // expiry on a long-lived `msg watch` connection); connection #2 succeeds.
+    let server = std::thread::spawn(move || {
+        for attempt in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let req: WireRequest = frame::read_message(&mut reader).unwrap().unwrap();
+            assert_eq!(req.method, "msg.wait");
+            let resp = if attempt == 0 {
+                WireResponse::error(
+                    req.id,
+                    ApiError::new(
+                        ErrorCode::NotBound,
+                        "this connection's member binding was revoked",
+                    ),
+                )
+            } else {
+                WireResponse::ok::<org_proto::msg::MsgWait>(
+                    req.id,
+                    &org_proto::msg::MsgWaitResult { message: None },
+                )
+                .unwrap()
+            };
+            frame::write_message(&mut stream, &resp).unwrap();
+        }
+    });
+
+    static CONNECTS: AtomicUsize = AtomicUsize::new(0);
+    fn fake_refresh_connector(binding: &mut Binding) -> Result<Client, Refusal> {
+        let n = CONNECTS.fetch_add(1, Ordering::SeqCst);
+        if n < 2 {
+            let sock = binding.socket.as_deref().expect("socket set");
+            Client::connect(sock).map_err(|e| map_connect_error(e, None))
+        } else {
+            Err(Refusal::new(
+                ErrorCode::NotAuthorized,
+                "External lease expired or revoked.",
+                "Run `agent-os login --as @<handle>` again.",
+            ))
+        }
+    }
+
+    let binding = Binding {
+        socket: Some(sock_path),
+        external_state: Some(dir.path().to_path_buf()),
+        ..Binding::default()
+    };
+    let mut office = BoundOffice::new(binding).with_workspace_connector(fake_refresh_connector);
+
+    // First call gets `NotBound` on connection #1, transparently refreshes via connector
+    // (connection #2), and returns `Ok`.
+    let out = office
+        .call_method_with_timeout(
+            "msg.wait",
+            json!({"timeout_ms": 1000, "after_seq": 0}),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(out, json!({}));
+    assert_eq!(CONNECTS.load(Ordering::SeqCst), 2);
+    server.join().unwrap();
+
+    // When the cached connection dies and the workspace connector refuses (lease revoked),
+    // `BoundOffice` fails closed immediately with `NotAuthorized`.
+    office.client = None;
+    let err = office
+        .call_method_with_timeout(
+            "msg.wait",
+            json!({"timeout_ms": 1000, "after_seq": 0}),
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotAuthorized);
+    assert_eq!(CONNECTS.load(Ordering::SeqCst), 3);
+}

@@ -31,7 +31,7 @@
 
 	/**
 	 * The message box (CHAT-14): `@` completes a name to the member's handle, `/` lists commands,
-	 * Enter adds a line (⌘/Ctrl+Enter sends; "Enter sends" toggles), and Attach/paste/drop uploads files.
+	 * Enter sends by default (Shift+Enter adds a line; "Enter sends" toggles), and Attach/paste/drop uploads files.
 	 */
 	let {
 		placeholder,
@@ -465,7 +465,9 @@
 				class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
 				disabled={!canSend}
 				onclick={() => void send()}
-				><SendHorizontal aria-hidden="true" /> Send<span class="sr-only"> (⌘ Enter)</span></Button
+				><SendHorizontal aria-hidden="true" /> Send<span class="sr-only">
+					({enterSends ? 'Enter' : '⌘ Enter'})</span
+				></Button
 			>
 		</div>
 	{/if}

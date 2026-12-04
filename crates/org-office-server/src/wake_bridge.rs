@@ -269,7 +269,8 @@ pub(crate) fn on_chat_ask_committed(
                 waiting_for_member_id: waiting_id,
                 waiting_for_name: waiting_name,
                 asked_by_subagent,
-                opened_at_ms: ts,
+                opened_at_ms: org_office::parse_rfc3339_ms(&committed.message.created_at)
+                    .unwrap_or(ts),
             },
         );
     }

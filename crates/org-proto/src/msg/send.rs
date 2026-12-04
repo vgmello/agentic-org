@@ -19,20 +19,22 @@ use crate::calls::Call;
 /// Errors: `unknown_recipient` (no such member, or an offboarded or `Unknown`-status agent;
 /// a paused agent still receives), `not_found` (`reply_to` isn't visible to the caller),
 /// `already_exists` (the id was used for different content), `too_large` (a string, body or
-/// meta over its limit), `invalid_request` (kind `request` (use `msg.ask`) or
-/// `delivery_failed`, an `Unknown` priority, a `reply_to` that is a `delivery_failed` notice,
-/// or `to` is `office`), `not_bound`, `storage_error`.
+/// meta over its limit), `invalid_request` (kind `request` (use `msg.ask`), `announcement`
+/// (use `chat.send` with `reason`), or `delivery_failed`, a non-UUIDv7 id on a live office,
+/// an `Unknown` priority, a `reply_to` that is a `delivery_failed` notice, or `to` is
+/// `office`), `not_bound`, `storage_error`.
 pub struct MsgSend;
 
 /// `msg.send`'s params. Its `Debug` prints only the sizes of `body` and `meta`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MsgSendParams {
-    /// Client-made (a ULID). A retry with the same id and content returns the first result;
-    /// the same id with different content is `already_exists`.
+    /// Client-made canonical lowercase UUIDv7. A retry with the same id and content returns the
+    /// first result; the same id with different content is `already_exists`.
     pub id: String,
     /// The recipient (see [Addressing](super#addressing)).
     pub to: String,
-    /// Usually [`KIND_MSG`]; [`KIND_REQUEST`] and [`KIND_DELIVERY_FAILED`] are refused.
+    /// Usually [`KIND_MSG`]; [`KIND_REQUEST`], `announcement`, and [`KIND_DELIVERY_FAILED`] are
+    /// refused (`msg.ask` / `chat.send` handle those).
     pub kind: String,
     /// Omitted: `normal`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

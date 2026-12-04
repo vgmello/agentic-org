@@ -15,19 +15,16 @@
 //! at most 512 bytes, `limit` 1 to 100, each reference bounded, and no body. An office failure
 //! reaches the browser as its fixed code; a storage failure as a bare `503`, never its text.
 
-use hyper::{http::request::Parts, Method, StatusCode};
-use org_proto::search::{
-    SearchEntityType, SearchHitField, SearchQuery, SearchQueryParams, SEARCH_MAX_CURSOR_BYTES,
-    SEARCH_MAX_LIMIT, SEARCH_MAX_PATH_BYTES, SEARCH_MAX_QUERY_BYTES, SEARCH_MAX_REF_BYTES,
-};
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
-
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{failure, invalid, result, unavailable, Call, CallerAuth, Route, SessionApi};
 use crate::host::Failure;
 use crate::office::OfficeFailure;
 use crate::service::{ApiReply, PreparedCall};
+use hyper::{http::request::Parts, Method};
+use org_proto::search::{
+    SearchEntityType, SearchHitField, SearchQuery, SearchQueryParams, SEARCH_MAX_CURSOR_BYTES,
+    SEARCH_MAX_LIMIT, SEARCH_MAX_PATH_BYTES, SEARCH_MAX_QUERY_BYTES, SEARCH_MAX_REF_BYTES,
+};
 
 pub enum SearchRoute {
     Query(CallerAuth, String, Box<SearchQueryParams>),
@@ -181,24 +178,10 @@ pub(super) fn prepare(route: SearchRoute, bytes: &[u8]) -> Result<PreparedCall<C
 /// An office refusal as the browser sees it: its fixed code and message with the HTTP class;
 /// anything else (a storage failure included) is a bare `503`.
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => StatusCode::NOT_FOUND,
-                WebErrorCode::Conflict => StatusCode::CONFLICT,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::default(),
+    )
 }
 
 pub(super) async fn execute(api: &SessionApi, call: SearchCall) -> ApiReply {

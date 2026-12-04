@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
+#[cfg(target_os = "macos")]
 use std::os::unix::process::CommandExt;
 use std::path::Component;
 use std::path::Path;
@@ -28,7 +29,7 @@ fn checked_server(server: &Path) -> io::Result<std::path::PathBuf> {
     Ok(canonical)
 }
 
-fn pinned_dirs(tree: &Path, cwd: &Path) -> io::Result<Option<(File, File)>> {
+fn pinned_dirs(tree: &Path, cwd: &Path) -> io::Result<Option<(File, File, Option<File>)>> {
     if tree.as_os_str().is_empty() {
         if cwd == Path::new("/") || (cfg!(target_os = "linux") && cwd == Path::new("/tmp")) {
             return Ok(None);
@@ -42,6 +43,18 @@ fn pinned_dirs(tree: &Path, cwd: &Path) -> io::Result<Option<(File, File)>> {
         return Err(io::Error::other("host root cannot be an MCP worktree"));
     }
     let root = crate::fs::open_directory_beneath(Path::new("/"), relative)?;
+    // Allow read-write access strictly to an existing, non-symlink `.codegraph` index directory
+    // beneath the pinned worktree so confined CodeGraph MCP servers can open SQLite WAL/locks
+    // while every repository source file remains read-only.
+    let codegraph_name = std::ffi::CString::new(".codegraph").expect("static name has no NUL");
+    let codegraph = crate::posix::open_at(
+        &root,
+        &codegraph_name,
+        libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_RDONLY,
+        0,
+    )
+    .ok()
+    .map(File::from);
     let mut dir = root.try_clone()?;
     for part in cwd
         .strip_prefix(tree)
@@ -60,11 +73,17 @@ fn pinned_dirs(tree: &Path, cwd: &Path) -> io::Result<Option<(File, File)>> {
         )?
         .into();
     }
-    Ok(Some((root, dir)))
+    Ok(Some((root, dir, codegraph)))
 }
 
-/// Replace the single-threaded helper with the native confined process.
-pub fn exec_confined_mcp(args: &[&OsStr]) -> io::Result<()> {
+/// Launch and confine the stdio MCP server.
+///
+/// On macOS this replaces the helper directly via `exec(2)`. On Linux this stays alive as a
+/// single-threaded supervisor for `bwrap --die-with-parent`, avoiding Linux's thread-bound
+/// `PR_SET_PDEATHSIG` false kills under multi-threaded runtimes (e.g. Tokio/Codex) while still
+/// tearing down the entire PID namespace cleanly on stdin EOF (`POLLHUP`) or parent death so
+/// language servers that ignore stdin EOF (e.g. `mcp-language-server`) never leak.
+pub fn exec_confined_mcp(args: &[&OsStr]) -> io::Result<i32> {
     let [tree, cwd, server, argv @ ..] = args else {
         return Err(io::Error::other("missing MCP launch arguments"));
     };
@@ -73,22 +92,35 @@ pub fn exec_confined_mcp(args: &[&OsStr]) -> io::Result<()> {
     let server = checked_server(Path::new(server))?;
     let pinned = pinned_dirs(tree, cwd)?;
     #[cfg(target_os = "linux")]
-    let mut command = {
+    {
         let mut command = bubblewrap_command();
-        if let Some((dir, _)) = &pinned {
+        if let Some((dir, _, codegraph)) = &pinned {
             crate::posix::set_close_on_exec(dir, false)?;
             command
                 .arg("--ro-bind-fd")
                 .arg(dir.as_raw_fd().to_string())
                 .arg(tree);
+            if let Some(cg) = codegraph {
+                crate::posix::set_close_on_exec(cg, false)?;
+                command
+                    .arg("--bind-fd")
+                    .arg(cg.as_raw_fd().to_string())
+                    .arg(tree.join(".codegraph"));
+            }
         }
         command.arg("--chdir").arg(cwd).arg("--");
-        command
-    };
+        let child = command.arg(server).args(argv).spawn()?;
+        // Release the pinned directory fds in the supervisor now that `bwrap` inherited them.
+        drop(pinned);
+        supervise_linux_child(child)
+    }
     #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut command = seatbelt_command(tree);
-        if let Some((_, dir)) = &pinned {
+    {
+        let has_codegraph = pinned
+            .as_ref()
+            .is_some_and(|(_, _, codegraph)| codegraph.is_some());
+        let mut command = seatbelt_command(tree, has_codegraph);
+        if let Some((_, dir, _)) = &pinned {
             // SAFETY: this helper is single-threaded and dir owns the validated descriptor.
             if unsafe { libc::fchdir(dir.as_raw_fd()) } != 0 {
                 return Err(io::Error::last_os_error());
@@ -96,22 +128,191 @@ pub fn exec_confined_mcp(args: &[&OsStr]) -> io::Result<()> {
         } else {
             command.current_dir(cwd);
         }
-        command
+        Err(command.arg(server).args(argv).exec())
+    }
+}
+
+#[cfg(target_os = "linux")]
+const EOF_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
+
+#[cfg(target_os = "linux")]
+fn exit_code_of(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .unwrap_or_else(|| status.signal().map_or(1, |sig| 128 + sig))
+}
+
+#[cfg(target_os = "linux")]
+fn fd_is_stream(fd: libc::c_int) -> bool {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::zeroed();
+    // SAFETY: `fstat` writes into the valid `MaybeUninit<libc::stat>` buffer for `fd`.
+    if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // SAFETY: `fstat` succeeded, so `stat` is fully initialized.
+    let mode = unsafe { stat.assume_init() }.st_mode & libc::S_IFMT;
+    mode == libc::S_IFIFO || mode == libc::S_IFSOCK
+}
+
+#[cfg(target_os = "linux")]
+fn open_pidfd(pid: u32) -> io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    let Ok(pid_t) = libc::pid_t::try_from(pid) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid child pid",
+        ));
     };
-    Err(command.arg(server).args(argv).exec())
+    // SAFETY: `SYS_pidfd_open` takes `(pid_t, unsigned int)` and returns a new file descriptor
+    // (or -1 with errno set) without borrowing pointers.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid_t, 0 as libc::c_uint) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let fd = libc::c_int::try_from(raw)
+        .map_err(|_| io::Error::other("pidfd descriptor out of range"))?;
+    // SAFETY: `raw >= 0` is a freshly opened, owned file descriptor returned by `pidfd_open`.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+#[cfg(target_os = "linux")]
+fn supervise_linux_child(child: std::process::Child) -> io::Result<i32> {
+    supervise_linux_child_on_fd(child, libc::STDIN_FILENO)
+}
+
+#[cfg(target_os = "linux")]
+fn supervise_linux_child_on_fd(
+    mut child: std::process::Child,
+    stdin_fd: libc::c_int,
+) -> io::Result<i32> {
+    if !fd_is_stream(stdin_fd) {
+        return child.wait().map(exit_code_of);
+    }
+    match open_pidfd(child.id()) {
+        Ok(pidfd) => supervise_with_pidfd(child, pidfd, stdin_fd),
+        Err(err) if err.raw_os_error() == Some(libc::ESRCH) => child.wait().map(exit_code_of),
+        Err(_) => supervise_fallback(child, stdin_fd),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn supervise_with_pidfd(
+    mut child: std::process::Child,
+    pidfd: std::os::fd::OwnedFd,
+    stdin_fd: libc::c_int,
+) -> io::Result<i32> {
+    const HUP_MASK: libc::c_short = libc::POLLHUP | libc::POLLERR | libc::POLLNVAL;
+    let mut fds = [
+        libc::pollfd {
+            fd: pidfd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: stdin_fd,
+            events: 0,
+            revents: 0,
+        },
+    ];
+    loop {
+        fds[0].revents = 0;
+        fds[1].revents = 0;
+        // SAFETY: `fds` is a valid 2-element `pollfd` array for the duration of the syscall.
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+        if rc < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
+        if fds[0].revents != 0 {
+            return child.wait().map(exit_code_of);
+        }
+        if (fds[1].revents & HUP_MASK) != 0 {
+            return graceful_then_kill_pidfd(child, &pidfd);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn graceful_then_kill_pidfd(
+    mut child: std::process::Child,
+    pidfd: &std::os::fd::OwnedFd,
+) -> io::Result<i32> {
+    let deadline = std::time::Instant::now() + EOF_GRACE;
+    let mut pfd = libc::pollfd {
+        fd: pidfd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let timeout_ms = libc::c_int::try_from(remaining.as_millis())
+            .unwrap_or(libc::c_int::MAX)
+            .max(1);
+        pfd.revents = 0;
+        // SAFETY: `pfd` points to a valid single `pollfd` for the duration of the syscall.
+        let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        if rc > 0 && pfd.revents != 0 {
+            return child.wait().map(exit_code_of);
+        }
+        if rc < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Ok(0)
+}
+
+#[cfg(target_os = "linux")]
+fn supervise_fallback(mut child: std::process::Child, stdin_fd: libc::c_int) -> io::Result<i32> {
+    const HUP_MASK: libc::c_short = libc::POLLHUP | libc::POLLERR | libc::POLLNVAL;
+    let mut pfd = libc::pollfd {
+        fd: stdin_fd,
+        events: 0,
+        revents: 0,
+    };
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(exit_code_of(status));
+        }
+        pfd.revents = 0;
+        // SAFETY: `pfd` points to a valid single `pollfd` for the duration of the syscall.
+        let rc = unsafe { libc::poll(&mut pfd, 1, 50) };
+        if rc > 0 && (pfd.revents & HUP_MASK) != 0 {
+            let deadline = std::time::Instant::now() + EOF_GRACE;
+            while std::time::Instant::now() < deadline {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(exit_code_of(status));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(0);
+        }
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
 fn bubblewrap_command() -> Command {
     let mut child = Command::new("/usr/bin/bwrap");
-    // Do not pass `--die-with-parent`: on Linux it sets `PR_SET_PDEATHSIG(SIGKILL)`,
-    // which fires when the spawning OS thread exits rather than the parent process.
-    // Multi-threaded runtimes (e.g. Tokio/Codex) spawn MCP children from pooled threads
-    // whose idle teardown kills live confined MCP servers mid-session. Stdio EOF plus
-    // `--unshare-all` (PID namespace) handles child teardown when the runtime exits.
+    // `--die-with-parent` is safe here because `exec_confined_mcp` runs as a dedicated
+    // single-threaded supervisor (whose main thread stays alive for the child's full lifetime),
+    // insulating `bwrap` from multi-threaded parent runtimes (Tokio/Codex) while guaranteeing
+    // atomic PID-namespace teardown if the supervisor is killed.
     child.env_clear().args([
         "--unshare-all",
         "--new-session",
+        "--die-with-parent",
         "--cap-drop",
         "ALL",
         "--clearenv",
@@ -140,7 +341,7 @@ fn bubblewrap_command() -> Command {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn seatbelt_command(tree: &Path) -> Command {
+fn seatbelt_command(tree: &Path, writable_codegraph: bool) -> Command {
     // Parameter substitution keeps repository paths out of Seatbelt source.
     let mut command = Command::new("/usr/bin/sandbox-exec");
     command
@@ -156,6 +357,12 @@ fn seatbelt_command(tree: &Path) -> Command {
         parameter.push(tree);
         command.arg("-D").arg(parameter);
         profile.push_str("(allow file-read* (subpath (param \"TREE\")))");
+        if writable_codegraph {
+            let mut cg_param = std::ffi::OsString::from("CODEGRAPH_DIR=");
+            cg_param.push(tree.join(".codegraph"));
+            command.arg("-D").arg(cg_param);
+            profile.push_str("(allow file-write* (subpath (param \"CODEGRAPH_DIR\")))");
+        }
     }
     command.arg("-p").arg(profile);
     command
@@ -188,6 +395,7 @@ mod tests {
         let mut expected = vec![
             "--unshare-all",
             "--new-session",
+            "--die-with-parent",
             "--cap-drop",
             "ALL",
             "--clearenv",
@@ -216,8 +424,36 @@ mod tests {
     }
 
     #[test]
+    fn pinned_dirs_admits_real_codegraph_index_and_ignores_symlink_or_missing() {
+        let temp = tempfile::tempdir().unwrap();
+        let tree = temp.path().canonicalize().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+
+        // Missing `.codegraph` -> None.
+        let (_, _, cg) = pinned_dirs(&tree, &tree).unwrap().unwrap();
+        assert!(cg.is_none());
+
+        // Symlink `.codegraph` -> ignored (`O_NOFOLLOW`), never followed outside the worktree.
+        std::os::unix::fs::symlink(outside.path(), tree.join(".codegraph")).unwrap();
+        let (_, _, cg) = pinned_dirs(&tree, &tree).unwrap().unwrap();
+        assert!(cg.is_none());
+        std::fs::remove_file(tree.join(".codegraph")).unwrap();
+
+        // Regular file `.codegraph` -> ignored (`O_DIRECTORY`).
+        std::fs::write(tree.join(".codegraph"), b"not-a-dir").unwrap();
+        let (_, _, cg) = pinned_dirs(&tree, &tree).unwrap().unwrap();
+        assert!(cg.is_none());
+        std::fs::remove_file(tree.join(".codegraph")).unwrap();
+
+        // Real directory `.codegraph` -> pinned descriptor returned.
+        std::fs::create_dir(tree.join(".codegraph")).unwrap();
+        let (_, _, cg) = pinned_dirs(&tree, &tree).unwrap().unwrap();
+        assert!(cg.is_some());
+    }
+
+    #[test]
     fn seatbelt_passes_tree_as_data_and_denies_network_by_default() {
-        let command = seatbelt_command(Path::new("/tasks/a b"));
+        let command = seatbelt_command(Path::new("/tasks/a b"), false);
         let args: Vec<_> = command.get_args().collect();
         assert_eq!(command.get_program(), "/usr/bin/sandbox-exec");
         assert_eq!(&args[..3], ["-D", "TREE=/tasks/a b", "-p"]);
@@ -226,6 +462,67 @@ mod tests {
         assert!(profile.contains("(subpath (param \"TREE\"))"));
         assert!(profile.contains("(deny network*)"));
         assert!(profile.contains(r#"(allow file-write* (literal "/dev/null"))"#));
+        assert!(!profile.contains("CODEGRAPH_DIR"));
         assert!(!profile.contains("/tasks"));
+
+        let cg_cmd = seatbelt_command(Path::new("/tasks/a b"), true);
+        let cg_args: Vec<_> = cg_cmd.get_args().collect();
+        assert_eq!(
+            &cg_args[..5],
+            [
+                "-D",
+                "TREE=/tasks/a b",
+                "-D",
+                "CODEGRAPH_DIR=/tasks/a b/.codegraph",
+                "-p"
+            ]
+        );
+        let cg_profile = cg_args[5].to_str().unwrap();
+        assert!(cg_profile.contains("(allow file-write* (subpath (param \"CODEGRAPH_DIR\")))"));
+        assert!(!cg_profile.contains("/tasks"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_supervisor_kills_eof_ignoring_child_on_pipe_close_and_returns_normal_exit() {
+        use std::io::Write;
+        use std::os::fd::FromRawFd;
+
+        fn make_pipe() -> (std::os::fd::OwnedFd, std::fs::File) {
+            let mut fds = [-1 as libc::c_int; 2];
+            // SAFETY: `fds` is a valid 2-element array for `pipe2`.
+            assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+            // SAFETY: `pipe2` returned two fresh owned descriptors.
+            let reader = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) };
+            // SAFETY: `pipe2` returned two fresh owned descriptors.
+            let writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+            (reader, writer)
+        }
+
+        // 1. Child that ignores stdin EOF (`sleep 30`) stays alive while writer holds pipe open
+        //    (even with unread bytes buffered), then is killed & reaped promptly once writer closes.
+        let (reader, mut writer) = make_pipe();
+        writer.write_all(b"keep-open").unwrap();
+        let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(writer);
+        });
+        let started = std::time::Instant::now();
+        let code = supervise_linux_child_on_fd(child, reader.as_raw_fd()).unwrap();
+        closer.join().unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(code, 0);
+        assert!(
+            elapsed >= std::time::Duration::from_millis(50)
+                && elapsed < std::time::Duration::from_secs(3),
+            "expected EOF teardown shortly after writer close, got {elapsed:?}"
+        );
+
+        // 2. Child that exits on its own while writer stays open returns its exit code promptly.
+        let (reader2, _writer2) = make_pipe();
+        let child2 = Command::new("/bin/false").spawn().unwrap();
+        let code2 = supervise_linux_child_on_fd(child2, reader2.as_raw_fd()).unwrap();
+        assert_eq!(code2, 1);
     }
 }

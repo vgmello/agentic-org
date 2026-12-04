@@ -87,6 +87,13 @@ pub struct SessionView {
     pub sandbox_enabled: bool,
     pub consecutive_stalls: u32,
     pub stall_locked: bool,
+    /// `true` while the running turn has produced no runtime progress events past the
+    /// stall-warning threshold (`TASK-333.90`). Cleared as soon as progress resumes or the turn ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stall_suspected: bool,
+    /// When the running turn was first flagged for having no runtime progress events (RFC 3339 UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall_suspected_since: Option<String>,
     pub recovery_required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<String>,

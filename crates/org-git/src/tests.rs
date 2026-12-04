@@ -300,11 +300,34 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
             &remote,
             &created.branch,
             "main",
+            &head_sha,
             false,
         ),
         Err(GitError::Conflict(_))
     ));
     fs::remove_file(wt_dir.join("dirty.tmp")).unwrap();
+    // Both the clean checkout and its remote have advanced past the approved base.
+    assert!(matches!(
+        cleanup_worktree(
+            &runner,
+            &cache_dir,
+            &wt_dir,
+            &created.admin_dir_name,
+            &remote,
+            &created.branch,
+            "main",
+            &base_sha,
+            false
+        ),
+        Err(GitError::Conflict(_))
+    ));
+    assert_eq!(git_raw(&wt_dir, &["rev-parse", "HEAD"]), head_sha);
+    assert_eq!(
+        ls_remote_heads(&runner, &remote)
+            .unwrap()
+            .get(&created.branch),
+        Some(&head_sha)
+    );
     // An agent's Cargo build output inside its worktree is ignored, so it neither blocks the
     // cleanup nor outlives it: tearing the worktree down reclaims its `target/` too.
     let build = wt_dir.join("target/debug/deps");
@@ -323,6 +346,7 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
+        &head_sha,
         false,
     )
     .unwrap();

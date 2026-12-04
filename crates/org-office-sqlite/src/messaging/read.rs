@@ -307,6 +307,18 @@ macro_rules! sqlite_messaging_read {
                 Ok(rows)
             }
 
+            fn due_default_ask_ids(&self, office_id: &Id, now_utc: &str) -> Result<Vec<String>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                all(
+                    db,
+                    "SELECT message_id FROM messaging_default_asks
+                     WHERE organization_id = ?1 AND origin_office_id = ?2 AND default_at <= ?3
+                     ORDER BY default_at, message_id LIMIT 128",
+                    vec![text(scope), text(office_id.as_str()), text(now_utc)],
+                    |row| row.get(0),
+                )
+            }
+
             fn has_reply_kind(&self, message_id: &str, kind: &str) -> Result<bool, EngineError> {
                 let (db, scope) = self.msg_view()?;
                 db.query_row(
@@ -423,10 +435,22 @@ macro_rules! sqlite_messaging_read {
                 owner: &Id,
                 from: Option<&str>,
                 urgent_only: bool,
+                after_seq: Option<u64>,
                 now_utc: &str,
             ) -> Result<org_office::messaging::ports::UnreadPeek, EngineError> {
                 let (db, scope) = self.msg_view()?;
-                super::inbox::peek(db, scope, employee_id, owner, from, urgent_only, now_utc)
+                super::inbox::peek(
+                    db,
+                    &super::unread::UnreadPeekQuery {
+                        scope,
+                        employee: employee_id,
+                        owner,
+                        from,
+                        urgent_only,
+                        after_seq,
+                        now_utc,
+                    },
+                )
             }
 
             fn read_marker(

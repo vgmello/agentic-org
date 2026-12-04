@@ -168,11 +168,23 @@ pub(crate) fn run_failover_relaunch(mgr: &SessionManager, req: FailoverRequest) 
         effort: req.turn_override.effort_str().map(str::to_owned),
     };
     let opts = failover_route_opts(&req, refreshed_same_conn);
-    let objective = mgr.prepend_watch_notices(employee.id.as_str(), req.objective.clone());
     let launch_res = mgr
-        .plan_session_launch(&employee, &params, opts)
-        .and_then(|planned| {
-            mgr.issue_and_spawn_launch(objective, req.attachment_ids.clone(), planned)
+        .pending_carryover(employee.id.as_str())
+        .and_then(|pending| {
+            if let Some((_, digest, _)) = pending {
+                mgr.store.carryover().advance_carryover(
+                    employee.id.as_str(),
+                    &digest,
+                    Default::default(),
+                );
+            }
+            mgr.prepare_and_spawn_raw(
+                &employee,
+                &params,
+                req.objective.clone(),
+                req.attachment_ids.clone(),
+                opts,
+            )
         })
         .and_then(|prepared| mgr.install_live_session(prepared, slot));
     if let Err(err) = launch_res {

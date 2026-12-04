@@ -2,17 +2,16 @@
 //! Extracted from `api.rs` to keep the session/host API surface decoupled from
 //! browser-to-office organization routing and `web-api-v1` §9 authorization rechecks.
 
-use hyper::{http::request::Parts, Method, StatusCode};
+use hyper::{http::request::Parts, Method};
 use org_proto::web::{
     self as gateway,
     org_mutations::{classify_org_reply, OrgOperation, OrgReplyClassification},
     organizations::{self, SelectedCreateRequest},
-    MutationOutcome, OperationId, OperationKind, OperationLookup, Scope, WebErrorCode,
+    MutationOutcome, OperationId, OperationKind, OperationLookup, Scope,
 };
 
 use super::{
-    bad_input, failure, invalid, not_found, result, unavailable, Call, CallerAuth, Route,
-    SessionApi,
+    bad_input, invalid, not_found, result, unavailable, Call, CallerAuth, Route, SessionApi,
 };
 use crate::{
     office::OfficeFailure,
@@ -397,23 +396,14 @@ pub(super) fn route_org_action(resource: &str, action: &str) -> Option<OrgOperat
 }
 
 fn map_read_office_error(error: OfficeFailure, forbidden_message: &'static str) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Refused(e) if e.code == org_proto::ErrorCode::NotAuthorized => {
-            ApiReply::error(
-                StatusCode::FORBIDDEN,
-                WebErrorCode::NotAuthorized,
-                forbidden_message,
-            )
-        }
-        OfficeFailure::Refused(e) if e.code == org_proto::ErrorCode::NotFound => not_found(),
-        OfficeFailure::Refused(e) if e.code == org_proto::ErrorCode::Expired => ApiReply::error(
-            StatusCode::GONE,
-            WebErrorCode::Expired,
-            "This operation is too old to look up.",
-        ),
-        OfficeFailure::Refused(_) | OfficeFailure::Transport => unavailable(),
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions {
+            forbidden_message: Some(forbidden_message),
+            expired_message: Some("This operation is too old to look up."),
+            ..super::office_error::OfficeErrorOptions::sanitized_not_found()
+        },
+    )
 }
 
 fn classify_stored_outcome(op_id: OperationId, outcome: org_proto::OperationOutcome) -> ApiReply {

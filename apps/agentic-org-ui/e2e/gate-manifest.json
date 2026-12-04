@@ -483,13 +483,14 @@
 				"agent-setup-pages.spec.ts",
 				"costs.spec.ts",
 				"insights.spec.ts",
-				"updates.spec.ts"
+				"updates.spec.ts",
+				"settings-domains.spec.ts"
 			],
 			"sources": [
 				"src/routes/(shell)/{home,inbox,activity,search,preferences,insights,members}/**",
 				"src/routes/(shell)/teams/(views)/+page.svelte",
 				"src/routes/(shell)/teams/[teamId]/**",
-				"src/routes/(shell)/settings/{+page.svelte,agents/**,roles/**,access/**,security/**,costs/**,updates/**}",
+				"src/routes/(shell)/settings/{+page.svelte,agents/**,roles/**,access/**,security/**,domains/**,costs/**,updates/**}",
 				"src/lib/components/testing/look-primitives.*",
 				"src/lib/components/testing/focus-primitives.*",
 				"e2e/focus-primitives.ts"
@@ -613,6 +614,11 @@
 			"from": "src/lib/platform/shell/{ExecutiveCommandBar.svelte,shell-chat-nav.ts}",
 			"to": "src/lib/modules/messaging/{types,api}.ts",
 			"why": "CmdK # channel jump and shell DM navigation lazily read or open live Chat conversations via messaging/api (mirroring NewMenu) and types from messaging/types without importing the messaging barrel or chat mocks; the chat and shell-look specs cover it."
+		},
+		{
+			"from": "src/lib/modules/activity/{http-chat,features/command-center/conversation-access}.ts",
+			"to": "src/lib/modules/messaging/index.ts",
+			"why": "Activity consumes messaging's public ConversationAccessFence and Chat wire decoders through $lib/modules/messaging (TASK-324); those underlying files are in rules.shared so edits trigger both Chat and Activity suites."
 		},
 		{
 			"from": "e2e/*.spec.ts",
@@ -746,7 +752,11 @@
 			"../../.github/CODEOWNERS"
 		],
 		"shared": [
+			"src/lib/components/ApprovalCommandPreview.svelte",
 			"src/lib/components/ui/**",
+			"src/lib/components/ask/**",
+			"src/lib/components/SafeMarkdown.svelte",
+			"src/lib/platform/markdown.ts",
 			"src/lib/components/attachments/**",
 			"src/app.*",
 			"src/hooks.*",
@@ -761,6 +771,7 @@
 			"src/lib/modules/organization/agents*",
 			"src/lib/modules/organization/reporting*",
 			"src/lib/modules/messaging/drafts/**",
+			"src/lib/modules/messaging/{conversation-access-fence,http-wire,http-wire-attachments,types}.ts",
 			"src/lib/nav.ts",
 			"src/lib/page-title.ts",
 			"src/lib/format.ts",

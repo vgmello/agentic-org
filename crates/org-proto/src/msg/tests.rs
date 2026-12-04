@@ -636,6 +636,7 @@ fn wait_and_read_wire_shapes() {
             timeout_ms: 60_000,
             from: None,
             urgent_only: false,
+            after_seq: None,
         },
         json!({"timeout_ms": 60000}),
     );
@@ -644,8 +645,9 @@ fn wait_and_read_wire_shapes() {
             timeout_ms: 60_000,
             from: Some("ada".into()),
             urgent_only: true,
+            after_seq: Some(42),
         },
-        json!({"timeout_ms": 60000, "from": "ada", "urgent_only": true}),
+        json!({"timeout_ms": 60000, "from": "ada", "urgent_only": true, "after_seq": 42}),
     );
     assert!(serde_json::from_value::<MsgWaitParams>(json!({})).is_err());
     check(&MsgWaitResult { message: None }, json!({}));

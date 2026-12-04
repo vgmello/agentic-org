@@ -248,20 +248,21 @@ test(
 	}
 );
 
-// Known failure (TASK-428): after a question is asked inside Tess, Escape does not return focus to
-// the opener (closing straight after opening does). Remove test.fail when that lands.
-test('Escape after asking Tess a question returns focus to the opener', async ({ page }) => {
-	test.fail();
-	await enterMockedOrganization(page, 'Topbar reference');
-	const opener = page.getByRole('button', { name: /^Tess — Chief of staff/ });
-	await opener.click();
-	const tessPanel = page.getByTestId('tess-panel');
-	await tessPanel.getByRole('button', { name: 'Budget, offices & active agents' }).click();
-	await expect(tessPanel).toContainText('agents active');
-	await page.keyboard.press('Escape');
-	await expect(tessPanel).toBeHidden();
-	await expect(opener).toBeFocused();
-});
+test(
+	'Escape after asking Tess a question returns focus to the opener',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		await enterMockedOrganization(page, 'Topbar reference');
+		const opener = page.getByRole('button', { name: /^Tess — Chief of staff/ });
+		await opener.click();
+		const tessPanel = page.getByTestId('tess-panel');
+		await tessPanel.getByRole('button', { name: 'Budget, offices & active agents' }).click();
+		await expect(tessPanel).toContainText('agents active');
+		await page.keyboard.press('Escape');
+		await expect(tessPanel).toBeHidden();
+		await expect(opener).toBeFocused();
+	}
+);
 
 // ExecutiveCommandBar replaces the retired ShellTopbar & New menu: Cmd+K search/commands and Tess Side Panel.
 test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions with focus return', async ({
@@ -565,13 +566,8 @@ for (const [path, area, headingKind, state] of [
 				const composer = page.getByTestId('composer').first();
 				await composer.fill('Header failure fixture');
 				await composer.press('Control+Enter');
-				await expect(page.getByTestId('not-confirmed')).toContainText('Delivery not confirmed');
-				await page
-					.getByTestId('not-confirmed')
-					.getByRole('button', { name: 'Check status' })
-					.click();
 				await expect(page.getByTestId('not-delivered')).toContainText(
-					'Not delivered: the office has no record of it. Retry sends it once.'
+					"Couldn't deliver this message"
 				);
 			}
 			await expectHeaderFits(page, area, headingKind, 320, 1);

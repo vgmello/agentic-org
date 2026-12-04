@@ -573,19 +573,14 @@ fn recent_prefix(args: &mut Vec<Value>, limit: usize, cursor: Option<u64>) -> St
 
 pub(super) fn peek(
     db: &Connection,
-    scope: &str,
-    employee: &Id,
-    owner: &Id,
-    from: Option<&str>,
-    urgent_only: bool,
-    now_utc: &str,
+    query: &unread::UnreadPeekQuery<'_>,
 ) -> Result<UnreadPeek, EngineError> {
-    let keys = unread::select(db, scope, employee, owner, from, urgent_only, now_utc)?;
+    let keys = unread::select(db, query)?;
     let current = match keys.current {
         Some(id) => one(
             db,
             &format!("{}{FROM} AND s.message_id = ?3", delivery_select()),
-            vec![text(scope), text(employee.as_str()), text(&id)],
+            vec![text(query.scope), text(query.employee.as_str()), text(&id)],
             delivery_row,
         )?,
         None => None,
