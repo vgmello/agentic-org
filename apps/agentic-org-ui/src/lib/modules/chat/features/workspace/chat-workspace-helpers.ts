@@ -241,11 +241,14 @@ async function finishAcceptedPending(
 	p: PendingMessage,
 	accepted: ChatAccepted,
 	reconcileAccepted: ((p: PendingMessage, accepted: ChatAccepted) => boolean) | undefined,
-	reload: () => Promise<ChatLoadResult>
-): Promise<string> {
+	reload: () => Promise<ChatLoadResult>,
+	isActive?: () => boolean
+): Promise<string | undefined> {
+	if (isActive && !isActive()) return undefined;
 	const deliveredId = accepted.id ?? p.change_id;
 	p.delivered_id = deliveredId;
-	if (reconcileAccepted?.(p, accepted)) {
+	if (reconcileAccepted) {
+		if (!reconcileAccepted(p, accepted)) return undefined;
 		p.status = 'delivered';
 		// Sync server-authoritative fields in the background without blocking visual settle.
 		void reload();
@@ -263,6 +266,8 @@ export async function deliverPendingMessage(input: {
 	retry: boolean;
 	retryButton?: HTMLElement;
 	focusPlace: () => string;
+	/** Returns false after unmount or organization switch so stale callbacks never touch active state or caches. */
+	isActive?: () => boolean;
 	/** Reconciles the accepted message silently into the live snapshot; returns true when settled in place. */
 	reconcileAccepted?: (p: PendingMessage, accepted: ChatAccepted) => boolean;
 	/** How the read ended: ok (its snapshot is on screen), superseded by a newer read, or failed. */
@@ -275,6 +280,7 @@ export async function deliverPendingMessage(input: {
 	const place = input.focusPlace();
 	let deliveredId: string | undefined;
 	p.status = 'sending';
+	p.error = undefined;
 	try {
 		const accepted = await input.chatApi.command(input.organizationId, {
 			method: 'msg.send',
@@ -287,26 +293,36 @@ export async function deliverPendingMessage(input: {
 			attachments: p.attachments.length ? p.attachments : undefined,
 			attachment_ids: p.attachment_ids?.length ? p.attachment_ids : undefined
 		} satisfies ChatCall);
-		deliveredId = await finishAcceptedPending(p, accepted, input.reconcileAccepted, input.reload);
+		deliveredId = await finishAcceptedPending(
+			p,
+			accepted,
+			input.reconcileAccepted,
+			input.reload,
+			input.isActive
+		);
 	} catch (e) {
+		if (input.isActive && !input.isActive()) return;
 		const error = toAppError(e);
 		if (error.code === 'unavailable') {
 			// Auto-check once before surfacing unconfirmed status so lost ACKs reconcile silently
 			// and unrecorded sends surface Retry directly.
 			try {
 				const known = await input.chatApi.status(input.organizationId, p.change_id);
+				if (input.isActive && !input.isActive()) return;
 				if (known.state === 'applied') {
 					deliveredId = await finishAcceptedPending(
 						p,
 						known.accepted,
 						input.reconcileAccepted,
-						input.reload
+						input.reload,
+						input.isActive
 					);
 				} else {
 					p.status = 'failed';
 					p.error = 'the office has no record of it. Retry sends it once.';
 				}
 			} catch {
+				if (input.isActive && !input.isActive()) return;
 				p.status = 'unknown';
 			}
 		} else {
@@ -314,6 +330,7 @@ export async function deliverPendingMessage(input: {
 			p.error = error.message;
 		}
 	}
+	if (input.isActive && !input.isActive()) return;
 	if (origin) {
 		await restoreTemporaryFocus(
 			origin,
@@ -332,6 +349,7 @@ export async function checkPendingMessageStatus(input: {
 	chatApi: ChatApi;
 	organizationId: string;
 	p: PendingMessage;
+	isActive?: () => boolean;
 	reconcileAccepted?: (p: PendingMessage, accepted: ChatAccepted) => boolean;
 	/** How the read ended: ok (its snapshot is on screen), superseded by a newer read, or failed. */
 	reload: () => Promise<ChatLoadResult>;
@@ -340,14 +358,22 @@ export async function checkPendingMessageStatus(input: {
 	p.status = 'checking';
 	try {
 		const known = await input.chatApi.status(input.organizationId, p.change_id);
+		if (input.isActive && !input.isActive()) return;
 		if (known.state === 'applied') {
-			await finishAcceptedPending(p, known.accepted, input.reconcileAccepted, input.reload);
-			toast.success('Delivered.');
+			const settled = await finishAcceptedPending(
+				p,
+				known.accepted,
+				input.reconcileAccepted,
+				input.reload,
+				input.isActive
+			);
+			if (settled) toast.success('Delivered.');
 		} else {
 			p.status = 'failed';
 			p.error = 'the office has no record of it. Retry sends it once.';
 		}
 	} catch {
+		if (input.isActive && !input.isActive()) return;
 		p.status = 'unknown';
 	}
 }

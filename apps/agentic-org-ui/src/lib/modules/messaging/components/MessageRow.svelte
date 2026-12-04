@@ -234,7 +234,9 @@
 				</div>
 			{:else}
 				<div
-					class="mt-0.5 min-w-0 [&_a]:whitespace-normal {failed ? 'text-fg-muted opacity-60' : ''}"
+					class="mt-0.5 min-w-0 [&_a]:whitespace-normal {failed
+						? 'text-fg-muted opacity-60 grayscale'
+						: ''}"
 					data-testid="message-body"
 				>
 					<Rich

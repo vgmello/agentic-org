@@ -615,6 +615,10 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = ''
 		{ conversation, mode }
 	);
 	await page.clock.fastForward(30_000);
+	await page.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
 	await expect(
 		page.getByText('Visible reply also sent to the channel', { exact: true })
 	).toBeVisible();
@@ -669,9 +673,26 @@ test('CHAT-DELIVERY-REVOCATION: checking delivery withdraws the open thread afte
 	page
 }) => {
 	await openOfficeHistory(page, 'recent', '?chat=fail');
+	await go(page, 'other-history');
+	await expect(page.getByText('Independent conversation history')).toBeVisible();
+	await go(page, 'release-v1');
 	await openVisibleReply(page);
 	const thread = page.getByTestId('thread-panel');
 	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
+	// Fail the automatic status check once so the row surfaces manual Check status before revocation.
+	await page.evaluate(async () => {
+		const fakePath = '/e2e/fakes/modules/messaging.ts';
+		const { chatApi } = await import(fakePath);
+		const originalStatus = chatApi.status.bind(chatApi);
+		let dropped = false;
+		chatApi.status = async (orgId: string, changeId: string) => {
+			if (!dropped) {
+				dropped = true;
+				throw { source: 'api', code: 'unavailable', message: 'Temporary check drop.' };
+			}
+			return originalStatus(orgId, changeId);
+		};
+	});
 	const composer = thread.getByTestId('composer');
 	await composer.fill('Still waiting for the send receipt');
 	await composer.press('Control+Enter');

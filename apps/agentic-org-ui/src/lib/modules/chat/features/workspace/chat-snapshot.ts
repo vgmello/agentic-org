@@ -104,10 +104,10 @@ export function reconcileAcceptedMessage(
 	accepted: ChatAccepted,
 	authorId: string,
 	now: string
-): ChatSnapshot {
-	const id = accepted.id ?? p.change_id;
-	if (snapshot.state.messages.some((m) => m.id === id)) return snapshot;
+): { snapshot: ChatSnapshot; message: ChatMessage } | undefined {
 	const conversationId = accepted.conversation_id ?? p.conversation_id;
+	if (!snapshot.state.conversations.some((c) => c.id === conversationId)) return undefined;
+	const id = accepted.id ?? p.change_id;
 	const createdAt = p.created_at ?? now;
 	const message: ChatMessage = {
 		id,
@@ -121,19 +121,82 @@ export function reconcileAcceptedMessage(
 		attachments: p.attachments,
 		...(p.attachment_meta?.length ? { attachment_meta: p.attachment_meta } : {})
 	};
+	if (snapshot.state.messages.some((m) => m.id === id)) return { snapshot, message };
 	const prevRead = snapshot.state.read_at[conversationId];
 	const readAt =
 		!prevRead || createdAt > prevRead
 			? { ...snapshot.state.read_at, [conversationId]: createdAt }
 			: snapshot.state.read_at;
 	return {
-		...snapshot,
-		state: {
-			...snapshot.state,
-			messages: [...snapshot.state.messages, message],
-			read_at: readAt
+		message,
+		snapshot: {
+			...snapshot,
+			state: {
+				...snapshot.state,
+				messages: [...snapshot.state.messages, message],
+				read_at: readAt
+			}
 		}
 	};
+}
+
+/** Retains accepted-but-not-yet-server-observed messages across partial or lagged snapshots, dropping revoked/confirmed ones. */
+export function mergeAcceptedMessages(
+	snapshot: ChatSnapshot,
+	accepted: readonly ChatMessage[]
+): { snapshot: ChatSnapshot; remaining: ChatMessage[] } {
+	if (!accepted.length) return { snapshot, remaining: [] };
+	const visible = new Set(snapshot.state.conversations.map((c) => c.id));
+	const serverIds = new Set(snapshot.state.messages.map((m) => m.id));
+	const remaining = accepted.filter((m) => visible.has(m.conversation_id) && !serverIds.has(m.id));
+	if (!remaining.length) return { snapshot, remaining };
+	let readAt = snapshot.state.read_at;
+	for (const m of remaining) {
+		const prev = readAt[m.conversation_id];
+		if (!prev || m.created_at > prev) {
+			readAt = readAt === snapshot.state.read_at ? { ...readAt } : readAt;
+			readAt[m.conversation_id] = m.created_at;
+		}
+	}
+	return {
+		remaining,
+		snapshot: {
+			...snapshot,
+			state: {
+				...snapshot.state,
+				messages: [...snapshot.state.messages, ...remaining],
+				read_at: readAt
+			}
+		}
+	};
+}
+
+/** Tracks accepted sends until a server snapshot confirms them or their conversation is revoked. */
+export class AcceptedMessageBuffer {
+	#items: ChatMessage[] = [];
+
+	record(
+		snapshot: ChatSnapshot,
+		p: PendingMessage,
+		accepted: ChatAccepted,
+		authorId: string,
+		now: string
+	): ChatSnapshot | undefined {
+		const next = reconcileAcceptedMessage(snapshot, p, accepted, authorId, now);
+		if (!next) return undefined;
+		if (!this.#items.some((m) => m.id === next.message.id)) this.#items.push(next.message);
+		return next.snapshot;
+	}
+
+	merge(snapshot: ChatSnapshot): ChatSnapshot {
+		const merged = mergeAcceptedMessages(snapshot, this.#items);
+		this.#items = merged.remaining;
+		return merged.snapshot;
+	}
+
+	dropConversation(conversationId: string): void {
+		this.#items = this.#items.filter((m) => m.conversation_id !== conversationId);
+	}
 }
 
 /** Chat as the signed-in member sees it (TASK-419): owner-only reading applies only when that member is the owner. */

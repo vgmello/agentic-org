@@ -1,8 +1,31 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatApi } from '../../api';
-import type { ChatSnapshot, PendingMessage } from '../../types';
-import { reconcileAcceptedMessage, settlePending } from './chat-snapshot';
+import type { ChatSnapshot, Conversation, PendingMessage } from '../../types';
+import { AcceptedMessageBuffer, reconcileAcceptedMessage, settlePending } from './chat-snapshot';
 import { checkPendingMessageStatus, deliverPendingMessage } from './chat-workspace-helpers';
+
+const conv = (id: string): Conversation => ({
+	id,
+	kind: 'channel',
+	name: id,
+	members: ['owner'],
+	created_at: '2026-12-04T09:00:00.000Z'
+});
+
+const emptySnap = (conversations: Conversation[] = [conv('c1')]): ChatSnapshot => ({
+	sample: false,
+	office_running: true,
+	state: {
+		seq: 1,
+		conversations,
+		messages: [],
+		read_at: {},
+		mutes: [],
+		typing: [],
+		presence: {},
+		applied: {}
+	}
+});
 
 const row = (over: Partial<PendingMessage> = {}): PendingMessage => ({
 	key: 1,
@@ -106,20 +129,7 @@ describe('pending message reconciliation', () => {
 					resolveReload = resolve;
 				})
 		);
-		const snap: ChatSnapshot = {
-			sample: false,
-			office_running: true,
-			state: {
-				seq: 1,
-				conversations: [],
-				messages: [],
-				read_at: {},
-				mutes: [],
-				typing: [],
-				presence: {},
-				applied: {}
-			}
-		};
+		const snap = emptySnap();
 		let current = snap;
 		let pendingList = [p];
 		const chatApi = {
@@ -133,13 +143,15 @@ describe('pending message reconciliation', () => {
 			retry: false,
 			focusPlace: () => '',
 			reconcileAccepted: (item, accepted) => {
-				current = reconcileAcceptedMessage(
+				const next = reconcileAcceptedMessage(
 					current,
 					item,
 					accepted,
 					'owner',
 					'2026-12-04T10:00:01.000Z'
 				);
+				if (!next) return false;
+				current = next.snapshot;
 				pendingList = settlePending(pendingList, current.state.messages);
 				return true;
 			},
@@ -168,10 +180,101 @@ describe('pending message reconciliation', () => {
 				{ id: p.change_id, conversation_id: 'c1' },
 				'owner',
 				'2026-12-04T10:00:02.000Z'
-			)
+			)?.snapshot
 		).toBe(current);
 		expect(reload).toHaveBeenCalledTimes(1);
 		resolveReload('ok');
+	});
+
+	it('retains accepted messages across stale/partial snapshots until server confirms or revokes', () => {
+		const buffer = new AcceptedMessageBuffer();
+		const p = row({
+			change_id: '01950000-0000-7000-8000-000000000002',
+			created_at: '2026-12-04T10:05:00.000Z'
+		});
+		const initial = emptySnap([conv('c1'), conv('c2')]);
+		const afterAck = buffer.record(
+			initial,
+			p,
+			{ id: p.change_id, conversation_id: 'c1' },
+			'owner',
+			'2026-12-04T10:05:01.000Z'
+		)!;
+		expect(afterAck.state.messages.map((m) => m.id)).toEqual([p.change_id]);
+
+		// Partial snapshot (e.g. switched to c2, historyScope: 'active') omits c1's new message: must retain it.
+		const partial = emptySnap([conv('c1'), conv('c2')]);
+		const mergedPartial = buffer.merge(partial);
+		expect(mergedPartial.state.messages.map((m) => m.id)).toEqual([p.change_id]);
+		expect(mergedPartial.state.read_at['c1']).toBe('2026-12-04T10:05:00.000Z');
+
+		// Revoked conversation (c1 omitted from conversations) must drop it, never resurrect.
+		const revoked = emptySnap([conv('c2')]);
+		const mergedRevoked = buffer.merge(revoked);
+		expect(mergedRevoked.state.messages).toEqual([]);
+		expect(
+			buffer.record(
+				revoked,
+				p,
+				{ id: p.change_id, conversation_id: 'c1' },
+				'owner',
+				'2026-12-04T10:05:02.000Z'
+			)
+		).toBeUndefined();
+	});
+
+	it('skips auto status check, reload, and reconciliation when inactive (org switch / unmount)', async () => {
+		const p = row({ error: 'stale error' });
+		let active = true;
+		const status = vi.fn(async () => ({ state: 'not_found' as const }));
+		const reload = vi.fn(async () => 'ok' as const);
+		const reconcileAccepted = vi.fn(() => true);
+		const chatApi = {
+			command: vi.fn(async () => {
+				active = false;
+				throw { source: 'api', code: 'unavailable', message: 'offline' };
+			}),
+			status
+		} as unknown as ChatApi;
+
+		await deliverPendingMessage({
+			chatApi,
+			organizationId: 'old-org',
+			p,
+			retry: false,
+			focusPlace: () => '',
+			isActive: () => active,
+			reconcileAccepted,
+			reload,
+			listEl: () => undefined
+		});
+
+		expect(p.error).toBeUndefined();
+		expect(status).not.toHaveBeenCalled();
+		expect(reload).not.toHaveBeenCalled();
+		expect(reconcileAccepted).not.toHaveBeenCalled();
+	});
+
+	it('does not reload or mutate status when reconcileAccepted rejects a revoked conversation', async () => {
+		const p = row();
+		const reload = vi.fn(async () => 'ok' as const);
+		const chatApi = {
+			command: vi.fn(async () => ({ id: 'srv-revoked', conversation_id: 'c-revoked' }))
+		} as unknown as ChatApi;
+
+		await deliverPendingMessage({
+			chatApi,
+			organizationId: 'org',
+			p,
+			retry: false,
+			focusPlace: () => '',
+			reconcileAccepted: () => false,
+			reload,
+			listEl: () => undefined
+		});
+
+		expect(reload).not.toHaveBeenCalled();
+		expect(p.status).toBe('sending');
 	});
 
 	it('auto-checks once on unavailable: applied reconciles silently in place', async () => {

@@ -40,7 +40,7 @@
 		needsLinkedThread
 	} from './chat-linked-thread';
 	import {
-		reconcileAcceptedMessage,
+		AcceptedMessageBuffer,
 		removeChatConversation,
 		settlePending,
 		viewerChatContext
@@ -170,7 +170,6 @@
 	const panelKind = $derived(
 		resolveChatPanelKind(conversation, shownRoot, ui.showMembers, ui.showPins)
 	);
-
 	$effect(() => {
 		const target = panel;
 		if (!compactPanels || !panelKind || !target) return;
@@ -188,7 +187,6 @@
 			});
 		});
 	});
-
 	const compose = $derived(
 		conversation && chatState
 			? composerState(chatState, ctx, conversation, officeRunning, cannotRun)
@@ -207,8 +205,8 @@
 	const browseRows = $derived(
 		chatState ? browseChannels(chatState, ctx, snapshot.projects ?? [], snapshot.teams) : []
 	);
-
 	let mounted = false;
+	const acceptedBuffer = new AcceptedMessageBuffer();
 	const syncInboxCount = () =>
 		void shellApi.navigation(organizationId).then(
 			(n) => (mounted ? (inboxCount = n.inboxOpen ?? undefined) : undefined),
@@ -229,11 +227,12 @@
 		onConversationDenied: (id) => {
 			if (chat) chat = removeChatConversation(chat, id);
 			pending = pending.filter((message) => message.conversation_id !== id);
+			acceptedBuffer.dropConversation(id);
 		},
 		onSnapshot: (snap, nowIso) => {
 			now = nowIso;
-			chat = snap;
-			pending = settlePending(pending, snap.state.messages);
+			chat = acceptedBuffer.merge(snap);
+			pending = settlePending(pending, chat.state.messages);
 			loadError = undefined;
 			if (mounted && !started && snap.state) {
 				location.openFromUrl();
@@ -275,7 +274,6 @@
 			if (location.routeChanged(search, pending) && (!pending || linkedTargetPending)) void load();
 		});
 	});
-
 	function select(next: ChatView, navigate = true) {
 		const changed = chatViewChanged(view, next);
 		if (navigate) location.cancel();
@@ -316,10 +314,14 @@
 		getListEl: () => listEl,
 		focusPlace: () => `${view.type}:${viewId ?? ''}:${ui.threadRoot ?? ''}`,
 		load: () => loader.load(),
+		isActive: (orgId) => mounted && orgId === organizationId,
 		reconcileAccepted: (orgId, item, accepted) => {
-			if (!chat || orgId !== organizationId) return false;
-			chat = reconcileAcceptedMessage(chat, item, accepted, ctx.actor, now);
-			pending = settlePending(pending, chat.state.messages);
+			if (!mounted || orgId !== organizationId || !chat || !pending.some((x) => x.key === item.key))
+				return false;
+			const next = acceptedBuffer.record(chat, item, accepted, ctx.actor, now);
+			if (!next) return false;
+			chat = next;
+			pending = settlePending(pending, next.state.messages);
 			return true;
 		},
 		pushPending: (item) => (pending.push(item), pending[pending.length - 1]),
@@ -334,7 +336,6 @@
 		),
 		onSelectConversation: (id) => select({ type: 'conversation', id })
 	});
-
 	$effect(() => {
 		const c = conversation;
 		const s = chatState;
@@ -344,7 +345,6 @@
 				void actions.act({ method: 'chat.mark_read', conversation_id: c.id }, undefined, true);
 		});
 	});
-
 	beforeNavigate((navigation) => {
 		if (navigation.type !== 'popstate' || !ui.hasOpenOverlay()) return;
 		navigation.cancel();

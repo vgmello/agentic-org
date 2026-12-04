@@ -37,6 +37,7 @@ export interface ChatActionDeps {
 	focusPlace: () => string;
 	/** Resolves `'ok'` when this read finished current, `'superseded'` when a newer read replaced it, `'failed'` otherwise. */
 	load: () => Promise<ChatLoadResult>;
+	isActive?: (organizationId: string) => boolean;
 	reconcileAccepted?: (
 		organizationId: string,
 		p: PendingMessage,
@@ -90,6 +91,7 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			retry,
 			retryButton,
 			focusPlace: deps.focusPlace,
+			isActive: deps.isActive ? () => deps.isActive!(organizationId) : undefined,
 			reconcileAccepted: deps.reconcileAccepted
 				? (item, accepted) => deps.reconcileAccepted!(organizationId, item, accepted)
 				: undefined,
@@ -104,6 +106,7 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			chatApi: deps.chatApi,
 			organizationId,
 			p,
+			isActive: deps.isActive ? () => deps.isActive!(organizationId) : undefined,
 			reconcileAccepted: deps.reconcileAccepted
 				? (item, accepted) => deps.reconcileAccepted!(organizationId, item, accepted)
 				: undefined,
