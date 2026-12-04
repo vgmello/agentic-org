@@ -2,7 +2,7 @@
    clipboard paste-image with skeleton shimmer loader, inline Mermaid diagrams, and Tess auto change notes. */
 import {
   createEntry, folderLabel, getEntry, isVersioned, issueVersion, kindTitle, latestVersion,
-  projectSections, registerFolderLabel, saveEntry, saveFeatureDefinition, toSnakeSlug, treeEntries,
+  projectAllDocs, projectSections, registerFolderLabel, saveEntry, saveFeatureDefinition, toSnakeSlug, treeEntries,
 } from "../docs-data.js";
 import { featureRef, getFeature } from "../plan-data.js";
 import { closeSheet, openDialog, setSheetReturn } from "../shell/dialogs.js";
@@ -10,7 +10,7 @@ import { render } from "../shell/router.js";
 import { S } from "../state.js";
 import { esc, ic, toast } from "../ui.js";
 import { blocksToMd, insertImageWithSkeleton, mdToBlocks, mkBlock, tessSummarizeDiff } from "./block-editor.js";
-import { loadDocEditor, syncDocDirty } from "./docs.js";
+import { buildDocTree, collectFolderPaths, loadDocEditor, syncDocDirty } from "./docs.js";
 
 const cancelBtn = '<button class="btn outline" type="button" data-act="close-sheet">Cancel</button>';
 const focusLater = (sel) => requestAnimationFrame(() => document.querySelector(sel)?.focus());
@@ -145,6 +145,12 @@ const DOC_CLICK = {
     render(false);
   },
   "toggle-folder": (pid, t) => { const k = `${pid}:${t.dataset.folder}`; S.docCollapsed[k] = !S.docCollapsed[k]; render(false); },
+  "toggle-all-folders": (pid, t) => {
+    const collapse = t.dataset.v === "collapse";
+    const paths = collectFolderPaths(buildDocTree(pid, projectAllDocs(pid)));
+    for (const p of paths) S.docCollapsed[`${pid}:${p}`] = collapse;
+    render(false);
+  },
   "quick-new": (pid, t) => quickCreateDoc(pid, t.dataset.folder),
   "new-folder": (pid, t) => openNewFolder(t, pid),
   "toggle-insp": () => { S.docInspectorOpen = !S.docInspectorOpen; render(false); },

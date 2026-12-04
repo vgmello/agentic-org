@@ -138,6 +138,14 @@ function renderFolderTree(pid, node, activeDocId, query, depth = 0) {
   return out;
 }
 
+function collectFolderPaths(node, acc = []) {
+  for (const f of node.children.values()) {
+    acc.push(f.path);
+    collectFolderPaths(f, acc);
+  }
+  return acc;
+}
+
 function hasAnyFiles(node) {
   if (node.files.length) return true;
   for (const c of node.children.values()) if (hasAnyFiles(c)) return true;
@@ -263,7 +271,8 @@ function pageDocs(pid, sub) {
   const doneCount = tasks.filter(isFinished).length;
   const dp = projectDevProcess(pid);
   const tree = buildDocTree(pid, filtered);
-
+  const folderPaths = collectFolderPaths(tree);
+  const anyExpanded = folderPaths.some((p) => !S.docCollapsed[`${pid}:${p}`]);
   const treeW = storedDocTreeWidth();
 
   return `<div class="kw-workspace kw-docs-split${S.docInspectorOpen ? " has-insp" : ""}" style="--kw-tree-w: ${treeW}px">
@@ -274,6 +283,7 @@ function pageDocs(pid, sub) {
           <button type="button" data-doc-act="mode" data-id="${esc(pid)}" data-v="status">Status</button>
         </div>
         <div class="kw-tree-acts">
+          <button class="btn ghost icon sm" type="button" title="${anyExpanded ? "Collapse all folders" : "Expand all folders"}" aria-label="${anyExpanded ? "Collapse all folders" : "Expand all folders"}" data-doc-act="toggle-all-folders" data-id="${esc(pid)}" data-v="${anyExpanded ? "collapse" : "expand"}">${ic(anyExpanded ? "chev-downup" : "chev-updown", "ic14")}</button>
           <button class="btn ghost icon sm" type="button" title="New folder" aria-label="New folder" data-doc-act="new-folder" data-id="${esc(pid)}">${ic("folder", "ic14")}</button>
           <button class="btn primary sm" type="button" data-doc-act="quick-new" data-id="${esc(pid)}" data-folder="${esc(projectSections(pid)[0]?.path || "product")}">${ic("plus", "ic14")}New</button>
         </div>
@@ -361,4 +371,4 @@ function docCrumbs(pid, sub) {
 }
 const docsCount = (pid) => projectAllDocs(pid).length;
 
-export { docCrumbs, docHref, docRow, docsCount, docsSectionBar, historyHtml, loadDocEditor, pageDocs, setDocsExtra, syncDocDirty };
+export { buildDocTree, collectFolderPaths, docCrumbs, docHref, docRow, docsCount, docsSectionBar, historyHtml, loadDocEditor, pageDocs, setDocsExtra, syncDocDirty };
