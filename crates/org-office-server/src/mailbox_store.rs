@@ -10,7 +10,8 @@ use org_mailbox::{
 };
 use org_office::{LocalTransitionInput, MailboxCommitInput, MailboxStored, Office};
 use org_proto::inbox::{
-    Action, InboxClears, InboxCounts, InboxItem, InboxKind, InboxState, Open, OpenTarget,
+    Action, InboxClears, InboxCounts, InboxItem, InboxKind, InboxOption, InboxState, Open,
+    OpenTarget,
 };
 use org_proto::msg::{HeaderPage, MessageHeader};
 use org_proto::ErrorCode;
@@ -113,11 +114,18 @@ impl MessageStore for OfficeMailboxStore {
         to_member_id: &str,
         from_member_id: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<PeekUnreadOutcome, StoreError> {
         let out = self
             .office
-            .mailbox_peek_unread(to_member_id, from_member_id, urgent_only, now_utc)
+            .mailbox_peek_unread(
+                to_member_id,
+                from_member_id,
+                urgent_only,
+                after_seq,
+                now_utc,
+            )
             .map_err(StoreError::new)?;
         Ok(PeekUnreadOutcome {
             message: out.message.map(to_stored),
@@ -285,8 +293,12 @@ impl Source for MailboxInboxSource {
         })?;
         let mut counts = InboxCounts::default();
         let mut items = Vec::new();
+        let now_ms = self.office.now_ms();
         for entry in entries {
-            let item = build_inbox_item(&self.office_id, entry);
+            if entry.card.is_none() && org_proto::msg::is_plain_chat_kind(&entry.header.kind) {
+                continue;
+            }
+            let item = build_inbox_item(&self.office_id, entry, now_ms);
             match item.kind {
                 InboxKind::Approval => counts.approvals = counts.approvals.saturating_add(1),
                 InboxKind::Decision => counts.decisions = counts.decisions.saturating_add(1),
@@ -309,7 +321,7 @@ impl Source for MailboxInboxSource {
     }
 }
 
-fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry) -> InboxItem {
+fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms: u64) -> InboxItem {
     let header = entry.header;
     let open_action = Action::Open {
         label: "Open".into(),
@@ -322,6 +334,13 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry) -> Inbo
     // An office notice (a `delivery_failed`, say) is never replied to.
     let replyable = header.from_member_id != org_proto::msg::OFFICE_SENDER
         && header.kind != org_proto::msg::KIND_DELIVERY_FAILED;
+    let member_name = {
+        let safe = org_redact::sanitize::sanitize_single_line_display(&org_redact::redact_text(
+            &header.from_display_name,
+            &[],
+        ));
+        (!safe.is_empty()).then_some(safe)
+    };
     let Some(card) = entry.card else {
         let summary = header
             .subject
@@ -332,12 +351,14 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry) -> Inbo
             source: "mailbox".into(),
             kind: InboxKind::Question,
             member: Some(header.from_member_id),
+            member_name,
             project: None,
             team: None,
             summary,
             context: (!entry.body.is_empty()).then_some(entry.body),
             recommendation: None,
             options: None,
+            questions: None,
             created_at_ms,
             expires_at_ms: header
                 .expires_at
@@ -354,9 +375,17 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry) -> Inbo
                 .chain([open_action])
                 .collect(),
             attachments: entry.attachments,
+            work_ref: None,
+            command_preview: None,
         };
     };
-    let mut inline = actions::ask(&header.id, &card);
+    let expires_at_ms = card.inbox_cutoff_ms(&header.created_at);
+    let past_cutoff = expires_at_ms.is_some_and(|at| now_ms >= at);
+    let mut inline = if past_cutoff {
+        Vec::new()
+    } else {
+        actions::ask(&header.id, &card)
+    };
     inline.push(open_action);
     let kind = if card.approval {
         InboxKind::Approval
@@ -365,16 +394,52 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry) -> Inbo
     } else {
         InboxKind::Question
     };
-    let options =
-        (!card.options.is_empty()).then(|| card.options.iter().map(|o| o.label.clone()).collect());
+    let single = match card.questions.as_slice() {
+        [question] => Some(question),
+        _ => None,
+    };
+    let single_default = single
+        .and_then(|q| q.default_value.as_deref())
+        .or(card.default_option.as_deref());
+    let options = if !card.options.is_empty() {
+        Some(
+            card.options
+                .iter()
+                .map(|o| InboxOption {
+                    id: o.id.clone(),
+                    label: o.label.clone(),
+                    description: o.description.clone(),
+                    is_default: single_default == Some(o.id.as_str()),
+                })
+                .collect(),
+        )
+    } else if let Some(question) = single
+        .filter(|q| !card.approval && q.question_type == org_proto::ask::AskQuestionType::YesNo)
+    {
+        let default_val = question.default_value.as_deref();
+        Some(vec![
+            InboxOption {
+                id: "yes".into(),
+                label: "Yes".into(),
+                description: None,
+                is_default: default_val == Some("yes"),
+            },
+            InboxOption {
+                id: "no".into(),
+                label: "No".into(),
+                description: None,
+                is_default: default_val == Some("no"),
+            },
+        ])
+    } else {
+        None
+    };
     let summary = header
         .subject
         .clone()
         .or_else(|| card.questions.first().map(|q| q.prompt.clone()))
         .unwrap_or_else(|| format!("Ask from {}", header.from_display_name));
-    let expires_at_ms = (!card.required)
-        .then(|| org_office::parse_rfc3339_ms(&card.wait_until))
-        .flatten();
+    let recommendation = card.recommendation;
     InboxItem {
         reference: format!("{office_id}:msg:{}", header.id),
         source: if card.approval {
@@ -384,21 +449,25 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry) -> Inbo
         },
         kind,
         member: Some(header.from_member_id),
+        member_name,
         project: None,
         team: None,
         summary,
         context: (!entry.body.is_empty()).then_some(entry.body),
-        recommendation: card.default_option,
+        recommendation,
         options,
+        questions: (!card.questions.is_empty()).then_some(card.questions),
         created_at_ms,
         expires_at_ms,
         state: InboxState::Open,
         handled_at_ms: None,
         outcome: None,
         clears: InboxClears::Answered,
-        dismissable: !card.required,
+        dismissable: !card.required || past_cutoff,
         actions: inline,
         attachments: entry.attachments,
+        work_ref: None,
+        command_preview: None,
     }
 }
 

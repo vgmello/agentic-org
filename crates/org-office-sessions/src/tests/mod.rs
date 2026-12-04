@@ -59,6 +59,7 @@ mod bwrap;
 mod carryover;
 mod chief_of_staff;
 mod chief_of_staff_partitions;
+mod codex_bwrap;
 mod effort;
 mod enrollment;
 mod hibernation;
@@ -390,14 +391,10 @@ fn hire_agent_with_runtime(
     handle: &str,
     model_id: &str,
 ) -> (String, String) {
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: format!("{handle}-conn"),
             name: format!("{handle} conn"),
             provider_type: provider_type.into(),
@@ -409,10 +406,13 @@ fn hire_agent_with_runtime(
         },
     )
     .unwrap();
-    let resp = office
+    let created = office
         .dispatch_hiring_rpc(Some(owner_id), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
         .unwrap();
-    assert!(matches!(resp.outcome, org_proto::Outcome::Result(_)));
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     bind_and_refresh_test_connection(office, owner_id, &conn_id, model_id);
 
     let hire_req = Request::new::<HrHire>(

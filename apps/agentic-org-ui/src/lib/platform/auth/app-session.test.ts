@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionState } from './session-controller';
 
 let capturedChanged: ((next: SessionState) => void) | undefined;
@@ -25,11 +25,12 @@ vi.mock('../http/json-http', () => ({
 
 const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function signedIn(instanceId: string, accountId: string): SessionState {
+function signedIn(instanceId: string, accountId: string, serverTimeMs?: number): SessionState {
 	return {
 		kind: 'signed-in',
 		session: {
 			instance_id: instanceId,
+			server_time_ms: serverTimeMs,
 			account: { id: accountId, name: accountId },
 			admin: true,
 			organizations: []
@@ -37,11 +38,83 @@ function signedIn(instanceId: string, accountId: string): SessionState {
 	} as unknown as SessionState;
 }
 
+beforeEach(() => {
+	vi.resetModules();
+});
+
 afterEach(() => {
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
 
+function uuidTime(id: string): number {
+	return Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16);
+}
+
 describe('appSession store', () => {
+	it('uses the signed-in server clock and resets it on account switch and sign-out', async () => {
+		vi.stubGlobal('location', { origin: 'http://127.0.0.1:5173' });
+		vi.stubGlobal('indexedDB', {});
+		vi.stubGlobal('navigator', { locks: {} });
+		vi.stubGlobal(
+			'BroadcastChannel',
+			class FakeBroadcastChannel {
+				close() {}
+			}
+		);
+		const { appSession } = await import('./app-session.svelte');
+		const { newUuidV7 } = await import('../http/clock');
+		appSession.controller();
+		const local = 1_760_000_600_000;
+		const server = local - 600_000;
+		vi.spyOn(Date, 'now').mockReturnValue(local);
+		vi.spyOn(performance, 'now').mockReturnValue(100);
+		try {
+			capturedChanged!(signedIn('inst-1', 'acct-1', server));
+			expect(uuidTime(newUuidV7())).toBe(server);
+			expect(uuidTime(appSession.newOperationId())).toBe(server);
+			capturedChanged!(signedIn('inst-1', 'acct-2', server + 1000));
+			expect(uuidTime(newUuidV7())).toBe(server + 1000);
+			capturedChanged!({ kind: 'signed-out', reason: 'signed-out' } as SessionState);
+			expect(uuidTime(appSession.newOperationId())).toBe(local);
+		} finally {
+			capturedChanged!({ kind: 'signed-out', reason: 'signed-out' } as SessionState);
+		}
+	});
+
+	it.each([NaN, -1, 1.5, 2 ** 48])(
+		'clears prior calibration and notifies state listeners for invalid server time %s',
+		async (invalid) => {
+			vi.stubGlobal('location', { origin: 'http://127.0.0.1:5173' });
+			vi.stubGlobal('indexedDB', {});
+			vi.stubGlobal('navigator', { locks: {} });
+			vi.stubGlobal(
+				'BroadcastChannel',
+				class FakeBroadcastChannel {
+					close() {}
+				}
+			);
+			const { appSession } = await import('./app-session.svelte');
+			const { newUuidV7 } = await import('../http/clock');
+			appSession.controller();
+			const local = 1_760_000_600_000;
+			vi.spyOn(Date, 'now').mockReturnValue(local);
+			capturedChanged!(signedIn('inst-1', 'acct-1', local - 600_000));
+			const seen = vi.fn();
+			const stop = appSession.onStateChanged(seen);
+			try {
+				const next = signedIn('inst-1', 'acct-2', invalid);
+				expect(() => capturedChanged!(next)).not.toThrow();
+				expect(uuidTime(newUuidV7())).toBe(local);
+				expect(uuidTime(appSession.newOperationId())).toBe(local);
+				expect(seen).toHaveBeenCalledExactlyOnceWith(next);
+			} finally {
+				stop();
+				capturedChanged!({ kind: 'signed-out', reason: 'signed-out' } as SessionState);
+			}
+		}
+	);
+
 	it('mints canonical UUIDv7 operation IDs and fires onSessionEnded on account switch and sign-out only', async () => {
 		vi.stubGlobal('location', { origin: 'http://127.0.0.1:5173' });
 		vi.stubGlobal('indexedDB', {});

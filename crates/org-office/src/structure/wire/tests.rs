@@ -105,6 +105,7 @@ fn each_answer_of_the_store_has_its_protocol_answer() {
     let rejection = |code: RejectCode| OrgRejection {
         code,
         message: "the parent team is archived".into(),
+        field: None,
         hint: None,
     };
     for (code, expected) in [
@@ -123,6 +124,19 @@ fn each_answer_of_the_store_has_its_protocol_answer() {
         assert_eq!(error.code, expected);
         assert_eq!(error.message, "the parent team is archived");
     }
+
+    let bytes = serde_json::to_vec(&OrgRejection {
+        code: RejectCode::InvalidName,
+        message: "key must be a single line of text".into(),
+        field: Some("key".into()),
+        hint: None,
+    })
+    .unwrap();
+    let field_err = team_create_answer(reply(Outcome::Rejected, &bytes))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(field_err.code, ErrorCode::InvalidName);
+    assert_eq!(field_err.field.as_deref(), Some("key"));
 
     let code = |error: StoreError| team_create_answer(Err(error)).unwrap().unwrap_err().code;
     assert_eq!(code(StoreError::Conflict), ErrorCode::OperationReused);

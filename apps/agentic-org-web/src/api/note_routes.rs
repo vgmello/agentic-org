@@ -16,16 +16,6 @@
 //! and only the author writes. This slice never widens that, never logs private note content, and
 //! never caches an answer.
 
-use hyper::{http::request::Parts, Method, StatusCode};
-use org_proto::private_notes::{
-    PrivateNoteAddParams, PrivateNoteField, PrivateNoteKind, PrivateNoteListParams,
-    PrivateNoteUpdateParams, TasksNotesAdd, TasksNotesGet, TasksNotesGetParams, TasksNotesList,
-    TasksNotesPublish, TasksNotesPublishParams, TasksNotesRemove, TasksNotesRemoveParams,
-    TasksNotesUpdate, PRIVATE_NOTE_LIST_MAX_LIMIT,
-};
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
-
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{
     failure, invalid, not_found, result, unavailable, Call, CallerAuth, Route, SessionApi,
@@ -33,6 +23,13 @@ use super::{
 use crate::host::Failure;
 use crate::office::OfficeFailure;
 use crate::service::{ApiReply, PreparedCall};
+use hyper::{http::request::Parts, Method};
+use org_proto::private_notes::{
+    PrivateNoteAddParams, PrivateNoteField, PrivateNoteKind, PrivateNoteListParams,
+    PrivateNoteUpdateParams, TasksNotesAdd, TasksNotesGet, TasksNotesGetParams, TasksNotesList,
+    TasksNotesPublish, TasksNotesPublishParams, TasksNotesRemove, TasksNotesRemoveParams,
+    TasksNotesUpdate, PRIVATE_NOTE_LIST_MAX_LIMIT,
+};
 
 pub enum NoteRoute {
     List(CallerAuth, String, Box<PrivateNoteListParams>),
@@ -338,27 +335,10 @@ async fn run_office<C: org_proto::Call>(
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => return not_found(),
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::sanitized_not_found(),
+    )
 }
 
 pub(super) async fn execute(api: &SessionApi, call: NoteCall) -> ApiReply {

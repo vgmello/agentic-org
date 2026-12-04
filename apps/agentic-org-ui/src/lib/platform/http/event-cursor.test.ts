@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	earliestPositions,
 	isResumeCursor,
+	mergeFeedCursor,
 	messagingFeedCursor,
 	messagingFeedPosition,
 	organizationFeedCursor,
@@ -128,5 +129,57 @@ describe('resumeFeeds and isResumeCursor', () => {
 		expect(isResumeCursor(org, 'messaging', 'msg:org-1:b:3')).toBe(true);
 		expect(isResumeCursor(org, 'messaging', 'msg:org-1:3')).toBe(false);
 		expect(isResumeCursor(org, 'presence', 'org:org-1:live')).toBe(true);
+	});
+});
+
+describe('mergeFeedCursor', () => {
+	it('keeps non-resumable feeds (presence, work) on the open socket without rewinding on cursorless join', () => {
+		expect(mergeFeedCursor(org, 'presence', 'org:org-1:live', undefined, true)).toEqual({
+			cursor: 'org:org-1:live',
+			rewind: false
+		});
+		expect(mergeFeedCursor(org, 'presence', 'presence:org-1:5', undefined, true)).toEqual({
+			cursor: 'presence:org-1:5',
+			rewind: false
+		});
+		expect(mergeFeedCursor(org, 'work', 'org:org-1:live', undefined, true)).toEqual({
+			cursor: 'org:org-1:live',
+			rewind: false
+		});
+	});
+
+	it('preserves earliest-cursor and cursorless-rewind invariants for resumable organization and messaging feeds', () => {
+		expect(mergeFeedCursor(org, 'organization', 'org:org-1:2:15', 'org:org-1:2:10', true)).toEqual({
+			cursor: 'org:org-1:2:10',
+			rewind: true
+		});
+		expect(mergeFeedCursor(org, 'organization', 'org:org-1:2:10', 'org:org-1:2:15', true)).toEqual({
+			cursor: 'org:org-1:2:10',
+			rewind: false
+		});
+		expect(mergeFeedCursor(org, 'organization', 'org:org-1:2:10', undefined, true)).toEqual({
+			cursor: undefined,
+			rewind: true
+		});
+		expect(mergeFeedCursor(org, 'organization', undefined, 'org:org-1:2:10', true)).toEqual({
+			cursor: 'org:org-1:2:10',
+			rewind: true
+		});
+		expect(mergeFeedCursor(org, 'organization', undefined, 'org:org-1:2:10', false)).toEqual({
+			cursor: 'org:org-1:2:10',
+			rewind: false
+		});
+		expect(mergeFeedCursor(org, 'messaging', 'msg:org-1:b1:20', 'msg:org-1:b1:12', true)).toEqual({
+			cursor: 'msg:org-1:b1:12',
+			rewind: true
+		});
+		expect(mergeFeedCursor(org, 'messaging', 'msg:org-1:b1:20', 'msg:org-1:b2:20', true)).toEqual({
+			cursor: undefined,
+			rewind: true
+		});
+		expect(mergeFeedCursor(org, 'messaging', 'msg:org-1:b1:20', undefined, true)).toEqual({
+			cursor: undefined,
+			rewind: true
+		});
 	});
 });

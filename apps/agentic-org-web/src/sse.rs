@@ -199,6 +199,8 @@ pub fn open_stream_on_bus(
     let (tx, rx) = mpsc::channel::<Bytes>(STREAM_QUEUE);
     let mut events = bus.subscribe();
     let subs = request.subscriptions;
+    // Office-scoped messaging is fed only by its caller-specific office poll, not the shared bus.
+    let office_messaging = matches!(subs.as_slice(), [sub] if sub.feed == Feed::Messaging && matches!(sub.scope, Scope::Office { .. }));
     let (merged_tx, merged_rx) = mpsc::channel::<StreamInput>(STREAM_QUEUE);
     let btx = merged_tx.clone();
     tokio::spawn(async move {
@@ -209,6 +211,9 @@ pub fn open_stream_on_bus(
             match tokio::time::timeout(CLOSE_CHECK_INTERVAL, events.recv()).await {
                 Err(_) => continue,
                 Ok(Ok(ev)) => {
+                    if office_messaging && !matches!(ev, HubEvent::SessionEnded { .. }) {
+                        continue;
+                    }
                     if btx.send(StreamInput::Event(ev)).await.is_err() {
                         break;
                     }
@@ -226,7 +231,9 @@ pub fn open_stream_on_bus(
         for target in targets {
             let offices = Arc::clone(&offices);
             let ptx = merged_tx.clone();
-            tokio::spawn(async move { poll_office_loop(offices, target, ptx).await });
+            tokio::spawn(
+                async move { poll_office_loop(offices, target, ptx, office_messaging).await },
+            );
         }
     }
     drop(merged_tx);
@@ -239,6 +246,7 @@ pub fn open_stream_on_bus(
 enum StreamInput {
     Event(HubEvent),
     Lagged,
+    OfficeEnded,
 }
 
 fn sse_response(rx: mpsc::Receiver<Bytes>) -> Response<WebBody> {
@@ -297,6 +305,12 @@ async fn run_stream_loop(
             }
             Ok(Some(StreamInput::Event(ev))) => {
                 if !deliver_hub_event(&tx, &subs, &instance_id, &session_id, &mut seq, ev).await {
+                    break;
+                }
+            }
+            Ok(Some(StreamInput::OfficeEnded)) => {
+                if matches!(subs.as_slice(), [sub] if sub.feed == Feed::Messaging && matches!(sub.scope, Scope::Office { .. }))
+                {
                     break;
                 }
             }

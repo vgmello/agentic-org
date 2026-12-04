@@ -9,6 +9,7 @@ use crate::runtime::transport::{OfficeTransport, TransportOffice};
 struct StubTransport {
     calls: Vec<(String, Value)>,
     reply: Value,
+    agent: bool,
 }
 
 impl StubTransport {
@@ -16,6 +17,14 @@ impl StubTransport {
         Self {
             calls: Vec::new(),
             reply,
+            agent: false,
+        }
+    }
+
+    fn agent(reply: Value) -> Self {
+        Self {
+            agent: true,
+            ..Self::new(reply)
         }
     }
 }
@@ -24,6 +33,10 @@ impl OfficeTransport for StubTransport {
     fn call_method(&mut self, method: &str, params: Value) -> Result<Value, Refusal> {
         self.calls.push((method.to_owned(), params));
         Ok(self.reply.clone())
+    }
+
+    fn is_agent_session(&self) -> bool {
+        self.agent
     }
 }
 
@@ -231,6 +244,27 @@ fn review_diff_list_route_resubmit_and_close_wire_correctly() {
     assert_eq!(code, 0, "{env}");
     assert_eq!(calls[0].0, "review.close");
     assert_eq!(calls[0].1["reason"], "merged");
+
+    let merge_reply = json!({
+        "review": sample_review(),
+        "merge_commit": "0123456789abcdef0123456789abcdef01234567",
+        "integration_branch": "main"
+    });
+    let (env, code, calls) = run(
+        StubTransport::new(merge_reply),
+        &["review", "merge", "--review", "RV-A1"],
+    );
+    assert_eq!(code, 0, "{env}");
+    assert_eq!(calls[0].0, "review.merge");
+    assert_eq!(calls[0].1["review"], "RV-A1");
+    assert!(org_proto::is_uuid_v7(
+        calls[0].1["command_id"].as_str().unwrap()
+    ));
+    assert_eq!(
+        env["data"]["merge_commit"],
+        "0123456789abcdef0123456789abcdef01234567"
+    );
+    assert_eq!(env["data"]["integration_branch"], "main");
 }
 
 #[test]
@@ -310,4 +344,40 @@ fn review_finding_and_verdict_support_attachments_and_structured_findings() {
     assert!(org_proto::is_uuid_v7(
         calls[0].1["findings"][0]["finding_id"].as_str().unwrap()
     ));
+}
+
+#[test]
+fn agent_code_review_request_requires_fmt_and_clippy_checks() {
+    let reply = json!({ "review": sample_review(), "round": sample_round("warm", 1) });
+    let base = ["review", "request", "--title", "T", "--auto-assign"];
+    let (env, code, calls) = run(
+        StubTransport::agent(reply.clone()),
+        &[&base[..], &["--checks", "fmt"]].concat(),
+    );
+    assert_ne!(code, 0, "{env}");
+    assert!(env.to_string().contains("`clippy`"), "{env}");
+    assert!(calls.is_empty());
+    let (env, code, calls) = run(
+        StubTransport::agent(reply.clone()),
+        &[&base[..], &["--checks", "fmt", "--checks", "clippy"]].concat(),
+    );
+    assert_eq!(code, 0, "{env}");
+    assert_eq!(calls[0].1["body_markdown"], "Checks passed: fmt, clippy");
+    let (env, code, calls) = run(
+        StubTransport::agent(reply),
+        &[&base[..], &["--checks", "n/a", "--body", "UI"]].concat(),
+    );
+    assert_eq!(code, 0, "{env}");
+    assert_eq!(calls[0].1["body_markdown"], "UI\n\nChecks passed: n/a");
+}
+
+#[test]
+fn human_code_review_request_needs_no_checks() {
+    let reply = json!({ "review": sample_review(), "round": sample_round("warm", 1) });
+    let (env, code, calls) = run(
+        StubTransport::new(reply),
+        &["review", "request", "--title", "T", "--auto-assign"],
+    );
+    assert_eq!(code, 0, "{env}");
+    assert!(!calls[0].1.to_string().contains("Checks passed"));
 }

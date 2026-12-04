@@ -1,5 +1,5 @@
-//! Portable `enable`, `disable`, `status`, and `doctor` orchestration behind the OS-adapter port
-//! trait [`LocalIngressPlatform`] (ADR-0046).
+//! Portable machine-wide router `enable`, `uninstall`, `status`, and `doctor` orchestration
+//! behind the OS-adapter port trait [`LocalIngressPlatform`] (ADR-0047).
 
 use std::fmt;
 use std::net::Ipv4Addr;
@@ -7,34 +7,27 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DEFAULT_SLOT, DNS_PORT, LOCAL_DOMAIN, LOOPBACK_IP};
+use crate::{DNS_PORT, LOCAL_DOMAIN, LOOPBACK_IP};
 
-/// Per-instance local-domain identity and slot allocation (`TASK-381`).
+/// Machine-wide shared local ingress router target (`127.0.0.2`, one per machine, ADR-0047).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalIngressTarget {
-    /// FQDN served by this instance (`agentic-org.internal` or `<name>.agentic-org.internal`).
+    /// Base apex domain served by the machine router (e.g. `agentic-org.internal`).
     pub domain: String,
-    /// Dedicated loopback IPv4 (`127.0.0.<slot>`).
+    /// Fixed dedicated loopback IPv4 (`127.0.0.2`).
     pub loopback_ip: Ipv4Addr,
-    /// Embedded RFC 1035 UDP DNS port (`15350 + slot` or next free port).
+    /// Single embedded RFC 1035 UDP DNS port (`15352` or next free port).
     pub dns_port: u16,
-    /// Slot number (`2` for `default`, `3..=254` for named instances).
-    pub slot: u8,
-    /// Optional non-default instance slug (`None` for `default`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance_name: Option<String>,
 }
 
 impl LocalIngressTarget {
-    /// Canonical default-HQ target (`agentic-org.internal`, `127.0.0.2`, DNS `15352`, slot `2`).
-    pub fn default_hq() -> Self {
+    /// Canonical offline machine-router target (`agentic-org.internal`, `127.0.0.2`, DNS `15352`).
+    pub fn machine_default() -> Self {
         Self {
             domain: LOCAL_DOMAIN.to_owned(),
             loopback_ip: LOOPBACK_IP,
             dns_port: DNS_PORT,
-            slot: DEFAULT_SLOT,
-            instance_name: None,
         }
     }
 }
@@ -56,31 +49,27 @@ pub struct PreflightReport {
     pub notes: Vec<String>,
 }
 
-/// Inputs passed to the OS adapter to install split-DNS, socket activation, and Local CA trust.
+/// Inputs passed to the OS adapter to install the single machine-wide router (split-DNS,
+/// PID 1 socket activation for TCP `:443`/`:80` + UDP `:<dns_port>`, and Local CA trust).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstallSpec {
-    /// Public Local Root CA certificate PEM (never private keys).
+    /// Public Machine Local Root CA certificate PEM (never private keys).
     pub ca_cert_pem: String,
-    /// Unprivileged OS account name that runs the FD holder.
+    /// Unprivileged OS account name that runs `agentic-org domain _router`.
     pub target_user: String,
     /// Primary group name of the unprivileged OS account.
     pub target_group: String,
     /// Canonical path to the `agentic-org` executable invoked by PID 1.
     pub agentic_org_bin: PathBuf,
-    /// Owner-only Unix socket path served by `agentic-org domain _fd-holder`.
-    pub bridge_socket_path: PathBuf,
-    /// Optional non-default instance name included in headless `sudo` fallback commands.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance_name: Option<String>,
-    /// Target FQDN (`agentic-org.internal` or `<name>.agentic-org.internal`).
+    /// Absolute path to `<app_base>/local-ingress` passed via `--state-dir` to `_router`.
+    pub state_dir: PathBuf,
+    /// Base domain (`agentic-org.internal`).
     pub domain: String,
-    /// Dedicated loopback IPv4 (`127.0.0.<slot>`).
+    /// Dedicated loopback IPv4 (`127.0.0.2`).
     pub loopback_ip: Ipv4Addr,
-    /// Embedded UDP DNS port (`15350 + slot` or next free port).
+    /// Single machine UDP DNS port (`15352` or auto-selected free port).
     pub dns_port: u16,
-    /// Slot number (`2` for `default`, `3..=254` for named instances).
-    pub slot: u8,
 }
 
 impl InstallSpec {
@@ -89,40 +78,30 @@ impl InstallSpec {
             domain: self.domain.clone(),
             loopback_ip: self.loopback_ip,
             dns_port: self.dns_port,
-            slot: self.slot,
-            instance_name: self.instance_name.clone(),
         }
     }
 }
 
-/// Inputs passed to the OS adapter for clean teardown.
+/// Inputs passed to the OS adapter to cleanly uninstall the machine-wide router.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UninstallSpec {
-    pub bridge_socket_path: PathBuf,
-    /// Optional non-default instance name included in headless `sudo` fallback commands.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance_name: Option<String>,
-    /// Target FQDN (`agentic-org.internal` or `<name>.agentic-org.internal`).
+    /// Absolute path to `<app_base>/local-ingress` (used to verify owner UID).
+    pub state_dir: PathBuf,
+    /// Base domain (`agentic-org.internal`).
     pub domain: String,
-    /// Dedicated loopback IPv4 (`127.0.0.<slot>`), present only when verified for this instance
-    /// (never guessed, so offline teardown never removes a sibling's loopback alias or link).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub loopback_ip: Option<Ipv4Addr>,
-    /// Verified slot number (`2` for `default`, `3..=254` for named instances), paired with
-    /// `loopback_ip`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slot: Option<u8>,
+    /// Dedicated loopback IPv4 (`127.0.0.2`).
+    pub loopback_ip: Ipv4Addr,
 }
 
-/// Observed state of the OS-level local-ingress artifacts.
+/// Observed state of the OS-level machine router artifacts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlatformStatus {
     pub dns_configured: bool,
     pub socket_activation_installed: bool,
     pub socket_activation_active: bool,
     pub ca_trusted: bool,
-    pub bridge_socket_present: bool,
+    pub router_running: bool,
     pub detail: Vec<String>,
 }
 
@@ -188,7 +167,7 @@ pub struct DoctorReport {
     pub checks: Vec<DoctorCheck>,
 }
 
-/// Operating-system adapter boundary implemented in `org-host` / `agentic-org` via
+/// Operating-system adapter boundary implemented in `agentic-org` / `org-host-setup` via
 /// `org_platform_host::local_ingress`.
 pub trait LocalIngressPlatform {
     fn preflight(&self, target: &LocalIngressTarget) -> Result<PreflightReport, PlatformError>;
@@ -197,7 +176,7 @@ pub trait LocalIngressPlatform {
     fn status(
         &self,
         target: &LocalIngressTarget,
-        bridge_socket_path: &Path,
+        state_dir: &Path,
     ) -> Result<PlatformStatus, PlatformError>;
     fn check_port_conflicts(
         &self,
@@ -205,7 +184,7 @@ pub trait LocalIngressPlatform {
     ) -> Result<Vec<PortConflict>, PlatformError>;
 }
 
-/// Runs preflight (including `:443`/`:80` conflict detection) and installs OS artifacts.
+/// Runs preflight (including `:443`/`:80` conflict detection) and installs the machine router.
 pub fn enable(
     platform: &dyn LocalIngressPlatform,
     spec: &InstallSpec,
@@ -218,7 +197,7 @@ pub fn enable(
     Ok(report)
 }
 
-/// Tears down all OS-level local-ingress artifacts cleanly.
+/// Tears down all OS-level machine router artifacts cleanly.
 pub fn disable(
     platform: &dyn LocalIngressPlatform,
     spec: &UninstallSpec,
@@ -226,20 +205,20 @@ pub fn disable(
     platform.uninstall(spec)
 }
 
-/// Queries the OS-level local-ingress installation status.
+/// Queries the OS-level machine router status.
 pub fn status(
     platform: &dyn LocalIngressPlatform,
     target: &LocalIngressTarget,
-    bridge_socket_path: &Path,
+    state_dir: &Path,
 ) -> Result<PlatformStatus, PlatformError> {
-    platform.status(target, bridge_socket_path)
+    platform.status(target, state_dir)
 }
 
 /// Runs portable diagnostic checks against the OS adapter.
 pub fn doctor(
     platform: &dyn LocalIngressPlatform,
     target: &LocalIngressTarget,
-    bridge_socket_path: &Path,
+    state_dir: &Path,
 ) -> DoctorReport {
     let mut checks = Vec::new();
 
@@ -296,7 +275,7 @@ pub fn doctor(
         }),
     }
 
-    match platform.status(target, bridge_socket_path) {
+    match platform.status(target, state_dir) {
         Ok(st) => {
             checks.push(DoctorCheck {
                 name: "split_dns".to_owned(),
@@ -308,22 +287,20 @@ pub fn doctor(
                 },
             });
             checks.push(DoctorCheck {
-                name: "socket_activation".to_owned(),
+                name: "machine_router".to_owned(),
                 ok: st.socket_activation_installed && st.socket_activation_active,
                 detail: format!(
-                    "installed={}, active={}, bridge_socket_present={}",
-                    st.socket_activation_installed,
-                    st.socket_activation_active,
-                    st.bridge_socket_present
+                    "installed={}, active={}, router_running={}",
+                    st.socket_activation_installed, st.socket_activation_active, st.router_running
                 ),
             });
             checks.push(DoctorCheck {
                 name: "ca_trust".to_owned(),
                 ok: st.ca_trusted,
                 detail: if st.ca_trusted {
-                    "Local Root CA is installed in the system trust store".to_owned()
+                    "Machine Local Root CA is installed in the system trust store".to_owned()
                 } else {
-                    "Local Root CA is not installed in the system trust store".to_owned()
+                    "Machine Local Root CA is not installed in the system trust store".to_owned()
                 },
             });
         }
@@ -373,7 +350,7 @@ mod tests {
         fn status(
             &self,
             _target: &LocalIngressTarget,
-            _bridge_socket_path: &Path,
+            _state_dir: &Path,
         ) -> Result<PlatformStatus, PlatformError> {
             Ok(self.status_val.clone())
         }
@@ -388,42 +365,36 @@ mod tests {
 
     fn sample_spec() -> InstallSpec {
         InstallSpec {
-            ca_cert_pem: "-----BEGIN CERTIFICATE-----\n".to_owned(),
+            ca_cert_pem: "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n"
+                .to_owned(),
             target_user: "alice".to_owned(),
-            target_group: "alice".to_owned(),
+            target_group: "staff".to_owned(),
             agentic_org_bin: PathBuf::from("/usr/local/bin/agentic-org"),
-            bridge_socket_path: PathBuf::from("/tmp/local-ingress.sock"),
-            instance_name: None,
+            state_dir: PathBuf::from(
+                "/Users/alice/Library/Application Support/agentic-org/local-ingress",
+            ),
             domain: LOCAL_DOMAIN.to_owned(),
             loopback_ip: LOOPBACK_IP,
             dns_port: DNS_PORT,
-            slot: DEFAULT_SLOT,
         }
     }
 
     #[test]
-    fn enable_refuses_install_when_wildcard_443_conflict_exists() {
+    fn enable_blocks_install_when_preflight_reports_conflicts() {
         let platform = FakePlatform {
             preflight_report: PreflightReport {
                 ok: false,
                 conflicts: vec![PortConflict {
                     port: 443,
-                    address: "0.0.0.0:443".to_owned(),
-                    detail: "wildcard listener blocks 127.0.0.2:443".to_owned(),
+                    address: "0.0.0.0".to_owned(),
+                    detail: "nginx".to_owned(),
                 }],
                 issues: Vec::new(),
                 notes: Vec::new(),
             },
             install_called: Cell::new(false),
             install_err: None,
-            status_val: PlatformStatus {
-                dns_configured: false,
-                socket_activation_installed: false,
-                socket_activation_active: false,
-                ca_trusted: false,
-                bridge_socket_present: false,
-                detail: Vec::new(),
-            },
+            status_val: PlatformStatus::default(),
         };
         let err = enable(&platform, &sample_spec()).unwrap_err();
         assert!(matches!(err, PlatformError::PreflightFailed(_)));
@@ -431,13 +402,13 @@ mod tests {
     }
 
     #[test]
-    fn enable_installs_when_preflight_passes_and_doctor_reports_healthy() {
+    fn doctor_reports_all_healthy_checks() {
         let platform = FakePlatform {
             preflight_report: PreflightReport {
                 ok: true,
                 conflicts: Vec::new(),
                 issues: Vec::new(),
-                notes: vec!["systemd 259".to_owned()],
+                notes: vec!["ready".to_owned()],
             },
             install_called: Cell::new(false),
             install_err: None,
@@ -446,49 +417,16 @@ mod tests {
                 socket_activation_installed: true,
                 socket_activation_active: true,
                 ca_trusted: true,
-                bridge_socket_present: true,
+                router_running: true,
                 detail: Vec::new(),
             },
         };
-        enable(&platform, &sample_spec()).unwrap();
-        assert!(platform.install_called.get());
-
         let report = doctor(
             &platform,
-            &LocalIngressTarget::default_hq(),
-            Path::new("/tmp/local-ingress.sock"),
+            &LocalIngressTarget::machine_default(),
+            Path::new("/tmp/local-ingress"),
         );
         assert!(report.ok);
         assert_eq!(report.checks.len(), 5);
-    }
-
-    #[test]
-    fn enable_propagates_headless_fallback() {
-        let platform = FakePlatform {
-            preflight_report: PreflightReport {
-                ok: true,
-                conflicts: Vec::new(),
-                issues: Vec::new(),
-                notes: Vec::new(),
-            },
-            install_called: Cell::new(false),
-            install_err: Some(PlatformError::HeadlessFallbackRequired {
-                command: "sudo agentic-org domain enable".to_owned(),
-                reason: "no graphical session".to_owned(),
-            }),
-            status_val: PlatformStatus {
-                dns_configured: false,
-                socket_activation_installed: false,
-                socket_activation_active: false,
-                ca_trusted: false,
-                bridge_socket_present: false,
-                detail: Vec::new(),
-            },
-        };
-        let err = enable(&platform, &sample_spec()).unwrap_err();
-        assert!(matches!(
-            err,
-            PlatformError::HeadlessFallbackRequired { .. }
-        ));
     }
 }

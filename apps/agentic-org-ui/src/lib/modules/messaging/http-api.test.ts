@@ -4,6 +4,7 @@ import { chatApi as reexportedChatApi } from '$lib/modules/chat/api';
 import { createJsonHttp } from '$lib/platform/http/json-http';
 import { createSessionJsonRequests } from '$lib/platform/auth/session-http-helpers';
 import { chatApi as messagingChatApi } from './api';
+import { ConversationAccessFence } from './conversation-access-fence';
 import { createHttpChatApi } from './http-api';
 
 const ORG = '0193a5c0-0000-7000-8000-000000000001';
@@ -1385,5 +1386,484 @@ describe('createHttpChatApi denial fences across restarts', () => {
 		expect(snapB.state.messages.map((m) => m.id)).toEqual(['m-y']);
 		for (const p of pending.slice(4)) p.d.resolve(p.conv === 'x' ? denied : page(p.conv));
 		await a.catch(() => undefined);
+	});
+
+	it('delegates snapshot supersession, denial blocking, and restore to the shared ConversationAccessFence', async () => {
+		const observeSpy = vi.spyOn(ConversationAccessFence.prototype, 'observeListing');
+		const denySpy = vi.spyOn(ConversationAccessFence.prototype, 'denyConversation');
+		const reconcileSpy = vi.spyOn(ConversationAccessFence.prototype, 'reconcileAuthorized');
+		const ok = (result: unknown): GatewayReply => ({ status: 200, body: { ok: true, result } });
+
+		try {
+			let denyX = false;
+			const api = createHttpChatApi({
+				http: {
+					read: async (path) =>
+						path.endsWith('/conversations')
+							? ok({ conversations: [{ id: 'x' }, { id: 'y' }] })
+							: ok({ channels: [] }),
+					submit: async (_path, body) => {
+						const { conversation } = body as { conversation: string };
+						if (denyX && conversation === 'x') return { status: 403, body: {} };
+						return ok({ messages: [{ id: `m-${conversation}`, conversation_id: conversation }] });
+					}
+				}
+			});
+
+			await api.snapshot(ORG);
+			denyX = true;
+			await api.snapshot(ORG);
+
+			expect(observeSpy).toHaveBeenCalledTimes(2);
+			expect(reconcileSpy).toHaveBeenCalledTimes(2);
+			expect(denySpy).toHaveBeenCalledExactlyOnceWith('x');
+		} finally {
+			observeSpy.mockRestore();
+			denySpy.mockRestore();
+			reconcileSpy.mockRestore();
+		}
+	});
+
+	it('does not let an older overlapping snapshot roll back a restarted reader that restored access', async () => {
+		const pending: { conv: string; d: PromiseWithResolvers<GatewayReply> }[] = [];
+		const ok = (result: unknown): GatewayReply => ({ status: 200, body: { ok: true, result } });
+		const denied: GatewayReply = {
+			status: 403,
+			body: { ok: false, error: { code: 'not_authorized', message: 'no' } }
+		};
+		const page = (c: string) => ok({ messages: [{ id: `m-${c}`, conversation_id: c }] });
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		let autoRestore = false;
+		let failX = false;
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'x' }, { id: 'y' }] })
+						: ok({ channels: [] }),
+				submit: (_p, body) => {
+					const d = Promise.withResolvers<GatewayReply>();
+					const conv = (body as { conversation: string }).conversation;
+					pending.push({ conv, d });
+					if (failX && conv === 'x') d.resolve({ status: 503, body: {} });
+					else if (autoRestore) d.resolve(page(conv));
+					return d.promise;
+				}
+			}
+		});
+		const a = api.snapshot(ORG);
+		await settle();
+		const b = api.snapshot(ORG);
+		await settle();
+
+		// Reader A gets 403 for x and restarts; the restarted read sees x restored with confirmed history.
+		autoRestore = true;
+		pending[0].d.resolve(denied);
+		pending[1].d.resolve(page('y'));
+		const snapA = await a;
+		expect(snapA.state.conversations.map((c) => c.id)).toEqual(['x', 'y']);
+
+		// Reader B (started before denial) finishes after A's restart; B sees only y locally
+		// but must NOT roll back A's restored access for x on subsequent snapshots.
+		pending[2].d.resolve(page('x'));
+		pending[3].d.resolve(page('y'));
+		const snapB = await b;
+		expect(snapB.state.conversations.map((c) => c.id)).toEqual(['y']);
+
+		// A follow-up linked-thread snapshot where x's history transiently 503s must still retain x
+		// (proving B did not re-add x to confirmedWithdrawals).
+		failX = true;
+		const nextApiSnap = await api.snapshot(ORG, undefined, { conversationId: 'y', rootId: 'm-y' });
+		expect(nextApiSnap.state.conversations.map((c) => c.id)).toEqual(['x', 'y']);
+		expect(nextApiSnap.historyErrors).toEqual({ x: 'Messages could not be loaded.' });
+	});
+});
+
+describe('createHttpChatApi lazy history, 1-RTT parallel fetch, and SWR cache (TASK-445)', () => {
+	it('launches /conversations, /channels, and the active conversation messages/list in parallel (1 RTT)', async () => {
+		const convDef = Promise.withResolvers<GatewayReply>();
+		const chanDef = Promise.withResolvers<GatewayReply>();
+		const msgDef = Promise.withResolvers<GatewayReply>();
+		const started: string[] = [];
+
+		const api = createHttpChatApi({
+			http: {
+				read: (path) => {
+					started.push(`GET ${path}`);
+					return path.endsWith('/conversations') ? convDef.promise : chanDef.promise;
+				},
+				submit: (path, body) => {
+					started.push(`POST ${path}:${(body as { conversation: string }).conversation}`);
+					return msgDef.promise;
+				}
+			}
+		});
+
+		const snapPromise = api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-2',
+			historyScope: 'active'
+		});
+
+		// All 3 requests must be in flight concurrently before any resolves.
+		expect(started).toEqual([
+			`GET ${BASE}/conversations`,
+			`GET ${BASE}/channels`,
+			`POST ${BASE}/messages/list:c-2`
+		]);
+
+		convDef.resolve(
+			ok({
+				conversations: [
+					{ id: 'c-1', kind: 'channel', name: 'general', auto_scope: 'general' },
+					{ id: 'c-2', kind: 'channel', name: 'eng' },
+					{ id: 'c-3', kind: 'dm', name: 'tess' }
+				]
+			})
+		);
+		chanDef.resolve(ok({ channels: [] }));
+		msgDef.resolve(ok({ messages: [{ id: 'm-2', conversation_id: 'c-2', body: 'Hello c-2' }] }));
+
+		const snap = await snapPromise;
+		expect(snap.state.conversations.map((c) => c.id)).toEqual(['c-1', 'c-2', 'c-3']);
+		expect(snap.state.messages.map((m) => m.id)).toEqual(['m-2']);
+	});
+
+	it('lazy-loads only the selected conversation, caches visited histories, and never leaks speculative unjoined reads', async () => {
+		const submitConvs: string[] = [];
+		const messagesByConv: Record<string, unknown[]> = {
+			'c-general': [{ id: 'm-gen', conversation_id: 'c-general', body: 'General' }],
+			'c-eng': [{ id: 'm-eng-1', conversation_id: 'c-eng', body: 'Eng 1' }],
+			'c-design': [{ id: 'm-des-1', conversation_id: 'c-design', body: 'Design 1' }]
+		};
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({
+								conversations: [
+									{ id: 'c-general', kind: 'channel', name: 'general', auto_scope: 'general' },
+									{ id: 'c-eng', kind: 'channel', name: 'eng' },
+									{ id: 'c-design', kind: 'channel', name: 'design' }
+								]
+							})
+						: ok({ channels: [] }),
+				submit: async (_path, body) => {
+					const conv = (body as { conversation: string }).conversation;
+					submitConvs.push(conv);
+					if (conv === 'c-unjoined') {
+						return ok({
+							messages: [{ id: 'm-leak', conversation_id: 'c-unjoined', body: 'Leak' }]
+						});
+					}
+					return ok({ messages: messagesByConv[conv] ?? [] });
+				}
+			}
+		});
+
+		// 1) Bare active load fetches only default #general (1 call, not 3).
+		const s1 = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			historyScope: 'active'
+		});
+		expect(submitConvs).toEqual(['c-general']);
+		expect(s1.state.messages.map((m) => m.id)).toEqual(['m-gen']);
+
+		// 2) Switching to c-eng fetches only c-eng while preserving cached c-general messages.
+		submitConvs.length = 0;
+		const s2 = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-eng',
+			historyScope: 'active'
+		});
+		expect(submitConvs).toEqual(['c-eng']);
+		expect(s2.state.messages.map((m) => m.id)).toEqual(['m-gen', 'm-eng-1']);
+
+		// 3) Live update on c-eng refreshes ONLY c-eng without refiring c-general or c-design.
+		submitConvs.length = 0;
+		messagesByConv['c-eng'] = [
+			{ id: 'm-eng-1', conversation_id: 'c-eng', body: 'Eng 1' },
+			{ id: 'm-eng-2', conversation_id: 'c-eng', body: 'Eng 2' }
+		];
+		const s3 = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-eng',
+			historyScope: 'active'
+		});
+		expect(submitConvs).toEqual(['c-eng']);
+		expect(s3.state.messages.map((m) => m.id)).toEqual(['m-gen', 'm-eng-1', 'm-eng-2']);
+
+		// 4) Speculative unjoined conversation never leaks into returned messages or cache.
+		submitConvs.length = 0;
+		const s4 = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-unjoined',
+			historyScope: 'active'
+		});
+		expect(s4.state.messages.some((m) => m.id === 'm-leak')).toBe(false);
+		expect(api.cachedSnapshot(ORG)?.state.messages.some((m) => m.id === 'm-leak')).toBe(false);
+	});
+
+	it('retains SWR cachedSnapshot across navigations and clears immediately on sign-out, org switch, or denial', async () => {
+		let generation = 1;
+		let includeSecret = true;
+		const OTHER_ORG = '0193a5c0-0000-7000-8000-000000000002';
+		const submitCalls: string[] = [];
+
+		const api = createHttpChatApi({
+			sessionGeneration: () => generation,
+			http: {
+				read: async (path) => {
+					if (path.endsWith('/channels')) return ok({ channels: [] });
+					if (path.includes(OTHER_ORG)) {
+						return ok({ conversations: [{ id: 'c-other', kind: 'channel', name: 'other' }] });
+					}
+					return ok({
+						conversations: includeSecret
+							? [
+									{ id: 'c-general', kind: 'channel', name: 'general', auto_scope: 'general' },
+									{ id: 'c-secret', kind: 'channel', name: 'secret' }
+								]
+							: [{ id: 'c-general', kind: 'channel', name: 'general', auto_scope: 'general' }]
+					});
+				},
+				submit: async (_path, body) => {
+					const conv = (body as { conversation: string }).conversation;
+					submitCalls.push(conv);
+					return ok({ messages: [{ id: `m-${conv}`, conversation_id: conv, body: conv }] });
+				}
+			}
+		});
+
+		// listConversations runs /conversations + /channels in parallel with ZERO messages/list calls.
+		const listed = await api.listConversations(ORG);
+		expect(listed.map((c) => c.id)).toEqual(['c-general', 'c-secret']);
+		expect(submitCalls).toEqual([]);
+
+		// Load c-secret -> cachedSnapshot retains conversations + c-secret messages.
+		await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-secret',
+			historyScope: 'active'
+		});
+		expect(api.cachedSnapshot(ORG)?.state.messages.map((m) => m.id)).toEqual(['m-c-secret']);
+
+		// Listing omission via listConversations immediately purges c-secret from cachedSnapshot.
+		includeSecret = false;
+		await api.listConversations(ORG);
+		expect(api.cachedSnapshot(ORG)?.state.conversations.map((c) => c.id)).toEqual(['c-general']);
+		expect(api.cachedSnapshot(ORG)?.state.messages).toEqual([]);
+
+		// Org switch immediately clears ORG's cached snapshot.
+		await api.snapshot(OTHER_ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-other',
+			historyScope: 'active'
+		});
+		expect(api.cachedSnapshot(ORG)).toBeUndefined();
+		expect(api.cachedSnapshot(OTHER_ORG)?.state.messages.map((m) => m.id)).toEqual(['m-c-other']);
+
+		// Explicit sign-out clearCache() clears immediately.
+		api.clearCache();
+		expect(api.cachedSnapshot(OTHER_ORG)).toBeUndefined();
+
+		// Session generation bump clears immediately too.
+		await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-general',
+			historyScope: 'active'
+		});
+		expect(api.cachedSnapshot(ORG)).toBeDefined();
+		generation += 1;
+		expect(api.cachedSnapshot(ORG)).toBeUndefined();
+	});
+
+	it('preserves unjoined open channels when active speculative read hits 403/404 and updates cached read_at from last_read_message_id', async () => {
+		const deniedIds: string[] = [];
+		let generalLastRead = '';
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) => {
+					if (path.endsWith('/channels')) {
+						return ok({
+							channels: [
+								{
+									id: 'c-open',
+									kind: 'channel',
+									name: 'open-room',
+									access: 'open',
+									is_member: false
+								}
+							]
+						});
+					}
+					return ok({
+						conversations: [
+							{
+								id: 'c-general',
+								kind: 'channel',
+								name: 'general',
+								auto_scope: 'general',
+								...(generalLastRead ? { last_read_message_id: generalLastRead } : {})
+							},
+							{ id: 'c-eng', kind: 'channel', name: 'eng' }
+						]
+					});
+				},
+				submit: async (_path, body) => {
+					const conv = (body as { conversation: string }).conversation;
+					if (conv === 'c-open') {
+						return {
+							status: 403,
+							body: { ok: false, error: { code: 'not_in_conversation', message: 'Join first' } }
+						};
+					}
+					return ok({
+						messages: [
+							{
+								id: `m-${conv}`,
+								conversation_id: conv,
+								body: conv,
+								created_at: '2026-12-04T09:00:00Z'
+							}
+						]
+					});
+				}
+			}
+		});
+
+		// Opening unjoined open channel /chat?c=c-open must NOT erase c-open or fire denial withdrawal.
+		const snap = await api.snapshot(
+			ORG,
+			undefined,
+			undefined,
+			(id) => deniedIds.push(id),
+			undefined,
+			{ activeConversationId: 'c-open', historyScope: 'active' }
+		);
+		expect(deniedIds).toEqual([]);
+		expect(snap.state.conversations.map((c) => c.id)).toEqual(['c-general', 'c-eng', 'c-open']);
+
+		// External mark-read on cached c-general updates read_at even while viewing c-eng.
+		generalLastRead = 'm-c-general';
+		const snapEng = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-eng',
+			historyScope: 'active'
+		});
+		expect(snapEng.state.read_at['c-general']).toBe('2026-12-04T09:00:00Z');
+	});
+
+	it('listConversations fails closed on mid-flight inventory denial and hides unconfirmed confirmedWithdrawals', async () => {
+		const convDef = Promise.withResolvers<GatewayReply>();
+		let denyAll = false;
+		let readCount = 0;
+		const api = createHttpChatApi({
+			http: {
+				read: (path) => {
+					if (path.endsWith('/channels')) return Promise.resolve(ok({ channels: [] }));
+					readCount++;
+					if (readCount === 1) return convDef.promise;
+					if (denyAll) {
+						return Promise.resolve({
+							status: 403,
+							body: { ok: false, error: { code: 'not_authorized', message: 'Denied' } }
+						});
+					}
+					return Promise.resolve(
+						ok({
+							conversations: [
+								{ id: 'c-1', kind: 'channel', name: 'one' },
+								{ id: 'c-withdrawn', kind: 'channel', name: 'withdrawn' }
+							]
+						})
+					);
+				},
+				submit: async (_path, body) => {
+					const conv = (body as { conversation: string }).conversation;
+					if (conv === 'c-withdrawn') {
+						return {
+							status: 403,
+							body: { ok: false, error: { code: 'not_authorized', message: 'Denied' } }
+						};
+					}
+					return ok({ messages: [{ id: `m-${conv}`, conversation_id: conv, body: conv }] });
+				}
+			}
+		});
+
+		// 1) Mid-flight whole-inventory 403 invalidates the earlier in-flight listConversations call (observed.stale).
+		const staleList = api.listConversations(ORG);
+		denyAll = true;
+		await expect(api.listConversations(ORG)).rejects.toMatchObject({ code: 'not_authorized' });
+		convDef.resolve(ok({ conversations: [{ id: 'c-stale', kind: 'channel', name: 'stale' }] }));
+		await expect(staleList).rejects.toMatchObject({ code: 'unavailable' });
+
+		// 2) A conversation in confirmedWithdrawals is excluded from listConversations until history confirms it.
+		denyAll = false;
+		const snap = await api.snapshot(ORG);
+		expect(snap.state.conversations.map((c) => c.id)).toEqual(['c-1']);
+		const nextListed = await api.listConversations(ORG);
+		expect(nextListed.map((c) => c.id)).toEqual(['c-1']);
+	});
+
+	it('preserves stored sender_display_name and membership display_name as former directory entries and ignores raw UUID names (TASK-438)', async () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const DM_FORMER_UUID = '99353d0c-4e12-7c9b-915c-ab6f55197b4f';
+		const OTHER_UUID = '99253d0c-4e12-7c9b-915c-ab6f55197b4e';
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({
+								conversations: [
+									{ id: 'c-1', kind: 'channel', name: 'general' },
+									{
+										id: 'c-dm-former',
+										kind: 'dm',
+										members: [
+											{
+												employee_id: 'owner-1',
+												display_name: 'Owner',
+												joined_at: '2026-11-20T09:00:00Z'
+											},
+											{
+												employee_id: DM_FORMER_UUID,
+												display_name: 'Noor Former',
+												former: true,
+												joined_at: '2026-11-20T09:00:00Z'
+											}
+										]
+									}
+								]
+							})
+						: ok({ channels: [] }),
+				submit: async () =>
+					ok({
+						messages: [
+							{
+								id: 'm-1',
+								conversation_id: 'c-1',
+								sender_employee_id: FORMER_UUID,
+								sender_display_name: 'Tess Admin',
+								body: 'Before offboarding'
+							},
+							{
+								id: 'm-2',
+								conversation_id: 'c-1',
+								sender_employee_id: OTHER_UUID,
+								sender_display_name: OTHER_UUID,
+								body: 'Degraded sender name'
+							}
+						]
+					})
+			}
+		});
+
+		const snap = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-1',
+			historyScope: 'active'
+		});
+		expect(snap.directory).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ id: FORMER_UUID, name: 'Tess Admin', former: true }),
+				expect.objectContaining({ id: DM_FORMER_UUID, name: 'Noor Former', former: true })
+			])
+		);
+		const activeOwner = snap.directory?.find((d) => d.id === 'owner-1');
+		expect(activeOwner).toMatchObject({ id: 'owner-1', name: 'Owner' });
+		expect(activeOwner?.former).toBeUndefined();
+		expect(snap.directory?.some((d) => d.id === OTHER_UUID)).toBe(false);
 	});
 });

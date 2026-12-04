@@ -82,13 +82,14 @@ pub struct ChatMessageDetails {
 }
 
 /// Filters and paging for a recipient's browser and agent inbox.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct InboxQuery<'a> {
     pub state: Option<MessageLifecycleState>,
     pub because: Option<DeliveredBecause>,
     pub sender: Option<&'a Id>,
     pub thread_id: Option<&'a str>,
     pub attachments: AttachmentFilter,
+    pub exclude_plain_chat: bool,
     pub cursor: Option<u64>,
     pub limit: usize,
 }
@@ -314,6 +315,11 @@ pub trait MessagingRead: ProjectsRead {
         conversation_id: &Id,
     ) -> Result<Vec<MessageRecord>, EngineError>;
     fn all_messages(&self) -> Result<Vec<MessageRecord>, EngineError>;
+    fn due_default_ask_ids(
+        &self,
+        office_id: &Id,
+        now_utc: &str,
+    ) -> Result<Vec<String>, EngineError>;
     fn has_reply_kind(&self, message_id: &str, kind: &str) -> Result<bool, EngineError>;
     fn recipient_state(
         &self,
@@ -351,12 +357,14 @@ pub trait MessagingRead: ProjectsRead {
         sweep_before_utc: &str,
         visit: &mut dyn FnMut(InboxDelivery),
     ) -> Result<(), EngineError>;
-    /// The oldest live unread delivery plus the first 100 expired matches.
+    /// The oldest wake-eligible unread delivery plus the first 100 expired matches.
     fn peek_unread(
         &self,
         employee_id: &Id,
+        owner: &Id,
         from: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<UnreadPeek, EngineError>;
     fn read_marker(

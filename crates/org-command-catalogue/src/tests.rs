@@ -15,8 +15,8 @@ fn command_table_passes_all_org_command_contract_checks() {
     );
     assert_eq!(
         live.rows().len(),
-        149,
-        "the agent-os catalogue has 149 commands"
+        152,
+        "the agent-os catalogue has 152 commands"
     );
 }
 
@@ -194,6 +194,7 @@ fn mutation_policy_classifies_every_command_and_every_override_targets_a_live_ro
         ("office", "list"),
         ("office", "sync-status"),
         ("inbox", "list"),
+        ("msg", "watch"),
         ("session", "list"),
         ("agent", "readiness"),
         ("agent", "execution-get"),

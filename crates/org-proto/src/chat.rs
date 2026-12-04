@@ -68,6 +68,7 @@ pub enum DeliveredBecause {
     Addressed,
     ThreadReply,
     Mention,
+    Announcement,
     AnswerCandidate,
     #[serde(other)]
     Unknown,
@@ -101,6 +102,12 @@ pub enum ReactionKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConversationMembershipView {
     pub employee_id: String,
+    /// Stored display name so historical DMs/channels keep names after offboarding or deactivation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// True when the member is inactive/offboarded and absent from the active organization snapshot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
     pub joined_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_at: Option<String>,
@@ -592,6 +599,11 @@ pub struct ChatInboxParams {
     /// `has:file`: only items whose message has (`true`) or lacks (`false`) a document file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_file: Option<bool>,
+    /// Exclude plain chat kinds (`msg`, `reply`, `info`) from the returned page and
+    /// `snoozed_snapshot` fingerprint (`TASK-406`). Set by the browser Inbox snoozed endpoint;
+    /// `agent-os msg inbox` leaves this `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exclude_plain_chat: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

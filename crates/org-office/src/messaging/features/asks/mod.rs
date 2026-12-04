@@ -27,7 +27,7 @@ mod card;
 mod questions;
 mod withdraw;
 
-pub use answer::decide_chat_answer;
+pub use answer::{decide_chat_answer, decide_default_answer};
 pub(crate) use answer::{mark_ask_recipients_done, render_answer_summary, validate_answer_set};
 pub use ask::decide_msg_ask;
 use card::compute_wait_outcome;
@@ -103,4 +103,10 @@ pub fn inspect_ask_status(
         answer_file.as_ref(),
         now_ms,
     ))
+}
+
+pub(super) fn optional_trimmed_text(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }

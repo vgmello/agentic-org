@@ -274,6 +274,7 @@ fn session_attach_with_a_flag_is_a_usage_refusal() {
     assert!(usage_refusal(&words("session attach"), false).is_none());
     assert!(usage_refusal(&words("session attach"), true).is_none());
     assert!(usage_refusal(&words("session attach --json"), false).is_none());
+    assert!(usage_refusal(&words("session attach --format json"), false).is_none());
     let dup_leading = usage_refusal(&words("session attach --json"), true).expect("dup refused");
     assert_eq!(dup_leading.code, ErrorCode::InvalidRequest);
     assert!(

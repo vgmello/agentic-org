@@ -572,31 +572,8 @@ async fn run_office<C: org_proto::Call>(
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest
-                | WebErrorCode::InvalidName
-                | WebErrorCode::Cycle
-                | WebErrorCode::UnknownRecipient => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => StatusCode::NOT_FOUND,
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                WebErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::default(),
+    )
 }

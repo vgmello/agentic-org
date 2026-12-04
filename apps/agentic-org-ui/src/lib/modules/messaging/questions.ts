@@ -7,14 +7,12 @@ import {
 	type ChatRefusal,
 	type QuestionAnswer
 } from './types';
+import { optionsOf } from '$lib/platform/http/ask-questions';
+
+export { optionsOf };
 
 /** Product notices can't be answered (chat-ux §4.2). */
 export const SYSTEM_NO_REPLY = "System messages can't be replied to.";
-
-const YES_NO: AskOption[] = [
-	{ id: 'yes', label: 'Yes' },
-	{ id: 'no', label: 'No' }
-];
 
 const refuse = (code: ChatRefusal['code'], message: string): never => {
 	throw { source: 'api', code, message } satisfies ChatRefusal;
@@ -38,10 +36,6 @@ export function questionsOf(
 	}
 	return [{ id: 'q1', question_type: 'free_text', prompt: m.body }];
 }
-
-/** The options a question offers: its own, or Yes and No. */
-export const optionsOf = (q: AskQuestion): AskOption[] =>
-	q.question_type === 'yes_no' ? YES_NO : q.question_type === 'choice' ? (q.options ?? []) : [];
 
 /** One answer in words: "Staging", "Staging, Production", or the text. */
 export function answerText(q: AskQuestion, a: QuestionAnswer | undefined): string {

@@ -4,7 +4,10 @@
 //! `<session-id>/subagents/agent-<agent-id>.jsonl` files. Unrecognized frames are
 //! preserved as `TranscriptEntryKind::Raw` rather than failing the viewer.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+
+use org_agent_runtime::carryover::strip_tagged_blocks;
 
 use org_agent_runtime::transcript::{
     aggregate_file_touches, base_entry, extract_file_event_from_tool, merge_usage, truncate_output,
@@ -34,13 +37,54 @@ impl TranscriptParser for ClaudeTranscriptParser {
         }
     }
 
-    /// Claude Code writes its compaction summary as a plain user message.
+    /// Claude Code writes its compaction summary as a user message (`isCompactSummary: true` or
+    /// `"This session is being continued..."`) or a `type: "summary"` record.
     fn is_compaction_summary(&self, entry: &TranscriptEntry) -> bool {
-        entry.kind == TranscriptEntryKind::UserMessage
-            && entry
-                .text
-                .as_deref()
-                .is_some_and(|t| t.starts_with("This session is being continued"))
+        let Some(text) = entry
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        else {
+            return false;
+        };
+        match entry.kind {
+            TranscriptEntryKind::UserMessage => {
+                entry.raw_type.as_deref() == Some("compact_summary")
+                    || text.starts_with("This session is being continued")
+            }
+            TranscriptEntryKind::Notice => entry.raw_type.as_deref() == Some("summary"),
+            _ => false,
+        }
+    }
+
+    /// Claude Code notices and reminder/command-only user entries are harness-injected.
+    fn is_harness_injected(&self, entry: &TranscriptEntry) -> bool {
+        if self.is_compaction_summary(entry) {
+            return false;
+        }
+        match entry.kind {
+            TranscriptEntryKind::Notice => true,
+            TranscriptEntryKind::UserMessage => self
+                .conversation_text(entry)
+                .is_none_or(|t| t.trim().is_empty()),
+            _ => false,
+        }
+    }
+
+    /// Claude Code injects reminders, task notifications and slash-command echoes into user
+    /// turns.
+    fn conversation_text<'a>(&self, entry: &'a TranscriptEntry) -> Option<Cow<'a, str>> {
+        let text = entry.text.as_deref()?;
+        if self.is_compaction_summary(entry) || entry.kind != TranscriptEntryKind::UserMessage {
+            return Some(Cow::Borrowed(text));
+        }
+        let cleaned = strip_tagged_blocks(text, |tag| {
+            matches!(tag, "system-reminder" | "task-notification")
+                || tag.starts_with("command-")
+                || tag.starts_with("local-command-")
+        });
+        (!cleaned.trim().is_empty()).then_some(cleaned)
     }
 
     fn parse_subagent_meta(
@@ -270,19 +314,27 @@ impl ClaudeParseState {
         let Some(msg) = val.get("message") else {
             return;
         };
+        let is_compact = val
+            .get("isCompactSummary")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let content = msg.get("content");
         if let Some(text) = content.and_then(Value::as_str) {
             if !text.trim().is_empty() {
                 self.turn_index += 1;
                 let turn = self.turn_index;
-                self.push_base(
-                    "u",
+                let mut entry = base_entry(
+                    self.next_id("u"),
                     turn,
                     TranscriptEntryKind::UserMessage,
                     ts,
                     Some("user"),
                     Some(text.to_owned()),
                 );
+                if is_compact {
+                    entry.raw_type = Some("compact_summary".to_owned());
+                }
+                self.entries.push(entry);
             }
             return;
         }
@@ -297,7 +349,15 @@ impl ClaudeParseState {
         }
         let turn = self.turn_index.max(1);
         for block in blocks {
+            let before = self.entries.len();
             self.handle_user_block(block, turn, &ts);
+            if is_compact {
+                for entry in &mut self.entries[before..] {
+                    if entry.kind == TranscriptEntryKind::UserMessage {
+                        entry.raw_type = Some("compact_summary".to_owned());
+                    }
+                }
+            }
         }
     }
 
@@ -502,14 +562,18 @@ impl ClaudeParseState {
             });
         if text.is_some() {
             let turn = self.turn_index.max(1);
-            self.push_base(
-                "sys",
+            let mut entry = base_entry(
+                self.next_id("sys"),
                 turn,
                 TranscriptEntryKind::Notice,
                 ts,
                 Some("system"),
                 text,
             );
+            if msg_type == "summary" && val.get("summary").and_then(Value::as_str).is_some() {
+                entry.raw_type = Some("summary".to_owned());
+            }
+            self.entries.push(entry);
         }
     }
 
@@ -615,4 +679,62 @@ fn extract_claude_usage(
         reasoning_tokens: 0,
         model: model_val.and_then(Value::as_str).map(ToOwned::to_owned),
     })
+}
+
+#[cfg(test)]
+mod carryover_tests {
+    use org_agent_runtime::carryover::render_carryover;
+
+    use super::*;
+
+    #[test]
+    fn carryover_drops_claude_injected_blocks() {
+        let raw = [
+            r#"{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>cleared</local-command-stdout>"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>\nAs you answer, use this context: injected-0042\n</system-reminder>"},{"type":"text","text":"fix the login bug"}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fixed it."}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>injected-0043</summary>\n</task-notification>"}}"#,
+        ]
+        .join("\n");
+        let parsed = CLAUDE_TRANSCRIPT_PARSER.parse(&raw);
+        let doc = render_carryover(&parsed, &CLAUDE_TRANSCRIPT_PARSER, 1 << 20, &|t| {
+            t.to_owned()
+        })
+        .text;
+        assert!(
+            doc.contains("fix the login bug") && doc.contains("Fixed it."),
+            "{doc}"
+        );
+        for injected in ["injected-0042", "injected-0043", "/clear", "cleared", "<"] {
+            assert!(!doc.contains(injected), "kept {injected}: {doc}");
+        }
+        assert!(parsed
+            .entries
+            .iter()
+            .filter(|e| e.text.as_deref().is_some_and(|t| t.contains("/clear")))
+            .all(|e| CLAUDE_TRANSCRIPT_PARSER.is_harness_injected(e)));
+    }
+
+    #[test]
+    fn carryover_starts_at_latest_claude_compaction_summary_flag_or_prefix() {
+        let raw = [
+            r#"{"type":"user","message":{"role":"user","content":"old pre-compaction question"}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"old answer"}]}}"#,
+            r#"{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"Compacted summary: auth refactor completed."}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"<system-reminder>injected-noise</system-reminder>run cargo test"}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"All green."}]}}"#,
+        ]
+        .join("\n");
+        let parsed = CLAUDE_TRANSCRIPT_PARSER.parse(&raw);
+        let doc = render_carryover(&parsed, &CLAUDE_TRANSCRIPT_PARSER, 1 << 20, &|t| {
+            t.to_owned()
+        })
+        .text;
+        assert!(doc.contains("### summary\nCompacted summary: auth refactor completed."));
+        assert!(doc.contains("### user\nrun cargo test"));
+        assert!(doc.contains("### assistant\nAll green."));
+        assert!(!doc.contains("old pre-compaction question"));
+        assert!(!doc.contains("injected-noise"));
+    }
 }

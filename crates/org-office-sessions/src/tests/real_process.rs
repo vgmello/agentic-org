@@ -1,6 +1,49 @@
 //! Real-process session RPCs, native adapters, process injection, and task wakes.
 
 use super::*;
+use crate::manager::{
+    LocalOsSandbox, SandboxPlan, SandboxPrepareContext, SandboxRunner, SandboxVerifyContext,
+};
+
+/// Test-only [`SandboxRunner`] that delegates all launch/staleness/sibling checks to
+/// [`LocalOsSandbox`] without wrapping fake `#!/bin/sh` stubs under `/tmp` in an outer OS
+/// sandbox namespace (which mounts an ephemeral `/tmp` and blocks side-channel test captures).
+struct FakeCliSandbox;
+
+impl SandboxRunner for FakeCliSandbox {
+    fn prepare_launch(
+        &self,
+        ctx: &SandboxPrepareContext<'_>,
+    ) -> Result<SandboxPlan, org_proto::ApiError> {
+        LocalOsSandbox
+            .prepare_launch(ctx)
+            .map(|plan| plan.with_outer_sandbox(false))
+    }
+
+    fn adapt_session_spec(&self, plan: &SandboxPlan, spec: &mut SessionSpec) {
+        LocalOsSandbox.adapt_session_spec(plan, spec);
+    }
+
+    fn verify_before_spawn(
+        &self,
+        ctx: &SandboxVerifyContext<'_>,
+        plan: &SandboxPlan,
+    ) -> Result<(), org_proto::ApiError> {
+        LocalOsSandbox.verify_before_spawn(ctx, plan)
+    }
+
+    fn is_plan_stale(&self, office: &Office, employee_id: &str, plan: &SandboxPlan) -> bool {
+        LocalOsSandbox.is_plan_stale(office, employee_id, plan)
+    }
+
+    fn enforce_sibling_isolation(
+        &self,
+        mgr: &SessionManager,
+        starting_emp_id: &str,
+    ) -> Result<(), org_proto::ApiError> {
+        LocalOsSandbox.enforce_sibling_isolation(mgr, starting_emp_id)
+    }
+}
 
 #[test]
 fn c4_session_list_and_transcript_rpcs_enforce_auth_and_redaction() {
@@ -80,6 +123,15 @@ fn c4_session_list_and_transcript_rpcs_enforce_auth_and_redaction() {
     assert!(!serde_json::to_string(&tx)
         .unwrap()
         .contains("SECRETVALUE12345"));
+
+    // The agent retains access to its own transcript.
+    assert!(matches!(
+        manager
+            .dispatch_rpc(Some(&hr_agent_id), &tx_req)
+            .unwrap()
+            .outcome,
+        org_proto::Outcome::Result(_)
+    ));
 
     // Unbound caller and path-traversal session_id are refused.
     let unbound = manager.dispatch_rpc(None, &tx_req).unwrap();
@@ -189,7 +241,8 @@ echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"t1","st
     let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
     cfg.runtimes = registry;
     cfg.helper_dir = Some(bin_dir.path().to_path_buf());
-    let manager = SessionManager::new(Arc::clone(&office), cfg);
+    let manager =
+        SessionManager::with_sandbox_runner(Arc::clone(&office), cfg, Arc::new(FakeCliSandbox));
 
     // Verify CLI enrollment aliases ("agy" and "gpt") and credential vault injection.
     let agy_secret = "AIzaSyAgyTestKeySecretValue987654";
@@ -418,7 +471,8 @@ echo '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn","usage":{{"inp
     let mut cfg = SessionManagerConfig::production(tmp.path().join("office.sock"));
     cfg.runtimes = registry;
     cfg.helper_dir = Some(tmp.path().to_path_buf());
-    let manager = SessionManager::new(Arc::clone(&office), cfg);
+    let manager =
+        SessionManager::with_sandbox_runner(Arc::clone(&office), cfg, Arc::new(FakeCliSandbox));
 
     // Enroll API key credential for the agent's connection so start_session reaches build_instructions.
     let enrolled = manager
@@ -570,7 +624,8 @@ echo '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn","usage":{{"inp
     cfg.runtimes = registry;
     cfg.helper_dir = Some(tmp.path().to_path_buf());
     cfg.command_catalogue = Some(org_command_catalogue::table);
-    let manager = SessionManager::new(Arc::clone(&office), cfg);
+    let manager =
+        SessionManager::with_sandbox_runner(Arc::clone(&office), cfg, Arc::new(FakeCliSandbox));
 
     let enrolled = manager
         .enrollment()
@@ -705,13 +760,10 @@ fn unconfigured_agent_transcript_redacts_raw_vault_secrets() {
         .clone();
     assert!(office.load_agent_execution(&hr_agent_id).unwrap().is_none());
 
-    let conn_id = new_uuid_v7();
     let req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: new_uuid_v7(),
             key: "claude-redact".into(),
             name: "Claude Redact".into(),
             provider_type: "anthropic".into(),
@@ -723,13 +775,12 @@ fn unconfigured_agent_transcript_redacts_raw_vault_secrets() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner_id), &req)
-            .unwrap()
-            .outcome,
-        org_proto::Outcome::Result(_)
-    ));
+    let conn_id = office
+        .dispatch_hiring_rpc(Some(&owner_id), &req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .connection_id;
 
     let raw_secret = "opaque-vault-value-778899";
     let home = office.ensure_private_home(&hr_agent_id).unwrap();

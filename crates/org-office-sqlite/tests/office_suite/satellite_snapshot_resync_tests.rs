@@ -238,16 +238,12 @@ fn create_team(hq: &Office, owner: &str, name: &str, parent: &str) -> String {
 }
 
 fn create_provider_and_profile(hq: &Office, owner: &str, auth_mode: &str) -> (String, String) {
-    let conn_id = hq.mint_id().to_string();
-    let profile_id = hq.mint_id().to_string();
-    let sub = (auth_mode == "subscription_cli").then(|| format!("sub-{conn_id}"));
-    call_hiring::<ProviderConnectionCreate>(
+    let sub = (auth_mode == "subscription_cli").then(|| format!("sub-{}", hq.mint_id()));
+    let created = call_hiring::<ProviderConnectionCreate>(
         hq,
         owner,
         &ProviderConnectionCreateParams {
             command_id: hq.mint_id().to_string(),
-            connection_id: conn_id.clone(),
-            default_profile_id: profile_id.clone(),
             key: format!("prov-{auth_mode}"),
             name: format!("Provider {auth_mode}"),
             provider_type: "anthropic".into(),
@@ -258,7 +254,7 @@ fn create_provider_and_profile(hq: &Office, owner: &str, auth_mode: &str) -> (St
             max_concurrent_turns: 4,
         },
     );
-    (conn_id, profile_id)
+    (created.connection_id, created.default_profile_id)
 }
 
 fn proposal(name: &str, handle: &str, profile_id: &str) -> HireProposalWire {
@@ -270,7 +266,7 @@ fn proposal(name: &str, handle: &str, profile_id: &str) -> HireProposalWire {
         model_profile_id: Some(profile_id.into()),
         model_id: Some("claude-sonnet-4-6".into()),
         permission_preset: Some("workspace_edits".into()),
-        tools_config: vec!["read".into(), "edit".into()],
+        tools_config: vec![],
         system_prompt_markdown: Some("Be concise and accurate.".into()),
         ..HireProposalWire::default()
     }

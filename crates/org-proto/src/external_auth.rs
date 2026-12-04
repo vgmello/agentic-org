@@ -95,6 +95,36 @@ pub enum SessionMode {
     Unknown,
 }
 
+/// How the office knows a member is driven, independent of connection authentication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberSessionMode {
+    External,
+    OfficeManaged,
+    LocalHuman,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeaseState {
+    Active,
+    /// An unrevoked lease within five minutes of expiry.
+    Expiring,
+    Expired,
+}
+
+/// Public lease summary. Workspace and host identities are deliberately excluded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalSessionSummary {
+    /// Omitted when the office has no authoritative harness identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    pub connected_office_id: String,
+    pub connected_office_name: String,
+    pub lease_state: LeaseState,
+    pub lease_expires_at: String,
+}
+
 /// Where a pending external login stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

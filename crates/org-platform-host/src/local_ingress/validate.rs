@@ -1,60 +1,53 @@
-//! Validation, per-instance naming, and OS artifact parsing helpers for local-ingress adapters.
+//! Validation, single-machine OS artifact constants, and parsing helpers for local-ingress
+//! adapters (ADR-0047).
 
 use std::net::Ipv4Addr;
 use std::path::{Component, Path};
 
 use super::types::{InstallSpec, LocalIngressTarget, PlatformError, UninstallSpec};
 
-/// Canonical dummy interface name for the default instance's Linux `systemd-resolved` split-DNS.
-pub const LINUX_DNS_LINK: &str = "agentic-dns2";
+/// Fixed machine-wide loopback IP (`127.0.0.2`).
+pub const MACHINE_LOOPBACK_IP: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
 
-/// Non-routed link-local `/32` IP assigned to the default dummy link (`slot 2`).
-pub const LINUX_DNS_LINK_CIDR: &str = "169.254.74.2/32";
+/// Single Linux unmanaged dummy interface for `systemd-resolved` split-DNS (`ADR-0047`).
+pub const LINUX_DNS_LINK: &str = "agentic-dns0";
 
-/// Canonical Firefox Snap policy CA certificate path for the default instance on Linux.
+/// Non-routed link-local `/32` CIDR assigned to `agentic-dns0`.
+pub const LINUX_DNS_LINK_CIDR: &str = "169.254.74.20/32";
+
+/// Single Linux systemd unit & NetworkManager drop-in names.
+pub const LINUX_DNS_UNIT: &str = "agentic-org-dns-link.service";
+pub const LINUX_SOCKET_UNIT: &str = "agentic-org-local-ingress.socket";
+pub const LINUX_SERVICE_UNIT: &str = "agentic-org-local-ingress.service";
+pub const LINUX_NM_CONF: &str = "90-agentic-org-dns.conf";
+pub const LINUX_CA_STEM: &str = "agentic-org-local-ca";
+
+/// Canonical Firefox Snap policy CA certificate path on Linux.
 pub const LINUX_FIREFOX_CA_PATH: &str = "/etc/firefox/policies/certs/agentic-org-local-ca.pem";
 
-/// Canonical macOS Application Support directory holding the non-LaunchDaemons socket plists and
-/// public CA PEM copies.
+/// Canonical macOS Application Support directory holding the non-LaunchDaemons router plist and
+/// public CA PEM copy.
 pub const MACOS_SUPPORT_DIR: &str = "/Library/Application Support/agentic-org";
 
-/// Canonical macOS socket-activation plist path for the default instance.
+/// Single macOS LaunchDaemon labels and paths.
+pub const MACOS_BOOT_LABEL: &str = "com.agentic-org.local-ingress-boot";
+pub const MACOS_ROUTER_LABEL: &str = "com.agentic-org.local-ingress";
 pub const MACOS_SOCKET_PLIST_PATH: &str =
     "/Library/Application Support/agentic-org/com.agentic-org.local-ingress.plist";
-
-/// Canonical macOS boot LaunchDaemon path for the default instance.
 pub const MACOS_BOOT_PLIST_PATH: &str =
     "/Library/LaunchDaemons/com.agentic-org.local-ingress-boot.plist";
-
-/// Canonical macOS public CA copy for the default instance.
 pub const MACOS_CA_PEM_PATH: &str = "/Library/Application Support/agentic-org/local-ca.pem";
-
-/// Canonical macOS resolver file path for the default instance.
 pub const MACOS_RESOLVER_PATH: &str = "/etc/resolver/agentic-org.internal";
 
 const MAX_CA_PEM_BYTES: usize = 16 * 1024;
 
-/// Validated per-instance naming suffix (`None` for `default`, `Some("<slug>")` for named).
-pub fn instance_slug(target: &LocalIngressTarget) -> Option<&str> {
-    target
-        .instance_name
-        .as_deref()
-        .filter(|n| !n.is_empty() && *n != "default")
-}
-
-/// Validates a [`LocalIngressTarget`] (strict DNS-label `instance_name`, exact `instance_name`
-/// <-> `domain` <-> `slot` <-> `127.0.0.<slot>` correspondence, and non-zero `dns_port`).
+/// Validates the single machine-wide [`LocalIngressTarget`] (`127.0.0.2`, valid base domain,
+/// non-zero `dns_port`).
 pub fn validate_target(target: &LocalIngressTarget) -> Result<(), PlatformError> {
-    if !(2..=254).contains(&target.slot) {
+    if target.loopback_ip != MACHINE_LOOPBACK_IP {
         return Err(PlatformError::Failed(format!(
-            "local-ingress slot {} must be between 2 and 254",
-            target.slot
-        )));
-    }
-    if target.loopback_ip != Ipv4Addr::new(127, 0, 0, target.slot) {
-        return Err(PlatformError::Failed(format!(
-            "loopback_ip {} must equal 127.0.0.{}",
-            target.loopback_ip, target.slot
+            "machine local-ingress loopback_ip must be {MACHINE_LOOPBACK_IP}, not {}",
+            target.loopback_ip
         )));
     }
     if target.dns_port == 0 {
@@ -62,235 +55,7 @@ pub fn validate_target(target: &LocalIngressTarget) -> Result<(), PlatformError>
             "local-ingress dns_port must be non-zero".to_owned(),
         ));
     }
-    validate_instance_domain_binding(
-        target.instance_name.as_deref(),
-        &target.domain,
-        Some(target.slot),
-    )
-}
-
-/// Validates an [`UninstallSpec`] before root teardown: enforces strict `instance_name` <->
-/// `domain` binding and requires `(loopback_ip, slot)` to be either both absent or mutually
-/// consistent with `instance_name`.
-pub fn validate_uninstall_spec(spec: &UninstallSpec) -> Result<(), PlatformError> {
-    validate_abs_safe_path(&spec.bridge_socket_path, "bridge_socket_path")?;
-    match (spec.loopback_ip, spec.slot) {
-        (None, None) => {
-            validate_instance_domain_binding(spec.instance_name.as_deref(), &spec.domain, None)
-        }
-        (Some(ip), Some(slot)) => {
-            if !(2..=254).contains(&slot) || ip != Ipv4Addr::new(127, 0, 0, slot) {
-                return Err(PlatformError::Failed(format!(
-                    "uninstall loopback_ip {ip} does not match slot {slot}"
-                )));
-            }
-            validate_instance_domain_binding(
-                spec.instance_name.as_deref(),
-                &spec.domain,
-                Some(slot),
-            )
-        }
-        _ => Err(PlatformError::Failed(
-            "uninstall loopback_ip and slot must either both be present or both be omitted"
-                .to_owned(),
-        )),
-    }
-}
-
-fn validate_instance_domain_binding(
-    instance_name: Option<&str>,
-    domain: &str,
-    slot: Option<u8>,
-) -> Result<(), PlatformError> {
-    validate_local_domain(domain)?;
-    match instance_name.filter(|n| *n != "default") {
-        None => {
-            if domain != "agentic-org.internal" {
-                return Err(PlatformError::Failed(format!(
-                    "default instance must target agentic-org.internal, not {domain:?}"
-                )));
-            }
-            if let Some(s) = slot {
-                if s != 2 {
-                    return Err(PlatformError::Failed(format!(
-                        "default instance must use slot 2, not {s}"
-                    )));
-                }
-            }
-        }
-        Some(slug) => {
-            if !is_valid_instance_slug(slug) {
-                return Err(PlatformError::Failed(format!(
-                    "invalid local-ingress instance_name {slug:?}"
-                )));
-            }
-            let expected = format!("{slug}.agentic-org.internal");
-            if domain != expected {
-                return Err(PlatformError::Failed(format!(
-                    "named instance {slug:?} must target {expected:?}, not {domain:?}"
-                )));
-            }
-            if let Some(s) = slot {
-                if s < 3 {
-                    return Err(PlatformError::Failed(format!(
-                        "named instance {slug:?} must use slot >= 3, not {s}"
-                    )));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn is_valid_instance_slug(label: &str) -> bool {
-    !label.is_empty()
-        && label.len() <= 32
-        && label != "apps"
-        && label != "default"
-        && label
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        && label
-            .as_bytes()
-            .last()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        && label
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
-pub(super) fn validate_local_domain(domain: &str) -> Result<(), PlatformError> {
-    if domain == "agentic-org.internal" {
-        return Ok(());
-    }
-    if let Some(label) = domain.strip_suffix(".agentic-org.internal") {
-        let valid = !label.is_empty()
-            && label.len() <= 63
-            && !label.contains('.')
-            && label != "apps"
-            && label != "default"
-            && label
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphanumeric)
-            && label
-                .as_bytes()
-                .last()
-                .is_some_and(u8::is_ascii_alphanumeric)
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if valid {
-            return Ok(());
-        }
-    }
-    Err(PlatformError::Failed(format!(
-        "invalid local-ingress domain {domain:?}"
-    )))
-}
-
-/// Parses `nameserver 127.0.0.<n>` and optional `port <p>` from a macOS `/etc/resolver/<domain>` file.
-pub fn parse_macos_resolver_ip_port(contents: &str) -> Option<(Ipv4Addr, Option<u16>)> {
-    let mut ip = None;
-    let mut port = None;
-    for line in contents.lines() {
-        let mut parts = line.split_whitespace();
-        match (parts.next(), parts.next()) {
-            (Some("nameserver"), Some(val)) => {
-                if let Ok(parsed) = val.parse::<Ipv4Addr>() {
-                    let o = parsed.octets();
-                    if o[0] == 127 && o[1] == 0 && o[2] == 0 && (2..=254).contains(&o[3]) {
-                        ip = Some(parsed);
-                    }
-                }
-            }
-            (Some("port"), Some(val)) => {
-                if let Ok(parsed) = val.parse::<u16>() {
-                    if parsed > 0 {
-                        port = Some(parsed);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    ip.map(|addr| (addr, port))
-}
-
-/// Parses `ListenStream=127.0.0.<n>:443` from a systemd `.socket` unit file.
-pub fn parse_linux_socket_loopback_ip(contents: &str) -> Option<Ipv4Addr> {
-    for line in contents.lines() {
-        if let Some(rest) = line.trim().strip_prefix("ListenStream=") {
-            if let Some(host) = rest.strip_suffix(":443") {
-                if let Ok(parsed) = host.parse::<Ipv4Addr>() {
-                    let o = parsed.octets();
-                    if o[0] == 127 && o[1] == 0 && o[2] == 0 && (2..=254).contains(&o[3]) {
-                        return Some(parsed);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-pub fn linux_dns_link(slot: u8) -> String {
-    format!("agentic-dns{slot}")
-}
-
-pub fn linux_dns_link_cidr(slot: u8) -> String {
-    format!("169.254.74.{slot}/32")
-}
-
-pub fn linux_unit_names(target: &LocalIngressTarget) -> (String, String, String, String) {
-    match instance_slug(target) {
-        Some(slug) => (
-            format!("agentic-org-dns-link-{slug}.service"),
-            format!("agentic-org-local-ingress-{slug}.socket"),
-            format!("agentic-org-local-ingress-{slug}.service"),
-            format!("90-agentic-org-dns-{slug}.conf"),
-        ),
-        None => (
-            "agentic-org-dns-link.service".to_owned(),
-            "agentic-org-local-ingress.socket".to_owned(),
-            "agentic-org-local-ingress.service".to_owned(),
-            "90-agentic-org-dns.conf".to_owned(),
-        ),
-    }
-}
-
-pub fn linux_ca_file_stem(target: &LocalIngressTarget) -> String {
-    match instance_slug(target) {
-        Some(slug) => format!("agentic-org-local-ca-{slug}"),
-        None => "agentic-org-local-ca".to_owned(),
-    }
-}
-
-pub fn macos_labels_and_paths(
-    target: &LocalIngressTarget,
-) -> (String, String, String, String, String, String) {
-    let resolver = format!("/etc/resolver/{}", target.domain);
-    match instance_slug(target) {
-        Some(slug) => {
-            let boot_label = format!("com.agentic-org.local-ingress-boot.{slug}");
-            let sock_label = format!("com.agentic-org.local-ingress.{slug}");
-            let boot_plist = format!("/Library/LaunchDaemons/{boot_label}.plist");
-            let sock_plist = format!("{MACOS_SUPPORT_DIR}/{sock_label}.plist");
-            let ca_pem = format!("{MACOS_SUPPORT_DIR}/local-ca.{slug}.pem");
-            (
-                boot_label, sock_label, boot_plist, sock_plist, ca_pem, resolver,
-            )
-        }
-        None => (
-            "com.agentic-org.local-ingress-boot".to_owned(),
-            "com.agentic-org.local-ingress".to_owned(),
-            MACOS_BOOT_PLIST_PATH.to_owned(),
-            MACOS_SOCKET_PLIST_PATH.to_owned(),
-            MACOS_CA_PEM_PATH.to_owned(),
-            resolver,
-        ),
-    }
+    validate_base_domain(&target.domain)
 }
 
 /// Validates an [`InstallSpec`] before rendering any root-owned unit, plist, or trust file.
@@ -299,22 +64,48 @@ pub fn validate_install_spec(spec: &InstallSpec) -> Result<(), PlatformError> {
     validate_account_name(&spec.target_user, "target_user")?;
     validate_account_name(&spec.target_group, "target_group")?;
     validate_abs_safe_path(&spec.agentic_org_bin, "agentic_org_bin")?;
-    validate_abs_safe_path(&spec.bridge_socket_path, "bridge_socket_path")?;
+    validate_state_dir_path(&spec.state_dir)?;
     validate_target(&spec.target())?;
     Ok(())
 }
 
-/// Formats the headless `sudo` fallback command, appending `--name <instance>` whenever the
-/// target instance name is non-default and a valid DNS-label slug.
-pub fn format_headless_fallback_command(
-    bin: &Path,
-    cli_action: &str,
-    instance_name: Option<&str>,
-) -> String {
-    match instance_name.filter(|n| *n != "default" && is_valid_instance_slug(n)) {
-        Some(name) => format!("sudo {} domain {cli_action} --name {name}", bin.display()),
-        None => format!("sudo {} domain {cli_action}", bin.display()),
+/// Validates an [`UninstallSpec`] before root teardown.
+pub fn validate_uninstall_spec(spec: &UninstallSpec) -> Result<(), PlatformError> {
+    validate_state_dir_path(&spec.state_dir)?;
+    if spec.loopback_ip != MACHINE_LOOPBACK_IP {
+        return Err(PlatformError::Failed(format!(
+            "uninstall loopback_ip must be {MACHINE_LOOPBACK_IP}, not {}",
+            spec.loopback_ip
+        )));
     }
+    validate_base_domain(&spec.domain)
+}
+
+/// Validates the base domain for the machine router (`agentic-org.internal` in v1, or
+/// `<16-char-base32>.local.agenticorghq.com` in v2).
+pub(super) fn validate_base_domain(domain: &str) -> Result<(), PlatformError> {
+    if domain == "agentic-org.internal" {
+        return Ok(());
+    }
+    if let Some(id) = domain.strip_suffix(".local.agenticorghq.com") {
+        if id.len() == 16 && id.bytes().all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7')) {
+            return Ok(());
+        }
+    }
+    Err(PlatformError::Failed(format!(
+        "invalid local-ingress base domain {domain:?}"
+    )))
+}
+
+/// Returns `/etc/resolver/<domain>` after validating `domain`.
+pub fn macos_resolver_path(domain: &str) -> Result<String, PlatformError> {
+    validate_base_domain(domain)?;
+    Ok(format!("/etc/resolver/{domain}"))
+}
+
+/// Formats the headless `sudo` fallback command for privileged machine-router actions.
+pub fn format_headless_fallback_command(bin: &Path, cli_action: &str) -> String {
+    format!("sudo {} domain {cli_action}", bin.display())
 }
 
 /// Ensures `pem` is a bounded public X.509 certificate PEM and NEVER contains a private key.
@@ -340,6 +131,50 @@ pub fn validate_public_ca_pem(pem: &str) -> Result<(), PlatformError> {
     Ok(())
 }
 
+/// Extracts the configured OS account name from an existing macOS router plist (`<key>UserName</key>`).
+pub fn parse_macos_plist_user(plist: &str) -> Option<String> {
+    let after_key = plist.split("<key>UserName</key>").nth(1)?;
+    let after_open = after_key.split("<string>").nth(1)?;
+    let user = after_open.split("</string>").next()?.trim();
+    (!user.is_empty()).then(|| user.to_owned())
+}
+
+/// Extracts `User=<name>` from an existing Linux systemd `.service` unit.
+pub fn parse_linux_service_user(unit: &str) -> Option<String> {
+    unit.lines()
+        .find_map(|line| line.trim().strip_prefix("User="))
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_owned)
+}
+
+/// Parses `nameserver 127.0.0.2` and optional `port <p>` from `/etc/resolver/<domain>`.
+pub fn parse_macos_resolver_ip_port(contents: &str) -> Option<(Ipv4Addr, Option<u16>)> {
+    let mut ip = None;
+    let mut port = None;
+    for line in contents.lines() {
+        let mut parts = line.split_whitespace();
+        match (parts.next(), parts.next()) {
+            (Some("nameserver"), Some(val)) => {
+                if let Ok(parsed) = val.parse::<Ipv4Addr>() {
+                    if parsed == MACHINE_LOOPBACK_IP {
+                        ip = Some(parsed);
+                    }
+                }
+            }
+            (Some("port"), Some(val)) => {
+                if let Ok(parsed) = val.parse::<u16>() {
+                    if parsed > 0 {
+                        port = Some(parsed);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    ip.map(|addr| (addr, port))
+}
+
 fn validate_account_name(name: &str, field: &str) -> Result<(), PlatformError> {
     if name.is_empty()
         || name.len() > 64
@@ -351,6 +186,16 @@ fn validate_account_name(name: &str, field: &str) -> Result<(), PlatformError> {
         return Err(PlatformError::Failed(format!(
             "invalid {field} for privileged local-ingress unit"
         )));
+    }
+    Ok(())
+}
+
+fn validate_state_dir_path(path: &Path) -> Result<(), PlatformError> {
+    validate_abs_safe_path(path, "state_dir")?;
+    if path == Path::new("/") || path == Path::new("/tmp") || path == Path::new("/private/tmp") {
+        return Err(PlatformError::Failed(
+            "state_dir must not be a shared system directory".to_owned(),
+        ));
     }
     Ok(())
 }

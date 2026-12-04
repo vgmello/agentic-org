@@ -392,7 +392,7 @@ impl SessionManager {
         let mut result = crate::transcript::list_agent_sessions(
             employee.id.as_str(),
             &home,
-            &self.config.runtimes,
+            &self.config.runtimes.transcript_parsers(),
             live_sid.as_deref(),
             params.limit,
             &refs,
@@ -423,8 +423,7 @@ impl SessionManager {
     ) -> Result<SessionTranscriptResult, ApiError> {
         let target = params.employee_id.as_deref().unwrap_or(caller_id);
         if target != caller_id {
-            self.authorize_owner_or_person_inner(caller_id, hq_attested_owner)?;
-            self.authorize_chief_of_staff_target_inner(caller_id, hq_attested_owner, target)?;
+            self.authorize_owner_only_inner(caller_id, hq_attested_owner)?;
         }
         if params.limit == Some(0) {
             return Err(ApiError::new(
@@ -458,7 +457,7 @@ impl SessionManager {
         crate::transcript::load_agent_transcript(
             employee.id.as_str(),
             &home,
-            &self.config.runtimes,
+            &self.config.runtimes.transcript_parsers(),
             params.session_id.as_deref(),
             live_sid.as_deref(),
             query,

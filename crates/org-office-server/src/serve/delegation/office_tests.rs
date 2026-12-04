@@ -504,6 +504,7 @@ fn msg_reply_in_another_members_dm_posts_nothing_and_marks_nothing_read() {
     let reply = || MsgReplyParams {
         id: next_id(),
         to_id: w.owner_message.clone(),
+        also_in_channel: false,
         priority: None,
         subject: None,
         body: "BOB-REPLY: tell me the owner's plan".into(),
@@ -762,6 +763,7 @@ fn tess_answers_a_senders_ask_from_its_partition_and_replies_in_member_channels_
                 to: w.tess.clone(),
                 body: None,
                 subject: Some("Status?".into()),
+                recommendation: None,
                 questions: vec![AskQuestion {
                     id: "q1".into(),
                     question_type: AskQuestionType::FreeText,

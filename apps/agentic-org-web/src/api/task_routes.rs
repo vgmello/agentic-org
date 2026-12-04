@@ -19,8 +19,7 @@ use org_proto::tasks::{
     TasksTransition, TasksTransitionParams, TasksUnwatch, TasksUnwatchParams, TasksUpdate,
     TasksUpdateParams, TasksWatch, TasksWatchParams,
 };
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
+use org_proto::web::WebErrorCode;
 
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{
@@ -619,35 +618,10 @@ fn task_attachment_refusal(
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest
-                | WebErrorCode::InvalidName
-                | WebErrorCode::Cycle
-                | WebErrorCode::UnknownRecipient => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => return not_found(),
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                // `TASK-88`: completing with required steps unticked conflicts with the task's
-                // state; clients branch on the code ("Mark done anyway…").
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused
-                | WebErrorCode::ChecklistIncomplete => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::sanitized_not_found(),
+    )
 }
 
 pub(super) async fn execute(api: &SessionApi, call: TaskCall) -> ApiReply {

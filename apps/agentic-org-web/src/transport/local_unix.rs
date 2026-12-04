@@ -9,8 +9,12 @@
 use std::io::{self, Write};
 use std::net::{Shutdown, TcpListener};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
-use std::os::unix::net::{UnixDatagram as LocalDatagram, UnixStream as LocalStream};
+use std::os::unix::net::{
+    UnixDatagram as LocalDatagram, UnixListener as LocalUnixListener, UnixStream as LocalStream,
+};
+use std::pin::Pin;
 use std::sync::{Mutex, MutexGuard};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use org_host_control::{
@@ -22,8 +26,9 @@ use org_office_launch::{
 };
 use org_platform::confinement::Enforcement;
 use org_socket::rights::{self, DatagramReceiver, ReceiveError, StreamReceiver};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::UnixStream as AsyncLocalStream;
+use tokio::net::{UnixListener as AsyncLocalListener, UnixStream as AsyncLocalStream};
 use zeroize::Zeroizing;
 
 use crate::ports::{Failure, MAX_CONTROL_BYTES};
@@ -71,48 +76,120 @@ fn receive_handoff_byte(
     }
 }
 
+/// Adopted `0600` Unix-domain browser ingress listener fronted by the shared machine router
+/// (`ADR-0047`). Wraps `std::os::unix::net::UnixListener` strictly inside `local_unix`.
+pub(crate) struct LocalUnixIngressListener {
+    listener: LocalUnixListener,
+}
+
+impl LocalUnixIngressListener {
+    pub(crate) fn from_fd(fd: OwnedFd) -> io::Result<Self> {
+        let listener = rights::unix_listener(fd)?;
+        Ok(Self { listener })
+    }
+
+    pub(crate) fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        self.listener.set_nonblocking(nonblocking)
+    }
+
+    pub(crate) fn into_async(self) -> io::Result<AsyncLocalIngressListener> {
+        self.listener.set_nonblocking(true)?;
+        Ok(AsyncLocalIngressListener {
+            listener: AsyncLocalListener::from_std(self.listener)?,
+        })
+    }
+}
+
+/// Async accept handle for [`LocalUnixIngressListener`].
+pub(crate) struct AsyncLocalIngressListener {
+    listener: AsyncLocalListener,
+}
+
+impl AsyncLocalIngressListener {
+    pub(crate) async fn accept(&self) -> io::Result<LocalUnixIngressStream> {
+        let (stream, _) = self.listener.accept().await?;
+        Ok(LocalUnixIngressStream { stream })
+    }
+}
+
+/// Async stream accepted from [`AsyncLocalIngressListener`].
+pub(crate) struct LocalUnixIngressStream {
+    stream: AsyncLocalStream,
+}
+
+impl AsyncRead for LocalUnixIngressStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for LocalUnixIngressStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
+/// Primary browser listener handed off by `org-host`: either a TCP listener or the `0600` Unix
+/// ingress socket fronted by the shared machine router (`ADR-0047`).
+pub(crate) enum PrimaryListener {
+    Tcp(TcpListener),
+    Unix(LocalUnixIngressListener),
+}
+
 /// Typed descriptors validated during [`handoff`] before sending `fds.received`.
 pub(crate) struct HandoffListeners {
     pub(crate) control: OwnedFd,
     pub(crate) transfer: OwnedFd,
-    pub(crate) listener: TcpListener,
-    pub(crate) http_redirect: Option<TcpListener>,
+    pub(crate) listener: PrimaryListener,
     pub(crate) legacy_redirect: Option<TcpListener>,
 }
 
 /// Decodes the handoff descriptors exactly as [`WebHandoff`] declared them: transfer, primary
-/// listener, and optional confined redirect listeners (`HttpRedirect`, `LegacyRedirect`).
+/// listener (`Listener` or `UnixListener`), and optional confined legacy Tier-1 redirect listener.
 /// Each descriptor's socket type is checked before any ACK is sent.
 pub(crate) fn handoff_descriptors(
     handoff: &WebHandoff,
     marker: u8,
     fds: Vec<OwnedFd>,
-) -> io::Result<(
-    LocalDatagram,
-    TcpListener,
-    Option<TcpListener>,
-    Option<TcpListener>,
-)> {
+) -> io::Result<(LocalDatagram, PrimaryListener, Option<TcpListener>)> {
     let expected = handoff.fds();
     if marker != HOST_SOCK_MARKER || fds.len() != expected.len() {
         return Err(handoff_failure());
     }
     let mut transfer = None;
     let mut listener = None;
-    let mut http_redirect = None;
     let mut legacy_redirect = None;
     for (kind, fd) in expected.into_iter().zip(fds) {
         match kind {
             WebFd::Transfer => transfer = Some(rights::unix_datagram(fd)?),
-            WebFd::Listener => listener = Some(rights::tcp_listener(fd)?),
-            WebFd::HttpRedirect => http_redirect = Some(rights::tcp_listener(fd)?),
+            WebFd::Listener => listener = Some(PrimaryListener::Tcp(rights::tcp_listener(fd)?)),
+            WebFd::LocalIngress => {
+                listener = Some(PrimaryListener::Unix(LocalUnixIngressListener::from_fd(
+                    fd,
+                )?))
+            }
             WebFd::LegacyRedirect => legacy_redirect = Some(rights::tcp_listener(fd)?),
         }
     }
     Ok((
         transfer.ok_or_else(handoff_failure)?,
         listener.ok_or_else(handoff_failure)?,
-        http_redirect,
         legacy_redirect,
     ))
 }
@@ -152,8 +229,7 @@ pub(crate) fn handoff(
     let handoff: WebHandoff = serde_json::from_slice(&header).map_err(|_| handoff_failure())?;
     let expected_count = handoff.fds().len();
     let (marker, fds) = receive_handoff_byte(&mut receiver, expected_count, until, &fence, fatal)?;
-    let (transfer, listener, http_redirect, legacy_redirect) =
-        handoff_descriptors(&handoff, marker, fds)?;
+    let (transfer, listener, legacy_redirect) = handoff_descriptors(&handoff, marker, fds)?;
     // Type checks precede ACK, and sole receiver has consumed exactly through
     // the marker. Its duplicate is dropped before the actor becomes the reader.
     drop(receiver);
@@ -169,7 +245,6 @@ pub(crate) fn handoff(
         control: stream.into(),
         transfer: transfer.into(),
         listener,
-        http_redirect,
         legacy_redirect,
     })
 }

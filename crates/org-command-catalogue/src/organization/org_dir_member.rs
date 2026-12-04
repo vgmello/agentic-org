@@ -6,7 +6,30 @@ use org_proto::ErrorCode;
 use super::schema::{READ_ERRORS, TEAM_TYPE, WRITE_ERRORS};
 use crate::shared::{ENTITY_OP_OUTPUT, POSITION_FIELDS};
 
+const SESSION_MODE: Type = Type::Enum(&["external", "office_managed", "local_human"]);
+const EXTERNAL_SESSION: Type = Type::Object(&[
+    Field::optional("harness", Type::String, "External harness"),
+    Field::required("connected_office_id", Type::String, "Connected office ID"),
+    Field::required(
+        "connected_office_name",
+        Type::String,
+        "Connected office name",
+    ),
+    Field::required(
+        "lease_state",
+        Type::Enum(&["active", "expiring", "expired"]),
+        "Lease state",
+    ),
+    Field::required("lease_expires_at", Type::String, "Lease expiry"),
+]);
+
 const MEMBER_SUMMARY_FIELDS: &[Field] = &[
+    Field::optional("session_mode", SESSION_MODE, "Session mode"),
+    Field::optional(
+        "external_session",
+        EXTERNAL_SESSION,
+        "External session summary",
+    ),
     Field::required("id", Type::String, "Employee ID"),
     Field::required(
         "kind",
@@ -78,6 +101,12 @@ const DIRECTORY_LIST_INPUT: &[Field] = &[
 ];
 
 const DIRECTORY_LIST_CARD_FIELDS: &[Field] = &[
+    Field::optional("session_mode", SESSION_MODE, "Session mode"),
+    Field::optional(
+        "external_session",
+        EXTERNAL_SESSION,
+        "External session summary",
+    ),
     Field::required("id", Type::String, "Employee ID"),
     Field::required("name", Type::String, "Display name"),
     Field::optional("handle", Type::String, "Addressing handle"),

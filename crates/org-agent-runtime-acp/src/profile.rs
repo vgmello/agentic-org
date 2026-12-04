@@ -165,6 +165,9 @@ pub struct AcpProfile {
     pub state_dir: StateDirStrategy,
     /// CLI flag repeated per `spec.read_only_dirs` entry, if supported.
     pub read_only_dir_flag: Option<&'static str>,
+    /// CLI flag repeated per additional `spec.sandbox.writable_roots` entry (excluding `workspace`,
+    /// which is already the process `cwd`), if supported.
+    pub writable_dir_flag: Option<&'static str>,
     /// How standing system prompts are passed into the runtime.
     pub system_prompt: SystemPromptDelivery,
     /// JSON-RPC method used when resuming an existing session (`session/resume` or `session/load`).
@@ -203,4 +206,7 @@ pub struct AcpProfile {
     pub stderr_error_prefix: Option<&'static str>,
     /// Sans-I/O conversation transcript parser owned by this vendor profile.
     pub transcript_parser: &'static dyn TranscriptParser,
+    /// Most bytes of an opening message the CLI takes whole (see
+    /// [`org_agent_runtime::AgentRuntime::max_opening_bytes`]).
+    pub max_opening_bytes: Option<usize>,
 }

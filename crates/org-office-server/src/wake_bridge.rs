@@ -38,7 +38,53 @@ impl RuntimeView for SessionRuntimeOverlay {
     }
 }
 
-fn now_ms() -> u64 {
+/// Session information is office-local, not a replicated profile attribute.
+pub(crate) fn session_summary(
+    office: &Office,
+    sessions: &SessionManager,
+    member_id: &str,
+    kind: MemberKind,
+    placed_office: Option<&str>,
+) -> (
+    Option<org_proto::external_auth::MemberSessionMode>,
+    Option<org_proto::external_auth::ExternalSessionSummary>,
+) {
+    use org_proto::external_auth::{
+        ExternalSessionSummary, LeaseState, MemberSessionMode, MIN_LEASE_TTL_SECS,
+    };
+    if kind == MemberKind::Person {
+        return (Some(MemberSessionMode::LocalHuman), None);
+    }
+    if kind != MemberKind::Agent || placed_office != Some(office.info().office_id.as_str()) {
+        return (None, None);
+    }
+    let Some(lease) = sessions.external_lease(member_id) else {
+        return (Some(MemberSessionMode::OfficeManaged), None);
+    };
+    if lease.revoked_at.is_some() || lease.employee_id != member_id || lease.expires_at_ms() == 0 {
+        return (Some(MemberSessionMode::OfficeManaged), None);
+    }
+    let remaining = lease.expires_at_ms().saturating_sub(now_ms());
+    let (mode, lease_state) = match remaining {
+        0 => (MemberSessionMode::OfficeManaged, LeaseState::Expired),
+        ms if ms <= MIN_LEASE_TTL_SECS * 1000 => {
+            (MemberSessionMode::External, LeaseState::Expiring)
+        }
+        _ => (MemberSessionMode::External, LeaseState::Active),
+    };
+    (
+        Some(mode),
+        Some(ExternalSessionSummary {
+            harness: None, // The login protocol does not collect a harness identity.
+            connected_office_id: office.info().office_id.clone(),
+            connected_office_name: office.info().office_name.clone(),
+            lease_state,
+            lease_expires_at: lease.expires_at,
+        }),
+    )
+}
+
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -72,7 +118,7 @@ pub(crate) fn on_chat_send_committed(
         }
     }
     let presence = sessions.recipient_presence_for(&recipient_ids);
-    if !committed.inserted || committed.message.kind == KIND_ANNOUNCEMENT {
+    if !committed.inserted {
         return (Vec::new(), presence);
     }
     let (sender_name, sender_is_person) = sender_meta(office, sender_id);
@@ -84,6 +130,8 @@ pub(crate) fn on_chat_send_committed(
         .collect();
     let ts = now_ms();
     let mut woke = Vec::new();
+    let owner_urgent = committed.message.priority == org_proto::msg::MessagePriority::Urgent
+        && sender_id == office.effective_owner_member_id();
     for (recip_id, state) in &committed.recipients {
         let target_id = recip_id.as_str();
         if target_id == sender_id || state.owner_office_id.as_str() != office.info().office_id {
@@ -94,7 +142,19 @@ pub(crate) fn on_chat_send_committed(
             .mentions
             .iter()
             .any(|m| m.employee_id == target_id);
-        let kind = wake_kind_for_send(committed, target_id, state.delivered_because, is_mentioned);
+        let kind = if committed.message.kind == KIND_ANNOUNCEMENT {
+            if committed.conversation_kind != ConversationKind::Channel {
+                None
+            } else if is_mentioned {
+                Some(WakeKind::Mention)
+            } else if owner_urgent {
+                Some(WakeKind::DirectMessage)
+            } else {
+                None
+            }
+        } else {
+            wake_kind_for_send(committed, target_id, state.delivered_because, is_mentioned)
+        };
         let Some(kind) = kind else { continue };
         let item = PendingWakeItem {
             item_id: format!("msg:{}:{target_id}", committed.message.id),
@@ -209,7 +269,8 @@ pub(crate) fn on_chat_ask_committed(
                 waiting_for_member_id: waiting_id,
                 waiting_for_name: waiting_name,
                 asked_by_subagent,
-                opened_at_ms: ts,
+                opened_at_ms: org_office::parse_rfc3339_ms(&committed.message.created_at)
+                    .unwrap_or(ts),
             },
         );
     }

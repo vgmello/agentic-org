@@ -24,8 +24,11 @@ mod approval;
 mod commands;
 mod controls;
 mod events;
+mod failover;
 mod outbox;
 mod queue;
+#[cfg(test)]
+mod stall_tests;
 #[cfg(test)]
 mod stdin_tests;
 #[cfg(test)]
@@ -35,7 +38,9 @@ mod turn;
 use activity::settle_activity_idle;
 pub use approval::is_allow_always_eligible;
 use approval::{begin_pump_teardown, check_and_handle_stall, persist_turn_update};
-pub(crate) use approval::{finalize_child, remove_pending_approval_locked, PendingApprovalEntry};
+pub(crate) use approval::{
+    finalize_child, remove_pending_approval_locked, safe_preview, PendingApprovalEntry,
+};
 use commands::{
     drain_commands, enqueue_background_wakes, mark_active_permit_release_pending,
     release_active_permit,
@@ -45,6 +50,8 @@ pub(crate) use controls::SteerRequest;
 #[cfg(test)]
 pub(crate) use events::classify_turn_failover_reason;
 use events::{apply_outputs, flush_outbox};
+pub(crate) use failover::build_stale_failover_request;
+pub(crate) use failover::FailoverRequest;
 pub(crate) use queue::QueuedTurn;
 use turn::{check_permit_heartbeat, dispatch_next_turn, maybe_deliver_mid_turn};
 
@@ -112,63 +119,6 @@ pub(crate) type PermitReleaseHook = Arc<dyn Fn(&str) + Send + Sync>;
 pub(crate) type PermitReleasePendingHook = Arc<dyn Fn(&str) + Send + Sync>;
 /// Records a rate-limit cooldown on a provider connection (`L4` / `FC-099`).
 pub(crate) type RateLimitHook = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
-/// Request to relaunch a failed turn on the next eligible connection in the frozen pool (`doc-88` §7).
-#[derive(Clone, Debug)]
-pub(crate) struct FailoverRequest {
-    pub employee_id: String,
-    pub failed_run_id: String,
-    pub failed_connection_id: String,
-    pub objective: String,
-    /// Lightweight bound attachment IDs preserved across heterogeneous runtime failover (`TASK-98.3`).
-    pub attachment_ids: Vec<String>,
-    pub workspace: Option<String>,
-    pub task_ref: Option<String>,
-    pub tried_connections: Vec<String>,
-    pub oauth_refresh_attempted: bool,
-    pub oauth_token_fp: Option<String>,
-    pub reason: &'static str,
-    pub rate_limit_resets_at: Option<String>,
-    /// The failed run's [`PumpContext::stop_epoch`]: a later explicit stop abandons the failover.
-    pub stop_epoch: u64,
-    /// The Chief of Staff partition the failed run served (`TASK-80.1`): its relaunch serves the
-    /// same one and so acts for exactly the same caller ([`Self::acting_for_caller_id`]).
-    pub partition: Option<crate::partition::PartitionKey>,
-    pub turn_override: crate::router::TurnModelOverride,
-}
-
-impl FailoverRequest {
-    /// The member the failed run (and so its relaunch) acts for; `None` for nobody.
-    pub(crate) fn acting_for_caller_id(&self) -> Option<&str> {
-        self.partition
-            .as_ref()
-            .and_then(crate::partition::PartitionKey::caller_id)
-    }
-}
-/// A relaunch of the same input on the same route (`warm_route_stale`, `resume_failed`).
-pub(super) fn build_stale_failover_request(
-    ctx: &PumpContext,
-    objective: String,
-    attachment_ids: Vec<String>,
-    reason: &'static str,
-) -> FailoverRequest {
-    FailoverRequest {
-        employee_id: ctx.employee_id.clone(),
-        failed_run_id: ctx.run_id.clone(),
-        failed_connection_id: ctx.connection_id.clone().unwrap_or_default(),
-        objective,
-        attachment_ids,
-        workspace: ctx.workspace.clone(),
-        task_ref: ctx.task_ref.clone(),
-        tried_connections: Vec::new(),
-        oauth_refresh_attempted: false,
-        oauth_token_fp: ctx.oauth_token_fp.clone(),
-        reason,
-        rate_limit_resets_at: None,
-        stop_epoch: ctx.stop_epoch,
-        partition: ctx.partition_key(),
-        turn_override: ctx.turn_override.clone(),
-    }
-}
 
 pub(crate) type FailoverHook = Arc<dyn Fn(FailoverRequest) + Send + Sync>;
 /// Returns `true` when this session's confinement plan is stale and requires a cold recycle
@@ -256,6 +206,7 @@ impl SessionRuntimeState {
     }
 
     pub(crate) fn to_view(&self) -> SessionView {
+        let stall_active = matches!(self.state, SessionState::Running | SessionState::Starting);
         SessionView {
             employee_id: self.employee_id.clone(),
             office_id: self.office_id.clone(),
@@ -270,6 +221,10 @@ impl SessionRuntimeState {
             sandbox_enabled: self.sandbox_enabled,
             consecutive_stalls: self.watchdog.consecutive_stalls(),
             stall_locked: self.watchdog.is_locked(),
+            stall_suspected: stall_active && self.watchdog.is_stall_warning(),
+            stall_suspected_since: stall_active
+                .then(|| self.watchdog.stall_warning_since().map(str::to_owned))
+                .flatten(),
             recovery_required: self.recovery_required,
             last_reply: self.last_reply.clone(),
             last_error: self.last_error.clone(),
@@ -386,10 +341,14 @@ pub(crate) struct PumpContext {
     pub attachment_resolver: Arc<dyn crate::turn_attachments::TurnAttachmentResolver>,
     pub turn_override: crate::router::TurnModelOverride,
     pub telemetry: Option<crate::telemetry::PumpTelemetry>,
-    /// This run opens with the agent's imported carry-over: it is cleared once the opening
-    /// turn's bytes are fully written to the runtime, and kept if that write fails.
-    pub carryover: bool,
+    /// The carry-over this run opens with: cleared once the opening turn's bytes are fully
+    /// written to the runtime, and kept if that write fails.
+    pub carryover: Option<CarryoverDelivery>,
 }
+
+pub use org_context_projection::delivery::CarryoverDelivery;
+#[cfg(test)]
+use org_context_projection::delivery::CarryoverPart;
 
 impl PumpContext {
     /// The partition this run serves, for a [`FailoverRequest`].
@@ -407,8 +366,10 @@ enum ReaderMsg {
 struct PumpLoopState {
     /// Runtime stdin output not yet accepted by the pipe (`TASK-333.88`).
     outbox: outbox::Outbox,
-    /// The opening turn still carries the imported conversation; cleared once dispatched.
-    carryover_unsent: bool,
+    /// Carry-over parts not yet dispatched: they run before every queued turn, and no steer or
+    /// mid-turn wake enters them.
+    carryover: Option<CarryoverDelivery>,
+    in_flight_carryover: Option<(String, crate::recovery::CarryoverProgress, bool)>,
     out_framer: LineFramer,
     err_framer: LineFramer,
     pending_turns: Vec<QueuedTurn>,
@@ -460,7 +421,8 @@ impl PumpLoopState {
     fn new(oauth_refresh_attempted: bool) -> Self {
         Self {
             outbox: outbox::Outbox::default(),
-            carryover_unsent: false,
+            carryover: None,
+            in_flight_carryover: None,
             out_framer: LineFramer::new(),
             err_framer: LineFramer::new(),
             pending_turns: Vec::new(),
@@ -511,6 +473,22 @@ impl PumpLoopState {
         !self.pending_turns.is_empty() || self.pending_steer.is_some()
     }
 
+    /// Drains any remaining carry-over parts, lowers `state.queued_turns` by their count, and
+    /// returns the launch `(objective, attachment_ids)` folded onto the last part (if any).
+    fn take_carryover_launch_payload(
+        &mut self,
+        state: &mut SessionRuntimeState,
+    ) -> (String, Vec<String>) {
+        let Some(mut carryover) = self.carryover.take() else {
+            return (String::new(), Vec::new());
+        };
+        state.dequeue_turns(carryover.parts.len());
+        match carryover.parts.pop_back() {
+            Some(last) => (last.objective, last.attachment_ids),
+            None => (String::new(), Vec::new()),
+        }
+    }
+
     /// Takes every turn waiting to run, steers first: each is one of
     /// [`SessionRuntimeState::queued_turns`], which the caller lowers by the count taken.
     fn take_queued_turns(&mut self) -> Vec<QueuedTurn> {
@@ -557,7 +535,7 @@ pub(crate) fn run_pump(
     spawned: org_supervise::Spawned,
     mut session: Box<dyn org_agent_runtime::Session>,
     commands: Receiver<PumpCommand>,
-    ctx: PumpContext,
+    mut ctx: PumpContext,
 ) {
     let org_supervise::Spawned {
         mut child,
@@ -569,7 +547,7 @@ pub(crate) fn run_pump(
     let out_reader = spawn_pipe_reader(stdout, io_tx.clone(), false);
     let err_reader = spawn_pipe_reader(stderr, io_tx, true);
     let mut loop_state = PumpLoopState::new(ctx.oauth_refresh_attempted);
-    loop_state.carryover_unsent = ctx.carryover;
+    loop_state.carryover = ctx.carryover.take();
 
     apply_outputs(
         session.start(Instant::now()),

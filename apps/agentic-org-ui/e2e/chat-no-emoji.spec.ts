@@ -184,10 +184,10 @@ for (const width of [320, 640, 960, 1280])
 						return command(organization, call);
 					};
 				});
-				const seen = row.getByRole('button', { name: 'Seen, 1', exact: true });
+				const seen = row.getByRole('button', { name: 'OK, 1', exact: true });
 				await iconIs(seen.locator('svg'), 'micro:check-circle');
 				await seen.click();
-				await expect(row.getByRole('button', { name: 'Seen, 2', exact: true })).toHaveAttribute(
+				await expect(row.getByRole('button', { name: 'OK, 2', exact: true })).toHaveAttribute(
 					'aria-pressed',
 					'true'
 				);

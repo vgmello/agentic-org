@@ -104,8 +104,10 @@ impl MessagingTables {
     fn peek_unread(
         &self,
         employee_id: &Id,
+        owner: &Id,
         from: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> super::ports::UnreadPeek {
         use org_proto::msg::{is_urgent, OFFICE_SENDER};
@@ -120,6 +122,10 @@ impl MessagingTables {
                     .map(Id::as_str)
                     .unwrap_or(OFFICE_SENDER);
                 row.delivery.state == MessageLifecycleState::Unread
+                    && (row.delivery.delivered_because
+                        != org_proto::chat::DeliveredBecause::Announcement
+                        || (sender == owner.as_str()
+                            && row.message.priority == org_proto::msg::MessagePriority::Urgent))
                     && from.is_none_or(|f| f == sender)
                     && (!urgent_only || is_urgent(&row.message.kind, row.message.priority))
             })
@@ -142,6 +148,14 @@ impl MessagingTables {
             if expired {
                 if result.expired_ids.len() < 100 {
                     result.expired_ids.push(row.message.id);
+                }
+            } else if let Some(seq) = after_seq {
+                if row.local_seq > seq
+                    && result.current.as_ref().is_none_or(|cur| {
+                        (row.local_seq, &row.message.id) < (cur.local_seq, &cur.message.id)
+                    })
+                {
+                    result.current = Some(row);
                 }
             } else if result.current.is_none() {
                 result.current = Some(row);
@@ -288,7 +302,9 @@ impl MessagingTables {
                         }) && query.thread_id.is_none_or(|thread| {
                             message.thread_root_id.as_deref().unwrap_or(&message.id) == thread
                         }) && (snoozed || query.cursor.is_none_or(|before| *local_seq < before))
-                            && super::files::admits(query.attachments, &message.attachments);
+                            && super::files::admits(query.attachments, &message.attachments)
+                            && (!query.exclude_plain_chat
+                                || !org_proto::msg::is_plain_chat_kind(&message.kind));
                     matches.then_some((state, local_seq, message))
                 })
                 .map(|(state, seq, msg)| InboxDelivery {
@@ -584,7 +600,7 @@ macro_rules! memory_messaging_read {
             fn owner_inbox_page(&self, owner: &Id, limit: usize) -> Result<Vec<InboxDelivery>, EngineError> {
                 let candidates = self.inbox_page(owner, InboxQuery {
                     state: None, because: None, sender: None, thread_id: None, attachments: Default::default(),
-                    cursor: None, limit: usize::MAX,
+                    exclude_plain_chat: false, cursor: None, limit: usize::MAX,
                 })?;
                 Ok(candidates.into_iter().filter(|row| {
                     let state = row.delivery.state;
@@ -593,6 +609,7 @@ macro_rules! memory_messaging_read {
                             && super::ask_card::is_open_ask_card(self, &row.message)
                     } else {
                         state == MessageLifecycleState::Unread
+                            && !org_proto::msg::is_plain_chat_kind(&row.message.kind)
                     }
                 }).take(limit).collect())
             }
@@ -721,6 +738,19 @@ macro_rules! memory_messaging_read {
                 })
             }
 
+            fn due_default_ask_ids(&self, office_id: &Id, now_utc: &str) -> Result<Vec<String>, EngineError> {
+                read(self.table(), |t| {
+                    t.messages.values().filter(|(_, m)| {
+                        m.kind == org_proto::msg::KIND_REQUEST
+                            && m.origin_office_id == *office_id
+                            && super::ask_card::parse_ask_card(m).is_some_and(|c| {
+                                !c.required && !c.approval && c.default_at.as_deref().is_some_and(|at| at <= now_utc) && c.questions.iter().all(|q| q.optional || q.default_value.is_some()) && c.questions.iter().any(|q| q.default_value.is_some())
+                            })
+                            && !t.answers.values().any(|a| a.message_id == m.id && a.answer.is_some())
+                    }).map(|(_, m)| m.id.clone()).take(128).collect()
+                })
+            }
+
             fn has_reply_kind(&self, message_id: &str, kind: &str) -> Result<bool, EngineError> {
                 read(self.table(), |t| {
                     t.messages.values().any(|(_, msg)| {
@@ -831,11 +861,15 @@ macro_rules! memory_messaging_read {
             fn peek_unread(
                 &self,
                 employee_id: &Id,
+                owner: &Id,
                 from: Option<&str>,
                 urgent_only: bool,
+                after_seq: Option<u64>,
                 now_utc: &str,
             ) -> Result<super::ports::UnreadPeek, EngineError> {
-                read(self.table(), |t| t.peek_unread(employee_id, from, urgent_only, now_utc))
+                read(self.table(), |t| {
+                    t.peek_unread(employee_id, owner, from, urgent_only, after_seq, now_utc)
+                })
             }
 
             fn read_marker(

@@ -159,6 +159,11 @@ fn prep_msg_ask(
     }
     insert_opt(&mut params, "body", opt_str(input, "body"));
     insert_opt(&mut params, "subject", opt_str(input, "subject"));
+    insert_opt(
+        &mut params,
+        "recommendation",
+        opt_str(input, "recommendation"),
+    );
     insert_opt(&mut params, "blocks", opt_str(input, "blocks"));
     insert_opt(&mut params, "addressed_to", opt_str(input, "addressed_to"));
     if opt_bool(input, "required").unwrap_or(false) {

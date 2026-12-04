@@ -1673,3 +1673,84 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
     assert_eq!(after_rollback.code, ErrorCode::Expired);
     office.close().unwrap();
 }
+
+#[test]
+fn offboarded_dm_member_keeps_display_name_and_former_flag_in_list_conversations() {
+    let now = crate::organization::testkit::CREATION_AT.0;
+    let uuid_at = |seq: u64| {
+        format!(
+            "{:08x}-{:04x}-7000-8000-{seq:012x}",
+            now >> 16,
+            now & 0xffff
+        )
+    };
+    let site = Site::new();
+    let office = site.provision(EngineChoice::Memory).unwrap();
+    let added = office
+        .submit_org(
+            CREATOR,
+            OrgCommand::MemberAddPerson(org_proto::org::MemberAddPersonParams {
+                command_id: uuid_at(20),
+                name: "Tess Admin".into(),
+                contact: None,
+                handle: Some("tess-admin".into()),
+                home_team_id: Some(TOP_TEAM.into()),
+            }),
+        )
+        .unwrap()
+        .unwrap();
+    let member_id = added.id.expect("created member id");
+    let dm = office
+        .dm_open(
+            CREATOR,
+            org_proto::chat::DmOpenParams {
+                conversation_id: None,
+                participants: vec![member_id.clone()],
+                name: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    office
+        .submit_org(
+            CREATOR,
+            OrgCommand::MemberRemove(org_proto::org::MemberRemoveParams {
+                command_id: uuid_at(21),
+                member_id: member_id.clone(),
+                expected_version: 1,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+
+    let snapshot = office.org_snapshot().unwrap();
+    assert!(!snapshot.members.iter().any(|m| m.id == member_id));
+
+    let listed = office
+        .list_conversations(CREATOR, org_proto::chat::ChatConversationsParams::default())
+        .unwrap()
+        .unwrap();
+    let conv = listed
+        .conversations
+        .iter()
+        .find(|c| c.id == dm.conversation.id)
+        .expect("historical DM remains listed");
+    let former = conv
+        .members
+        .iter()
+        .find(|m| m.employee_id == member_id)
+        .expect("offboarded member remains on DM");
+    assert_eq!(former.display_name.as_deref(), Some("Tess Admin"));
+    assert!(former.former);
+    let active = conv
+        .members
+        .iter()
+        .find(|m| m.employee_id == CREATOR)
+        .expect("owner remains on DM");
+    assert!(active
+        .display_name
+        .as_deref()
+        .is_some_and(|s| !s.is_empty()));
+    assert!(!active.former);
+    office.close().unwrap();
+}

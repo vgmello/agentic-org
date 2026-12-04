@@ -1,9 +1,7 @@
 {
-	".mcp.json": "sha256:922d7872452bcc37e8202c6a15f8b15a5da3253cdacde47983a1908f2cb0eb34",
 	"e2e-csp-gateway/control.ts": "sha256:21e5e473d297487ee2deb91605e00f8f568209553b8c8d01e24569b8b81d2a1f",
 	"e2e-csp/collector.ts": "sha256:e1d52c8b855f842d4b3393c7d395a6924c29cb5df3569e213539460d3d35e9a0",
 	"e2e-csp/vite-policy.ts": "sha256:07da84b3fbdd26c13b70a272835f5f01eb1b67d475a13b91b72e2bd319cd8343",
-	"e2e/chat-row-cost.spec.ts": "sha256:6081c36d8520a02c8e0c8b12ba85db16d03e650712fa69c4a847d1d6d17e5363",
 	"e2e/dialog-title-words-default-font.ts": "sha256:52ca361c10ce07aea5ee1831b0be3dce40288300748d9bb70f854764ce43f3f8",
 	"e2e/fakes/capabilities.ts": "sha256:50aa5f32a20e5da441dbe6cd88351e44e66e8b67f712ddd5b87da245278a7832",
 	"e2e/fixtures/heroicons-v2.2.0.json": "sha256:4899630c1184d7d028a0ce2e5840eaf07ea850e4c19c371225ab2058f81b1bbf",
@@ -95,7 +93,6 @@
 	"src/lib/modules/messaging/row-activity.test.ts": "sha256:53fba51028304e7fd087457c6d0e74b2290928ea1d3cb5879da91820e4aa9b4a",
 	"src/lib/modules/messaging/row-data.test.svelte": "sha256:a51945e906cad728e8f0fe3f05d1b1a447e74ca897720ea035323b717736f697",
 	"src/lib/modules/messaging/row-data.ts": "sha256:52d94284625390757673b2deed3c7daa02946aa2d4e76fdb7ca65152cb96cd62",
-	"src/lib/modules/messaging/row-presentation.test.ts": "sha256:f9766f1d3496812ee19dd152ce9c5f7a36c8e740dd35bafe0bf54cf6b18a8cae",
 	"src/lib/platform/auth/session-record.test.ts": "sha256:c751a9b9fdc2815f73a5be3bdb5bc4f85194238731c3ceefe0e7e70ba0978537",
 	"src/lib/platform/auth/session-record.ts": "sha256:567d6faf307bb8c4bcb1a0777f4f5a713ad5f89a06af6ffe6344cdf78beba03a",
 	"src/lib/platform/auth/session-store.test.ts": "sha256:db2a5cfd0cf2485d21a04a132437c7aac93dc1dda3a8d7107168ccd6a9603cb9",

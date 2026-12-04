@@ -1957,13 +1957,10 @@ fn l2_and_l3_conformance_on_sqlite_with_protected_db_delete_and_rebuild() {
 fn seed_subscription_connection(office: &Office, owner: &str) -> String {
     use org_proto::hiring::{ProviderConnectionCreate, ProviderConnectionCreateParams};
     use org_proto::Request;
-    let conn_id = next_uuid();
     let req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: next_uuid(),
-            connection_id: conn_id.clone(),
-            default_profile_id: next_uuid(),
             key: "sub-claude-1".into(),
             name: "Claude Sub 1".into(),
             provider_type: "anthropic".into(),
@@ -1975,9 +1972,12 @@ fn seed_subscription_connection(office: &Office, owner: &str) -> String {
         },
     )
     .unwrap();
-    let resp = office.dispatch_hiring_rpc(Some(owner), &req).unwrap();
-    assert!(matches!(resp.outcome, org_proto::Outcome::Result(_)));
-    conn_id
+    office
+        .dispatch_hiring_rpc(Some(owner), &req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .connection_id
 }
 
 fn sample_subscription_snapshot(

@@ -51,10 +51,14 @@ pub mod cli_error;
 pub(crate) mod cli_session;
 pub(crate) mod domain_command;
 pub(crate) mod federation_command;
+pub(crate) mod local_ca_provider;
 pub(crate) mod recovery_command;
+pub mod remote_http;
+pub mod remote_session;
+pub mod remote_tls;
 pub use domain_command::{
-    domain_apply_root, domain_disable, domain_doctor, domain_enable, domain_fd_holder,
-    domain_status, DomainDoctorReport,
+    domain_apply_root, domain_disable, domain_doctor, domain_enable, domain_router, domain_status,
+    domain_uninstall_router, DomainDoctorReport,
 };
 pub use org_host_control::local_domain::LocalDomainView;
 pub use org_local_ingress::bootstrap::DoctorCheck as DomainDoctorCheck;
@@ -86,10 +90,14 @@ pub use project_command::{
     project_create, project_inspect, project_list, ProjectCreateInput, HELP as PROJECT_HELP,
 };
 pub(crate) mod provider_command;
+pub(crate) mod provider_enroll;
 pub use provider_command::{
     provider_bind, provider_bindings, provider_create, provider_list, provider_models,
     provider_refresh, ProviderBindInput, ProviderCreateInput, ProviderCreated,
     ProviderRefreshInput, HELP as PROVIDER_HELP,
+};
+pub use provider_enroll::{
+    provider_enroll, EnrollSecretSource, ProviderEnrollInput, ProviderEnrolled,
 };
 pub mod runtime_discovery;
 pub use runtime_discovery::{
@@ -139,6 +147,10 @@ use address::{port_free, saved_ports, tls_preflight};
 pub use admin_reset::{admin_reset, admin_reset_precheck, AdminLink, AdminResetLink};
 use credentials::{development_folder, development_keys, open_records, preflight};
 pub use org_platform_host::browser_open::{can_open_browser, open_url as open_browser_url};
+pub use org_platform_host::local_ingress::{
+    elevation_notice as local_domain_elevation_notice,
+    ElevationNoticeTiming as LocalDomainNoticeTiming,
+};
 use output::{fail, say};
 pub(crate) use protection::{mode_exceptions, protection_report};
 use registration::{reserve_setup_instance, start_registered_setup, FreezeSource};
@@ -345,6 +357,78 @@ fn make_folders(home: &Path, resolved: &Path, wanted: impl IntoIterator<Item = P
     }
 }
 
+fn validate_resumed_request(
+    request: &Request<'_>,
+    record: &org_host::instance::setup::Record,
+) -> Result<(), String> {
+    if request
+        .port
+        .is_some_and(|p| p != record.input.listen.port())
+    {
+        return Err(format!(
+            "this instance was set up on port {}; its address does not change on a \
+             later run; nothing was changed",
+            record.input.listen.port()
+        ));
+    }
+    if request
+        .remote_bind
+        .as_ref()
+        .is_some_and(|r| r.listen != record.input.listen || r.tls != record.tls)
+    {
+        return Err(format!(
+            "this instance was set up on {}; its address does not change on a later \
+             run; nothing was changed",
+            record.input.listen.origin().as_str()
+        ));
+    }
+    if request.federation.is_some() && request.federation != record.input.federation {
+        return Err(
+            "this instance was set up with a different federation configuration; its \
+             configuration does not change on a later run; nothing was changed"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn report_reserved_setup(
+    platform: &Platform,
+    record: &org_host::instance::setup::Record,
+    reserved_now: bool,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    if let Some(credentials) = &record.credentials {
+        say(out, format!("Secrets: {}", credentials.display()))?;
+    }
+    if record.input.listen.scheme() == org_host_control::listen::ListenMode::HttpPublished {
+        say(
+            out,
+            format!(
+                "Browser access: {}",
+                published_http_notice(&record.input.listen)
+            ),
+        )?;
+    }
+
+    // ENC-3, with the modes read back from disk: by the run that reserves the instance
+    // and by every run of a registered one. A foreground start of an instance that is set up
+    // already (every later start of a container) does not walk its data (X5 review F5).
+    if reserved_now || record.input.service == Service::Registered {
+        let (exceptions, unreadable) = mode_exceptions(&record.input.root)?;
+        for line in protection_report(
+            &platform.disk.state(&record.input.root),
+            org_platform::disk::wording(),
+            &user_name(),
+            &exceptions,
+            &unreadable,
+        ) {
+            say(out, line)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run_at(
     paths: &Paths,
     platform: &Platform,
@@ -436,34 +520,7 @@ pub(crate) fn run_at(
                     .is_some()
                     .then_some(record.credentials.is_some()),
             )?;
-            if request
-                .port
-                .is_some_and(|p| p != record.input.listen.port())
-            {
-                return Err(format!(
-                    "this instance was set up on port {}; its address does not change on a \
-                     later run; nothing was changed",
-                    record.input.listen.port()
-                ));
-            }
-            if request
-                .remote_bind
-                .as_ref()
-                .is_some_and(|r| r.listen != record.input.listen || r.tls != record.tls)
-            {
-                return Err(format!(
-                    "this instance was set up on {}; its address does not change on a later \
-                     run; nothing was changed",
-                    record.input.listen.origin().as_str()
-                ));
-            }
-            if request.federation.is_some() && request.federation != record.input.federation {
-                return Err(
-                    "this instance was set up with a different federation configuration; its \
-                     configuration does not change on a later run; nothing was changed"
-                        .into(),
-                );
-            }
+            validate_resumed_request(&request, &record)?;
             // The same file or CLI `--remote`/`--bind` again, after a run that froze the record
             // and stopped before it reserved the instance: re-preflighted and held as on run 1.
             if (configured.is_some() || request.remote_bind.is_some())
@@ -581,34 +638,8 @@ pub(crate) fn run_at(
         &mut record,
         freeze_source,
     )?;
-    if let Some(credentials) = &record.credentials {
-        say(out, format!("Secrets: {}", credentials.display()))?;
-    }
-    if record.input.listen.scheme() == org_host_control::listen::ListenMode::HttpPublished {
-        say(
-            out,
-            format!(
-                "Browser access: {}",
-                published_http_notice(&record.input.listen)
-            ),
-        )?;
-    }
-
-    // 4. ENC-3, with the modes read back from disk: by the run that reserves the instance
-    // and by every run of a registered one. A foreground start of an instance that is set up
-    // already (every later start of a container) does not walk its data (X5 review F5).
-    if reserved_now || record.input.service == Service::Registered {
-        let (exceptions, unreadable) = mode_exceptions(&record.input.root)?;
-        for line in protection_report(
-            &platform.disk.state(&record.input.root),
-            org_platform::disk::wording(),
-            &user_name(),
-            &exceptions,
-            &unreadable,
-        ) {
-            say(out, line)?;
-        }
-    }
+    // 4. Report the reserved instance and its disk protection.
+    report_reserved_setup(platform, &record, reserved_now, out)?;
 
     // 5. The service. In the foreground mode nothing is registered, started or waited
     // for, and no link is asked for: whoever runs `serve` is the supervisor, and the

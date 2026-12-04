@@ -134,10 +134,16 @@ impl MessageStore for RacingStore {
         to_member_id: &str,
         from_member_id: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<crate::PeekUnreadOutcome, StoreError> {
-        self.inner
-            .peek_next_unread(to_member_id, from_member_id, urgent_only, now_utc)
+        self.inner.peek_next_unread(
+            to_member_id,
+            from_member_id,
+            urgent_only,
+            after_seq,
+            now_utc,
+        )
     }
     fn get_message(&self, id: &str) -> Result<Option<StoredMessage>, StoreError> {
         self.inner.get_message(id)
@@ -802,12 +808,22 @@ fn the_bare_mailbox_binds_no_file_and_refuses_a_message_that_says_nothing() {
     let reply = org_proto::msg::MsgReplyParams {
         id: msg_id(6),
         to_id: sent.id,
+        also_in_channel: false,
         priority: None,
         subject: None,
         body: "thanks".into(),
         meta: Meta::new(),
         attachment_ids: vec![msg_id(92)],
     };
+    let mirrored = org_proto::msg::MsgReplyParams {
+        also_in_channel: true,
+        attachment_ids: Vec::new(),
+        ..reply.clone()
+    };
+    assert_eq!(
+        mailbox.reply(ADA_ID, mirrored).unwrap_err(),
+        MailboxError::InvalidRequest
+    );
     assert_eq!(
         mailbox.reply(ADA_ID, reply).unwrap_err(),
         MailboxError::InvalidRequest
