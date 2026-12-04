@@ -83,10 +83,10 @@ function pageProject(id, tab, sub) {
     ["work", "Work", `${ws.filter(OPEN).length} open`],
     ["insights", "Insights"],
     ["docs", "Docs", docsCount(id) || null],
-    ["processes", "Processes", projectProcessCount(id) || null],
+    ["team", "Team", projMembers(id).length],
     ...processTabs(id).filter((t) => !inDocs(t) && !inWork(t)).map((t) => [t.key, t.title, planTabCount(id, t)]),
     ["calendar", "Calendar"],
-    ["team", "Team", projMembers(id).length],
+    ["processes", "Processes", projectProcessCount(id) || null],
   ];
   const docsKeys = processTabs(id).filter(inDocs).map((t) => t.key);
   openWorkView(id, tab);
