@@ -104,6 +104,7 @@ pub(crate) fn new_message(
             },
             body,
             meta,
+            attachments: Vec::new(),
         },
         origin_office_id: OFFICE_ID.into(),
         origin_incarnation: INCARNATION.into(),

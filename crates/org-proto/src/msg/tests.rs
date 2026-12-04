@@ -87,6 +87,7 @@ fn message() -> Message {
         header: header(),
         body: BODY.into(),
         meta: meta(),
+        attachments: Vec::new(),
     }
 }
 
@@ -203,6 +204,31 @@ fn header_and_message_wire_shapes() {
         serde_json::from_value::<MessageHeader>(old).unwrap(),
         header()
     );
+
+    // A message with attachments preserves their metadata and Debug prints only their count.
+    let with_file = Message {
+        attachments: vec![crate::attachments::AttachmentMeta {
+            id: "0193a5c0-0000-7000-8000-000000000501".into(),
+            title: "Screenshot".into(),
+            filename: "secret-screenshot.png".into(),
+            description: None,
+            artifact_status: crate::attachments::ArtifactStatus::Final,
+            mime_type: "image/png".into(),
+            byte_count: 1024,
+            width: Some(800),
+            height: Some(600),
+            page_count: None,
+            uploaded_by_employee_id: "0193a5c0-0000-7000-8000-000000000001".into(),
+            created_at: "2026-11-08T05:00:00.000Z".into(),
+        }],
+        ..bare
+    };
+    let roundtrip: Message =
+        serde_json::from_value(serde_json::to_value(&with_file).unwrap()).unwrap();
+    assert_eq!(roundtrip, with_file);
+    let dbg = format!("{with_file:?}");
+    assert!(dbg.contains("attachments: 1"), "{dbg}");
+    assert!(!dbg.contains("secret-screenshot.png"), "{dbg}");
 }
 
 #[test]
@@ -1077,6 +1103,7 @@ fn a_message_at_every_limit_fits_in_a_frame() {
             header: header_at_limits(),
             body,
             meta,
+            attachments: Vec::new(),
         }),
     };
     let line = serde_json::to_string(&Response::ok::<MsgRead>(u64::MAX, &result).unwrap()).unwrap();

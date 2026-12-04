@@ -68,6 +68,7 @@ impl AgyParseState {
             "USER_INPUT" => self.handle_user_input(val, ts),
             "PLANNER_RESPONSE" => self.handle_planner_response(val, ts),
             "TOOL_RESPONSE" | "TOOL_RESULT" => self.handle_tool_response(val, ts),
+            "CHECKPOINT" => self.handle_checkpoint(val, ts),
             "SYSTEM_MESSAGE" | "NOTICE" => self.handle_notice(val, ts),
             other => self.push_raw(
                 line_idx,
@@ -215,6 +216,30 @@ impl AgyParseState {
         entry.tool_output = output.map(truncate_output);
         entry.is_error = val.get("status").and_then(Value::as_str) == Some("ERROR");
         self.entries.push(entry);
+    }
+
+    fn handle_checkpoint(&mut self, val: &Value, ts: Option<String>) {
+        if let Some(u) = extract_agy_usage(val.get("usage").or(Some(val))) {
+            merge_usage(&mut self.usage, &u);
+        }
+        if let Some(text) = val
+            .get("content")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            let turn = self.turn_index.max(1);
+            let mut entry = base_entry(
+                self.next_id("cp"),
+                turn,
+                TranscriptEntryKind::Notice,
+                ts,
+                Some("system"),
+                Some(text.to_owned()),
+            );
+            entry.raw_type = Some("CHECKPOINT".to_owned());
+            self.entries.push(entry);
+        }
     }
 
     fn handle_notice(&mut self, val: &Value, ts: Option<String>) {

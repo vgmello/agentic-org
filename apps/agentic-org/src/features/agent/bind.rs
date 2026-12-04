@@ -230,6 +230,10 @@ fn execute_prepared<T: OfficeTransport + ?Sized>(
         "Bound workspace {} to {} (session {}).",
         bound.workspace_root, who, bound.session.session_id
     ));
+    if !ctx.modes().json && ctx.modes().format.is_none() {
+        ctx.note("External sessions are never auto-woken. Run agent-os resume and keep agent-os msg watch running.");
+        ctx.note(&format!("Lease expires at {}.", bound.session.expires_at));
+    }
     Ok(())
 }
 

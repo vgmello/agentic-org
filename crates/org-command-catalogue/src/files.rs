@@ -24,6 +24,7 @@ const WRITE_ERRORS: &[ErrorCode] = &[
 ];
 
 const SCOPES: &[&str] = &["org", "project", "task", "private"];
+const LIST_SCOPES: &[&str] = &["org", "project", "task", "message", "private"];
 const STATUSES: &[&str] = &["draft", "review", "final", "superseded", "archived"];
 const RENDER_FORMATS: &[&str] = &["pdf"];
 const RENDER_STATUSES: &[&str] = &["draft", "review", "final"];
@@ -97,11 +98,16 @@ const FILE_UPLOAD_INPUT: &[Field] = &[
 const FILE_LIST_INPUT: &[Field] = &[
     Field::optional(
         "scope",
-        Type::Enum(SCOPES),
-        "Scope: org, project, task, or private",
+        Type::Enum(LIST_SCOPES),
+        "Scope: org, project, task, message, or private",
     ),
     Field::optional("project", Type::String, "Project UUIDv7, P-<n>, or slug"),
     Field::optional("task", Type::String, "Task UUIDv7 or T-<CODE><N> key"),
+    Field::optional(
+        "message",
+        Type::String,
+        "Message UUIDv7 (with --scope message)",
+    ),
 ];
 
 const FILE_ID_INPUT: &[Field] = &[Field::required("id", Type::String, "Attachment UUIDv7")];
