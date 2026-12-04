@@ -9,12 +9,13 @@ use serde_json::{json, Map, Value};
 
 use super::types::{InstallSpec, LocalIngressTarget, PlatformError, PortConflict};
 pub use super::validate::{
-    format_headless_fallback_command, instance_slug, linux_ca_file_stem, linux_dns_link,
-    linux_dns_link_cidr, linux_unit_names, macos_labels_and_paths, parse_linux_socket_loopback_ip,
-    parse_macos_resolver_ip_port, validate_install_spec, validate_public_ca_pem, validate_target,
-    validate_uninstall_spec, LINUX_DNS_LINK, LINUX_DNS_LINK_CIDR, LINUX_FIREFOX_CA_PATH,
-    MACOS_BOOT_PLIST_PATH, MACOS_CA_PEM_PATH, MACOS_RESOLVER_PATH, MACOS_SOCKET_PLIST_PATH,
-    MACOS_SUPPORT_DIR,
+    format_headless_fallback_command, macos_resolver_path, parse_linux_service_user,
+    parse_macos_plist_user, parse_macos_resolver_ip_port, validate_install_spec,
+    validate_public_ca_pem, validate_target, validate_uninstall_spec, LINUX_CA_STEM,
+    LINUX_DNS_LINK, LINUX_DNS_LINK_CIDR, LINUX_DNS_UNIT, LINUX_FIREFOX_CA_PATH, LINUX_NM_CONF,
+    LINUX_SERVICE_UNIT, LINUX_SOCKET_UNIT, MACHINE_LOOPBACK_IP, MACOS_BOOT_LABEL,
+    MACOS_BOOT_PLIST_PATH, MACOS_CA_PEM_PATH, MACOS_RESOLVER_PATH, MACOS_ROUTER_LABEL,
+    MACOS_SOCKET_PLIST_PATH, MACOS_SUPPORT_DIR,
 };
 
 /// Parses the major version number from `systemctl --version` output (e.g. `systemd 259 (...)`).
@@ -43,10 +44,10 @@ pub fn is_resolv_conf_stub_mode(symlink_target: Option<&str>, contents: &str) ->
     })
 }
 
-/// Renders the Linux split-DNS dummy-link systemd unit for `target`.
+/// Renders the single Linux split-DNS dummy-link systemd unit (`agentic-dns0`, ADR-0047).
 pub fn render_linux_dns_link_service(target: &LocalIngressTarget) -> String {
-    let link = linux_dns_link(target.slot);
-    let cidr = linux_dns_link_cidr(target.slot);
+    let link = LINUX_DNS_LINK;
+    let cidr = LINUX_DNS_LINK_CIDR;
     format!(
         "[Unit]\n\
          Description=Agentic Org local split-DNS link ({domain})\n\
@@ -67,22 +68,24 @@ pub fn render_linux_dns_link_service(target: &LocalIngressTarget) -> String {
     )
 }
 
-/// Renders the NetworkManager unmanaged-devices drop-in for `target`.
-pub fn render_linux_nm_unmanaged_conf(target: &LocalIngressTarget) -> String {
-    let link = linux_dns_link(target.slot);
-    format!("[keyfile]\nunmanaged-devices=interface-name:{link}\n")
+/// Renders the NetworkManager unmanaged-devices drop-in for `agentic-dns0`.
+pub fn render_linux_nm_unmanaged_conf() -> String {
+    format!("[keyfile]\nunmanaged-devices=interface-name:{LINUX_DNS_LINK}\n")
 }
 
-/// Renders the Linux systemd `.socket` unit for `target` (deliberately NO `BindToDevice=lo`).
+/// Renders the Linux systemd `.socket` unit for the machine-wide router (TCP `:443`, TCP `:80`,
+/// and UDP `:<dns_port>`; deliberately NO `BindToDevice=lo`).
 pub fn render_linux_socket_unit(target: &LocalIngressTarget) -> String {
     let ip = target.loopback_ip;
+    let dns_port = target.dns_port;
     format!(
         "[Unit]\n\
-         Description=Agentic Org local HTTPS and HTTP redirect sockets ({ip}:443, :80)\n\
+         Description=Agentic Org machine-wide local ingress sockets ({ip}:443, :80, UDP:{dns_port})\n\
          \n\
          [Socket]\n\
          ListenStream={ip}:443\n\
          ListenStream={ip}:80\n\
+         ListenDatagram={ip}:{dns_port}\n\
          FreeBind=no\n\
          NoDelay=true\n\
          \n\
@@ -91,24 +94,22 @@ pub fn render_linux_socket_unit(target: &LocalIngressTarget) -> String {
     )
 }
 
-/// Renders the Linux systemd `.service` unit for `spec`.
+/// Renders the Linux boot-started persistent systemd `.service` unit for `agentic-org domain _router`.
 pub fn render_linux_service_unit(spec: &InstallSpec) -> Result<String, PlatformError> {
     validate_install_spec(spec)?;
-    let target = spec.target();
-    let (_, socket_unit, _, _) = linux_unit_names(&target);
     let bin = systemd_quote_arg(&spec.agentic_org_bin.to_string_lossy());
-    let sock = systemd_quote_arg(&spec.bridge_socket_path.to_string_lossy());
+    let state_dir = systemd_quote_arg(&spec.state_dir.to_string_lossy());
     Ok(format!(
         "[Unit]\n\
-         Description=Agentic Org unprivileged local ingress FD holder ({domain})\n\
-         Requires={socket_unit}\n\
-         After={socket_unit}\n\
+         Description=Agentic Org machine-wide local HTTPS ingress router ({domain})\n\
+         Requires={LINUX_SOCKET_UNIT}\n\
+         After={LINUX_SOCKET_UNIT} {LINUX_DNS_UNIT}\n\
          \n\
          [Service]\n\
          Type=simple\n\
          User={user}\n\
          Group={group}\n\
-         ExecStart={bin} domain _fd-holder --socket {sock}\n\
+         ExecStart={bin} domain _router --state-dir {state_dir}\n\
          Restart=on-failure\n\
          RestartSec=1s\n\
          NoNewPrivileges=yes\n\
@@ -413,15 +414,14 @@ pub fn render_macos_resolver(target: &LocalIngressTarget) -> String {
     )
 }
 
-/// Renders the serialized macOS boot LaunchDaemon plist, which adds the `127.0.0.<slot>` loopback
-/// alias BEFORE bootstrapping the instance's socket-activated plist.
+/// Renders the serialized macOS boot LaunchDaemon plist, which adds `lo0 alias 127.0.0.2 up`
+/// BEFORE bootstrapping the single machine-wide router plist (`ADR-0047`).
 pub fn render_macos_boot_plist(target: &LocalIngressTarget) -> String {
-    let (boot_label, sock_label, _, sock_plist, _, _) = macos_labels_and_paths(target);
     let ip = target.loopback_ip;
     let script = format!(
         "/sbin/ifconfig lo0 alias {ip} up && \
-         (/bin/launchctl bootout system/{sock_label} >/dev/null 2>&1 || true) && \
-         /bin/launchctl bootstrap system \"{sock_plist}\""
+         (/bin/launchctl bootout system/{MACOS_ROUTER_LABEL} >/dev/null 2>&1 || true) && \
+         /bin/launchctl bootstrap system \"{MACOS_SOCKET_PLIST_PATH}\""
     );
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -429,7 +429,7 @@ pub fn render_macos_boot_plist(target: &LocalIngressTarget) -> String {
          <plist version=\"1.0\">\n\
          <dict>\n\
            <key>Label</key>\n\
-           <string>{boot_label}</string>\n\
+           <string>{MACOS_BOOT_LABEL}</string>\n\
            <key>ProgramArguments</key>\n\
            <array>\n\
              <string>/bin/sh</string>\n\
@@ -440,28 +440,28 @@ pub fn render_macos_boot_plist(target: &LocalIngressTarget) -> String {
            <true/>\n\
          </dict>\n\
          </plist>\n",
-        boot_label = xml_escape(&boot_label),
         script = xml_escape(&script),
     )
 }
 
-/// Renders the per-instance macOS socket-activation plist (stored outside `/Library/LaunchDaemons`
-/// and bootstrapped only after `lo0 alias <ip> up`).
+/// Renders the single macOS boot-started persistent router plist (stored outside
+/// `/Library/LaunchDaemons` and bootstrapped after `lo0 alias 127.0.0.2 up`). Activates TCP `:443`,
+/// TCP `:80`, and UDP `:<dns_port>` via launchd `Sockets` (`ADR-0047`).
 pub fn render_macos_socket_plist(spec: &InstallSpec) -> Result<String, PlatformError> {
     validate_install_spec(spec)?;
-    let (_, sock_label, _, _, _, _) = macos_labels_and_paths(&spec.target());
     let bin = xml_escape(&spec.agentic_org_bin.to_string_lossy());
-    let sock = xml_escape(&spec.bridge_socket_path.to_string_lossy());
+    let state_dir = xml_escape(&spec.state_dir.to_string_lossy());
     let user = xml_escape(&spec.target_user);
     let group = xml_escape(&spec.target_group);
     let ip = spec.loopback_ip;
+    let dns_port = spec.dns_port;
     Ok(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\">\n\
          <dict>\n\
            <key>Label</key>\n\
-           <string>{sock_label}</string>\n\
+           <string>{MACOS_ROUTER_LABEL}</string>\n\
            <key>UserName</key>\n\
            <string>{user}</string>\n\
            <key>GroupName</key>\n\
@@ -477,9 +477,9 @@ pub fn render_macos_socket_plist(spec: &InstallSpec) -> Result<String, PlatformE
            <array>\n\
              <string>{bin}</string>\n\
              <string>domain</string>\n\
-             <string>_fd-holder</string>\n\
-             <string>--socket</string>\n\
-             <string>{sock}</string>\n\
+             <string>_router</string>\n\
+             <string>--state-dir</string>\n\
+             <string>{state_dir}</string>\n\
            </array>\n\
            <key>Sockets</key>\n\
            <dict>\n\
@@ -505,10 +505,20 @@ pub fn render_macos_socket_plist(spec: &InstallSpec) -> Result<String, PlatformE
                <key>SockFamily</key>\n\
                <string>IPv4</string>\n\
              </dict>\n\
+             <key>dns</key>\n\
+             <dict>\n\
+               <key>SockNodeName</key>\n\
+               <string>{ip}</string>\n\
+               <key>SockServiceName</key>\n\
+               <string>{dns_port}</string>\n\
+               <key>SockType</key>\n\
+               <string>dgram</string>\n\
+               <key>SockFamily</key>\n\
+               <string>IPv4</string>\n\
+             </dict>\n\
            </dict>\n\
          </dict>\n\
          </plist>\n",
-        sock_label = xml_escape(&sock_label),
     ))
 }
 

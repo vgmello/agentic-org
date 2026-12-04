@@ -1,36 +1,39 @@
-//! Shared data types for the host OS local-ingress adapters (ADR-0046).
+//! Shared data types for the host OS shared machine-wide local-ingress adapters (ADR-0047).
 //!
 //! Kept separate from `linux.rs`, `macos.rs`, `refused.rs`, and `render.rs` so the module graph
 //! inside `org_platform_host::local_ingress` has zero sibling cycles.
 
 use std::fmt;
-use std::net::{Ipv4Addr, TcpListener};
-use std::path::PathBuf;
+use std::net::{Ipv4Addr, TcpListener, UdpSocket};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Per-instance target identity and slot allocation for OS local-ingress adapters (`TASK-381`).
+/// Machine-wide shared local-ingress target (`127.0.0.2`, one per machine, ADR-0047).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalIngressTarget {
     pub domain: String,
     pub loopback_ip: Ipv4Addr,
     pub dns_port: u16,
-    pub slot: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance_name: Option<String>,
 }
 
 impl LocalIngressTarget {
-    pub fn default_hq() -> Self {
+    pub fn machine_default() -> Self {
         Self {
             domain: "agentic-org.internal".to_owned(),
             loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
             dns_port: 15352,
-            slot: 2,
-            instance_name: None,
         }
     }
+}
+
+/// Whether an elevation reassurance notice is shown before an interactive domain choice
+/// ("If you choose https://..., ...") or immediately before direct enablement (`--local-domain`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElevationNoticeTiming {
+    BeforeChoice,
+    DirectEnable,
 }
 
 /// A wildcard or colliding TCP listener detected on `:443` or `:80`.
@@ -50,7 +53,8 @@ pub struct PreflightReport {
     pub notes: Vec<String>,
 }
 
-/// Public inputs for installing OS-level split-DNS, PID 1 socket activation, and CA trust.
+/// Public inputs for installing the single machine-wide router (split-DNS, PID 1 socket
+/// activation for TCP `:443`/`:80` + UDP `:<dns_port>`, and Machine Local CA trust).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstallSpec {
@@ -58,13 +62,10 @@ pub struct InstallSpec {
     pub target_user: String,
     pub target_group: String,
     pub agentic_org_bin: PathBuf,
-    pub bridge_socket_path: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance_name: Option<String>,
+    pub state_dir: PathBuf,
     pub domain: String,
     pub loopback_ip: Ipv4Addr,
     pub dns_port: u16,
-    pub slot: u8,
 }
 
 impl InstallSpec {
@@ -73,45 +74,17 @@ impl InstallSpec {
             domain: self.domain.clone(),
             loopback_ip: self.loopback_ip,
             dns_port: self.dns_port,
-            slot: self.slot,
-            instance_name: self.instance_name.clone(),
         }
     }
 }
 
-/// Inputs for tearing down OS-level local-ingress artifacts.
+/// Inputs for cleanly uninstalling the machine-wide local-ingress router.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UninstallSpec {
-    pub bridge_socket_path: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance_name: Option<String>,
+    pub state_dir: PathBuf,
     pub domain: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub loopback_ip: Option<Ipv4Addr>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slot: Option<u8>,
-}
-
-impl UninstallSpec {
-    /// Builds a target for instance-keyed artifact paths (units, plists, resolver, CA PEM).
-    /// When `slot`/`loopback_ip` are `None` (unverified offline teardown), loopback/dummy-link
-    /// removal is skipped while instance-keyed files are still safely removed.
-    pub fn target_for_artifacts(&self) -> LocalIngressTarget {
-        let slot = self
-            .slot
-            .unwrap_or(if self.instance_name.is_some() { 3 } else { 2 });
-        let loopback_ip = self
-            .loopback_ip
-            .unwrap_or_else(|| Ipv4Addr::new(127, 0, 0, slot));
-        LocalIngressTarget {
-            domain: self.domain.clone(),
-            loopback_ip,
-            dns_port: 15350 + u16::from(slot),
-            slot,
-            instance_name: self.instance_name.clone(),
-        }
-    }
+    pub loopback_ip: Ipv4Addr,
 }
 
 /// Serialized privileged helper specification passed to `agentic-org domain _apply-root --spec`.
@@ -123,36 +96,30 @@ pub enum RootApplySpec {
 }
 
 impl RootApplySpec {
-    pub fn bridge_socket_path(&self) -> &std::path::Path {
+    pub fn state_dir(&self) -> &Path {
         match self {
-            Self::Install(spec) => &spec.bridge_socket_path,
-            Self::Uninstall(spec) => &spec.bridge_socket_path,
-        }
-    }
-
-    pub fn instance_name(&self) -> Option<&str> {
-        match self {
-            Self::Install(spec) => spec.instance_name.as_deref(),
-            Self::Uninstall(spec) => spec.instance_name.as_deref(),
+            Self::Install(spec) => &spec.state_dir,
+            Self::Uninstall(spec) => &spec.state_dir,
         }
     }
 }
 
-/// Observed state of the OS-level local-ingress artifacts.
+/// Observed state of the OS-level machine router artifacts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlatformStatus {
     pub dns_configured: bool,
     pub socket_activation_installed: bool,
     pub socket_activation_active: bool,
     pub ca_trusted: bool,
-    pub bridge_socket_present: bool,
+    pub router_running: bool,
     pub detail: Vec<String>,
 }
 
-/// Privileged `:443` and `:80` listeners adopted from PID 1 socket activation.
+/// Privileged `:443`, `:80`, and optional UDP DNS listeners adopted from PID 1 socket activation.
 pub struct ActivatedListeners {
     pub https: TcpListener,
     pub http: TcpListener,
+    pub dns: Option<UdpSocket>,
 }
 
 /// Structured error returned by the host OS local-ingress adapters.

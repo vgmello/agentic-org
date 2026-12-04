@@ -39,8 +39,7 @@ impl SessionManager {
     ) -> Result<ConversationExportResult, ApiError> {
         let target = params.employee_id.as_str();
         if target != caller_id {
-            self.authorize_owner_or_person_inner(caller_id, hq_attested_owner)?;
-            self.authorize_chief_of_staff_target_inner(caller_id, hq_attested_owner, target)?;
+            self.authorize_owner_only_inner(caller_id, hq_attested_owner)?;
         }
         if let Some(ref sid) = params.session_id {
             if !crate::transcript::is_safe_session_id(sid) {

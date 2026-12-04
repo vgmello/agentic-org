@@ -92,13 +92,13 @@ fn authorize_hq_proxied_session_caller(
                     && e.status == org_office::organization_family::records::EmployeeStatus::Active
             });
     match method {
-        "member.session_approval" | "member.session_clear_stall" => {
+        "member.session_approval" | "member.session_clear_stall" | "member.session_transcript" => {
             if is_owner {
                 Ok(true)
             } else {
                 Err(org_proto::ApiError::new(
                     org_proto::ErrorCode::NotAuthorized,
-                    "only the organization owner may approve or clear agent sessions",
+                    "only the organization owner may perform this session operation",
                 ))
             }
         }

@@ -33,6 +33,14 @@ pub struct RuntimeHostProfile {
     /// Unix-socket path filtering is unavailable, requiring absent-path deny pruning and sibling
     /// directory masks.
     pub uses_mount_mask_sandbox: bool,
+    /// Whether pruning absent mount-mask denies preserves `spec.policy.allow` and
+    /// `PermissionMode::AcceptEdits` instead of narrowing them to approval-bridge mode
+    /// (`TASK-333.92`). Defaults to `false` (fail-closed: narrows to `Ask` with empty allowlist,
+    /// as Claude requires). Set to `true` only for mount-mask runtimes (such as Codex) without a
+    /// catch-all tool approval bridge that use `policy.allow` and `AcceptEdits` as binary
+    /// shell/write capability gates while relying on pre-created `bwrap` directory masks for
+    /// confinement.
+    pub keeps_allow_on_mount_mask_prune: bool,
     /// Whether this runtime's sandbox requires explicit read-only directory mounts (e.g.
     /// `--add-dir`) for `agent-os`, the office socket folder, and host Rust toolchain caches.
     pub needs_explicit_sandbox_ro_dirs: bool,

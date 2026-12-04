@@ -1,8 +1,8 @@
-//! Host operating-system adapters for ADR-0046 local domain & HTTPS ingress
-//! (`https://agentic-org.internal`).
+//! Host operating-system adapters for ADR-0047 shared machine-wide local ingress router
+//! (`127.0.0.2:443`, `:80`, and UDP `:<dns_port>`).
 //!
-//! Only host crates (`org-host`, `agentic-org`) link `org-platform-host`; `org-platform` stays
-//! strictly `libc`-only (`crates/org-platform/tests/libc_only.rs`).
+//! Only host crates (`org-host`, `org-host-setup`, `agentic-org`) link `org-platform-host`;
+//! `org-platform` stays strictly `libc`-only (`crates/org-platform/tests/libc_only.rs`).
 
 use std::path::Path;
 
@@ -13,6 +13,8 @@ mod validate;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_elevate;
 #[cfg(target_os = "macos")]
 use macos as native;
 
@@ -36,8 +38,8 @@ use refused as native;
 mod tests;
 
 pub use types::{
-    ActivatedListeners, InstallSpec, LocalIngressTarget, PlatformError, PlatformStatus,
-    PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
+    ActivatedListeners, ElevationNoticeTiming, InstallSpec, LocalIngressTarget, PlatformError,
+    PlatformStatus, PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
 };
 
 /// Runs OS preflight checks (init system, split-DNS support, and `:443`/`:80` conflicts for `target`).
@@ -52,18 +54,18 @@ pub fn check_port_conflicts(
     native::check_port_conflicts(target)
 }
 
-/// Installs OS split-DNS, PID 1 socket activation, and system/Firefox CA trust (elevating if
-/// non-root, or returning `HeadlessFallbackRequired` when no GUI agent is available).
+/// Installs the single machine-wide OS split-DNS, PID 1 socket activation (TCP `:443`/`:80` +
+/// UDP `:<dns_port>`), and Machine Local CA trust.
 pub fn install(spec: &InstallSpec) -> Result<(), PlatformError> {
     native::install(spec)
 }
 
-/// Cleanly removes OS local-ingress artifacts and CA trust for the target instance.
+/// Cleanly removes OS machine-router artifacts and Machine Local CA trust.
 pub fn uninstall(spec: &UninstallSpec) -> Result<(), PlatformError> {
     native::uninstall(spec)
 }
 
-/// Reads a `0600` JSON [`RootApplySpec`] file safely from a verified `0700` parent directory
+/// Reads a `0600` JSON [`RootApplySpec`] file safely from a verified `0700` `state_dir`
 /// (`openat` with `O_NOFOLLOW`, `fstat` mode/owner verification, bounded read) and executes the
 /// privileged install/uninstall action as root (`euid == 0`).
 pub fn apply_root_spec_file(path: &Path) -> Result<(), PlatformError> {
@@ -71,30 +73,32 @@ pub fn apply_root_spec_file(path: &Path) -> Result<(), PlatformError> {
     native::apply_root_spec(&spec)
 }
 
-/// Returns the observed status of OS-level local-ingress artifacts for `target`.
+/// Returns the observed status of OS-level machine-router artifacts for `target`.
 pub fn status(
     target: &LocalIngressTarget,
-    bridge_socket_path: &Path,
+    state_dir: &Path,
 ) -> Result<PlatformStatus, PlatformError> {
-    native::status(target, bridge_socket_path)
+    native::status(target, state_dir)
 }
 
-/// Returns the installed Local Root CA public certificate PEM from the OS trust store for `target`.
+/// Returns the installed Machine Local Root CA public certificate PEM from the OS trust store.
 pub fn installed_ca_cert_pem(target: &LocalIngressTarget) -> Option<String> {
     native::installed_ca_cert_pem(target)
 }
 
-/// Reads the installed loopback IP (and optional DNS port on macOS) from this instance's own OS
-/// split-DNS / socket-activation artifact, returning `None` when not installed.
-pub fn installed_loopback_ip_and_port(
-    domain: &str,
-    instance_name: Option<&str>,
-) -> Option<(std::net::Ipv4Addr, Option<u16>)> {
-    native::installed_loopback_ip_and_port(domain, instance_name)
-}
-
-/// Adopts the PID 1-activated `:443` and `:80` TCP listeners (`LISTEN_FDS` on Linux,
-/// `launch_activate_socket` on macOS) for `agentic-org domain _fd-holder`.
+/// Adopts the PID 1-activated `:443`, `:80`, and optional UDP DNS listeners for
+/// `agentic-org domain _router`.
 pub fn adopt_activated_listeners() -> Result<ActivatedListeners, PlatformError> {
     native::adopt_activated_listeners()
+}
+
+/// Plain-English explanation shown before requesting OS administrator elevation to install the
+/// machine-wide local HTTPS router.
+pub fn elevation_notice(
+    domain: &str,
+    enable_cmd: &str,
+    disable_cmd: &str,
+    timing: ElevationNoticeTiming,
+) -> String {
+    native::elevation_notice(domain, enable_cmd, disable_cmd, timing)
 }

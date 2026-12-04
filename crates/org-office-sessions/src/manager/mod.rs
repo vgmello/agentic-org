@@ -53,15 +53,17 @@ mod environment;
 mod failover;
 #[cfg(test)]
 mod helper_tests;
-mod hibernation;
+pub(crate) mod hibernation;
 mod install;
 mod launch;
 mod lifecycle_ops;
+mod mcp_tools;
 mod metrics;
 mod office_masks;
 mod operator_home;
 mod reap;
 mod registry_guards;
+mod repo_skills;
 mod rpc;
 mod runtime_version;
 mod rust_toolchain;
@@ -221,12 +223,29 @@ pub(crate) struct SessionRegistry {
     /// a pool failover whose epoch is behind was explicitly stopped and is abandoned rather than
     /// relaunched or requeued. Bounded by the number of employees ever stopped.
     pub stop_epochs: HashMap<String, u64>,
+    /// Per `(employee, partition)` count of partition resets. A hibernation or shutdown reap
+    /// records it when it starts and drops its save if a reset landed since, so a reset cannot
+    /// be undone by a conversation saved afterwards.
+    pub partition_resets: HashMap<(String, String), u64>,
 }
 
 impl SessionRegistry {
     /// The current explicit-stop epoch of `employee_id` (`0` until its first explicit stop).
     pub(crate) fn stop_epoch(&self, employee_id: &str) -> u64 {
         self.stop_epochs.get(employee_id).copied().unwrap_or(0)
+    }
+
+    /// The reset epoch of `partition` for `employee_id` (`0` until its first reset).
+    pub(crate) fn partition_reset_epoch(&self, employee_id: &str, partition: &str) -> u64 {
+        let key = (employee_id.to_owned(), partition.to_owned());
+        self.partition_resets.get(&key).copied().unwrap_or(0)
+    }
+
+    /// Records a reset of `partition` for `employee_id`.
+    pub(crate) fn record_partition_reset(&mut self, employee_id: &str, partition: &str) {
+        let key = (employee_id.to_owned(), partition.to_owned());
+        let epoch = self.partition_resets.entry(key).or_insert(0);
+        *epoch = epoch.saturating_add(1);
     }
 
     /// Records an accepted explicit stop of `employee_id`, so any failover of a run installed

@@ -7,5 +7,5 @@ pub(crate) mod redirect;
 mod server;
 pub mod write_stall;
 
-pub(crate) use server::try_run_http;
+pub(crate) use server::try_run_primary;
 pub use server::{run_http, HttpLimits, ListenMode, PeerAddress};

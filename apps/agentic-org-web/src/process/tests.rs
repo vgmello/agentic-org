@@ -318,29 +318,31 @@ fn listener() -> OwnedFd {
 
 #[test]
 fn handoff_decodes_exactly_the_transfer_then_the_listener() {
+    use crate::transport::local_unix::PrimaryListener;
     use org_host_control::web::WebHandoff;
-    let (transfer_sock, listener_sock, http_redir, legacy_redir) = descriptors(
+    let (transfer_sock, listener_sock, legacy_redir) = descriptors(
         &WebHandoff::basic(),
         HOST_SOCK_MARKER,
         vec![transfer(), listener()],
     )
     .unwrap();
-    assert!(listener_sock.local_addr().unwrap().ip().is_loopback());
+    let PrimaryListener::Tcp(tcp) = listener_sock else {
+        panic!("expected TCP primary listener");
+    };
+    assert!(tcp.local_addr().unwrap().ip().is_loopback());
     assert!(transfer_sock.local_addr().is_ok());
-    assert!(http_redir.is_none());
     assert!(legacy_redir.is_none());
 
-    let with_redirects = WebHandoff {
-        http_redirect: true,
+    let with_legacy = WebHandoff {
+        local_ingress: false,
         legacy_redirect: true,
     };
-    let (_, _, http_redir, legacy_redir) = descriptors(
-        &with_redirects,
+    let (_, _, legacy_redir) = descriptors(
+        &with_legacy,
         HOST_SOCK_MARKER,
-        vec![transfer(), listener(), listener(), listener()],
+        vec![transfer(), listener(), listener()],
     )
     .unwrap();
-    assert!(http_redir.is_some());
     assert!(legacy_redir.is_some());
 }
 

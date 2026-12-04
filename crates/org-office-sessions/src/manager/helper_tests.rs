@@ -562,8 +562,11 @@ fn agy_read_only_dirs_mounts_release_store_and_toolchain_subdirs_never_cargo_roo
     let shim_bin = root.join("bin");
     let rustup_dir = root.join("host-rustup");
     let cargo_dir = root.join("host-cargo");
+    let bun_dir = root.join("host-bun");
     let home_dir = root.join("agent-home");
     let ws_dir = root.join("workspace");
+    let wt_dir = root.join("agent-worktree");
+    let target_dir = root.join("cargo-target");
     let rt_dir = root.join("runtime");
     let tmp_dir = root.join("tmp");
     for d in [
@@ -573,8 +576,12 @@ fn agy_read_only_dirs_mounts_release_store_and_toolchain_subdirs_never_cargo_roo
         &cargo_dir.join("bin"),
         &cargo_dir.join("registry"),
         &cargo_dir.join("git"),
+        &bun_dir.join("bin"),
+        &bun_dir.join("install/cache"),
         &home_dir,
         &ws_dir,
+        &wt_dir,
+        &target_dir,
         &rt_dir,
         &tmp_dir,
     ] {
@@ -591,6 +598,7 @@ fn agy_read_only_dirs_mounts_release_store_and_toolchain_subdirs_never_cargo_roo
         None,
         Some(rustup_dir.as_os_str().to_os_string()),
         Some(cargo_dir.as_os_str().to_os_string()),
+        Some(bun_dir.as_os_str().to_os_string()),
         None,
         &forbidden,
     );
@@ -601,33 +609,67 @@ fn agy_read_only_dirs_mounts_release_store_and_toolchain_subdirs_never_cargo_roo
     assert!(ro_strs.contains(&cargo_dir.join("bin").to_str().unwrap()));
     assert!(ro_strs.contains(&cargo_dir.join("registry").to_str().unwrap()));
     assert!(ro_strs.contains(&cargo_dir.join("git").to_str().unwrap()));
+    assert!(ro_strs.contains(&bun_dir.join("bin").to_str().unwrap()));
+    assert!(ro_strs.contains(&bun_dir.join("install/cache").to_str().unwrap()));
     assert!(
         !ro_strs.contains(&cargo_dir.to_str().unwrap()),
         "must NEVER mount raw host CARGO_HOME root into Agy sandbox: {ro_strs:?}"
     );
+    assert!(
+        !ro_strs.contains(&bun_dir.to_str().unwrap()),
+        "must NEVER mount raw host BUN_INSTALL root into Agy sandbox: {ro_strs:?}"
+    );
     assert!(!ro_strs.contains(&"/"));
 
-    // Ancestors of forbidden dirs (`root` contains `home_dir`/`ws_dir`), raw `$HOME`, and
-    // symlinked `CARGO_HOME/bin -> CARGO_HOME` MUST all be refused (`TASK-164`).
+    // Ancestors of forbidden dirs (`root` contains `home_dir`/`ws_dir`), raw `$HOME`,
+    // symlinked `CARGO_HOME/bin -> CARGO_HOME`, and any symlink escaping `BUN_INSTALL` (`bin`,
+    // `install`, or `install/cache` pointing sideways or upward) MUST all be refused (`TASK-164`).
     let symlink_cargo = root.join("symlink-cargo");
     std::fs::create_dir_all(&symlink_cargo).unwrap();
     org_platform::fs::create_symlink(&symlink_cargo, &symlink_cargo.join("bin")).unwrap();
-    let hostile_ro = collect_agy_read_only_dirs(
-        &root,
-        None,
-        Some(root.as_os_str().to_os_string()),
-        Some(symlink_cargo.as_os_str().to_os_string()),
-        Some(root.as_os_str().to_os_string()),
-        &forbidden,
-    );
-    assert!(
-        hostile_ro.is_empty(),
-        "ancestors of forbidden dirs, $HOME, and escaped CARGO_HOME/bin must be refused: {hostile_ro:?}"
-    );
+    let secret_dir = root.join("host-secrets");
+    std::fs::create_dir_all(&secret_dir).unwrap();
+    let bun_sideways = root.join("bun-sideways");
+    std::fs::create_dir_all(bun_sideways.join("install")).unwrap();
+    org_platform::fs::create_symlink(&secret_dir, &bun_sideways.join("bin")).unwrap();
+    org_platform::fs::create_symlink(&secret_dir, &bun_sideways.join("install/cache")).unwrap();
+    let bun_upward = root.join("bun-upward");
+    std::fs::create_dir_all(bun_upward.join("install")).unwrap();
+    org_platform::fs::create_symlink(
+        &bun_upward.join("install"),
+        &bun_upward.join("install/cache"),
+    )
+    .unwrap();
+    let bun_install_link = root.join("bun-install-link");
+    std::fs::create_dir_all(&bun_install_link).unwrap();
+    std::fs::create_dir_all(secret_dir.join("cache")).unwrap();
+    org_platform::fs::create_symlink(&secret_dir, &bun_install_link.join("install")).unwrap();
+    for hostile_bun in [
+        &symlink_cargo,
+        &bun_sideways,
+        &bun_upward,
+        &bun_install_link,
+    ] {
+        let hostile_ro = collect_agy_read_only_dirs(
+            &root,
+            None,
+            Some(root.as_os_str().to_os_string()),
+            Some(symlink_cargo.as_os_str().to_os_string()),
+            Some(hostile_bun.as_os_str().to_os_string()),
+            Some(root.as_os_str().to_os_string()),
+            &forbidden,
+        );
+        assert!(
+            hostile_ro.is_empty(),
+            "hostile mounts for `{}` must be refused: {hostile_ro:?}",
+            hostile_bun.display()
+        );
+    }
 
-    // Verify `AgyRuntime::plan_session` emits `--add-dir` for every collected RO dir.
+    // Verify `AgyRuntime::plan_session` emits `--add-dir` for every collected RO dir AND every
+    // granted writable root (worktrees, CARGO_TARGET_DIR) beyond `workspace`.
     let ws_spec = SpecPath::try_from(ws_dir.to_str().unwrap()).unwrap();
-    let preset_cfg = build_session_policy(
+    let mut preset_cfg = build_session_policy(
         PermissionPreset::AutonomousSandboxed,
         true,
         &ws_spec,
@@ -636,6 +678,14 @@ fn agy_read_only_dirs_mounts_release_store_and_toolchain_subdirs_never_cargo_roo
         1,
     )
     .unwrap();
+    preset_cfg
+        .sandbox
+        .writable_roots
+        .push(SpecPath::try_from(wt_dir.to_str().unwrap()).unwrap());
+    preset_cfg
+        .sandbox
+        .writable_roots
+        .push(SpecPath::try_from(target_dir.to_str().unwrap()).unwrap());
     let spec = SessionSpec {
         runtime: RuntimeId::try_from("agy").unwrap(),
         kind: SessionKind::Home {},
@@ -675,6 +725,10 @@ fn agy_read_only_dirs_mounts_release_store_and_toolchain_subdirs_never_cargo_roo
         rustup_dir.to_str().unwrap(),
         cargo_dir.join("bin").to_str().unwrap(),
         cargo_dir.join("registry").to_str().unwrap(),
+        bun_dir.join("bin").to_str().unwrap(),
+        bun_dir.join("install/cache").to_str().unwrap(),
+        wt_dir.to_str().unwrap(),
+        target_dir.to_str().unwrap(),
     ] {
         assert!(
             plan.args.windows(2).any(|w| w == ["--add-dir", expected]),
@@ -1153,6 +1207,37 @@ impl CredentialDenyFixture {
 }
 
 #[test]
+fn mcp_resume_affinity_tracks_server_workdir_but_ignores_changing_host_masks() {
+    use org_agent_runtime::{McpServer, McpServerName};
+    use std::collections::BTreeMap;
+
+    let fixture = CredentialDenyFixture::new();
+    let mut spec = fixture.make_spec("codex");
+    let name = McpServerName::try_from("language").unwrap();
+    spec.mcp_servers.insert(
+        name.clone(),
+        McpServer {
+            command: SpecPath::try_from("/usr/bin/language-server").unwrap(),
+            args: vec!["--stdio".into()],
+        },
+    );
+    let mut cwds = BTreeMap::from([(name.clone(), fixture.workspace.clone())]);
+    let hash = super::spec::compute_launch_spec_hash(&spec, None, &cwds).unwrap();
+    spec.sandbox
+        .deny_read
+        .push(PathPattern::try_from("/other-agent/**").unwrap());
+    assert_eq!(
+        super::spec::compute_launch_spec_hash(&spec, None, &cwds).unwrap(),
+        hash
+    );
+    cwds.insert(name, fixture.workspace.join("another-task"));
+    assert_ne!(
+        super::spec::compute_launch_spec_hash(&spec, None, &cwds).unwrap(),
+        hash
+    );
+}
+
+#[test]
 fn claude_sandbox_deny_read_blocks_cross_runtime_host_credentials() {
     use org_agent_runtime::AgentRuntime as _;
 
@@ -1186,9 +1271,16 @@ fn claude_sandbox_deny_read_blocks_cross_runtime_host_credentials() {
         .filter_map(serde_json::Value::as_str)
         .collect();
     for expected in &fx.expected_strs {
+        let expected_path = Path::new(expected);
         assert!(
-            claude_deny_read.contains(&expected.as_str()),
-            "Claude sandbox denyRead missing `{expected}`: {claude_deny_read:?}"
+            claude_deny_read.iter().any(|entry| {
+                let entry_path = Path::new(entry);
+                expected_path == entry_path
+                    || (expected_path.starts_with(entry_path)
+                        && std::fs::symlink_metadata(entry_path)
+                            .is_ok_and(|m| m.file_type().is_dir()))
+            }),
+            "Claude sandbox denyRead must cover `{expected}` directly or via a real ancestor dir: {claude_deny_read:?}"
         );
     }
 }

@@ -423,8 +423,7 @@ impl SessionManager {
     ) -> Result<SessionTranscriptResult, ApiError> {
         let target = params.employee_id.as_deref().unwrap_or(caller_id);
         if target != caller_id {
-            self.authorize_owner_or_person_inner(caller_id, hq_attested_owner)?;
-            self.authorize_chief_of_staff_target_inner(caller_id, hq_attested_owner, target)?;
+            self.authorize_owner_only_inner(caller_id, hq_attested_owner)?;
         }
         if params.limit == Some(0) {
             return Err(ApiError::new(

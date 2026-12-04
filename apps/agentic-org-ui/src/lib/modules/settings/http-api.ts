@@ -1,6 +1,8 @@
 import type { AppError, Member, OrgSnapshot } from '$lib/proto';
 import { asRec, asStr } from '$lib/platform/http/decode';
 import {
+	gatewayStatusCode,
+	readGatewayAppError,
 	unwrapGatewayResult,
 	type GatewayHttpTransport,
 	type GatewayReply
@@ -13,8 +15,15 @@ import {
 } from '$lib/platform/http/wire';
 import { readOrganizationsList, type OrganizationView } from '$lib/platform/organizations/readers';
 import type { OrgApi } from '$lib/modules/organization/api';
+import { decodeLocalDomainView } from './features/domains/domain-helpers';
 import type { SettingsApi } from './api';
-import type { GeneralSettings, HandOverCandidate, RuntimeId, RuntimeSupport } from './types';
+import type {
+	GeneralSettings,
+	HandOverCandidate,
+	LocalDomainView,
+	RuntimeId,
+	RuntimeSupport
+} from './types';
 
 export interface SettingsSessionInfo {
 	accountAdmin: boolean;
@@ -144,9 +153,43 @@ function buildCandidates(
 	return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function unwrapLocalDomainReply(reply: GatewayReply, fallbackMessage: string): LocalDomainView {
+	// Enable/disable return HTTP 202 Accepted when the asynchronous listener swap is pending.
+	if (reply.status !== 200 && reply.status !== 202) {
+		throw readGatewayAppError(reply.body, gatewayStatusCode(reply.status), fallbackMessage);
+	}
+	let envelope: ReturnType<typeof readResponse<Record<string, unknown>>>;
+	try {
+		envelope = readResponse(reply.body, readJsonObject);
+	} catch {
+		throw {
+			source: 'api',
+			code: 'unavailable',
+			message: fallbackMessage
+		} satisfies AppError;
+	}
+	if ('error' in envelope) {
+		throw {
+			source: 'api',
+			code: 'unavailable',
+			message: fallbackMessage
+		} satisfies AppError;
+	}
+	const decoded = decodeLocalDomainView(envelope.result);
+	if (!decoded) {
+		throw {
+			source: 'api',
+			code: 'unavailable',
+			message: fallbackMessage
+		} satisfies AppError;
+	}
+	return decoded;
+}
+
 /**
- * Production HTTP adapter for Organization settings › General backed by `/api/v1/instance`,
- * `/api/v1/organizations`, `/api/v1/organizations/{org}/{snapshot,offices,access,provider-connections}`,
+ * Production HTTP adapter for Organization settings › General and Domains backed by `/api/v1/instance`,
+ * `/api/v1/instance/local-domain{,/enable,/disable}`, `/api/v1/organizations`,
+ * `/api/v1/organizations/{org}/{snapshot,offices,access,provider-connections}`,
  * and `POST /api/v1/instance/admin/handover`.
  */
 export function createHttpSettingsApi(deps: {
@@ -344,6 +387,27 @@ export function createHttpSettingsApi(deps: {
 			}
 			unwrapGatewayResult(reply, 'Administrator handover was refused.');
 			return loadGeneral(organizationId);
+		},
+
+		async localDomainStatus(signal?: AbortSignal): Promise<LocalDomainView> {
+			const reply = await (signal
+				? deps.http.read('/api/v1/instance/local-domain', signal)
+				: deps.http.read('/api/v1/instance/local-domain'));
+			return unwrapLocalDomainReply(reply, 'Local domain status could not be loaded.');
+		},
+
+		async localDomainEnable(signal?: AbortSignal): Promise<LocalDomainView> {
+			const reply = await (signal
+				? deps.http.submit('/api/v1/instance/local-domain/enable', {}, signal)
+				: deps.http.submit('/api/v1/instance/local-domain/enable', {}));
+			return unwrapLocalDomainReply(reply, 'Local domain could not be enabled.');
+		},
+
+		async localDomainDisable(signal?: AbortSignal): Promise<LocalDomainView> {
+			const reply = await (signal
+				? deps.http.submit('/api/v1/instance/local-domain/disable', {}, signal)
+				: deps.http.submit('/api/v1/instance/local-domain/disable', {}));
+			return unwrapLocalDomainReply(reply, 'Local domain could not be disabled.');
 		}
 	});
 }

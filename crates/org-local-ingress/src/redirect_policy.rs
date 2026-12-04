@@ -1,7 +1,7 @@
 //! Pure HTTP-to-HTTPS redirect policy evaluated inside confined `agentic-org-web` (ADR-0046,
 //! ADR-0008). Never runs in unconfined `org-host`.
 
-use crate::{origin_for_domain, LOCAL_DOMAIN};
+use crate::{origin_for_domain, validate_instance_slug, LOCAL_DOMAIN};
 
 /// Upper bound on an accepted origin-form request target.
 pub const MAX_TARGET_LEN: usize = 8 * 1024;
@@ -62,7 +62,10 @@ pub fn decide_redirect_for_domain(
     let [host] = host_headers else {
         return RedirectDecision::BadRequest;
     };
-    if !host_allowed(host, kind, target_domain) || !is_safe_origin_form_target(raw_target) {
+    let Some(redirect_host) = allowed_redirect_host(host, kind, target_domain) else {
+        return RedirectDecision::BadRequest;
+    };
+    if !is_safe_origin_form_target(raw_target) {
         return RedirectDecision::BadRequest;
     }
     match method {
@@ -71,7 +74,7 @@ pub fn decide_redirect_for_domain(
                 RedirectListenerKind::Http80 => 308,
                 RedirectListenerKind::LegacyTier1 { .. } => 302,
             };
-            let target_origin = origin_for_domain(target_domain);
+            let target_origin = origin_for_domain(&redirect_host);
             RedirectDecision::Redirect {
                 status,
                 location: format!("{target_origin}{raw_target}"),
@@ -81,23 +84,42 @@ pub fn decide_redirect_for_domain(
     }
 }
 
-fn host_allowed(host: &str, kind: RedirectListenerKind, target_domain: &str) -> bool {
+/// Validates the incoming `Host` header and returns the canonical lowercase redirect hostname.
+///
+/// - `Http80` (shared machine router on `127.0.0.2:80`): accepts `<base_domain>` OR any single
+///   valid `<label>.<base_domain>` (with optional `:80`) and redirects to `https://<host>`.
+/// - `LegacyTier1 { port }`: accepts `127.0.0.1:<port>` or `localhost:<port>` and redirects to
+///   `https://<target_domain>` (the HQ's canonical hostname).
+fn allowed_redirect_host(
+    host: &str,
+    kind: RedirectListenerKind,
+    target_domain: &str,
+) -> Option<String> {
     if host.is_empty() || target_domain.is_empty() || host.bytes().any(|b| b <= 0x20 || b == 0x7f) {
-        return false;
+        return None;
     }
     match kind {
         RedirectListenerKind::Http80 => {
-            host.eq_ignore_ascii_case(target_domain)
-                || host
-                    .strip_suffix(":80")
-                    .is_some_and(|h| h.eq_ignore_ascii_case(target_domain))
+            let bare = host.strip_suffix(":80").unwrap_or(host);
+            let lower = bare.to_ascii_lowercase();
+            let base = target_domain.to_ascii_lowercase();
+            if lower == base {
+                return Some(base);
+            }
+            let suffix = format!(".{base}");
+            let label = lower.strip_suffix(&suffix)?;
+            validate_instance_slug(label).ok()?;
+            Some(lower)
         }
         RedirectListenerKind::LegacyTier1 { port } => {
-            let Some((name, port_str)) = host.rsplit_once(':') else {
-                return false;
-            };
-            port_str == port.to_string()
+            let (name, port_str) = host.rsplit_once(':')?;
+            if port_str == port.to_string()
                 && (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost"))
+            {
+                Some(target_domain.to_ascii_lowercase())
+            } else {
+                None
+            }
         }
     }
 }
@@ -179,11 +201,26 @@ mod tests {
 
     #[test]
     fn refuses_unknown_missing_or_duplicate_host_with_400() {
+        // Shared machine router `:80` redirects valid 1-label HQ subdomains (`default`, `lab`).
+        assert_eq!(
+            decide_redirect(
+                "GET",
+                "/inbox",
+                &["App.agentic-org.internal:80"],
+                RedirectListenerKind::Http80
+            ),
+            RedirectDecision::Redirect {
+                status: 308,
+                location: "https://app.agentic-org.internal/inbox".to_owned(),
+            }
+        );
         for hosts in [
             &[][..],
             &["evil.com"][..],
             &["agentic-org.internal:8080"][..],
-            &["sub.agentic-org.internal"][..],
+            &["a.b.agentic-org.internal"][..],
+            &["apps.agentic-org.internal"][..],
+            &["-bad.agentic-org.internal"][..],
             &["127.0.0.1:7420"][..],
             &["agentic-org.internal", "agentic-org.internal"][..],
         ] {

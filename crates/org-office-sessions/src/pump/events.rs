@@ -197,6 +197,55 @@ fn handle_turn_started(state: &mut SessionRuntimeState, loop_state: &mut PumpLoo
     cleared
 }
 
+fn handle_start_failed(
+    state: &mut SessionRuntimeState,
+    loop_state: &mut PumpLoopState,
+    ctx: &PumpContext,
+    reason: &org_agent_runtime::StartFailure,
+) {
+    org_observability::emit(
+        org_observability::Event::SessionStartFailed,
+        &ctx.employee_id,
+        Some(&ctx.run_id),
+        reason.kind(),
+    );
+    state.last_error = Some(format!("start failed: {reason:?}"));
+    state.state = SessionState::Stopped;
+    // A conversation that cannot be resumed is retried once as a fresh session with the
+    // same input: the relaunch never resumes, its saved ID was consumed (`TASK-333.35`).
+    if matches!(reason, org_agent_runtime::StartFailure::ResumeFailed { .. }) {
+        let (mut objective, mut attachment_ids) = loop_state.take_carryover_launch_payload(state);
+        let turns = loop_state.take_queued_turns();
+        state.dequeue_turns(turns.len());
+        let (queued_text, queued_atts) = merge_queued_turns(turns);
+        if !queued_text.is_empty() {
+            if objective.is_empty() {
+                objective = queued_text;
+            } else {
+                objective = format!("{objective}\n\n{queued_text}");
+            }
+        }
+        attachment_ids.extend(queued_atts);
+        let attachment_ids = dedup_attachment_ids(attachment_ids);
+        // Tell the agent its prior conversation is gone (ADR-0044 fallback notice).
+        let objective = if objective.is_empty() {
+            RESUME_FALLBACK_NOTICE.to_owned()
+        } else {
+            format!("{RESUME_FALLBACK_NOTICE}\n\n{objective}")
+        };
+        loop_state.failover_pending = Some(super::build_stale_failover_request(
+            ctx,
+            objective,
+            attachment_ids,
+            "resume_failed",
+        ));
+    }
+    // A failed start ends the run: leave the loop so `finish_pump` -> `finalize_child`
+    // (the pump's teardown path) reaps the child, clears the active turn and settles
+    // the permit, exactly as for stop/crash (TASK-333.2, rules §2).
+    loop_state.stop_requested = true;
+}
+
 pub(super) fn handle_event(
     event: &SessionEvent,
     ctx: &PumpContext,
@@ -320,42 +369,7 @@ pub(super) fn handle_event(
             }
         }
         SessionEvent::StartFailed { reason } => {
-            org_observability::emit(
-                org_observability::Event::SessionStartFailed,
-                &ctx.employee_id,
-                Some(&ctx.run_id),
-                reason.kind(),
-            );
-            state.last_error = Some(format!("start failed: {reason:?}"));
-            state.state = SessionState::Stopped;
-            // A conversation that cannot be resumed is retried once as a fresh session with the
-            // same input: the relaunch never resumes, its saved ID was consumed (`TASK-333.35`).
-            if matches!(reason, org_agent_runtime::StartFailure::ResumeFailed { .. }) {
-                let (mut objective, mut attachment_ids) =
-                    loop_state.take_carryover_launch_payload(&mut state);
-                let turns = loop_state.take_queued_turns();
-                state.dequeue_turns(turns.len());
-                let (queued_text, queued_atts) = merge_queued_turns(turns);
-                if !queued_text.is_empty() {
-                    if objective.is_empty() {
-                        objective = queued_text;
-                    } else {
-                        objective = format!("{objective}\n\n{queued_text}");
-                    }
-                }
-                attachment_ids.extend(queued_atts);
-                let attachment_ids = dedup_attachment_ids(attachment_ids);
-                loop_state.failover_pending = Some(super::build_stale_failover_request(
-                    ctx,
-                    objective,
-                    attachment_ids,
-                    "resume_failed",
-                ));
-            }
-            // A failed start ends the run: leave the loop so `finish_pump` -> `finalize_child`
-            // (the pump's teardown path) reaps the child, clears the active turn and settles
-            // the permit, exactly as for stop/crash (TASK-333.2, rules §2).
-            loop_state.stop_requested = true;
+            handle_start_failed(&mut state, loop_state, ctx, reason);
         }
         SessionEvent::Usage(usage) => {
             state.backgrounds.record_usage(usage);
@@ -725,3 +739,6 @@ fn maybe_retry_image_rejection_text_only(
     let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
     true
 }
+
+/// Prefixed to the relaunched input when a saved conversation could not be resumed.
+const RESUME_FALLBACK_NOTICE: &str = "[Notice: your previous conversation could not be resumed, so this is a fresh session. Earlier context is not available; re-read task state as needed.]";

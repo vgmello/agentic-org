@@ -107,39 +107,67 @@ pub struct OfficeRssSnapshot {
 struct LiveMeta(Option<String>, Option<u32>, Instant, Option<Instant>);
 
 /// The conversation a reaped idle session leaves for its partition's next cold start.
-pub(super) struct SavedResume {
+pub(crate) struct SavedResume {
     partition: String,
     entry: crate::recovery::SessionAffinityEntry,
     stop_epoch: u64,
+    reset_epoch: u64,
 }
 
 impl SavedResume {
+    fn from_snapshot(
+        reg: &super::SessionRegistry,
+        emp: &str,
+        partition: String,
+        entry: crate::recovery::SessionAffinityEntry,
+    ) -> Self {
+        Self {
+            stop_epoch: reg.stop_epoch(emp),
+            reset_epoch: reg.partition_reset_epoch(emp, &partition),
+            partition,
+            entry,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_for_test(
+        reg: &super::SessionRegistry,
+        emp: &str,
+        partition: &str,
+        entry: crate::recovery::SessionAffinityEntry,
+    ) -> Self {
+        Self::from_snapshot(reg, emp, partition.to_owned(), entry)
+    }
+
     /// What an idle `handle` leaves to resume; `None` when its runtime is unknown.
     pub(super) fn of(
         handle: &LiveSessionHandle,
         st: &SessionRuntimeState,
-        stop_epoch: u64,
+        reg: &super::SessionRegistry,
+        emp: &str,
     ) -> Option<Self> {
-        Some(Self {
-            partition: handle
-                .partition
-                .as_ref()
-                .map(|k| k.as_str().to_owned())
-                .unwrap_or_default(),
-            entry: crate::recovery::SessionAffinityEntry {
+        let partition = handle
+            .partition
+            .as_ref()
+            .map(|k| k.as_str().to_owned())
+            .unwrap_or_default();
+        Some(Self::from_snapshot(
+            reg,
+            emp,
+            partition,
+            crate::recovery::SessionAffinityEntry {
                 runtime_session_id: st.runtime_session_id.clone().unwrap_or_default(),
                 runtime_id: st.runtime_id.clone()?,
                 workspace: st.workspace_spec.clone(),
                 spec_hash: st.spec_hash.clone(),
                 recorded_at: rfc3339_now(),
             },
-            stop_epoch,
-        })
+        ))
     }
 
     /// Persists the conversation of `emp` unless it has no ID or an explicit stop came after
     /// the reap began. Returns whether it was saved.
-    pub(super) fn save(
+    pub(crate) fn save(
         mut self,
         mgr: &SessionManager,
         emp: &str,
@@ -148,9 +176,14 @@ impl SavedResume {
         if self.entry.runtime_session_id.is_empty() {
             self.entry.runtime_session_id = reaped_rsid.unwrap_or_default();
         }
-        let stopped = lock(&mgr.registry).stop_epoch(emp) != self.stop_epoch;
-        !stopped
-            && !self.entry.runtime_session_id.is_empty()
+        if self.entry.runtime_session_id.is_empty() {
+            return false;
+        }
+        // Check and write under the registry lock: a stop or partition reset takes it to bump
+        // its epoch before clearing the store, so it cannot land between the two.
+        let reg = lock(&mgr.registry);
+        reg.stop_epoch(emp) == self.stop_epoch
+            && reg.partition_reset_epoch(emp, &self.partition) == self.reset_epoch
             && mgr
                 .store
                 .save_resumable_session(emp, &self.partition, self.entry)
@@ -427,10 +460,10 @@ pub(super) fn shutdown_resume(
     mgr: &SessionManager,
     emp: &str,
     handle: &LiveSessionHandle,
-    stop_epoch: u64,
+    reg: &super::SessionRegistry,
 ) -> Option<SavedResume> {
     let (idle, _) = is_handle_truly_idle(mgr, emp, handle);
-    idle.then(|| SavedResume::of(handle, &lock(&handle.state), stop_epoch))
+    idle.then(|| SavedResume::of(handle, &lock(&handle.state), reg, emp))
         .flatten()
 }
 
@@ -541,7 +574,7 @@ fn take_idle_candidate(
     if !meta_still_eligible(mgr, emp, &st.run_id, guard) {
         return None;
     }
-    let resume = SavedResume::of(handle, &st, reg.stop_epoch(emp));
+    let resume = SavedResume::of(handle, &st, &reg, emp);
     drop(st);
     let removed = reg.live.remove(emp)?;
     reg.starting.insert(emp.to_owned());

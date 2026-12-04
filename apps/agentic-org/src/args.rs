@@ -77,8 +77,8 @@ pub(crate) struct OrgArg {
     pub(crate) org: Option<String>,
 }
 
-/// The words of a command whose own parser reads them (`serve`, `setup`, `recovery`, the
-/// office resources and `org inspect`): everything after the command, `--help` included.
+/// The words of a command whose own parser reads them (`serve`, `recovery`, the office
+/// resources and `org inspect`): everything after the command, `--help` included.
 #[derive(Args, Debug, Clone, Default)]
 pub(crate) struct PassArgs {
     #[arg(

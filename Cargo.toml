@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/org-proto",
+  "crates/org-cloud-proto",
   "crates/org-pki",
   "crates/org-host-control",
   "crates/org-client",
@@ -54,6 +55,7 @@ members = [
   "crates/org-host-setup",
   "crates/org-host-tls",
   "crates/org-local-ingress",
+  "crates/org-local-router",
   "apps/agentic-org",
   "apps/agent-os",
   "apps/agentic-org-web",
@@ -64,6 +66,7 @@ members = [
 # Root checks cover every retained server, CLI and domain member.
 default-members = [
   "crates/org-proto",
+  "crates/org-cloud-proto",
   "crates/org-pki",
   "crates/org-host-control",
   "crates/org-client",
@@ -116,6 +119,7 @@ default-members = [
   "crates/org-host-setup",
   "crates/org-host-tls",
   "crates/org-local-ingress",
+  "crates/org-local-router",
   "apps/agentic-org",
   "apps/agent-os",
   "apps/agentic-org-web",

@@ -76,12 +76,6 @@ impl Name {
                         .bytes()
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             })
-            || name.strip_prefix("local-ca.").is_some_and(|hex| {
-                hex.len() == 64
-                    && hex
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
             || name
                 .strip_prefix("recovery.")
                 .is_some_and(org_proto::is_uuid_v7);
@@ -93,7 +87,7 @@ impl Name {
         &self.0
     }
     pub fn is_add_only(&self) -> bool {
-        self.0.starts_with("tls.") || self.0.starts_with("local-ca.") || self.0 == "writer-device"
+        self.0.starts_with("tls.") || self.0 == "writer-device"
     }
 }
 

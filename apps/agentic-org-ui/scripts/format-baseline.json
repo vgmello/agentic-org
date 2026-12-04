@@ -1,5 +1,4 @@
 {
-	".mcp.json": "sha256:922d7872452bcc37e8202c6a15f8b15a5da3253cdacde47983a1908f2cb0eb34",
 	"e2e-csp-gateway/control.ts": "sha256:21e5e473d297487ee2deb91605e00f8f568209553b8c8d01e24569b8b81d2a1f",
 	"e2e-csp/collector.ts": "sha256:e1d52c8b855f842d4b3393c7d395a6924c29cb5df3569e213539460d3d35e9a0",
 	"e2e-csp/vite-policy.ts": "sha256:07da84b3fbdd26c13b70a272835f5f01eb1b67d475a13b91b72e2bd319cd8343",

@@ -81,6 +81,15 @@ fn c4_session_list_and_transcript_rpcs_enforce_auth_and_redaction() {
         .unwrap()
         .contains("SECRETVALUE12345"));
 
+    // The agent retains access to its own transcript.
+    assert!(matches!(
+        manager
+            .dispatch_rpc(Some(&hr_agent_id), &tx_req)
+            .unwrap()
+            .outcome,
+        org_proto::Outcome::Result(_)
+    ));
+
     // Unbound caller and path-traversal session_id are refused.
     let unbound = manager.dispatch_rpc(None, &tx_req).unwrap();
     assert!(matches!(

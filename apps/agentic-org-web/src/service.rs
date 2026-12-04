@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyper::body::{Body, Bytes, Incoming};
-use hyper::header::{HeaderName, HeaderValue, ALLOW};
+use hyper::header::{HeaderName, HeaderValue, ALLOW, CONTENT_ENCODING, SET_COOKIE};
 use hyper::http::request::Parts;
 use hyper::{Method, Request, Response, StatusCode};
 use org_host_control::listen::ListenOrigin;
@@ -22,15 +22,21 @@ use crate::body::stream::{self, StreamedBody, STREAMED_BODY_TIMEOUT};
 use crate::body::{
     read_business_body, BodyError, BusinessBody, BODY_READ_TIMEOUT, MAX_BUSINESS_BODY_BYTES,
 };
+use crate::compression::{
+    accepts_gzip, append_vary_accept_encoding, compress_gzip, MIN_COMPRESS_BYTES,
+};
 use crate::ingress::{ApiRefusal, RequestAdmission};
 use crate::path::RequestPath;
 use crate::sse::WebBody;
 use crate::static_ui::response;
-use crate::transport::{try_run_http, HttpLimits, ListenMode};
+use crate::transport::local_unix::PrimaryListener;
+use crate::transport::{try_run_primary, HttpLimits, ListenMode};
 use crate::{Hsts, StaticUi};
 
 #[cfg(test)]
 mod admission_tests;
+#[cfg(test)]
+mod compression_tests;
 
 /// Either a fixed JSON API reply or an async streaming HTTP response (SSE).
 pub enum WebReply {
@@ -149,16 +155,39 @@ impl ApiReply {
             .map(|(_, value)| value)
     }
 
-    fn into_http(self, head: bool) -> Response<WebBody> {
+    fn into_http(self, head: bool, accept_gzip: bool) -> Response<WebBody> {
+        let compressible = self.body.len() >= MIN_COMPRESS_BYTES
+            && !self.status.is_informational()
+            && !matches!(
+                self.status,
+                StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
+            )
+            && !self.headers.iter().any(|(name, _)| *name == SET_COOKIE);
+        let (body, gzipped) = if compressible && accept_gzip {
+            match compress_gzip(&self.body) {
+                Some(compressed) => (compressed, true),
+                None => (self.body, false),
+            }
+        } else {
+            (self.body, false)
+        };
         let mut response = response(
             self.status,
-            self.body,
+            body,
             head,
             "application/json; charset=utf-8",
             "no-store",
         );
         for (name, value) in self.headers {
             response.headers_mut().append(name, value);
+        }
+        if compressible {
+            append_vary_accept_encoding(response.headers_mut());
+            if gzipped {
+                response
+                    .headers_mut()
+                    .insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            }
         }
         response.map(WebBody::from)
     }
@@ -343,6 +372,7 @@ impl<B: ApiBackend> WebService<B> {
     {
         let (parts, body) = request.into_parts();
         let head = parts.method == Method::HEAD;
+        let accept_gzip = accepts_gzip(&parts.headers);
         let unsupported_version = parts.version != hyper::Version::HTTP_11;
         let mut response = if !self.admission.accepts_target_and_host(&parts) {
             ApiReply::error(
@@ -350,14 +380,14 @@ impl<B: ApiBackend> WebService<B> {
                 WebErrorCode::InvalidRequest,
                 "Invalid request authority or target.",
             )
-            .into_http(head)
+            .into_http(head, false)
         } else if unsupported_version {
             ApiReply::error(
                 StatusCode::BAD_REQUEST,
                 WebErrorCode::InvalidRequest,
                 "HTTP/1.1 is required.",
             )
-            .into_http(head)
+            .into_http(head, false)
         } else {
             match RequestPath::parse(parts.uri.path()) {
                 Err(_) => ApiReply::error(
@@ -365,18 +395,18 @@ impl<B: ApiBackend> WebService<B> {
                     WebErrorCode::InvalidRequest,
                     "Invalid request path.",
                 )
-                .into_http(head),
+                .into_http(head, false),
                 Ok(path) if path.is_api() => match self.admission.check_api(&parts, &path) {
-                    Err(refusal) => ApiReply::refusal(refusal).into_http(head),
+                    Err(refusal) => ApiReply::refusal(refusal).into_http(head, false),
                     Ok(()) if matches!(path.segments(), [api, version, ..] if api == "api" && version == "v1") => {
                         match self.api_response(&parts, path, body).await {
-                            WebReply::Json(reply) => reply.into_http(head),
+                            WebReply::Json(reply) => reply.into_http(head, accept_gzip),
                             WebReply::Stream(stream) => stream,
                         }
                     }
                     Ok(()) => {
                         ApiReply::error(StatusCode::NOT_FOUND, WebErrorCode::NotFound, "Not found.")
-                            .into_http(head)
+                            .into_http(head, false)
                     }
                 },
                 Ok(path) => self
@@ -592,8 +622,28 @@ where
     B: ApiBackend,
     S: Future<Output = ()>,
 {
+    run_web_primary_reporting(
+        PrimaryListener::Tcp(listener),
+        config,
+        files,
+        initialize,
+        serving,
+    )
+}
+
+pub(crate) fn run_web_primary_reporting<B, S>(
+    listener: PrimaryListener,
+    config: WebConfig,
+    files: BuildFiles,
+    initialize: impl FnOnce() -> io::Result<(B, S)>,
+    serving: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()>
+where
+    B: ApiBackend,
+    S: Future<Output = ()>,
+{
     config.api.validate()?;
-    try_run_http(
+    try_run_primary(
         listener,
         config.mode,
         config.origin.clone(),

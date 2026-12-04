@@ -24,6 +24,7 @@
 	import { agentsIn, orderOffices, statusInfo, unplacedAgents } from '$lib/modules/offices/model';
 	import type { Connection, OfficeInfo } from '$lib/proto';
 	import { officesApi } from '../../api';
+	import { canAddOnInstanceFor } from './can-add';
 	import { layerOffices, satelliteWhere } from '../../layer';
 	import { withPlacements } from '../../placements';
 	import type { Invitation, OutboxItem } from '../../types';
@@ -166,7 +167,9 @@
 	const owner = $derived(
 		!!shellData?.snapshot && viewerAccess(appSession.state, orgId, shellData.snapshot).owner
 	);
-	const canAddOnInstance = $derived(overview?.viewer.isAdministrator ?? false);
+	const canAddOnInstance = $derived(
+		canAddOnInstanceFor(overview?.viewer.isAdministrator ?? false, officesApi)
+	);
 	// Add office is offered only when this build can perform one of its two ways.
 	const addSupported =
 		(officesApi.supports?.('addOnInstance') ?? true) || (officesApi.supports?.('invite') ?? true);

@@ -1,7 +1,7 @@
 //! Sending a chat message: input validation, idempotent replay, the new message record and
 //! its commit.
 
-use org_proto::chat::{ChatSendParams, ChatSendResult, ConversationKind};
+use org_proto::chat::{ChatSendParams, ChatSendResult, ConversationKind, DeliveredBecause};
 use org_proto::msg::{
     json_string_len, MessagePriority, Meta, KIND_DELIVERY_FAILED, KIND_REQUEST, MAX_BODY_BYTES,
     MAX_ID_BYTES, MAX_META_BYTES, MAX_SUBJECT_BYTES,
@@ -373,7 +373,16 @@ fn build_send_commit_change(
         &record.kind,
         &record.metadata,
     )?;
-    check_hr_access(read, employees, owner, &sender.id, reasons.keys().cloned())?;
+    check_hr_access(
+        read,
+        employees,
+        owner,
+        &sender.id,
+        reasons
+            .iter()
+            .filter(|(_, reason)| **reason != DeliveredBecause::Announcement)
+            .map(|(id, _)| id.clone()),
+    )?;
     let (change, recipients) = append_send_recipient_states(
         read, here, &conv.id, &record, employees, reasons, org_seq, now_utc, change,
     )?;
