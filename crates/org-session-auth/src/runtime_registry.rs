@@ -131,9 +131,7 @@ impl RuntimeRegistry {
     }
 
     /// Registered transcript parsers in canonical runtime ID order.
-    pub(crate) fn transcript_parsers(
-        &self,
-    ) -> Vec<&dyn org_agent_runtime::transcript::TranscriptParser> {
+    pub fn transcript_parsers(&self) -> Vec<&dyn org_agent_runtime::transcript::TranscriptParser> {
         self.adapters()
             .filter_map(|adapter| adapter.transcript_parser())
             .collect()
