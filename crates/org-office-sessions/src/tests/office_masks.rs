@@ -97,7 +97,12 @@ fn data_root(office: &Office) -> PathBuf {
 /// The agent's own trees: its private home and its worktree root (made here).
 fn own_trees(mgr: &SessionManager, office: &Office, me: &str) -> Vec<PathBuf> {
     let (writable, _) = mgr.worktree_sandbox_grants(me, true);
-    let worktree = PathBuf::from(writable.first().expect("a worktree root").as_str());
+    assert!(writable.is_empty());
+    let mut worktree = office.runtime_root().join(&office.info().office_id);
+    for team in mgr.resolve_employee_team_chain(me) {
+        worktree = worktree.join("teams").join(team);
+    }
+    let worktree = worktree.join("agents").join(me);
     let home = office
         .durable_root()
         .canonicalize()
@@ -614,8 +619,8 @@ fn co_hosted_masks_reach_claude_codex_agy_and_the_approval_bridge_and_the_worksp
     let org_b = data_root(&office).join(ORG_B);
     let notes = org_b.join("durable/private/task-notes.db");
     write_secret(&notes);
-    let (writable, _) = mgr.worktree_sandbox_grants(&me, true);
-    let workspace = writable[0].clone();
+    let home = own_trees(&mgr, &office, &me).remove(0);
+    let workspace = SpecPath::try_from(home.to_str().unwrap()).unwrap();
     let preset = build_session_policy(
         PermissionPreset::AutonomousSandboxed,
         true,

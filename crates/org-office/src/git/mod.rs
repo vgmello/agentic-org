@@ -50,8 +50,8 @@ pub struct TaskWorkspaceRecord {
     pub repository_key: Option<String>,
     pub branch: String,
     pub worktree_path: String,
-    /// Exact Git administrative directory name under `<cache>/worktrees/<admin_dir_name>`
-    /// (`doc-35` Open Question #2).
+    /// Local Git directory name inside `worktree_path`: always `".git"` for isolated task clones
+    /// (any legacy non-`".git"` linked-worktree value is refused fail-closed).
     #[serde(default)]
     pub admin_dir_name: String,
     pub base_commit: String,

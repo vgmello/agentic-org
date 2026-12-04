@@ -258,9 +258,9 @@
 		{/if}
 
 		<div class="spot-main flex flex-col gap-3.5">
-			<div class="flex flex-wrap items-center gap-2 text-xs text-[var(--exec-muted)]">
+			<div class="flex flex-wrap items-center gap-2 text-[0.8125rem] text-[var(--exec-muted)]">
 				<span
-					class="avatar-chip inline-flex size-6 items-center justify-center rounded-full text-[10px] font-bold text-[var(--exec-ink)]"
+					class="avatar-chip inline-flex size-6 items-center justify-center rounded-full text-[0.6875rem] font-semibold text-[var(--exec-ink)]"
 				>
 					{currentDecision.actorInitials}
 				</span>
@@ -426,10 +426,13 @@
 		background: linear-gradient(90deg, var(--tone-ok) 0%, transparent 60%);
 	}
 	.spot-title {
+		font-family: var(--font-display);
 		font-size: var(--exec-spot-title-size);
-		line-height: 1.3;
+		line-height: 1.26;
 		font-weight: var(--exec-spot-title-weight);
-		letter-spacing: -0.02em;
+		letter-spacing: var(--ls-display);
+		font-optical-sizing: auto;
+		text-wrap: balance;
 		color: var(--exec-ink);
 		max-width: 48ch;
 	}

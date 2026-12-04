@@ -24,7 +24,7 @@ fn git_raw(dir: &Path, args: &[&str]) -> String {
         .output()
         .expect("git invocation");
     assert!(
-        out.status.success(),
+        out.status.success() && !String::from_utf8_lossy(&out.stderr).contains("packed-refs.lock"),
         "git {:?} failed: {}",
         args,
         String::from_utf8_lossy(&out.stderr)
@@ -128,18 +128,47 @@ fn symlink_tampering_on_cache_config_and_worktree_dot_git_is_refused() {
         false,
     )
     .unwrap();
-    // Directory planted at `worktrees/<admin>/config.worktree` is removed cleanly (not EISDIR).
-    let wt_cfg_dir = cache_dir
-        .join("worktrees")
-        .join(&created.admin_dir_name)
-        .join("config.worktree");
-    fs::create_dir_all(&wt_cfg_dir).unwrap();
-    fs::write(wt_cfg_dir.join("evil"), "x").unwrap();
-    crate::sanitize_worktree_links(&cache_dir, &created.admin_dir_name, &wt_dir).unwrap();
-    assert!(
-        !wt_cfg_dir.exists(),
-        "directory config.worktree must be removed"
-    );
+    for guard in ["hooks", "info", "objects/info", "refs/replace"] {
+        assert!(
+            wt_dir.join(".git").join(guard).is_dir(),
+            "create_worktree must pre-create guard dir .git/{guard}"
+        );
+    }
+    for name in [
+        "config.worktree",
+        "hooks/pre-commit",
+        "info/grafts",
+        "objects/info/http-alternates",
+        "refs/replace/deadbeef",
+        "commondir",
+    ] {
+        let path = wt_dir.join(".git").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "unexpected").unwrap();
+        assert!(matches!(
+            crate::sanitize_worktree_links(&cache_dir, &created.admin_dir_name, &wt_dir),
+            Err(GitError::SecurityViolation(_))
+        ));
+        fs::remove_file(path).unwrap();
+    }
+    for guard in ["hooks", "refs/replace", "info"] {
+        let path = wt_dir.join(".git").join(guard);
+        fs::remove_dir(&path).unwrap();
+        symlink(&target, &path).unwrap();
+        assert!(matches!(
+            crate::sanitize_worktree_links(&cache_dir, &created.admin_dir_name, &wt_dir),
+            Err(GitError::SecurityViolation(_))
+        ));
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+    }
+    fs::rename(wt_dir.join(".git"), wt_dir.join("original-git")).unwrap();
+    let pointer = "gitdir: /legacy/worktrees/task";
+    fs::write(wt_dir.join(".git"), pointer).unwrap();
+    let error = crate::sanitize_worktree_links(&cache_dir, "task", &wt_dir).unwrap_err();
+    assert!(error.to_string().contains("preserved untouched"));
+    assert!(error.to_string().contains(wt_dir.to_str().unwrap()));
+    assert_eq!(fs::read_to_string(wt_dir.join(".git")).unwrap(), pointer);
     fs::remove_file(wt_dir.join(".git")).unwrap();
     symlink(&target, wt_dir.join(".git")).unwrap();
     assert!(matches!(
@@ -152,7 +181,7 @@ fn symlink_tampering_on_cache_config_and_worktree_dot_git_is_refused() {
     assert!(matches!(
         push_task_branch(
             &runner,
-            &cache_dir,
+            (&cache_dir, &wt_dir),
             &remote,
             &created.branch,
             "--all",
@@ -250,24 +279,69 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         }
     }
     let rules = derive_sandbox_rules(&cache_dir, &created.admin_dir_name, &wt_dir);
-    assert!(rules.writable_roots.contains(&wt_dir));
-    assert!(rules.fixed_write_denies.contains(&cache_dir.join("config")));
+    assert_eq!(rules.writable_roots, vec![wt_dir.clone()]);
+    assert!(wt_dir.join(".git").is_dir());
+    let alternate = fs::read_to_string(wt_dir.join(".git/objects/info/alternates")).unwrap();
+    assert_eq!(
+        fs::canonicalize(Path::new(alternate.trim_end())).unwrap(),
+        fs::canonicalize(cache_dir.join("objects")).unwrap()
+    );
 
     // 6. Agent commits in worktree; office pushes by commit OID.
     fs::write(wt_dir.join("feature.rs"), "pub fn ok() -> bool { true }\n").unwrap();
     fs::write(wt_dir.join(".gitignore"), "/target/\n").unwrap();
     git_raw(&wt_dir, &["add", "feature.rs", ".gitignore"]);
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    git_raw(
+        &wt_dir,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{base_sha},nested"),
+        ],
+    );
     git_raw(&wt_dir, &["commit", "-m", "Implement fix"]);
+    git_raw(&wt_dir, &["tag", "workspace-only"]);
+    git_raw(&wt_dir, &["pack-refs", "--all"]);
+    git_raw(&wt_dir, &["reset", "--hard", "HEAD"]);
+    assert_eq!(git_raw(&wt_dir, &["rev-parse", "origin/main"]), base_sha);
+    assert!(git_raw(&cache_dir, &["tag", "--list", "workspace-only"]).is_empty());
+    assert!(wt_dir.join(".git/packed-refs").is_file());
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let head_sha = git_raw(&wt_dir, &["rev-parse", "HEAD"]);
+
+    // 6b. Checkpoint bundle works directly from an unpushed isolated clone (no cache refs/heads).
+    let unpushed_bundle = tmp
+        .path()
+        .join("durable/checkpoints/k1/repo-1/unpushed.bundle");
+    create_checkpoint_bundle(
+        &runner,
+        (&cache_dir, &wt_dir),
+        &unpushed_bundle,
+        &created.branch,
+        false,
+    )
+    .unwrap();
+    assert!(unpushed_bundle.is_file());
 
     let forbidden = BTreeSet::from(["main".to_owned()]);
     assert!(matches!(
-        push_task_branch(&runner, &cache_dir, &remote, "main", &base_sha, &forbidden, false),
+        push_task_branch(
+            &runner,
+            (&cache_dir, &wt_dir),
+            &remote,
+            "main",
+            &base_sha,
+            &forbidden,
+            false
+        ),
         Err(GitError::SecurityViolation(_))
     ));
     let pushed = push_task_branch(
         &runner,
-        &cache_dir,
+        (&cache_dir, &wt_dir),
         &remote,
         &created.branch,
         &base_sha,
@@ -284,10 +358,21 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         Some(head_sha.as_str())
     );
 
-    // 7. Checkpoint bundle works.
+    // 7. Checkpoint bundle works after push too, and cache_dir has no redundant refs/heads/<branch>.
     let bundle_path = tmp.path().join("durable/checkpoints/k1/repo-1/head.bundle");
-    create_checkpoint_bundle(&runner, &cache_dir, &bundle_path, &created.branch, false).unwrap();
+    create_checkpoint_bundle(
+        &runner,
+        (&cache_dir, &wt_dir),
+        &bundle_path,
+        &created.branch,
+        false,
+    )
+    .unwrap();
     assert!(bundle_path.is_file());
+    assert!(
+        !cache_dir.join("refs/heads").join(&created.branch).exists(),
+        "isolated clone push must not create redundant refs/heads in bare cache"
+    );
 
     // 8. Cleanup refuses dirty worktree, then succeeds with archive/ tag + CAS delete when clean.
     fs::write(wt_dir.join("dirty.tmp"), "uncommitted").unwrap();
@@ -328,6 +413,122 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
             .get(&created.branch),
         Some(&head_sha)
     );
+    git_raw(&wt_dir, &["checkout", "-b", "side"]);
+    git_raw(
+        &wt_dir,
+        &["commit", "--allow-empty", "-m", "Unpublished work"],
+    );
+    let side_tip = git_raw(&wt_dir, &["rev-parse", "HEAD"]);
+    git_raw(&wt_dir, &["checkout", &created.branch]);
+    let err = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        &created.admin_dir_name,
+        &remote,
+        &created.branch,
+        "main",
+        &head_sha,
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, GitError::Conflict(message) if message.contains("refs/heads/side") && message.contains("refs/tags/workspace-only"))
+    );
+    assert_eq!(git_raw(&wt_dir, &["rev-parse", "side"]), side_tip);
+    git_raw(&wt_dir, &["branch", "-D", "side"]);
+    git_raw(&wt_dir, &["tag", "-d", "workspace-only"]);
+    for edit in ["first edit", "second edit"] {
+        fs::write(wt_dir.join("draft"), edit).unwrap();
+        git_raw(&wt_dir, &["add", "draft"]);
+        git_raw(&wt_dir, &["stash", "push"]);
+    }
+    let err = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        &created.admin_dir_name,
+        &remote,
+        &created.branch,
+        "main",
+        &head_sha,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, GitError::Conflict(message) if message.contains("stash")));
+    assert_eq!(
+        git_raw(&wt_dir, &["show", "stash@{0}:draft"]),
+        "second edit"
+    );
+    assert_eq!(git_raw(&wt_dir, &["show", "stash@{1}:draft"]), "first edit");
+    git_raw(&wt_dir, &["stash", "clear"]);
+    git_raw(&wt_dir, &["notes", "add", "-m", "Unpublished note"]);
+    let err = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        &created.admin_dir_name,
+        &remote,
+        &created.branch,
+        "main",
+        &head_sha,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, GitError::Conflict(message) if message.contains("refs/notes/commits")));
+    assert_eq!(git_raw(&wt_dir, &["notes", "show"]), "Unpublished note");
+    git_raw(
+        &wt_dir,
+        &["push", remote.url.as_str(), "refs/notes/commits"],
+    );
+    let secondary = tmp.path().join("secondary");
+    let path = secondary.to_str().unwrap();
+    git_raw(&wt_dir, &["worktree", "add", "--detach", path]);
+    fs::write(secondary.join("draft"), "secondary edit").unwrap();
+    git_raw(&secondary, &["add", "draft"]);
+    git_raw(&secondary, &["commit", "-m", "Unpublished secondary edit"]);
+    let err = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        &created.admin_dir_name,
+        &remote,
+        &created.branch,
+        "main",
+        &head_sha,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, GitError::Conflict(message) if message.contains("secondary worktrees")));
+    assert_eq!(
+        git_raw(&secondary, &["show", "HEAD:draft"]),
+        "secondary edit"
+    );
+    git_raw(&wt_dir, &["worktree", "remove", path]);
+    let nested = wt_dir.join("nested");
+    git_raw(&wt_dir, &["clone", remote_dir.to_str().unwrap(), "nested"]);
+    fs::write(nested.join("README.md"), "unfinished nested edit").unwrap();
+    let err = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        &created.admin_dir_name,
+        &remote,
+        &created.branch,
+        "main",
+        &head_sha,
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, GitError::Conflict(message) if message.contains("populated submodule nested"))
+    );
+    assert_eq!(
+        fs::read_to_string(nested.join("README.md")).unwrap(),
+        "unfinished nested edit"
+    );
+    fs::rename(&nested, tmp.path().join("saved-submodule")).unwrap();
+    fs::create_dir(&nested).unwrap();
     // An agent's Cargo build output inside its worktree is ignored, so it neither blocks the
     // cleanup nor outlives it: tearing the worktree down reclaims its `target/` too.
     let build = wt_dir.join("target/debug/deps");
@@ -357,6 +558,38 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         "teardown leaves no Cargo target"
     );
     assert!(!wt_dir.exists());
+
+    // 9. Cleanup of an unpushed clone whose tip is already on origin/main works without cache refs/heads.
+    let unpushed_wt = tmp
+        .path()
+        .join("runtime/office-1/teams/t1/agents/a1/tasks/k2/repositories/repo-1");
+    let unpushed = create_worktree(
+        &runner,
+        &cache_dir,
+        &unpushed_wt,
+        "task/T-A2-merged-unpushed",
+        &base_sha,
+        false,
+    )
+    .unwrap();
+    let cleaned_unpushed = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &unpushed_wt,
+        &unpushed.admin_dir_name,
+        &remote,
+        &unpushed.branch,
+        "main",
+        &base_sha,
+        false,
+    )
+    .unwrap();
+    assert!(cleaned_unpushed.merged);
+    assert_eq!(
+        cleaned_unpushed.tag_name,
+        "merged/task/T-A2-merged-unpushed"
+    );
+    assert!(!unpushed_wt.exists());
 }
 
 /// TASK-155: the folders the office makes for Git are owner-only (`0700`) whatever the
@@ -528,7 +761,7 @@ fn task135_https_token_scopes_to_exact_repo_url_never_writes_config_and_redacts_
     )
     .unwrap();
     let cache_cfg = fs::read_to_string(cache_dir.join("config")).unwrap();
-    let wt_git = fs::read_to_string(wt_dir.join(".git")).unwrap();
+    let wt_git = fs::read_to_string(wt_dir.join(".git/config")).unwrap();
     assert!(!cache_cfg.contains("extraHeader") && !cache_cfg.contains("credential"));
     assert!(!wt_git.contains("extraHeader") && !wt_git.contains(secret));
 }

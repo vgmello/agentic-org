@@ -60,15 +60,17 @@
 	.ao-sec-head-title {
 		margin: 0;
 		color: var(--exec-ink, var(--fg));
-		font-size: var(--exec-section-title-size, 1rem);
-		font-weight: var(--exec-section-title-weight, 600);
-		letter-spacing: var(--exec-section-title-tracking, -0.015em);
+		font-family: var(--font-display);
+		font-size: var(--exec-section-title-size, 1.125rem);
+		font-weight: var(--exec-section-title-weight, var(--fw-heading));
+		letter-spacing: var(--exec-section-title-tracking, var(--ls-display));
+		font-optical-sizing: auto;
 		line-height: 1.3;
 	}
 	.ao-sec-head-count {
 		color: var(--exec-muted, var(--fg-muted));
-		font-size: 0.8125rem;
-		font-weight: 450;
+		font-size: var(--fs-sm);
+		font-weight: 400;
 		font-variant-numeric: tabular-nums;
 	}
 	.ao-sec-head-r {

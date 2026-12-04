@@ -211,6 +211,7 @@ impl SessionManager {
             turn_override: turn_override.clone(),
             telemetry: Some(pump_telemetry),
             carryover,
+            approval_timeout: self.config.approval_timeout,
         };
         let pre_pump_meta = PrePumpHandleMeta {
             tx: tx.clone(),

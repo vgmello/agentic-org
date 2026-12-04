@@ -398,7 +398,7 @@ fn task126_approval_bridge_enforces_writable_roots_and_strict_git_admin_names() 
     std::fs::create_dir_all(
         office_rt
             .join("repositories")
-            .join(format!("{repo_ok}.git/worktrees/adm-ok")),
+            .join(format!("{repo_ok}.git/objects")),
     )
     .unwrap();
     let mut gs = OfficeGitState::default();
@@ -413,7 +413,7 @@ fn task126_approval_bridge_enforces_writable_roots_and_strict_git_admin_names() 
             repository_key: Some("ok".into()),
             branch: "task/T-DIR".into(),
             worktree_path: wt_with_dir_git.display().to_string(),
-            admin_dir_name: "adm-ok".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -462,7 +462,7 @@ fn task126_approval_bridge_enforces_writable_roots_and_strict_git_admin_names() 
                 repository_key: Some("bad".into()),
                 branch: "task/T-BR".into(),
                 worktree_path: bad_wt.display().to_string(),
-                admin_dir_name: "adm-ok".into(),
+                admin_dir_name: ".git".into(),
                 base_commit: "abc".into(),
                 pushed_head: None,
                 state: "active".into(),
@@ -918,4 +918,293 @@ fn task_row(key: &str, assignee: &str) -> org_proto::tasks::TaskView {
         "updated_by_kind": "employee"
     }))
     .unwrap()
+}
+
+#[test]
+fn task333_55_unanswered_approval_expires_denies_with_blocker_guidance_and_frees_turn_and_permit() {
+    let _ = org_platform::process::harden_self();
+    let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
+    let owner_id = office.owner_member_id().to_owned();
+    let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let (emp_id, conn_id) = hire_agent_with_runtime(
+        &office,
+        &owner_id,
+        &root_team_id,
+        "anthropic",
+        "claude",
+        "ada-exp",
+        "claude-sonnet-4-6",
+    );
+
+    let bin_dir = tempfile::tempdir().unwrap();
+    let capture_file = bin_dir.path().join("decision.jsonl");
+    let fake_claude = write_fake_cli(
+        bin_dir.path(),
+        "claude",
+        &format!(
+            r#"#!/bin/sh
+read init_line
+echo '{{"type":"control_response","response":{{"subtype":"success","request_id":"host-1","response":{{"agents":["ada-exp"],"current_permission_mode":"default","pid":1240,"version":"2.1.311"}}}}}}'
+read user_line
+echo '{{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000055","permissionMode":"default"}}'
+echo '{{"type":"control_request","request_id":"apr-exp-1","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"deploy-prod --force"}}}}}}'
+read decision_line
+printf '%s\n' "$decision_line" > "{}"
+echo '{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"Blocked task and notified owner after approval expired."}}]}}}}'
+echo '{{"type":"result","subtype":"success","is_error":false,"result":"Blocked task and notified owner after approval expired."}}'
+read keep_alive
+"#,
+            capture_file.display()
+        ),
+    );
+
+    let mut registry = RuntimeRegistry::production();
+    registry.register(
+        Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()),
+        Some(fake_claude),
+    );
+    let sock_dir = tempfile::tempdir().unwrap();
+    let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
+    cfg.runtimes = registry;
+    cfg.helper_dir = Some(bin_dir.path().to_path_buf());
+    cfg.approval_timeout = Duration::from_millis(250);
+    cfg.stall_timeout = Duration::from_secs(30);
+    let manager = SessionManager::new(Arc::clone(&office), cfg);
+
+    let hook_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let hook_hits_ref = Arc::clone(&hook_hits);
+    manager.set_approval_change_hook(Arc::new(move || {
+        hook_hits_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+
+    let active_permits = || {
+        office
+            .provider_quota_status(
+                &owner_id,
+                org_proto::providers::ProviderQuotaStatusParams {
+                    connection_id: Some(conn_id.clone()),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .active_permits
+            .len()
+    };
+
+    manager
+        .start_session(
+            &owner_id,
+            &MemberSessionStartParams {
+                command_id: new_uuid_v7(),
+                employee_id: emp_id.clone(),
+                instruction: Some("Deploy release".into()),
+                workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
+            },
+        )
+        .expect("session started");
+
+    // 1. Approval arrives, holds 1 provider permit, and fires hook.
+    let pending = wait_for_pending_approvals(&manager, &owner_id, 1);
+    assert_eq!(pending[0].approval_id, "apr-exp-1");
+    assert_eq!(
+        active_permits(),
+        1,
+        "provider permit is held while waiting for approval"
+    );
+
+    // 2. Without any owner answer, approval expires, agent receives deny + finishes turn,
+    //    session settles Idle, and the provider permit is freed.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let view = manager.inspect_session(&owner_id, Some(&emp_id)).unwrap();
+        if view.session.state == SessionState::Idle && active_permits() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let final_view = manager.inspect_session(&owner_id, Some(&emp_id)).unwrap();
+    assert_eq!(final_view.session.state, SessionState::Idle);
+    assert!(final_view.session.pending_approvals.is_empty());
+    assert_eq!(
+        final_view.session.last_reply.as_deref(),
+        Some("Blocked task and notified owner after approval expired.")
+    );
+    assert_eq!(
+        active_permits(),
+        0,
+        "provider permit must be released once expired-approval turn finishes"
+    );
+    assert!(
+        hook_hits.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+        "approval_change_hook must fire on arrival and expiry"
+    );
+
+    // 3. Answering an already-expired approval returns NotFound (doc-29 §7).
+    let late_err = manager
+        .decide_approval(&owner_id, &emp_id, "apr-exp-1", "allow_once", None)
+        .unwrap_err();
+    assert_eq!(late_err.code, org_proto::ErrorCode::NotFound);
+
+    // 4. Child process received Deny (stop_turn=false) naming the command + blocker/owner guidance.
+    let raw_decision = fs::read_to_string(&capture_file).expect("child captured control_response");
+    let decision_json: serde_json::Value = serde_json::from_str(raw_decision.trim()).unwrap();
+    let inner = &decision_json["response"]["response"];
+    assert_eq!(inner["behavior"].as_str(), Some("deny"));
+    assert_ne!(inner["interrupt"].as_bool(), Some(true));
+    let msg = inner["message"].as_str().unwrap_or("");
+    assert!(
+        msg.contains("Bash (`deploy-prod --force`)")
+            && msg.contains("expired")
+            && msg.contains("blocked")
+            && msg.contains("owner")
+            && msg.contains("needs no approval"),
+        "expiry denial message must instruct agent to block task with command and notify owner: {msg}"
+    );
+
+    // 5. Durable history recorded `approval_expired`.
+    let history_path = manager.store().history_path(&emp_id).unwrap();
+    let history_raw = fs::read_to_string(&history_path).unwrap();
+    let entries: Vec<serde_json::Value> = history_raw
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let exp = entries
+        .iter()
+        .find(|e| e.get("type").and_then(|v| v.as_str()) == Some("approval_expired"))
+        .expect("approval_expired history entry recorded");
+    assert_eq!(
+        exp.get("approval_id").and_then(|v| v.as_str()),
+        Some("apr-exp-1")
+    );
+    assert_eq!(exp.get("tool").and_then(|v| v.as_str()), Some("Bash"));
+    assert_eq!(
+        exp.get("reason").and_then(|v| v.as_str()),
+        Some("approval_expired")
+    );
+
+    manager.stop_all("test done");
+}
+
+#[test]
+fn task333_55_stall_after_approval_expiry_records_stall_reason_in_history_and_frees_permit() {
+    let _ = org_platform::process::harden_self();
+    let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
+    let owner_id = office.owner_member_id().to_owned();
+    let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let (emp_id, conn_id) = hire_agent_with_runtime(
+        &office,
+        &owner_id,
+        &root_team_id,
+        "anthropic",
+        "claude",
+        "ada-exp-stall",
+        "claude-sonnet-4-6",
+    );
+
+    let bin_dir = tempfile::tempdir().unwrap();
+    // Emits an approval request, reads the expired deny, then hangs silently so the stall
+    // watchdog must reap it and record the stall kill with reason in history.
+    let fake_claude = write_fake_cli(
+        bin_dir.path(),
+        "claude",
+        r#"#!/bin/sh
+read init_line
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"host-1","response":{"agents":["ada-exp-stall"],"current_permission_mode":"default","pid":1241,"version":"2.1.311"}}}'
+read user_line
+echo '{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000056","permissionMode":"default"}'
+echo '{"type":"control_request","request_id":"apr-stall-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"hang-forever"}}}'
+read decision_line
+exec sleep 30
+"#,
+    );
+
+    let mut registry = RuntimeRegistry::production();
+    registry.register(
+        Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()),
+        Some(fake_claude),
+    );
+    let sock_dir = tempfile::tempdir().unwrap();
+    let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
+    cfg.runtimes = registry;
+    cfg.helper_dir = Some(bin_dir.path().to_path_buf());
+    cfg.approval_timeout = Duration::from_millis(200);
+    cfg.stall_timeout = Duration::from_millis(300);
+    let manager = SessionManager::new(Arc::clone(&office), cfg);
+
+    let active_permits = || {
+        office
+            .provider_quota_status(
+                &owner_id,
+                org_proto::providers::ProviderQuotaStatusParams {
+                    connection_id: Some(conn_id.clone()),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .active_permits
+            .len()
+    };
+
+    manager
+        .start_session(
+            &owner_id,
+            &MemberSessionStartParams {
+                command_id: new_uuid_v7(),
+                employee_id: emp_id.clone(),
+                instruction: Some("Run hanging task".into()),
+                workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
+            },
+        )
+        .expect("session started");
+
+    // Wait for expiry + subsequent stall kill + permit release.
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+        let view = manager.inspect_session(&owner_id, Some(&emp_id)).unwrap();
+        if view.session.state == SessionState::Stopped && active_permits() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let view = manager.inspect_session(&owner_id, Some(&emp_id)).unwrap();
+    assert_eq!(view.session.state, SessionState::Stopped);
+    assert_eq!(view.session.consecutive_stalls, 1);
+    assert_eq!(active_permits(), 0, "stall reap releases provider permit");
+
+    let history_path = manager.store().history_path(&emp_id).unwrap();
+    let history_raw = fs::read_to_string(&history_path).unwrap();
+    let entries: Vec<serde_json::Value> = history_raw
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.get("type").and_then(|v| v.as_str()) == Some("approval_expired")),
+        "approval_expired must be recorded before stall kill"
+    );
+    let stalled = entries
+        .iter()
+        .find(|e| e.get("type").and_then(|v| v.as_str()) == Some("turn_stalled"))
+        .expect("turn_stalled history entry must be recorded on stall kill");
+    let reason = stalled
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .expect("turn_stalled history entry must include reason");
+    assert!(
+        reason.contains("turn stalled") && reason.contains("watchdog"),
+        "unexpected stall reason: {reason}"
+    );
+
+    manager.stop_all("test done");
 }
