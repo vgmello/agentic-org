@@ -3,7 +3,8 @@ export {
 	type InboxAction,
 	type InboxItem,
 	type InboxKind,
-	type InboxPerson
+	type InboxPerson,
+	type InboxWorkRef
 } from '$lib/platform/workspace/inbox-types';
 import type { QuestionAnswer } from '$lib/platform/http/ask-questions';
 
