@@ -2799,6 +2799,7 @@ fn plain_thread_replies_remain_conversation_messages_for_selectable_asks() {
                 body: "Could you clarify?".into(),
                 meta: Default::default(),
                 attachment_ids: Vec::new(),
+                also_in_channel: false,
             },
         )
         .unwrap();
