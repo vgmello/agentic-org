@@ -6,7 +6,10 @@
 //! again at import with the live vault secrets, sanitized, and fenced as untrusted data when it
 //! is delivered. Its body is never logged.
 
-use org_office::organization_family::records::BuiltinKey;
+use org_agent_runtime::carryover::{
+    ContextProjectionDelta, ContextProjectionPacket, ProjectionMode,
+};
+use org_office::organization_family::records::{BuiltinKey, Employee};
 use org_proto::conversation::{
     ConversationExportResult, ConversationImportResult, MemberConversationExportParams,
     MemberConversationImportParams, MAX_CARRYOVER_BYTES, MAX_CARRYOVER_PART_BYTES,
@@ -18,7 +21,7 @@ use org_redact::sanitize::sanitize_untrusted_body;
 use std::sync::Arc;
 
 use crate::credentials::rfc3339_now;
-use crate::recovery::{CarryoverProgress, CarryoverRecord};
+use crate::recovery::{CarryoverProgress, ContextProjectionRecord};
 
 use super::SessionManager;
 
@@ -166,14 +169,18 @@ impl SessionManager {
             MAX_CARRYOVER_BYTES,
         );
         let sender = self.turn_sender_attested(&employee, caller_id, hq_attested_owner);
-        let record = CarryoverRecord {
-            version: 1,
+        let packet = ContextProjectionPacket::from_manual_document(
+            document,
+            &org_context_projection::sha256_hex,
+        );
+        let bytes = packet.render_document().len() as u64;
+        let record = ContextProjectionRecord {
             employee_id: emp_id.to_owned(),
             imported_by_name: sender.name,
             imported_by_handle: sender.handle,
             imported_by_relation: sender.relation,
             imported_at: rfc3339_now(),
-            document,
+            packet,
         };
         self.store
             .carryover()
@@ -181,17 +188,71 @@ impl SessionManager {
             .map_err(|_| storage())?;
         Ok(ConversationImportResult {
             employee_id: emp_id.to_owned(),
-            bytes: record.document.len() as u64,
+            bytes,
             committed: true,
         })
     }
 
-    /// The pending carry-over of `emp_id`, its digest and delivered progress. A record that
-    /// cannot be read fails the start rather than lose it.
+    /// Deterministically projects `employee`'s prior transcript into a signed
+    /// [`ContextProjectionPacket`] v1 and stages it in the projection store for automatic delivery
+    /// across harness switches, subscription failovers, or refused native resumes (`TASK-433.2`).
+    ///
+    /// Never overwrites an explicit manual import, never invokes an LLM, and returns `Ok(None)`
+    /// cleanly when no prior transcript exists yet.
+    pub(super) fn stage_auto_projection(
+        &self,
+        employee: &Employee,
+        source_session_id: Option<&str>,
+        mode: ProjectionMode,
+        delta: Option<ContextProjectionDelta>,
+    ) -> Result<Option<(ContextProjectionRecord, String, CarryoverProgress)>, ApiError> {
+        let emp_id = employee.id.as_str();
+        if self.store.carryover().has_pending_manual_import(emp_id) {
+            return self.pending_carryover(emp_id);
+        }
+        let home = self.office.agent_private_home_path(emp_id);
+        let secrets = self.redaction_secrets()?;
+        let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
+        let Ok(Some(rendered)) = org_context_projection::export_context_projection(
+            &home,
+            &self.config.runtimes.transcript_parsers(),
+            source_session_id,
+            source_session_id,
+            mode,
+            "",
+            delta,
+            MAX_CARRYOVER_BYTES,
+            &refs,
+        ) else {
+            return Ok(None);
+        };
+        let record = ContextProjectionRecord {
+            employee_id: emp_id.to_owned(),
+            imported_by_name: "Office Supervisor".to_owned(),
+            imported_by_handle: None,
+            imported_by_relation: "office_supervisor".to_owned(),
+            imported_at: rfc3339_now(),
+            packet: rendered.packet,
+        };
+        // Chief of Staff serves isolated per-caller partitions (`TASK-80.1`); never persist a
+        // caller's projected conversation to the unpartitioned `carryover.v1.json` store where an
+        // aborted launch or partition reset could expose it to another caller or partition.
+        if employee.builtin_key == Some(BuiltinKey::ChiefOfStaff) {
+            let ephemeral_id = format!("ephemeral-auto:{}", rendered.digest);
+            return Ok(Some((record, ephemeral_id, CarryoverProgress::default())));
+        }
+        if self.store.carryover().write_carryover(&record).is_err() {
+            return Ok(None);
+        }
+        self.pending_carryover(emp_id)
+    }
+
+    /// The pending projection of `emp_id`, its generation identity and delivered progress. A
+    /// record that cannot be read fails the start rather than lose it.
     pub(super) fn pending_carryover(
         &self,
         emp_id: &str,
-    ) -> Result<Option<(CarryoverRecord, String, CarryoverProgress)>, ApiError> {
+    ) -> Result<Option<(ContextProjectionRecord, String, CarryoverProgress)>, ApiError> {
         self.store
             .carryover()
             .pending_carryover(emp_id)

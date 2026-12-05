@@ -225,8 +225,13 @@ fn handle_start_failed(
         } else {
             format!("{RESUME_FALLBACK_NOTICE}\n\n{objective}")
         };
+        let failed_rsid = state
+            .runtime_session_id
+            .clone()
+            .or_else(|| ctx.requested_resume_session_id.clone());
         loop_state.failover_pending = Some(super::build_stale_failover_request(
             ctx,
+            failed_rsid,
             objective,
             attachment_ids,
             "resume_failed",
@@ -284,6 +289,8 @@ pub(super) fn handle_event(
                     .map(|runtime_id| crate::recovery::SessionAffinityEntry {
                         runtime_session_id: id.clone(),
                         runtime_id,
+                        connection_id: ctx.connection_id.clone(),
+                        auth_mode: ctx.auth_mode,
                         workspace: state.workspace_spec.clone(),
                         spec_hash: state.spec_hash.clone(),
                         recorded_at: rfc3339_now(),
@@ -371,8 +378,12 @@ pub(super) fn handle_event(
         SessionEvent::TurnEnded {
             outcome, errors, ..
         } => {
-            let cleared = handle_turn_ended(&mut state, loop_state, ctx, outcome, errors);
+            let (cleared, post_side_effect_blocked) =
+                handle_turn_ended(&mut state, loop_state, ctx, outcome, errors);
             drop(state);
+            if let Some(blocked) = post_side_effect_blocked {
+                record_post_side_effect_failover_blocked(ctx, blocked);
+            }
             if cleared {
                 notify_approval_changed(ctx);
             }
@@ -513,13 +524,22 @@ pub(super) fn handle_tool_or_approval_event(
     (None, false)
 }
 
+pub(super) struct PostSideEffectBlocked {
+    pub(super) reason: &'static str,
+    pub(super) connection_id: String,
+    pub(super) rate_limit_resets_at: Option<String>,
+    pub(super) accepted_commands_count: usize,
+    pub(super) had_external_effect: bool,
+    pub(super) recovery_reason: String,
+}
+
 pub(super) fn handle_turn_ended(
     state: &mut SessionRuntimeState,
     loop_state: &mut PumpLoopState,
     ctx: &PumpContext,
     outcome: &org_agent_runtime::TurnOutcome,
     errors: &[String],
-) -> bool {
+) -> (bool, Option<PostSideEffectBlocked>) {
     // Immediately purge every ephemeral turn-scoped `0400` attachment file staged for this turn
     // (including any mid-turn deliveries) as soon as the turn finishes (`TASK-98.3` AC #3).
     purge_active_turn_attachments(ctx, loop_state);
@@ -550,9 +570,12 @@ pub(super) fn handle_turn_ended(
         crate::turn_attachments::MAX_DOC_STAGING_BYTES_PER_TURN;
     loop_state.current_turn_remaining_attachment_slots =
         crate::turn_attachments::MAX_ATTACHMENTS_PER_TURN;
-    let failover_blocked_recovery = !interrupted
-        && !retried_text_only
-        && evaluate_turn_failover(state, loop_state, ctx, outcome, errors);
+    let post_side_effect_blocked = if !interrupted && !retried_text_only {
+        evaluate_turn_failover(state, loop_state, ctx, outcome, errors)
+    } else {
+        None
+    };
+    let failover_blocked_recovery = post_side_effect_blocked.is_some();
     if let Some((digest, progress, last)) = loop_state.in_flight_carryover.take() {
         if !interrupted
             && !retried_text_only
@@ -594,13 +617,16 @@ pub(super) fn handle_turn_ended(
     }
     // A turn queued behind this one keeps the session busy until it is dispatched.
     state.settle_idle();
+    let recovery_reason = post_side_effect_blocked
+        .as_ref()
+        .map(|b| b.recovery_reason.clone());
     persist_turn_update(ctx, |rec| {
         rec.active = false;
         rec.consecutive_stalls = 0;
         rec.wakes.clear();
-        if failover_blocked_recovery {
+        if let Some(reason) = recovery_reason {
             rec.recovery_required = true;
-            rec.recovery_reason = Some("failover blocked after side effects".to_owned());
+            rec.recovery_reason = Some(reason);
         }
         let mem_cmds: Vec<String> = ctx
             .bindings
@@ -612,7 +638,7 @@ pub(super) fn handle_turn_ended(
             rec.accepted_commands = mem_cmds;
         }
     });
-    cleared_approvals
+    (cleared_approvals, post_side_effect_blocked)
 }
 
 /// Maps a finished turn to a pool failover reason (`doc-88` §7). A turn that completed without
@@ -653,10 +679,10 @@ pub(super) fn evaluate_turn_failover(
     ctx: &PumpContext,
     outcome: &org_agent_runtime::TurnOutcome,
     errors: &[String],
-) -> bool {
+) -> Option<PostSideEffectBlocked> {
     let turn_cmds = ctx.bindings.accepted_commands(&ctx.employee_id).len();
-    let has_effects =
-        loop_state.had_external_effect || turn_cmds > loop_state.accepted_commands_baseline;
+    let accepted_commands_count = turn_cmds.saturating_sub(loop_state.accepted_commands_baseline);
+    let has_effects = loop_state.had_external_effect || accepted_commands_count > 0;
     let Some(reason) = classify_turn_failover_reason(
         ctx.runtime.as_ref(),
         outcome,
@@ -668,17 +694,26 @@ pub(super) fn evaluate_turn_failover(
         if matches!(outcome, org_agent_runtime::TurnOutcome::Completed) {
             loop_state.oauth_refresh_attempted = false;
         }
-        return false;
+        return None;
     };
-    let Some(conn_id) = ctx.connection_id.as_ref() else {
-        return false;
-    };
+    let conn_id = ctx.connection_id.as_ref()?;
     if has_effects {
+        let recovery_reason = format!(
+            "failover blocked after side effects ({reason}) on connection `{conn_id}` (accepted_commands={accepted_commands_count}, external_effect={}); inspect workspace/state before resuming or re-running without blindly replaying mutating turns",
+            loop_state.had_external_effect
+        );
         state.state = SessionState::RecoveryRequired;
         state.recovery_required = true;
-        state.last_error = Some(format!("failover blocked after side effects ({reason})"));
+        state.last_error = Some(recovery_reason.clone());
         loop_state.stop_requested = true;
-        return true;
+        return Some(PostSideEffectBlocked {
+            reason,
+            connection_id: conn_id.clone(),
+            rate_limit_resets_at: loop_state.rate_limit_resets_at.clone(),
+            accepted_commands_count,
+            had_external_effect: loop_state.had_external_effect,
+            recovery_reason,
+        });
     }
     let mut tried = ctx.tried_connections.clone();
     if !tried.contains(conn_id) {
@@ -709,10 +744,17 @@ pub(super) fn evaluate_turn_failover(
         attachment_ids.extend(queued_atts);
     }
     let attachment_ids = dedup_attachment_ids(attachment_ids);
+    let failed_runtime_session_id = state
+        .runtime_session_id
+        .clone()
+        .or_else(|| ctx.requested_resume_session_id.clone());
     loop_state.failover_pending = Some(FailoverRequest {
         employee_id: ctx.employee_id.clone(),
         failed_run_id: ctx.run_id.clone(),
+        failed_runtime_id: ctx.runtime.id().as_str().to_owned(),
+        failed_runtime_session_id,
         failed_connection_id: conn_id.clone(),
+        failed_auth_mode: ctx.auth_mode,
         objective,
         attachment_ids,
         workspace: ctx.workspace.clone(),
@@ -727,7 +769,7 @@ pub(super) fn evaluate_turn_failover(
         turn_override: ctx.turn_override.clone(),
     });
     loop_state.stop_requested = true;
-    false
+    None
 }
 
 /// When a turn that carried protocol-level images fails BEFORE any side effect because the
@@ -785,6 +827,34 @@ fn maybe_retry_image_rejection_text_only(
     });
     let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
     true
+}
+
+/// Runs unlocked post-turn rate-limit cooldown and structured audit logging when mid-turn
+/// failover was blocked because the turn had already produced side effects.
+fn record_post_side_effect_failover_blocked(ctx: &PumpContext, blocked: PostSideEffectBlocked) {
+    if matches!(blocked.reason, "rate_limited" | "quota_exhausted") {
+        if let Some(cb) = ctx.hooks.on_rate_limit.as_ref() {
+            cb(
+                &blocked.connection_id,
+                blocked.rate_limit_resets_at.as_deref(),
+            );
+        }
+    }
+    let tokens = ctx.bindings.active_tokens();
+    let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let _ = ctx.store.append_history(
+        &ctx.employee_id,
+        &serde_json::json!({
+            "type": "post_side_effect_failover_blocked",
+            "reason": blocked.reason,
+            "failed_connection_id": blocked.connection_id,
+            "rate_limit_resets_at": blocked.rate_limit_resets_at,
+            "accepted_commands_count": blocked.accepted_commands_count,
+            "had_external_effect": blocked.had_external_effect,
+            "at": rfc3339_now(),
+        }),
+        &refs,
+    );
 }
 
 /// Prefixed to the relaunched input when a saved conversation could not be resumed.

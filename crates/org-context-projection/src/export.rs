@@ -7,10 +7,14 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use org_agent_runtime::carryover::render_carryover;
+use org_agent_runtime::carryover::{
+    project_transcript, ContextProjectionDelta, ContextProjectionPacket, ProjectionBuildRequest,
+    ProjectionMode,
+};
 use org_agent_runtime::transcript::TranscriptParser;
 use org_proto::conversation::{ConversationExportResult, MAX_CARRYOVER_PART_BYTES};
 use org_proto::sessions::TranscriptFormat;
+use org_redact::sanitize::sanitize_untrusted_body;
 
 use super::discover::{discover_sessions, read_tail_utf8};
 use super::{find_parser, format_from_id, select_session};
@@ -60,6 +64,7 @@ impl ExportSnapshotCache {
 /// session still writing its transcript cannot change the document between parts.
 #[derive(Debug)]
 pub struct RenderedConversation {
+    pub packet: ContextProjectionPacket,
     pub document: String,
     /// SHA-256 of `document`, lowercase hex.
     pub digest: String,
@@ -68,13 +73,20 @@ pub struct RenderedConversation {
     pub format: TranscriptFormat,
 }
 
-/// Renders an agent's conversation within `budget` bytes, or `None` when the agent has no
-/// readable transcript.
-pub fn render_agent_conversation(
+/// Projects an agent's persisted transcript deterministically into a signed
+/// [`ContextProjectionPacket`] v1 within `budget` bytes with zero LLM calls (`ADR-0048`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "projection export coordinates home, parsers, target session, mode, objective, delta, budget, and live secrets"
+)]
+pub fn export_context_projection(
     private_home: &Path,
     runtimes: &[&dyn TranscriptParser],
     requested_session_id: Option<&str>,
     live_runtime_session_id: Option<&str>,
+    projection_mode: ProjectionMode,
+    objective: &str,
+    delta: Option<ContextProjectionDelta>,
     budget: usize,
     active_secrets: &[&str],
 ) -> io::Result<Option<RenderedConversation>> {
@@ -92,15 +104,52 @@ pub fn render_agent_conversation(
     };
     let raw = read_tail_utf8(&target.path, &canon_home, MAX_EXPORT_READ_BYTES)?;
     let parsed = parser.parse(&raw);
-    let redact = |text: &str| crate::redact::redact_text(text, active_secrets);
-    let carryover = render_carryover(&parsed, parser, budget, &redact);
+    let redact = |text: &str| {
+        sanitize_untrusted_body(&crate::redact::redact_text(text, active_secrets), budget)
+    };
+    let req = ProjectionBuildRequest {
+        source_runtime: target.format_id,
+        source_session_id: Some(target.session_id.as_str()),
+        projection_mode,
+        objective,
+        delta,
+        budget,
+    };
+    let projected = project_transcript(&parsed, parser, &req, &redact, &sha256_hex);
+    if projected.packet.is_empty() {
+        return Ok(None);
+    }
     Ok(Some(RenderedConversation {
-        digest: sha256_hex(carryover.text.as_bytes()),
-        document: carryover.text,
-        turns: carryover.turns,
-        dropped_turns: carryover.dropped,
+        digest: sha256_hex(projected.document.as_bytes()),
+        packet: projected.packet,
+        document: projected.document,
+        turns: projected.turns,
+        dropped_turns: projected.dropped,
         format: format_from_id(&parsed.format_id),
     }))
+}
+
+/// Renders an agent's conversation within `budget` bytes, or `None` when the agent has no
+/// readable transcript.
+pub fn render_agent_conversation(
+    private_home: &Path,
+    runtimes: &[&dyn TranscriptParser],
+    requested_session_id: Option<&str>,
+    live_runtime_session_id: Option<&str>,
+    budget: usize,
+    active_secrets: &[&str],
+) -> io::Result<Option<RenderedConversation>> {
+    export_context_projection(
+        private_home,
+        runtimes,
+        requested_session_id,
+        live_runtime_session_id,
+        ProjectionMode::ManualImport,
+        "",
+        None,
+        budget,
+        active_secrets,
+    )
 }
 
 impl RenderedConversation {
@@ -130,7 +179,7 @@ impl RenderedConversation {
     }
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     ring::digest::digest(&ring::digest::SHA256, bytes)
         .as_ref()
@@ -146,8 +195,11 @@ mod snapshot_cache_tests {
     use super::*;
 
     fn rendered(digest: &str) -> Arc<RenderedConversation> {
+        let document = format!("doc-{digest}");
+        let packet = ContextProjectionPacket::from_manual_document(document.clone(), &sha256_hex);
         Arc::new(RenderedConversation {
-            document: format!("doc-{digest}"),
+            packet,
+            document,
             digest: digest.to_owned(),
             turns: 1,
             dropped_turns: 0,
@@ -168,5 +220,115 @@ mod snapshot_cache_tests {
         assert!(cache.get("emp-b", "d4").is_none());
         cache.remove("emp-a", "d4");
         assert!(cache.get("emp-a", "d4").is_none());
+    }
+
+    #[test]
+    fn export_context_projection_strips_tools_and_thinking_redacts_secrets_and_signs_packet() {
+        struct MockParser;
+        impl TranscriptParser for MockParser {
+            fn format_id(&self) -> &'static str {
+                "codex"
+            }
+            fn discovery_layout(&self) -> org_agent_runtime::transcript::TranscriptDiscoveryLayout {
+                org_agent_runtime::transcript::TranscriptDiscoveryLayout::RecursiveJsonl {
+                    search_roots: &[".codex/sessions"],
+                    skip_parent_dir: None,
+                    subagents_subdir: None,
+                    subagent_stem_prefix: None,
+                }
+            }
+            fn parse(&self, _raw: &str) -> org_agent_runtime::transcript::ParsedTranscript {
+                use org_agent_runtime::transcript::{base_entry, TranscriptEntryKind};
+                org_agent_runtime::transcript::ParsedTranscript {
+                    format_id: "codex".into(),
+                    entries: vec![
+                        base_entry(
+                            "u1".into(),
+                            1,
+                            TranscriptEntryKind::UserMessage,
+                            None,
+                            Some("user"),
+                            Some("Deploy with token sk-live-secret-9999 please".into()),
+                        ),
+                        base_entry(
+                            "t1".into(),
+                            2,
+                            TranscriptEntryKind::ToolCall,
+                            Some("Bash".into()),
+                            Some("assistant"),
+                            Some("TOOL_CALL_PAYLOAD".into()),
+                        ),
+                        base_entry(
+                            "to1".into(),
+                            3,
+                            TranscriptEntryKind::ToolResult,
+                            Some("Bash".into()),
+                            Some("tool"),
+                            Some("TOOL_RESULT_PAYLOAD".into()),
+                        ),
+                        base_entry(
+                            "th1".into(),
+                            4,
+                            TranscriptEntryKind::Thinking,
+                            None,
+                            Some("assistant"),
+                            Some("INTERNAL_THINKING_PAYLOAD".into()),
+                        ),
+                        base_entry(
+                            "a1".into(),
+                            5,
+                            TranscriptEntryKind::AssistantMessage,
+                            None,
+                            Some("assistant"),
+                            Some("Done with token sk-live-secret-9999".into()),
+                        ),
+                    ],
+                    files: Vec::new(),
+                    usage: Default::default(),
+                }
+            }
+        }
+
+        let home = tempfile::tempdir().unwrap();
+        let sessions_dir = home.path().join(".codex/sessions");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        std::fs::write(sessions_dir.join("sess-cross-1.jsonl"), "{}\n").unwrap();
+
+        let parser = MockParser;
+        let rendered = export_context_projection(
+            home.path(),
+            &[&parser],
+            Some("sess-cross-1"),
+            Some("sess-cross-1"),
+            ProjectionMode::CrossHarnessSwitch,
+            "Continue task on target harness",
+            Some(ContextProjectionDelta {
+                summary: "delta-note".into(),
+                provenance: "airlock:ev-1".into(),
+            }),
+            64 * 1024,
+            &["sk-live-secret-9999"],
+        )
+        .unwrap()
+        .expect("projection must be exported");
+
+        assert!(rendered.packet.validate(&sha256_hex).is_ok());
+        assert_eq!(rendered.packet.source_runtime, "codex");
+        assert_eq!(
+            rendered.packet.source_session_id.as_deref(),
+            Some("sess-cross-1")
+        );
+        assert_eq!(
+            rendered.packet.projection_mode,
+            ProjectionMode::CrossHarnessSwitch
+        );
+        assert_eq!(rendered.turns, 2);
+        assert!(!rendered.document.contains("sk-live-secret-9999"));
+        assert!(!rendered.document.contains("TOOL_CALL_PAYLOAD"));
+        assert!(!rendered.document.contains("TOOL_RESULT_PAYLOAD"));
+        assert!(!rendered.document.contains("INTERNAL_THINKING_PAYLOAD"));
+        assert!(rendered.document.contains("Deploy with token"));
+        assert!(rendered.document.contains("Done with token"));
+        assert!(rendered.document.contains("delta-note"));
     }
 }

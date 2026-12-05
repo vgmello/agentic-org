@@ -17,8 +17,9 @@ mod transcript;
 use org_agent_runtime::transcript::TranscriptParser;
 use org_agent_runtime::{
     AgentRuntime, Capabilities, CostBasis, ImageInputMode, LaunchContext, LaunchPlan,
-    MidTurnDelivery, OperatorRulesLayout, PlanError, Probe, ProbeContext, ProbeOutput, ProbeResult,
-    ProbeRun, RuntimeHostProfile, RuntimeId, Session, SessionSpec, UsageScope, VersionRange,
+    MidTurnDelivery, NativeResumeScope, OperatorRulesLayout, PlanError, Probe, ProbeContext,
+    ProbeOutput, ProbeResult, ProbeRun, RuntimeHostProfile, RuntimeId, Session, SessionSpec,
+    UsageScope, VersionRange,
 };
 
 pub use crate::plan::{OPERATOR_RULES_DIR, OPERATOR_RULES_FILE_NAME};
@@ -59,6 +60,7 @@ impl AgentRuntime for CodexRuntime {
             unsolicited_turns: false,
             session_id_known_up_front: false,
             resume_ignores_cwd: false,
+            native_resume_scope: NativeResumeScope::SameHarnessApiKey,
             resume_applies_instructions: true,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: true,

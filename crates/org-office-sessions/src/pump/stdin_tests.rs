@@ -196,14 +196,16 @@ fn a_line_larger_than_the_pipe_reaches_a_slow_reader_whole_before_it_is_marked_d
 fn a_carryover_whose_opening_turn_fails_to_write_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::recovery::SessionStore::new(dir.path(), "office-1");
-    let record = crate::recovery::CarryoverRecord {
-        version: 1,
+    let record = crate::recovery::ContextProjectionRecord {
         employee_id: "emp-1".into(),
         imported_by_name: "Owner".into(),
         imported_by_handle: None,
         imported_by_relation: "owner".into(),
         imported_at: "2026-12-03T00:00:00Z".into(),
-        document: "earlier conversation".into(),
+        packet: org_agent_runtime::carryover::ContextProjectionPacket::from_manual_document(
+            "earlier conversation".into(),
+            &org_context_projection::sha256_hex,
+        ),
     };
     store.carryover().write_carryover(&record).unwrap();
     // The runtime closes its stdin without reading, so the opening turn's write fails.

@@ -313,6 +313,8 @@ pub(crate) struct PumpContext {
     pub runtime: Arc<dyn org_agent_runtime::AgentRuntime>,
     pub supports_mid_turn: bool,
     pub connection_id: Option<String>,
+    pub auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
+    pub requested_resume_session_id: Option<String>,
     pub active_permit: Arc<Mutex<Option<(String, u64)>>>,
     pub workspace: Option<String>,
     pub task_ref: Option<String>,
