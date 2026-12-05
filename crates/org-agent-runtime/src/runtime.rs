@@ -29,6 +29,15 @@ pub struct RuntimeHostProfile {
     /// Whether this runtime requires host-local OAuth token injection and reactive refresh for
     /// `subscription_cli` routes (e.g. Claude Code `CLAUDE_CODE_OAUTH_TOKEN`).
     pub uses_host_oauth_token_injection: bool,
+    /// Whether host-subscription auth isolates this runtime's config directory inside the
+    /// agent's private home (`<agent_home>/<host_config_subdir>/`) by staging private copies of
+    /// `config_credential_files` from host `$HOME/<host_config_subdir>/` instead of pointing
+    /// `LaunchContext::config_dir` at the shared host config directory (`TASK-456`).
+    ///
+    /// When `true`, host `$HOME/<host_config_subdir>/**` remains fully denied in the session
+    /// sandbox and policy, transcripts and mutable runtime state stay strictly under the agent's
+    /// private home, and staged private credential files remain read-denied to agent tools.
+    pub isolates_host_config_in_private_home: bool,
     /// Whether this runtime uses mount-mask sandboxing (such as Linux `bwrap`) when OS
     /// Unix-socket path filtering is unavailable, requiring absent-path deny pruning and sibling
     /// directory masks.

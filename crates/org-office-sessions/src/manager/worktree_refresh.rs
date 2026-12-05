@@ -31,7 +31,7 @@ use crate::wake::{PendingWakeItem, WakeKind};
 use super::environment::resolve_workspace;
 use super::sandbox_runner::{SandboxPlan, SandboxPrepareContext};
 use super::spec::{
-    build_launch_context, build_session_spec, canonical_or_spec,
+    active_host_config_subdir, build_launch_context, build_session_spec, canonical_or_spec,
     effective_approval_writable_roots_from, ModelChoice,
 };
 use super::SessionManager;
@@ -339,14 +339,9 @@ impl SessionManager {
         let fresh_plan = adapter
             .as_deref()
             .and_then(|rt| self.prepare_fresh_sandbox_plan(employee_id, snap.sandbox_enabled, rt));
-        let active_host_config_subdir = snap
-            .allow_host_auth
-            .then(|| {
-                adapter
-                    .as_deref()
-                    .and_then(|rt| rt.host_profile().host_config_subdir)
-            })
-            .flatten();
+        let active_host_config_subdir = adapter
+            .as_deref()
+            .and_then(|rt| active_host_config_subdir(rt.host_profile(), snap.allow_host_auth));
         let effective_preset = PermissionPreset::effective_for(employee.builtin_key, snap.preset);
         let Ok(mut preset_cfg) = self.build_employee_preset_cfg_for_runtime(
             employee_id,
@@ -495,14 +490,31 @@ impl SessionManager {
             .runtimes
             .resolve_binary(input.adapter, None)
             .unwrap_or_else(|_| PathBuf::from("/usr/bin/env"));
+        let config_dir = if host_profile.isolates_host_config_in_private_home {
+            input
+                .allow_host_auth
+                .then_some(host_profile.host_config_subdir)
+                .flatten()
+                .and_then(|sub| {
+                    let candidate = input.home.join(sub);
+                    std::fs::symlink_metadata(&candidate)
+                        .is_ok_and(|m| m.file_type().is_dir())
+                        .then(|| canonical_or_spec(&candidate).ok())
+                        .flatten()
+                })
+        } else {
+            crate::host_auth::host_config_dir_for(
+                host_profile.host_config_subdir,
+                input.allow_host_auth,
+            )
+        };
         let Ok(ctx) = build_launch_context(
             binary,
             input.runtime_dir,
             input.tmpdir,
             input.session_id,
             None,
-            host_profile.host_config_subdir,
-            input.allow_host_auth,
+            config_dir,
         ) else {
             return false;
         };

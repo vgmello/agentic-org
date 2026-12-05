@@ -60,6 +60,7 @@ mod carryover;
 mod chief_of_staff;
 mod chief_of_staff_partitions;
 mod codex_bwrap;
+mod codex_private_home;
 mod context_projection;
 mod effort;
 mod enrollment;

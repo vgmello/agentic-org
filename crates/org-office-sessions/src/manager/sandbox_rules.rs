@@ -371,7 +371,7 @@ pub(super) fn append_runtime_credential_denies(
     append_runtime_credential_denies_for_home(runtimes, &home, active_host_config_subdir, out);
 }
 
-pub(super) fn append_runtime_credential_denies_for_home(
+pub(crate) fn append_runtime_credential_denies_for_home(
     runtimes: &crate::runtime_registry::RuntimeRegistry,
     home: &Path,
     active_host_config_subdir: Option<&str>,
@@ -392,7 +392,9 @@ pub(super) fn append_runtime_credential_denies_for_home(
                 None,
                 out,
             );
-            if active_host_config_subdir != Some(subdir) {
+            if profile.isolates_host_config_in_private_home
+                || active_host_config_subdir != Some(subdir)
+            {
                 push_dir_glob_pattern(out, &home.join(subdir));
             }
         }
@@ -402,6 +404,36 @@ pub(super) fn append_runtime_credential_denies_for_home(
             active_host_config_subdir,
             out,
         );
+    }
+}
+
+/// Denies staged private-home credential files (e.g. `<agent_home>/.codex/auth.json`) for every
+/// runtime that isolates host config inside the agent's private home (`TASK-456`), so neither the
+/// runtime's own tools nor another runtime after a switch can read or overwrite them.
+pub(crate) fn append_private_runtime_credential_denies(
+    runtimes: &crate::runtime_registry::RuntimeRegistry,
+    agent_home: &Path,
+    out: &mut Vec<PathPattern>,
+) {
+    if !agent_home.is_absolute() {
+        return;
+    }
+    for adapter in runtimes.adapters() {
+        let profile = adapter.host_profile();
+        if !profile.isolates_host_config_in_private_home {
+            continue;
+        }
+        if let Some(subdir) = profile
+            .host_config_subdir
+            .filter(|s| is_plain_relative_path(s))
+        {
+            push_relative_credential_denies(
+                &agent_home.join(subdir),
+                profile.config_credential_files,
+                None,
+                out,
+            );
+        }
     }
 }
 

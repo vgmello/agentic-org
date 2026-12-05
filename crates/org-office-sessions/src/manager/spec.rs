@@ -75,14 +75,87 @@ pub(super) fn compute_launch_spec_hash(
     Ok(hash)
 }
 
+/// Host-home config subdir exempted from broad directory denial during this session launch.
+///
+/// Runtimes with `isolates_host_config_in_private_home` (e.g. Codex) stage their own private
+/// `<agent_home>/<subdir>` instead of mounting host `$HOME/<subdir>`, so host `$HOME/<subdir>/**`
+/// stays unconditionally denied (`TASK-456`).
+pub(crate) fn active_host_config_subdir(
+    host_profile: org_agent_runtime::RuntimeHostProfile,
+    allow_host_auth: bool,
+) -> Option<&'static str> {
+    (allow_host_auth && !host_profile.isolates_host_config_in_private_home)
+        .then_some(host_profile.host_config_subdir)
+        .flatten()
+}
+
+/// Resolves `LaunchContext::config_dir` for a session launch and cleans up stale private-home
+/// staged host credentials belonging to inactive or other isolated runtimes (`TASK-456`).
+pub(crate) fn resolve_launch_config_dir_with_home(
+    runtimes: &crate::runtime_registry::RuntimeRegistry,
+    host_profile: org_agent_runtime::RuntimeHostProfile,
+    agent_home: &Path,
+    host_home: Option<&Path>,
+    allow_host_auth: bool,
+) -> Result<Option<SpecPath>, ApiError> {
+    let active_isolated_subdir = (allow_host_auth
+        && host_profile.isolates_host_config_in_private_home)
+        .then_some(host_profile.host_config_subdir)
+        .flatten();
+    for adapter in runtimes.adapters() {
+        let other = adapter.host_profile();
+        if !other.isolates_host_config_in_private_home {
+            continue;
+        }
+        let Some(subdir) = other.host_config_subdir else {
+            continue;
+        };
+        if active_isolated_subdir == Some(subdir) {
+            continue;
+        }
+        crate::host_auth::cleanup_isolated_private_credentials(
+            agent_home,
+            subdir,
+            other.config_credential_files,
+        )
+        .map_err(|_| {
+            ApiError::new(
+                ErrorCode::StorageError,
+                "failed to verify isolated private runtime config directory",
+            )
+        })?;
+    }
+    if host_profile.isolates_host_config_in_private_home {
+        let Some(subdir) = host_profile.host_config_subdir else {
+            return Ok(None);
+        };
+        return crate::host_auth::prepare_isolated_private_config_dir(
+            agent_home,
+            host_home,
+            subdir,
+            host_profile.config_credential_files,
+            allow_host_auth,
+        )
+        .map_err(|_| {
+            ApiError::new(
+                ErrorCode::StorageError,
+                "failed to prepare isolated private runtime config directory",
+            )
+        });
+    }
+    Ok(crate::host_auth::host_config_dir_for(
+        host_profile.host_config_subdir,
+        allow_host_auth,
+    ))
+}
+
 pub(super) fn build_launch_context(
     runtime_path: PathBuf,
     runtime_dir: &Path,
     tmpdir: &Path,
     session_id: &str,
     resume_runtime_session_id: Option<&str>,
-    host_config_subdir: Option<&str>,
-    allow_host_auth: bool,
+    config_dir: Option<SpecPath>,
 ) -> Result<LaunchContext, ApiError> {
     let resume = resume_runtime_session_id.and_then(|raw| SessionId::try_from(raw).ok());
     // Claude Code (`--session-id`), Codex, and Agy accept canonical lowercase UUIDs;
@@ -100,7 +173,7 @@ pub(super) fn build_launch_context(
         office_env_names: office_env_names(),
         new_session_id,
         resume,
-        config_dir: crate::host_auth::host_config_dir_for(host_config_subdir, allow_host_auth),
+        config_dir,
     })
 }
 
@@ -393,9 +466,18 @@ impl super::SessionManager {
             admitted.auth_mode,
             host_profile.uses_host_oauth_token_injection,
         );
-        let active_host_config_subdir = allow_host_auth
-            .then_some(host_profile.host_config_subdir)
-            .flatten();
+        // Stage or clean private-home isolated config dirs BEFORE `assemble_launch_spec` so
+        // Linux `bwrap` deny pruning sees the exact on-disk presence of private credential files
+        // (`TASK-456`).
+        let host_home = std::env::var_os("HOME").map(PathBuf::from);
+        let config_dir = resolve_launch_config_dir_with_home(
+            &self.config.runtimes,
+            host_profile,
+            &workspace.home,
+            host_home.as_deref(),
+            allow_host_auth,
+        )?;
+        let active_host_config_subdir = active_host_config_subdir(host_profile, allow_host_auth);
         let dirs = self.prepare_launch_runtime_dirs(
             employee,
             admitted.preset,
@@ -451,8 +533,7 @@ impl super::SessionManager {
             &dirs.tmpdir,
             &session_id,
             resume_plan.effective_resume.as_deref(),
-            host_profile.host_config_subdir,
-            allow_host_auth,
+            config_dir,
         )?;
         let (mut plan, session) = admitted
             .adapter

@@ -10,6 +10,7 @@ use org_office::organization_family::records::ProviderAuthMode;
 use zeroize::Zeroizing;
 
 mod detect;
+mod isolated_config;
 #[cfg(test)]
 mod tests;
 mod token;
@@ -17,6 +18,10 @@ mod token;
 pub use detect::{
     detect_installed_runtimes, detect_installed_runtimes_from, require_installed_runtime,
     DetectedRuntime,
+};
+pub use isolated_config::{
+    cleanup_isolated_private_credentials, prepare_isolated_private_config_dir,
+    prepare_isolated_private_config_dir_from_env,
 };
 
 use crate::credentials::{

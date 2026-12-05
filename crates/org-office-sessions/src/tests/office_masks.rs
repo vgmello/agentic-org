@@ -219,10 +219,13 @@ fn unexpected_entries_beside_agents_are_masked_and_a_one_file_store_is_masked_ex
     );
     assert!(!denied.iter().any(|d| d == "/**" || d == "/"), "{denied:?}");
     let own = office_local.join("agents").join(&me);
+    // Nothing under the agent's own folder is masked except staged private runtime credentials
+    // (`home/.codex/auth.json`, `TASK-456`).
+    let own_codex_auth = own.join("home/.codex/auth.json").display().to_string();
     assert!(
         !denied
             .iter()
-            .any(|d| d.starts_with(&own.display().to_string())),
+            .any(|d| d.starts_with(&own.display().to_string()) && d != &own_codex_auth),
         "{denied:?}"
     );
 }

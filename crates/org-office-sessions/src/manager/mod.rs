@@ -104,6 +104,10 @@ pub(crate) use rust_toolchain::{
     append_rust_toolchain_env, host_rust_dir_env_from, RustToolchainEnvInput,
 };
 #[cfg(test)]
+pub(crate) use sandbox_rules::{
+    append_private_runtime_credential_denies, append_runtime_credential_denies_for_home,
+};
+#[cfg(test)]
 pub(crate) use sandbox_runner::{
     enforce_bwrap_sibling_isolation_for_test as enforce_bwrap_sibling_isolation,
     ensure_bwrap_deny_dirs,
@@ -116,6 +120,8 @@ pub use sandbox_runner::{
 pub(crate) use sessions_api::autonomous_resume;
 #[cfg(test)]
 pub(crate) use spec::effective_approval_writable_roots_from;
+#[cfg(test)]
+pub(crate) use spec::{active_host_config_subdir, resolve_launch_config_dir_with_home};
 #[cfg(test)]
 pub(crate) use spec::{build_session_spec, ModelChoice};
 #[cfg(test)]

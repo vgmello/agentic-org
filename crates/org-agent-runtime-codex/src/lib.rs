@@ -123,6 +123,7 @@ impl AgentRuntime for CodexRuntime {
             config_credential_files: &["auth.json"],
             host_credential_files: &[],
             uses_host_oauth_token_injection: false,
+            isolates_host_config_in_private_home: true,
             uses_mount_mask_sandbox: true,
             keeps_allow_on_mount_mask_prune: true,
             needs_explicit_sandbox_ro_dirs: false,
@@ -185,6 +186,7 @@ mod tests {
         assert_eq!(profile.host_config_subdir, Some(".codex"));
         assert_eq!(profile.config_credential_files, &["auth.json"]);
         assert!(profile.host_credential_files.is_empty());
+        assert!(profile.isolates_host_config_in_private_home);
         assert!(profile.uses_mount_mask_sandbox);
         assert!(profile.keeps_allow_on_mount_mask_prune);
     }

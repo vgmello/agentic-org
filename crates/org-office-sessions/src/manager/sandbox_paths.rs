@@ -17,9 +17,10 @@ use super::rust_toolchain::{
     canonicalize_with_tail, prepare_agent_cargo_target, prepare_isolated_cargo_home,
 };
 use super::sandbox_rules::{
-    append_cargo_credential_denies, append_privileged_socket_patterns,
-    append_runtime_credential_denies, collect_agy_read_only_dirs, collect_self_active_repos,
-    is_safe_worktree_admin_name, push_exact_pattern, push_glob_pattern, push_raw_pattern,
+    append_cargo_credential_denies, append_private_runtime_credential_denies,
+    append_privileged_socket_patterns, append_runtime_credential_denies,
+    collect_agy_read_only_dirs, collect_self_active_repos, is_safe_worktree_admin_name,
+    push_exact_pattern, push_glob_pattern, push_raw_pattern,
 };
 use super::SessionManager;
 
@@ -140,6 +141,14 @@ impl SessionManager {
             active_host_config_subdir,
             &mut out,
         );
+        if let Some(emp_id) = self_employee_id {
+            let private_home = self.office.agent_private_home_path(emp_id);
+            append_private_runtime_credential_denies(
+                &self.config.runtimes,
+                &private_home,
+                &mut out,
+            );
+        }
         // Other agents' external (BYOA) keys and fast tokens (`TASK-137`).
         for root in &self.config.agent_os_state_roots {
             push_glob_pattern(&mut out, root);
