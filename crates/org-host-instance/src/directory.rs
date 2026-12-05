@@ -413,7 +413,7 @@ impl Directory {
         if let Some(previous) = previous {
             self.verify_file(name, &previous.file)?;
         }
-        let temporary = format!(".instance-{}.tmp", crate::ids::generate()?);
+        let temporary = format!(".instance-{}.tmp", org_host_auth::uuid_v7()?);
         let mut file = self.open_file(&temporary, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
         let result = (|| {
             file.write_all(bytes)?;
