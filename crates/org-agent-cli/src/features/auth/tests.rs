@@ -305,3 +305,80 @@ fn not_signed_in_hint_mentions_both_agent_os_login_and_agentic_org() {
     );
     assert!(refusal.hint.contains("agentic-org"), "{}", refusal.hint);
 }
+
+#[test]
+fn target_connect_errors_name_resolved_socket_and_office() {
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+
+    use crate::runtime::binding::redact_home_path;
+
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let dir = tempfile::Builder::new()
+        .prefix("oac-t390")
+        .tempdir()
+        .unwrap();
+    let office = "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071a0";
+
+    // Missing socket for selected UUIDv7 office + runtime_dir.
+    let selected = super::client::Target {
+        socket: None,
+        office_id: Some(office.into()),
+        runtime_dir: Some(dir.path().to_path_buf()),
+    };
+    let expected_sock = org_proto::location::selected_office_socket_in(dir.path(), office).unwrap();
+    let expected_sock_label = redact_home_path(&expected_sock, home.as_deref());
+    let err = selected.connect().err().expect("missing socket refusal");
+    assert_eq!(err.code, ErrorCode::NotFound);
+    assert!(err.message.contains(office), "{}", err.message);
+    assert!(
+        err.message.contains(&expected_sock_label),
+        "{}",
+        err.message
+    );
+    assert!(
+        err.message.contains("socket file not found"),
+        "{}",
+        err.message
+    );
+
+    // Stale socket file on disk (listener dropped -> ConnectionRefused).
+    let stale_sock = dir.path().join("stale.sock");
+    let listener = UnixListener::bind(&stale_sock).unwrap();
+    drop(listener);
+    let stale_target = super::client::Target {
+        socket: Some(stale_sock.clone()),
+        office_id: Some(office.into()),
+        runtime_dir: None,
+    };
+    let stale_label = redact_home_path(&stale_sock, home.as_deref());
+    let refused = stale_target.connect().err().expect("stale socket refusal");
+    assert_eq!(refused.code, ErrorCode::NotFound);
+    assert!(refused.message.contains(office), "{}", refused.message);
+    assert!(
+        refused.message.contains(&stale_label),
+        "{}",
+        refused.message
+    );
+    assert!(
+        refused.message.contains("stopping, or starting"),
+        "{}",
+        refused.message
+    );
+
+    // Unresolvable target with office ID still names the office.
+    let unresolved = super::client::Target {
+        socket: None,
+        office_id: Some(office.into()),
+        runtime_dir: None,
+    };
+    let no_sock = unresolved
+        .connect()
+        .err()
+        .expect("unresolved target refusal");
+    assert_eq!(no_sock.code, ErrorCode::NotFound);
+    assert!(no_sock.message.contains(office), "{}", no_sock.message);
+}
