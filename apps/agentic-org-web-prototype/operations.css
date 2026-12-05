@@ -2582,6 +2582,29 @@ html[data-theme^="report"] .triage-queue {
 }
 .triage-fields dt { color: var(--gray-300); font-size: var(--fs-sm); font-weight: 600; }
 .triage-fields dd { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
+.triage-fields dd a.alink,
+.work-parent.alink {
+  color: var(--tone-accent-ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 44%, transparent);
+  text-underline-offset: 3px;
+  transition: color .14s ease, text-decoration-color .14s ease;
+}
+.triage-fields dd a.alink:is(:hover, :focus-visible),
+.work-parent.alink:is(:hover, :focus-visible) {
+  color: var(--tone-accent-hover, var(--white));
+  text-decoration-color: currentColor;
+}
+html[data-theme^="graphite"] :is(.triage-fields dd a.alink, .work-parent.alink, .dl dd a) {
+  color: var(--white);
+  text-decoration-color: color-mix(in srgb, var(--white) 48%, transparent);
+}
+html[data-theme^="graphite"] :is(.triage-fields dd a.alink, .work-parent.alink, .dl dd a):is(:hover, :focus-visible) {
+  color: var(--white);
+  text-decoration-color: var(--white);
+}
 .triage-fields dd.triage-expiry { color: var(--tone-warn-ink); }
 .triage-copy { display: inline-flex; align-items: baseline; gap: 4px; padding: 0 6px; border: 1px solid var(--line2); border-radius: 6px; color: var(--white); font-size: var(--fs-sm); }
 .triage-copy .ic { align-self: center; }

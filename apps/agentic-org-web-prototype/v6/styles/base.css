@@ -1197,7 +1197,16 @@ textarea::placeholder, input.field::placeholder { color: var(--gray-400); }
 .dl { display: grid; grid-template-columns: 140px 1fr; gap: 8px 16px; font-size: var(--fs-sm); }
 .dl dt { color: var(--gray-400); }
 .dl dd { color: var(--gray-300); min-width: 0; overflow-wrap: anywhere; }
-.dl dd a { color: var(--tone-accent-ink); } .dl dd a:hover { color: var(--tone-accent-hover); }
+.dl dd a {
+  color: var(--tone-accent-ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 44%, transparent);
+  text-underline-offset: 3px;
+  transition: color .14s ease, text-decoration-color .14s ease;
+}
+.dl dd a:is(:hover, :focus-visible) { color: var(--tone-accent-hover, var(--white)); text-decoration-color: currentColor; }
 .blk h3 { font-size: var(--fs-xs); font-weight: 600; color: var(--gray-400); margin-bottom: 4px; }
 
 /* Chat */
