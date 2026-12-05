@@ -9,10 +9,16 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use org_agent_runtime::carryover::{ContextProjectionPacket, ProjectionMode};
+use org_agent_runtime::carryover::{
+    ContextProjectionPacket, ProjectionMode, CONTEXT_PROJECTION_PACKET_VERSION,
+};
 use org_proto::conversation::MAX_CARRYOVER_BYTES;
 use serde::{Deserialize, Serialize};
 
+use super::airlock::{
+    map_storage_error, merge_projection_delta as validate_projection_delta,
+    AirlockDeltaMergeRequest, AirlockProjectionError, ValidatedAirlockDelta,
+};
 use super::export::sha256_hex;
 use org_office::private_fs::{private_dir, private_dir_synced, sync_dir, write_private_atomic};
 
@@ -185,6 +191,95 @@ impl CarryoverStore {
         delivered.retain(|(employee, _), _| employee != &record.employee_id);
         self.prune_generation_progress(&record.employee_id, None);
         Ok(())
+    }
+
+    /// Atomically validates `req` (schema version, canonical SHA-256 digest, expected digest,
+    /// provenance consistency, and byte bounds) and stages the redacted Airlock delta into
+    /// `carryover.v1.json` under the delivery lock (`ADR-0048`, `TASK-433.3` AC #3).
+    ///
+    /// If any validation check or combined `MAX_CARRYOVER_BYTES` bound fails, neither the
+    /// on-disk `carryover.v1.json` nor the in-memory delivery table is modified.
+    pub fn merge_projection_delta(
+        &self,
+        req: &AirlockDeltaMergeRequest,
+        active_secrets: &[&str],
+        imported_at: &str,
+    ) -> Result<ValidatedAirlockDelta, AirlockProjectionError> {
+        let mut delivered = self.delivered();
+        let validated = validate_projection_delta(req, active_secrets)?;
+        let emp_id = validated.employee_id.as_str();
+        let existing = match self.read_stored(emp_id) {
+            Ok(Some(stored))
+                if !matches!(
+                    delivered.get(&(emp_id.to_owned(), stored.delivery_id())),
+                    Some(Delivered::All)
+                ) =>
+            {
+                Some(stored.record)
+            }
+            Ok(_) => None,
+            Err(err) => return Err(map_storage_error(err)),
+        };
+
+        let mut merged_record = match existing {
+            Some(mut record) => {
+                record.packet.delta = Some(validated.delta.clone());
+                record.packet.seal(&sha256_hex);
+                record
+            }
+            None => {
+                let mut packet = ContextProjectionPacket {
+                    version: CONTEXT_PROJECTION_PACKET_VERSION,
+                    source_runtime: req.packet.source_runtime.clone(),
+                    source_session_id: req.packet.source_session_id.clone(),
+                    projection_mode: req.packet.projection_mode,
+                    objective: String::new(),
+                    compaction_summary: None,
+                    turns: Vec::new(),
+                    dropped_turns: 0,
+                    delta: Some(validated.delta.clone()),
+                    digest_sha256: String::new(),
+                };
+                packet.seal(&sha256_hex);
+                ContextProjectionRecord {
+                    employee_id: emp_id.to_owned(),
+                    imported_by_name: "Office Airlock".to_owned(),
+                    imported_by_handle: None,
+                    imported_by_relation: "office_supervisor".to_owned(),
+                    imported_at: imported_at.to_owned(),
+                    packet,
+                }
+            }
+        };
+
+        let rendered_bytes = merged_record.packet.render_document().len();
+        if rendered_bytes > MAX_CARRYOVER_BYTES {
+            return Err(AirlockProjectionError::ByteBoundExceeded(format!(
+                "merged projection document ({rendered_bytes} bytes) exceeds MAX_CARRYOVER_BYTES ({MAX_CARRYOVER_BYTES})"
+            )));
+        }
+        merged_record
+            .packet
+            .validate(&sha256_hex)
+            .map_err(|msg| AirlockProjectionError::DigestMismatch(msg.to_owned()))?;
+        let dir = self.employee_dir(emp_id).map_err(map_storage_error)?;
+        ensure_owner_dirs_synced(&self.sessions_root, &dir).map_err(map_storage_error)?;
+        let mut nonce = [0u8; 32];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).map_err(
+            |_| AirlockProjectionError::Storage("cannot generate delta identity".into()),
+        )?;
+        let stored = StoredProjection {
+            record: {
+                merged_record.imported_at = imported_at.to_owned();
+                merged_record
+            },
+            generation: format!("airlock-delta:{}", sha256_hex(&nonce)),
+        };
+        let path = self.carryover_path(emp_id).map_err(map_storage_error)?;
+        write_atomic_json(&path, &stored).map_err(map_storage_error)?;
+        delivered.retain(|(employee, _), _| employee != emp_id);
+        self.prune_generation_progress(emp_id, None);
+        Ok(validated)
     }
 
     /// `employee_id`'s undelivered projection, its generation identity and how much of it was
