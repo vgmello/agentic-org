@@ -72,7 +72,7 @@ html[data-theme="ocean"] .sidebar {
   --line: rgb(147 169 199 / .15);
   --line2: rgb(147 169 199 / .27);
   /* Opaque, so the page behind (which differs on Home) never tints it */
-  background: linear-gradient(155deg, rgb(167 215 250 / .055), transparent 72%), #0b192f;
+  background: var(--ocean-rail);
   backdrop-filter: none; -webkit-backdrop-filter: none;
   & :is(.nav-item[aria-current="page"], .nav-item.cur) { background-color: var(--ocean-selected); }
   & :is(.nav-label, .nav-group-title, .nav-group-title .ic) { color: var(--gray-400); }
@@ -80,16 +80,16 @@ html[data-theme="ocean"] .sidebar {
 
 /* Ocean shares the Inbox's navy palette on interior pages. */
 html[data-theme="ocean"]:where([data-interior-page]) {
-  --ocean-rail: #0b162a;
-  --ocean-panel: #121f35;
-  --ocean-well: #14223b;
-  --ocean-selected: #1d334e;
-  --ocean-canvas: linear-gradient(156deg, #172944, #112239 59%, #091427);
-  --ocean-header: linear-gradient(105deg, #182a47, #142b43);
-  --ocean-list: linear-gradient(170deg, var(--ocean-panel), var(--ocean-rail));
-  --ocean-glass-sheen: linear-gradient(155deg, rgb(167 215 250 / .055), transparent 72%);
-  --ocean-glass-fill: color-mix(in srgb, var(--ocean-panel) 65%, transparent);
-  --ocean-glass-hover: color-mix(in srgb, var(--ocean-selected) 65%, transparent);
+  --ocean-rail: #0B1424;
+  --ocean-panel: #0F1A2E;
+  --ocean-well: #14223A;
+  --ocean-selected: #1C314D;
+  --ocean-canvas: #08101E;
+  --ocean-header: #0B1424;
+  --ocean-list: var(--ocean-rail);
+  --ocean-glass-sheen: none;
+  --ocean-glass-fill: var(--ocean-panel);
+  --ocean-glass-hover: var(--ocean-well);
   --gray-950: var(--ocean-rail);
   --gray-900: var(--ocean-well);
   --gray-800: var(--ocean-selected);

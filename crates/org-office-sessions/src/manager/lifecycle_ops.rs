@@ -17,6 +17,7 @@ impl SessionManager {
     /// run binding immediately (called on pause, offboard, or explicit stop; `SUB-5`, `B2 Q9`).
     /// Refuses evicting handles already in `RecoveryRequired` and fails closed on unverified teardown.
     pub fn stop_session(&self, employee_id: &str, reason: &str) -> Result<SessionView, ApiError> {
+        self.clear_pending_coalesce(employee_id);
         stop_session_impl(self, employee_id, reason)
     }
 

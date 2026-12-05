@@ -3,23 +3,27 @@ import { IN, M, OFFICES, OPEN, P, TEAMS, W, blockedOnOwner } from "../data.js";
 import { activityFilterKey, activityViewKey, addAssemblySample, assemblySimulation, projectActivityId, refreshAssemblySimulation, setActivityPanel, syncAssemblySimulationTimer, updateAssemblyPlayback } from "../pages/activity.js";
 import { closeAgentFocus, isAgentFocusOpen, openAgentFocus } from "../pages/agent-focus.js";
 import { consoleSessions } from "../pages/agent-profile.js";
+import { saveAgentSetupFields, updateAgentModelFields } from "../pages/model-setup.js";
 import { chatDrafts, findConversation, openDirectMessage, sendChatMessage, sendThreadReply, toggleChatList } from "../pages/chat.js";
 import { receiptLine, responseRecord } from "../pages/ask-receipt.js";
 import { answerOrgQuestion } from "../pages/home.js";
 import { detailCommentDrafts, inboxCommentPrefix, inboxItems, postDetailComment, refreshInboxSearch, resetInboxSelection } from "../pages/inbox.js";
 import { updateProjectInsights } from "../pages/insights.js";
+import { closePersonPanel } from "../pages/person-panel.js";
+import { closeProcPanel } from "../pages/proc-panel.js";
 import { removeTeam } from "../pages/projects.js";
 import { reopenFilterMenu, showFilterPanel, toggleFacetValue } from "../pages/work-filter.js";
-import { addIdeationComment, boardPlace, clearWorkFilterState, changeWorkCriterion, focusRevealedWork, shownWorkIds, closeWorkPanel, createWorkTask, fitTextarea, jumpToBoardLane, normalizeScopedWorkState, openWorkTask, publishDraftTask, refreshScopedWorkResults, refreshWorkResults, scopedWorkQueries, scopedWorkType, scopedWorkView, selectWorkView, setDoneHistory, setWorkPanelExpanded, workCommentPrefix, workItemHref, workSelection } from "../pages/work.js";
+import { addIdeationComment, boardPlace, clearWorkFilterState, changeWorkCriterion, focusRevealedWork, shownWorkIds, closeWorkPanel, createWorkTask, fitTextarea, jumpToBoardLane, normalizeScopedWorkState, openWorkTask, publishDraftTask, refreshScopedWorkResults, refreshWorkResults, scopedWorkQueries, scopedWorkType, scopedWorkView, selectWorkView, setDoneHistory, setWorkPanelExpanded, toggleWorkGroup, workCommentPrefix, workItemHref, workSelection } from "../pages/work.js";
 import { openSmartTaskComposer } from "../pages/task-composer.js";
 import { CMDK, askInCmdk, closeCmdk, closeNarrowSearch, closeSearch, endSearch, goSearch, narrowSearch, openCmdk, renderCmdk, runCmdkItem, setCmdkMode } from "./cmdk.js";
+import { minimizeChatToDock, openChatDockDm, selectChatDockChannel, toggleChatDock } from "./chat-dock.js";
 import { rememberBoardExit, returnToBoard } from "./board-return.js";
 import { closePopoverMenu, isPopoverMenu, openPopoverMenu, tabOutOfPopoverMenu } from "./popover-menu.js";
 import { closeSheet, openAddTeam, openAssign, openConfirmOffboard, openConfirmRemove, openHealth, openShortcutsHelp, setSheetReturn } from "./dialogs.js";
 import { endNavigationKeys, getNavigationKeys, handleNavigationKeys } from "./keyboard.js";
 import { pageSearchInput, render, route } from "./router.js";
-import { askTessInPanel, clearCompanionHistory, clearReadNotifications, closeCompanion, dismissCompanionContext, handleCompanionEscape, handleCompanionInput, isCompanionModal, markAllNotificationsRead, markNotificationRead, openTessPanel, toggleExpandCompanion, toggleNotificationRead, toggleTessPanel } from "./topbar-utils.js";
-import { applyCozyContrast, applyFontStyle, applyShortcuts, applyTheme, ARCHIVE_AFTER_DAYS_STORE, ASSEMBLY_DIVIDERS_STORE, CHAT_SEND_SHORTCUTS, CHAT_SEND_STORE, COZY_CONTRAST_STORE, INBOX_DIVIDERS_STORE, inTextField, ORG_NAME_STORE, overlayOpen, qs, S, saveNavOrg, saveNavWorkspace, setOrgName, showOrgName, SR, toggleNavPinned, WORK_ARCHIVED_STORE, WORK_DIVIDERS_STORE, WORK_SUBTASKS_STORE, writeSingleKey } from "../state.js";
+import { askTessInPanel, clearCompanionHistory, clearReadNotifications, closeCompanion, dismissCompanionContext, dismissNotification, handleCompanionEscape, handleCompanionInput, isCompanionModal, markAllNotificationsRead, markNotificationRead, openTessPanel, toggleExpandCompanion, toggleNotificationRead, toggleTessPanel } from "./topbar-utils.js";
+import { applyCozyContrast, applyFontStyle, applyShortcuts, applyTheme, ARCHIVE_AFTER_DAYS_STORE, ASSEMBLY_DIVIDERS_STORE, CHAT_SEND_SHORTCUTS, CHAT_SEND_STORE, COZY_CONTRAST_STORE, INBOX_DIVIDERS_STORE, inTextField, ORG_NAME_STORE, overlayOpen, qs, S, saveChatSurface, saveNavGroups, saveNavWorkspace, setOrgName, showOrgName, SR, toggleNavPinned, WORK_ARCHIVED_STORE, WORK_DIVIDERS_STORE, WORK_SUBTASKS_STORE, writeSingleKey } from "../state.js";
 import { spotQueue, toast } from "../ui.js";
 
 /* ---------------------------------------------------------------- actions */
@@ -191,27 +195,62 @@ function handleSetAction(t, v) {
   normalizeScopedWorkState(k, val);
   if (k === "theme") applyTheme(true);
   if (k === "fontStyle") applyFontStyle(true);
+  if (k === "chatSurface") saveChatSurface();
   if (menuId === "menu-inbox-filter") resetInboxSelection();
   render(false);
   const again = menuId ? document.querySelector(`[aria-controls="${menuId}"]`) : scope?.querySelector(`[data-k="${k}"][data-v="${v}"]`);
   again?.focus();
 }
 
+function applyProfileIdentityFields(id) {
+  const m = M[id];
+  if (!m) return false;
+  const nameEl = document.getElementById("p-name");
+  if (!nameEl) return false;
+  const nextName = nameEl.value.trim();
+  if (nextName) m.name = nextName;
+  const roleEl = document.getElementById("p-role");
+  if (roleEl) m.role = roleEl.value.trim();
+  const mgrEl = document.getElementById("p-mgr");
+  if (mgrEl) m.mgr = mgrEl.value || null;
+  const goalEl = document.getElementById("p-goal");
+  if (goalEl) m.goal = goalEl.value.trim();
+  const teamEl = document.getElementById("p-team");
+  if (teamEl) {
+    const nextTeam = teamEl.value || "";
+    const nextTeams = nextTeam ? [nextTeam] : [];
+    m.teams = nextTeams;
+    for (const [tk, team] of Object.entries(TEAMS)) {
+      const has = tk === nextTeam;
+      const idx = team.members.indexOf(id);
+      if (has && idx === -1) team.members.push(id);
+      if (!has && idx !== -1) team.members.splice(idx, 1);
+    }
+  }
+  return true;
+}
+
 function handleSaveSetup(id) {
-  const m = M[id], s = m?.setup; if (!s) return;
-  const rt = document.getElementById("s-rt"), mod = document.getElementById("s-model"), how = document.getElementById("s-how"), sel = document.getElementById("s-office");
-  if (rt?.value) s.runtime = rt.value;
-  if (mod?.value.trim()) s.model = mod.value.trim();
-  if (how?.value) s.how = how.value;
-  const office = sel?.value, newlyPlaced = !s.office && office && OFFICES[office];
-  if (office && OFFICES[office]) { s.office = office; delete s.needs; }
-  if (newlyPlaced) {
+  const m = M[id], s = m?.setup;
+  if (!s) return;
+  const hadIdentity = applyProfileIdentityFields(id);
+  const wasUnplaced = !s.office;
+  if (!saveAgentSetupFields(id)) return;
+  if (wasUnplaced && s.office) {
     const it = IN.find((i) => !i.handled && i.from === id && i.sub === "Unplaced agent");
-    if (it) { handle(it.id, "Placed in " + OFFICES[office].name); return; }
+    if (it) { handle(it.id, "Placed in " + OFFICES[s.office].name); return; }
   }
   render(false);
   document.querySelector(`[data-act="save-setup"][data-id="${CSS.escape(id)}"]`)?.focus();
-  toast(`Saved setup for ${m.name}.`, "check-circle");
+  toast(hadIdentity ? `Saved profile for ${m.name}.` : `Saved setup for ${m.name}.`, "check-circle");
+}
+
+function handleSavePersonProfile(id) {
+  const m = M[id];
+  if (!m || !applyProfileIdentityFields(id)) return;
+  render(false);
+  document.querySelector(`[data-act="save-person-profile"][data-id="${CSS.escape(id)}"]`)?.focus();
+  toast(`Saved profile for ${m.name}.`, "check-circle");
 }
 
 const BRIEF_MEMOS = {
@@ -268,7 +307,15 @@ const CLICK_ACTIONS = {
     const m = document.getElementById("menu-" + id), open = m.hidden;
     closeMenus(m.id); m.hidden = !open; t.setAttribute("aria-expanded", String(open));
     if (isPopoverMenu(m)) { if (open) openPopoverMenu(m, t); else closePopoverMenu(m); }
-    if (open) (m.querySelector('[role^="menuitem"][aria-checked="true"]') || m.querySelector('[role^="menuitem"], button'))?.focus();
+    if (open) {
+      const search = m.querySelector('input[type="search"]');
+      if (search) {
+        if (search.value) { search.value = ""; search.dispatchEvent(new Event("input")); }
+        search.focus();
+      } else {
+        (m.querySelector('[role^="menuitem"][aria-checked="true"]') || m.querySelector('[role^="menuitem"], button'))?.focus();
+      }
+    }
   },
   proto: (_e, t, _id, v) => {
     const mm = t.closest(".menu"); closeMenus();
@@ -350,14 +397,42 @@ const CLICK_ACTIONS = {
   "board-lane": (_e, _t, _id, v) => jumpToBoardLane(v),
   "cozy-contrast": (_e, t) => { S.cozyContrast = !S.cozyContrast; try { localStorage.setItem(COZY_CONTRAST_STORE, S.cozyContrast ? "1" : "0"); } catch (e) {} applyCozyContrast(); t.setAttribute("aria-checked", String(S.cozyContrast)); },
   "work-expand-detail": (_e, t) => { const panel = t.closest("dialog"); setWorkPanelExpanded(panel, !panel.hasAttribute("data-expanded")); },
+  "chat-surface": (_e, t) => {
+    const inDock = Boolean(t?.closest?.("#chat-dock"));
+    S.chatSurface = S.chatSurface === "light" ? "auto" : "light";
+    saveChatSurface();
+    render(false);
+    document.querySelector(inDock ? '#chat-dock [data-act="chat-surface"]' : '[data-act="chat-surface"]')?.focus();
+  },
+  "chat-dock-toggle": () => toggleChatDock(),
+  "chat-dock-minimize": () => minimizeChatToDock(),
+  "chat-dock-ch": (_e, _t, id) => { closeMenus(); selectChatDockChannel(id); },
   "agent-focus-open": (_e, t, id) => { if (id) openAgentFocus(id, t); },
+  "agent-needs-step": (_e, _t, id, v) => {
+    const items = IN.filter((it) => !it.handled && it.from === id);
+    if (!items.length) return;
+    const cur = S.agentNeedsIdx[id] || 0;
+    const step = Number(v) || 1;
+    S.agentNeedsIdx[id] = (cur + step + items.length) % items.length;
+    render(false);
+  },
+  "agent-needs-go": (_e, _t, id, v) => {
+    S.agentNeedsIdx[id] = Math.max(0, Number(v) || 0);
+    render(false);
+  },
   "work-close-detail": () => closeWorkPanel(),
   "work-new-task": (_e, t, id) => openSmartTaskComposer(t, { agentId: id || undefined }),
   "work-publish-draft": (_e, _t, id) => { publishDraftTask(id); render(false); },
+  "work-toggle-group": (_e, t, _id, v) => toggleWorkGroup(v, t),
   "work-toggle-ideation": (_e, _t, id) => { S.openIdeation[id] = !S.openIdeation[id]; render(false); },
   "work-cancel-task": (_e, t) => t.closest("dialog").close(),
   run: (_e, _t, id) => { S.openRuns[id] = !S.openRuns[id]; render(false); document.querySelector(`[data-act="run"][data-id="${id}"]`)?.focus(); },
-  "v4-acc": (_e, _t, id) => { S.v4Open[id] = !S.v4Open[id]; render(false); document.querySelector(`[data-act="v4-acc"][data-id="${id}"]`)?.focus(); },
+  "v4-acc": (_e, _t, id) => {
+    S.v4Open[id] = !S.v4Open[id];
+    if (id.startsWith("nav-")) saveNavGroups();
+    render(false);
+    document.querySelector(`[data-act="v4-acc"][data-id="${id}"]`)?.focus();
+  },
   "spot-step": (_e, _t, _id, v) => { const n = spotQueue().length || 1; S.spotIdx = (S.spotIdx + Number(v || 1) + n) % n; S.replying = null; S.confirmDeny = null; render(false); },
   "spot-go": (_e, _t, _id, v) => { S.spotIdx = Number(v || 0); S.replying = null; S.confirmDeny = null; render(false); },
   "hb-ask-chip": (_e, _t, _id, v) => { S.askQ = ""; S.askAns = answerOrgQuestion(v); render(false); document.getElementById("hb-ai-reply")?.scrollIntoView({ block: "nearest" }); },
@@ -393,6 +468,7 @@ const CLICK_ACTIONS = {
   "offboard-confirm": (_e, _t, id) => handleOffboardConfirm(id),
   "toggle-know": (_e, _t, id, v) => { const key = id + ":" + v; S.openKnow[key] = !S.openKnow[key]; render(false); document.querySelector(`[data-act="toggle-know"][data-id="${CSS.escape(id)}"][data-v="${CSS.escape(v)}"]`)?.focus(); },
   "save-setup": (_e, _t, id) => handleSaveSetup(id),
+  "save-person-profile": (_e, _t, id) => handleSavePersonProfile(id),
   go: (_e, _t, _id, v) => { closeMenus(); location.hash = v; },
   "single-key": () => { S.singleKey = !S.singleKey; writeSingleKey(S.singleKey); render(false); document.querySelector('[data-act="single-key"]')?.focus(); toast(S.singleKey ? "Single-key shortcuts are on." : "Single-key shortcuts are off.", "check-circle"); },
   health: (_e, _t, id) => { closeMenus(); openHealth(id, document.querySelector('[aria-controls="menu-pmore"]')); },
@@ -416,7 +492,7 @@ const CLICK_ACTIONS = {
   "search-close": () => closeCmdk(true),
   sgo: (_e, _t, _id, v) => goSearch(v),
   "chat-list": (_e, _t, id) => toggleChatList(id),
-  "chat-dm": (_e, _t, id, v) => { location.hash = openDirectMessage(id, v); },
+  "chat-dm": (_e, _t, id, v) => { openChatDockDm(id, v); },
   "search-toggle": (_e, _t, _id, v) => toggleInlineSearch(v),
   "search-open": (_e, t) => openCmdk(pageSearchInput()?.value || "", "cmd", t),
   "cmdk-open": (_e, t) => openCmdk(pageSearchInput()?.value || "", "cmd", t),
@@ -436,14 +512,10 @@ const CLICK_ACTIONS = {
   "shortcuts-help": (_e, t) => { closeMenus(); openShortcutsHelp(t); },
   "notif-open": (_e, _t, id) => markNotificationRead(id),
   "notif-toggle-read": (_e, _t, id) => toggleNotificationRead(id),
+  "notif-dismiss": (_e, _t, id) => { dismissNotification(id); toast("Notification dismissed"); },
   "notif-mark-all": () => markAllNotificationsRead(),
   "notif-clear-read": () => clearReadNotifications(),
   "brief-lens": (_e, _t, _id, v) => { S.briefLens = v; S.briefCopied = false; render(false); document.querySelector(`[data-act="brief-lens"][data-v="${CSS.escape(v || "")}"]`)?.focus(); },
-  "nav-org-pin": (_e, _t, _id, v) => {
-    S.navOrg = S.navOrg.includes(v) ? S.navOrg.filter((k) => k !== v) : [...S.navOrg, v];
-    saveNavOrg(); render(false);
-    document.querySelector(`.nav [data-act="nav-org-pin"][data-v="${CSS.escape(v)}"]`)?.focus();
-  },
   "nav-pin": (_e, _t, _id, v) => {
     S.navWorkspace = S.navWorkspace.includes(v) ? S.navWorkspace.filter((k) => k !== v) : [...S.navWorkspace, v];
     saveNavWorkspace(); render(false);
@@ -581,6 +653,7 @@ function toggleInlineSearch(inputId) {
 
 const INPUT_BY_ID = {
   compose: (target) => { chatDrafts.set(target.form.dataset.id, target.value); fitTextarea(target); },
+  "dock-compose": (target) => { chatDrafts.set(target.form.dataset.id, target.value); fitTextarea(target); },
   "projects-search": (target) => { S.projectQuery = target.value; render(false); },
   "triage-search": (target) => { S.inboxQuery = target.value; refreshInboxSearch(); },
   "triage-comment": handleDetailCommentInput,
@@ -604,6 +677,7 @@ document.addEventListener("input", (e) => {
 });
 
 document.addEventListener("change", (e) => {
+  updateAgentModelFields(e.target);
   if (e.target.matches("[data-insight-control]")) {
     const { id, value } = e.target, params = qs();
     const key = { "insight-period": "period", "insight-display": "display", "insight-breakdown": "by", "insight-investment": "investmentBy" }[id];
@@ -672,7 +746,7 @@ document.addEventListener("submit", (e) => {
   if (e.target.dataset.form === "thread-send" && sendThreadReply(e.target)) { render(false); document.getElementById("thread-compose")?.focus(); }
 });
 
-const CHAT_COMPOSERS = new Set(["compose", "thread-compose"]);
+const CHAT_COMPOSERS = new Set(["compose", "thread-compose", "dock-compose"]);
 function isChatSendKey(e) {
   if (!CHAT_COMPOSERS.has(e.target.id) || e.key !== "Enter" || e.altKey || e.shiftKey) return false;
   return (e.ctrlKey && S.chatSend !== "command") || (e.metaKey && S.chatSend !== "control");
@@ -722,7 +796,19 @@ function handleCmdkKeydown(e) {
 function handleOpenMenuKeydown(e, openMenu) {
   /* Items a narrow layout hides (an overflow link shown only on phones) are skipped */
   const items = [...openMenu.querySelectorAll('[role^="menuitem"]')].filter((el) => el.getClientRects().length), i = items.indexOf(e.target);
-  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); return true; };
+  const inMenuSearch = e.target.matches?.('input[type="search"]');
+  if (inMenuSearch) {
+    if (e.key === "ArrowDown" && items.length) { e.preventDefault(); items[0].focus(); return true; }
+    if (e.key === "Enter" && items.length) { e.preventDefault(); items[0].click(); return true; }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (e.target.value) { e.target.value = ""; e.target.dispatchEvent(new Event("input")); return true; }
+      const trigger = document.querySelector(`[aria-controls="${openMenu.id}"]`);
+      closeMenus(); trigger?.focus(); return true;
+    }
+    return false;
+  }
+  const go = (n) => { e.preventDefault(); if (items.length) items[(n + items.length) % items.length].focus(); return true; };
   if (e.key === "ArrowDown") return go(i + 1);
   if (e.key === "ArrowUp") return go(i - 1);
   if (e.key === "Home") return go(0);
@@ -770,6 +856,11 @@ function handleEscapeKeydown(e) {
   }
   if (e.target.closest?.(".search") && document.body.classList.contains("searching") && narrowSearch()) { e.preventDefault(); closeNarrowSearch(); return; }
   if (document.querySelector(".sheet")) closeSheet();
+  if (!e.target.closest?.("#chat-dock")) {
+    if (document.querySelector("#person-panel.is-docked[open]")) { e.preventDefault(); closePersonPanel(); return; }
+    if (document.querySelector("#proc-panel.is-docked[open]")) { e.preventDefault(); closeProcPanel(); return; }
+    if (document.querySelector("#work-panel.is-docked[open]")) { e.preventDefault(); closeWorkPanel(); return; }
+  }
   closeMenus(); endSearch(); document.body.classList.remove("drawer");
 }
 
@@ -841,13 +932,19 @@ function isSingleKeyBlocked(e) {
   return !S.singleKey || e.isComposing || e.repeat || inTextField(e.target) || overlayOpen();
 }
 
-/* In a conversation, "/" opens that conversation's own search, not the command palette (owner). */
+/* In a conversation, "/" opens that conversation's search; on Chat views without one (Threads, Mentions), it focuses Find. */
 function openChatSearch() {
   const btn = document.querySelector("#main .chat .chhead .chat-search");
-  if (!btn) return false;
-  if (btn.getAttribute("aria-expanded") !== "true") btn.click();
-  requestAnimationFrame(() => document.getElementById("chat-search-input")?.focus());
-  return true;
+  if (btn) {
+    if (btn.getAttribute("aria-expanded") !== "true") btn.click();
+    requestAnimationFrame(() => document.getElementById("chat-search-input")?.focus());
+    return true;
+  }
+  if (route()[0] === "chat") {
+    findConversation();
+    return true;
+  }
+  return false;
 }
 
 function tryPunctuationShortcut(e) {
@@ -857,7 +954,8 @@ function tryPunctuationShortcut(e) {
     e.preventDefault();
     if (openChatSearch()) return true;
     const inline = document.querySelector('#main [data-act="search-toggle"]');
-    const input = pageSearchInput();
+    const localSearch = document.querySelector('#main input[type="search"]:not([hidden])');
+    const input = pageSearchInput() || (localSearch?.getClientRects().length ? localSearch : null);
     if (inline) openInlineSearch(inline.dataset.v); else if (input) input.focus(); else openCmdk();
     return true;
   }
@@ -936,11 +1034,36 @@ function handleDenyInputEnter(e) {
   return true;
 }
 
+function activeChatComposer(targetEl) {
+  if (route()[0] !== "chat" || overlayOpen()) return null;
+  if (document.querySelector(".chat.is-picking") || document.querySelector(".menu:not([hidden])")) return null;
+  const el = targetEl?.closest?.(".thread") ? document.getElementById("thread-compose") : document.getElementById("compose");
+  return el && el.getClientRects().length && !el.closest("[inert]") ? el : null;
+}
+
+function tryChatComposeFocus(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || inTextField(e.target)) return false;
+  const composer = activeChatComposer(e.target);
+  if (!composer) return false;
+  if (e.key === "Enter" && !e.target.closest?.("a, button, summary, [role='button'], [role='menuitem'], [role='option'], [role='tab']")) {
+    e.preventDefault();
+    composer.focus();
+    return true;
+  }
+  if (S.singleKey && !e.repeat && (e.key === "c" || e.key === "C" || e.key === "i" || e.key === "I")) {
+    e.preventDefault();
+    composer.focus();
+    return true;
+  }
+  return false;
+}
+
 function handleDocumentKeydown(e) {
   if (e.isComposing || e.target.closest?.(".work-task-dialog")) return;
   if (handleComposerKeydown(e) || e.target.closest?.(".side-panel") || handleSearchGlobalKeydown(e)) return;
   if (CMDK.open) { handleCmdkKeydown(e); return; }
   if (handleNavigationKeys(e)) return;
+  if (tryChatComposeFocus(e)) return;
   const openMenu = e.target.closest?.(".menu:not([hidden])");
   if (openMenu && handleOpenMenuKeydown(e, openMenu)) return;
   if (handleDenyInputEnter(e)) return;
@@ -952,7 +1075,9 @@ function handleDocumentKeydown(e) {
 document.addEventListener("keydown", handleDocumentKeydown);
 
 if (window.matchMedia) {
-  const mq = window.matchMedia("(max-width: 959px)"), onMq = () => render(false);
+  const mq = window.matchMedia("(max-width: 959px)");
+  // Settings uses CSS for its layouts, so keep in-progress forms mounted during a resize.
+  const onMq = () => { if (!document.querySelector("#main > .settings")) render(false); };
   if (mq.addEventListener) mq.addEventListener("change", onMq); else if (mq.addListener) mq.addListener(onMq);
   const mqp = window.matchMedia("(max-width: 639px)");
   if (mqp.addEventListener) mqp.addEventListener("change", applyShortcuts); else if (mqp.addListener) mqp.addListener(applyShortcuts);

@@ -2,20 +2,20 @@ import { M, P, TEAMS } from "../data.js";
 import { activityPanelResize, pageActivity, projectActivityId, refreshActivityPanel, syncAssemblySimulationTimer, updateActivityPanelScroll } from "../pages/activity.js";
 import { a2aRedirect, mountAgentConversations } from "../pages/agent-conversations.js";
 import { mountAgentProfile, stopAgentOrb } from "../pages/agent-profile.js";
+import { mountModelSetup } from "../pages/model-setup.js";
 import { mountOrgChart } from "../pages/org-chart.js";
 import { pageCalendar } from "../pages/calendar-page.js";
 import { chatDocTitle, mountChat, pageChat } from "../pages/chat.js";
 import { pageHome } from "../pages/home.js";
 import { pageInbox } from "../pages/inbox.js";
 import { pageInsights } from "../pages/org-insights.js";
+import { organizationTitle, pageOrganization } from "../pages/organization.js";
 import { mountProjectQueue, pageProject, pageProjects } from "../pages/projects.js";
-import { processesTitle } from "../pages/processes.js";
-/* Updates are part of Settings › Offices (owner); old Updates links land there */
-function redirectToOffices(sub) { location.replace(`#/settings/offices${sub === "releases" || sub === "history" ? "/" + sub : ""}`); return ""; }
-import { SET, notFound, pageOrgProcesses, pagePreferences, pageSearch, pageSettings } from "../pages/settings.js";
+import { SET, notFound, pagePreferences, pageSearch, pageSettings } from "../pages/settings.js";
 import { pageMember, pageMembersDir, pageOrgChart, pageTeam, pageTeams } from "../pages/teams.js";
 import { boardPlace, fitTextarea, mountBoard, mountWorkToolbar, pageWork, restoreBoardPlace, setWorkPanelExpanded, settleWorkResults, showSidePanel, workPanelOpener } from "../pages/work.js";
 import { adoptBoardReturn, takeBoardReturnPlace } from "./board-return.js";
+import { renderChatDock } from "./chat-dock.js";
 import { isMacPlatform } from "./cmdk.js";
 import { endNavigationKeys } from "./keyboard.js";
 import { mountHomeProjectHint, renderBanner, renderNav } from "./sidebar.js";
@@ -26,7 +26,7 @@ import { esc, ic } from "../ui.js";
 /* ---------------------------------------------------------------- router */
 function route() { const h = location.hash.replace(/^#\/?/, "").split("?")[0] || "home"; return h.split("/").filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch (e) { return s; } }); }
 const own = (o, k) => k != null && Object.prototype.hasOwnProperty.call(o, k);
-const TITLES = { home: "Home", inbox: "Inbox", projects: "Projects", work: "Work", chat: "Chat", activity: "Activity", insights: "Insights", calendar: "Calendar", teams: "Teams", members: "Member", settings: "Organization settings", updates: "Updates", preferences: "Your preferences", search: "Search" };
+const TITLES = { home: "Home", inbox: "Inbox", projects: "Projects", work: "Work", chat: "Chat", activity: "Activity", insights: "Insights", calendar: "Calendar", teams: "Teams", members: "Member", settings: "Organization settings", preferences: "Your preferences", search: "Search" };
 const MEMBER_ALIASES = ["members", "people", "everyone"];
 const homeToolbar = document.getElementById("home-toolbar");
 const drawerButton = homeToolbar.querySelector(".menu-btn");
@@ -81,14 +81,25 @@ function consoleRedirect() {
   if (!/^#\/?console(\/|$)/.test(location.hash)) return null;
   const cr = route();
   const aid = cr[1] && own(M, cr[1]) && M[cr[1]].kind === "agent" ? cr[1] : S.consoleAgent;
-  return `#/members/${aid}/sessions`;
+  return `#/members/${aid}/activity`;
 }
 function teamItemRedirect(r) {
   return r[0] === "teams" && own(TEAMS, r[1]) && !r[2] && qs().has("item") ? `#/teams/${encodeURIComponent(r[1])}/work?${qs()}` : null;
 }
+const LEGACY_ORGANIZATION_ROUTES = [
+  [/^#\/?(?:settings\/)?(?:offices|updates)(?=[/?#]|$)/, "#/organization/offices"],
+  [/^#\/?(?:settings\/)?processes\/standards(?=[/?#]|$)/, "#/organization/standards"],
+  [/^#\/?(?:settings\/)?processes(?=[/?#]|$)/, "#/organization/processes"],
+  [/^#\/?(?:settings\/)?dev-processes(?=[/?#]|$)/, "#/organization/development-processes"],
+];
+function organizationRedirect() {
+  const legacy = LEGACY_ORGANIZATION_ROUTES.find(([pattern]) => pattern.test(location.hash));
+  return legacy ? location.hash.replace(...legacy) : null;
+}
 const REDIRECTS = [
   () => (/^#\/?members\/you(\/|$)/.test(location.hash) ? "#/home" : null),
   consoleRedirect,
+  organizationRedirect,
   /* Agents' conversations are read in an agent's page; old Chat links to them land there. */
   () => a2aRedirect(route(), S.lastRoute),
   () => teamItemRedirect(route()),
@@ -113,13 +124,10 @@ const ROUTE_RENDERERS = {
   activity: () => pageActivity(),
   insights: () => pageInsights(),
   calendar: () => pageCalendar(),
+  organization: (r1, r2) => pageOrganization(r1, r2) ?? notFound(),
   teams: (r1, r2) => (MEMBER_ALIASES.includes(r1) ? pageMembersDir() : r1 === "org-chart" || !r1 ? pageOrgChart() : r1 === "all" ? pageTeams() : own(TEAMS, r1) ? pageTeam(r1, r2) : notFound()),
   members: (r1, r2, r3) => (own(M, r1) ? pageMember(r1, r2, r3) : notFound()),
-  /* Updates moved out of Settings (TASK-250); the old address still opens it */
-  settings: (r1, r2) => (r1 === "updates" ? redirectToOffices(r2) : r1 === "offices" ? pageSettings("offices", r2) : r1 === "processes" || r1 === "dev-processes" ? pageOrgProcesses(r1, r2) : !r1 || SET.some(([k]) => k === r1) ? pageSettings(r1, own(M, r2) ? r2 : null) : notFound()),
-  processes: (r1) => pageOrgProcesses("processes", r1),
-  "dev-processes": () => pageOrgProcesses("dev-processes"),
-  updates: (r1) => redirectToOffices(r1),
+  settings: (r1, r2, r3) => !r1 || SET.some(([key]) => key === r1) ? pageSettings(r1, r2, r3) : notFound(),
   preferences: () => pagePreferences(),
   search: () => pageSearch(qs().get("q") || ""),
 };
@@ -206,10 +214,11 @@ function syncActivityScopeState(r0, projectId) {
   return sameActivity;
 }
 
-function pageTitle(r0, r1) {
+function pageTitle(r0, r1, r2, main) {
   if (r0 === "members" && own(M, r1)) return M[r1].name;
-  if (r0 === "processes" || (r0 === "settings" && r1 === "processes")) return processesTitle(); /* "<place> · Processes" (PROC-32) */
+  if (r0 === "organization") return organizationTitle(r1, r2);
   if (r0 === "chat") return chatDocTitle(r1); /* Chat resolves conversations and its Mentions and Threads views */
+  if (r0 === "settings" && r1 === "agents") return main.querySelector("h1").textContent;
   return TITLES[r0] || "Not found";
 }
 
@@ -237,6 +246,7 @@ function render(focus = true) {
   const main = document.getElementById("main"), content = document.getElementById("content"), key = location.hash;
   const snap = captureBeforeRender(main, content);
   main.innerHTML = (ROUTE_RENDERERS[r0] || notFound)(r1, r2, r[3]);
+  mountModelSetup(main, () => render(false));
   const workPanel = main.querySelector("#work-panel");
   const sameWorkPage = (snap.priorPanel || workPanel) && S.lastRoute?.split("?")[0] === key.split("?")[0];
   const shell = document.getElementById("agent-shell");
@@ -252,12 +262,14 @@ function render(focus = true) {
   renderNav(r);
   renderBanner(r0);
   mountActivityAfterRender(main, sameActivity, snap.priorActivity, snap.panelScroll, projectId);
-  document.title = pageTitle(r0, r1) + " · Agentic Org";
+  document.title = pageTitle(r0, r1, r2, main) + " · Agentic Org";
   if (sameWorkPage) content.scrollTop = snap.pageScroll;
   const results = main.querySelector("#work-results");
   if (sameWorkPage || key === S.lastRoute) restoreBoardInPlace(results, snap.workBoardPlace);
+  renderChatDock(r);
   restoreFocusAfterRender({ main, content, r0, r1, key, focus, workPanel, priorPanel: snap.priorPanel, sameWorkPage, toolbarFocus: snap.toolbarFocus, toolbarCaret: snap.toolbarCaret });
   if (focus && key !== S.lastRoute && !workPanel) restoreReturnedBoard(results);
+  if (r0 !== "chat") S.lastNonChatRoute = key || "#/home";
   S.lastRoute = key; S.focusAfter = null;
   mountHomeProjectHint();
   fitTextarea(document.getElementById("work-comment"));

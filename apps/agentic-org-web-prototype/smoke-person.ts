@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import type { Page } from "../agentic-org-ui/node_modules/playwright";
 
-const THEMES = ["ocean", "classic", "report", "report-dark", "graphite", "graphite-light", "cozy"];
+const THEMES = ["ocean", "classic", "report", "report-dark", "graphite", "cozy"];
 const panel = (page: Page) => page.locator("#person-panel");
 const navTo = (page: Page, hash: string) => page.evaluate((h) => { location.hash = h; }, hash);
 const activePerson = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute("data-person") ?? null);

@@ -409,9 +409,25 @@ html[data-theme="cozy"] {
   & :is(.ph-actions, .subbar, .hb-quick-acts) .btn,
   & :is(.seg:not(.activity-switch) button, .cmdk-tab, .cmdk-ask-go, .cmdk-esc, .subbar .field) { min-height: var(--control-height); }
   & .ao-mark-bg { fill: #386f54; }
-  & .nav-item { min-height: 44px; }
-  & .topbar .menu-btn,
-  & body:not(.nav-collapsed) :is(.nav-collapse-btn, .nav-fold-btn) {
+  @media (min-width: 960px) and (pointer: fine) {
+    & .sidebar { gap: 10px; }
+    & .nav > ul.nav-scroll { gap: 13px; }
+    & body:not(.nav-collapsed) .nav-item { min-height: 32px; padding-block: 5px; }
+    & body:not(.nav-collapsed) :is(.nav-collapse-btn, .nav-fold-btn) {
+      width: 28px;
+      min-width: 28px;
+      min-height: 28px;
+    }
+  }
+  @media (max-width: 959px), (pointer: coarse) {
+    & .nav-item { min-height: 44px; }
+    & body:not(.nav-collapsed) :is(.nav-collapse-btn, .nav-fold-btn) {
+      width: 44px;
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
+  & .topbar .menu-btn {
     width: 44px;
     min-width: 44px;
     min-height: 44px;

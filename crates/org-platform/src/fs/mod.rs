@@ -276,6 +276,15 @@ pub fn write_regular_beneath(root: &Path, relative: &Path, bytes: &[u8]) -> io::
     native::write_regular_beneath(root, relative, bytes)
 }
 
+/// Remove a regular file at `relative` beneath canonical directory `root` without following `root`
+/// or any intermediate or leaf symbolic link (`O_NOFOLLOW` walk + `fstatat(AT_SYMLINK_NOFOLLOW)` +
+/// `unlinkat`). Returns `Ok(true)` if removed, `Ok(false)` if missing, and refuses symlinks,
+/// directories, FIFOs, devices, and sockets without unlinking. Every unsupported target fails
+/// closed.
+pub fn remove_regular_beneath(root: &Path, relative: &Path) -> io::Result<bool> {
+    native::remove_regular_beneath(root, relative)
+}
+
 /// Create a symbolic link at `link` pointing to `original`. Every unsupported target fails closed.
 pub fn create_symlink(original: &Path, link: &Path) -> io::Result<()> {
     native::create_symlink(original, link)

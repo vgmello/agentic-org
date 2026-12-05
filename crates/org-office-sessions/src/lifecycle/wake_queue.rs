@@ -296,6 +296,11 @@ impl SessionManager {
 
     pub(super) fn try_dispatch_pending_queue(&self, employee: &Employee) -> WakeOutcome {
         let emp_id = employee.id.as_str();
+        if self.is_coalesce_window_active(emp_id) {
+            return WakeOutcome::Queued {
+                reason: WakeHoldReason::Coalescing,
+            };
+        }
         if self
             .store
             .read_pending_wakes(emp_id)

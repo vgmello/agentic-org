@@ -3,9 +3,10 @@ import { projectDevProcess } from "../devproc-data.js";
 import { detailCommentDrafts, detailEvent, inboxActivityTime, localDetailRecords, workCommentsHtml } from "./inbox.js";
 import { closeMenus } from "../shell/actions.js";
 import { bindBoardTips } from "./board-tip.js";
-import { own, route } from "../shell/router.js";
+import { own, render, route } from "../shell/router.js";
+import { SAMPLE_IMAGE_URI } from "./block-editor.js";
 import { S, WORK_ARCHIVED_STORE, qs } from "../state.js";
-import { SEP, av, displayCheckbox, esc, ic, iconWithTooltip, kindWord, memberIds, mlink, pill, plink, queueHeadline, searchRow, searchToggle, showMenu, toast } from "../ui.js";
+import { SEP, av, displayCheckbox, effectiveHealth, esc, hash, ic, iconWithTooltip, initials, kindWord, memberIds, mlink, pill, plink, queueHeadline, remoteTipAttr, searchRow, searchToggle, showMenu, toast } from "../ui.js";
 import { savedTaskContext, workDetailContext } from "./task-context.js";
 import { clearFacets, facetValues, filterMenu, hasFacetFilters, matchesFacets, singleValue } from "./work-filter.js";
 import { featureRef, getFeature, getMilestone, getRelease, milestoneRef, releaseRef } from "../plan-data.js";
@@ -45,7 +46,7 @@ const BOARD_COLUMN_OPTION = ["workBoardStages", "Board columns", [["unified", "S
 const workSortOrder = (layout, sort, order) => (layout === "board" && sort === "default" ? "asc" : order);
 const SORT_DIRECTIONS = {
   priority: ["Highest first", "Lowest first"], eta: ["Soonest first", "Latest first"],
-  title: ["A to Z", "Z to A"], default: ["As listed", "Reversed"],
+  title: ["A to Z", "Z to A"], status: ["Workflow order", "Reversed"], default: ["As listed", "Reversed"],
 };
 function workDirectionOption(key, layout, sort) {
   if (layout === "board" && sort === "default") return [];
@@ -287,6 +288,8 @@ function scopedWorkResults({ type, id, key, items }) {
   return workList(filtered, {
     groupBy: WORK_GROUP_FIELDS[group],
     subgroupBy: WORK_GROUP_FIELDS[subgroup],
+    sortKey: S.scopedWorkSort,
+    order: S.scopedWorkOrder,
     hideOwner, filtered: isFiltered,
   });
 }
@@ -399,15 +402,37 @@ function workRow(w, isSubtask = false, hideOwner = false) {
 }
 /* One rule for the Needs you filter, the card's amber signal and its badge */
 const showsNeedsYou = needsMe;
-const WORK_STATUS_ORDER = ["Blocked", "Draft", ...ALL_STATUSES.filter((status) => status !== "Blocked")];
-function workGroups(items, field) {
+const WORK_STATUS_RANK = [
+  "Blocked",
+  "In progress",
+  "To do",
+  "Draft",
+  "Scoped",
+  "Rowan is scoping",
+  "Triaged",
+  "New",
+  "Not routed",
+  "Done",
+  "Fixed",
+  "Approved",
+  "Closed",
+  "Declined",
+];
+const WORK_STATUS_ORDER = [...new Set([...WORK_STATUS_RANK, ...ALL_STATUSES])];
+const workStatusRank = (status) => {
+  const idx = WORK_STATUS_ORDER.indexOf(status);
+  return idx === -1 ? WORK_STATUS_ORDER.length : idx;
+};
+function workGroups(items, field, { sortKey = "default", order = "asc" } = {}) {
   const groups = new Map();
   for (const item of items) {
     const key = item[field] ?? "none";
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
-  const keys = field === "status" ? WORK_STATUS_ORDER.filter((status) => groups.has(status))
+  const statusBase = sortKey === "status" ? LIFECYCLE_STATUS_ORDER : WORK_STATUS_ORDER;
+  const statusKeys = statusBase.filter((status) => groups.has(status));
+  const keys = field === "status" ? (sortKey === "status" && order === "desc" ? statusKeys.reverse() : statusKeys)
     : field === "milestone" || field === "feature" ? [...groups.keys()].sort((a, b) => (a === "none") - (b === "none") || planGroupLabel(field, a).localeCompare(planGroupLabel(field, b), undefined, { numeric: true }))
     : [...groups.keys()];
   return keys.map((key) => {
@@ -417,16 +442,36 @@ function workGroups(items, field) {
     return { label, rows: groups.get(key) };
   });
 }
-function workList(items, { groupBy, subgroupBy, emptyText = "No work here yet.", hideOwner = false, filtered = false } = {}) {
+const collapsedWorkGroups = new Set();
+function toggleWorkGroup(key, triggerEl) {
+  if (!key) return;
+  const wasCollapsed = collapsedWorkGroups.has(key);
+  if (wasCollapsed) collapsedWorkGroups.delete(key);
+  else collapsedWorkGroups.add(key);
+  const groupEl = triggerEl?.closest(".work-group, .work-subgroup");
+  const bodyEl = groupEl?.querySelector(":scope > .work-group-body");
+  if (groupEl && bodyEl) {
+    groupEl.classList.toggle("is-collapsed", !wasCollapsed);
+    bodyEl.hidden = !wasCollapsed;
+    triggerEl.setAttribute("aria-expanded", String(wasCollapsed));
+  }
+}
+function workList(items, { groupBy, subgroupBy, sortKey = "default", order = "asc", emptyText = "No work here yet.", hideOwner = false, filtered = false } = {}) {
   if (!items.length) return `<p class="empty-row">${esc(emptyText)}</p>`;
   const list = (rows) => `<ul class="work-list" role="list">${rows.map((w) => workRow(w, false, hideOwner)).join("")}</ul>`;
   const open = `<div class="work-items"${filtered ? " data-filtered" : ""}>`;
   if (!groupBy) return `${open}${list(items)}</div>`;
-  const sections = workGroups(items, groupBy).map(({ label, rows }) => {
-    const body = subgroupBy ? `<div class="work-subgroups">${workGroups(rows, subgroupBy).map((subgroup) => `
-      <div class="work-subgroup"><h3 class="work-subgroup-title">${esc(subgroup.label)}<span class="cnt">${subgroup.rows.length}</span></h3>
-        ${list(subgroup.rows)}</div>`).join("")}</div>` : list(rows);
-    return `<div class="work-group"><h2 class="work-group-title">${esc(label)}<span class="cnt">${rows.length}</span></h2>${body}</div>`;
+  const groupOpts = { sortKey, order };
+  const sections = workGroups(items, groupBy, groupOpts).map(({ label, rows }) => {
+    const gKey = `${groupBy}:${label}`;
+    const gClosed = collapsedWorkGroups.has(gKey);
+    const body = subgroupBy ? `<div class="work-subgroups">${workGroups(rows, subgroupBy, groupOpts).map((subgroup) => {
+      const sKey = `${gKey}/${subgroupBy}:${subgroup.label}`;
+      const sClosed = collapsedWorkGroups.has(sKey);
+      return `<div class="work-subgroup${sClosed ? " is-collapsed" : ""}"><h3 class="work-subgroup-title is-collapsible"><button type="button" class="work-group-toggle" data-act="work-toggle-group" data-v="${esc(sKey)}" aria-expanded="${!sClosed}">${ic("chev-down", "ic14 work-group-chev")}<span>${esc(subgroup.label)}</span><span class="cnt">${subgroup.rows.length}</span></button></h3>
+        <div class="work-group-body"${sClosed ? " hidden" : ""}>${list(subgroup.rows)}</div></div>`;
+    }).join("")}</div>` : list(rows);
+    return `<div class="work-group${gClosed ? " is-collapsed" : ""}"><h2 class="work-group-title is-collapsible"><button type="button" class="work-group-toggle" data-act="work-toggle-group" data-v="${esc(gKey)}" aria-expanded="${!gClosed}">${ic("chev-down", "ic14 work-group-chev")}<span>${esc(label)}</span><span class="cnt">${rows.length}</span></button></h2><div class="work-group-body"${gClosed ? " hidden" : ""}>${body}</div></div>`;
   });
   return `${open}${sections.join("")}</div>`;
 }
@@ -434,6 +479,11 @@ const BOARD_STAGES = ["To do", "In progress", "Blocked", "Done"];
 const BOARD_STAGE_OF = { New: "To do", Triaged: "In progress", Scoped: "In progress", "Rowan is scoping": "In progress", Draft: "To do", Fixed: "Done", Closed: "Done", Approved: "Done", Declined: "Done" };
 /* Status columns: real statuses in lifecycle order, nothing merged; empty ones are left out */
 const BOARD_STATUS_ORDER = ["Draft", "New", "Triaged", "Rowan is scoping", "Scoped", "To do", "In progress", "Blocked", "Fixed", "Done", "Approved", "Closed", "Declined"];
+const LIFECYCLE_STATUS_ORDER = [...new Set([...BOARD_STATUS_ORDER, ...ALL_STATUSES])];
+const lifecycleStatusRank = (status) => {
+  const idx = LIFECYCLE_STATUS_ORDER.indexOf(status);
+  return idx === -1 ? LIFECYCLE_STATUS_ORDER.length : idx;
+};
 const BOARD_STAGE_STATUS = { "To do": "To do", "In progress": "In progress", Blocked: "Blocked", Done: "Done" };
 const DONE_WINDOW_DAYS = 7;
 const isClosed = (w) => !OPEN(w);
@@ -1035,9 +1085,13 @@ function replaceWorkResults(html, focus) {
 /* Closing a task returns focus to the exact link that opened it: the card's title, or a subtask link on its parent
    card; a subtask opened from inside the panel falls back to its parent card */
 function workPanelOpener(root, id) {
-  const results = root.querySelector("#work-results");
-  if (!results || !id) return null;
+  if (!id) return null;
   const shown = (el) => el?.getClientRects().length;
+  const results = root.querySelector("#work-results");
+  if (!results) {
+    const chip = root.querySelector(`#assembly-layout [data-assembly-work="${CSS.escape(id)}"]`);
+    return shown(chip) ? chip : null;
+  }
   const exact = [...results.querySelectorAll(`[data-item="${CSS.escape(id)}"]`)].find(shown);
   if (exact) return exact;
   const { parent } = findWorkItem(id);
@@ -1118,8 +1172,11 @@ function workItemHref(item) {
   const currentRoute = route();
   const [page, entity, tab] = currentRoute;
   const scoped = scopedWorkType(currentRoute);
-  const path = scoped ? `#/${page}/${encodeURIComponent(entity)}${tab ? "/" + tab : ""}` : "#/work";
-  const params = scoped || page === "work" ? qs() : new URLSearchParams();
+  const activity = page === "activity" || (page === "projects" && tab === "activity");
+  const path = scoped || activity
+    ? `#/${page}${entity ? "/" + encodeURIComponent(entity) : ""}${tab ? "/" + tab : ""}`
+    : "#/work";
+  const params = scoped || activity || page === "work" ? qs() : new URLSearchParams();
   if (item) params.set("item", item);
   else params.delete("item");
   return params.size ? `${path}?${params}` : path;
@@ -1165,19 +1222,82 @@ function workWorkspace(results, items = W, search = "", scope = "") {
   return `${search}<p class="sr-only" id="work-results-status" role="status"></p><div id="work-results"${scope ? ` data-scope="${esc(scope)}"` : ""}>${results}</div>${item ? workDetail(item, parent) : ""}`;
 }
 
-function workDetailFields(w, team, eta, priority) {
+const EFFORT_LABELS = { S: "S · Small", M: "M · Medium", L: "L · Large", XL: "XL · Extra large" };
+
+function workEstimateHours(w) {
+  if (w.etaHours != null) return w.etaHours;
+  if (w.status === "Draft" || w.status === "New" || w.kind === "request") return null;
+  if (w.criteria?.length) return Math.max(1, w.criteria.length * 1.5);
+  return OPEN(w) ? null : 2;
+}
+
+function workEffort(w) {
+  if (w.effort && EFFORT_LABELS[w.effort]) return EFFORT_LABELS[w.effort];
+  const est = workEstimateHours(w);
+  if (est == null) return w.criteria?.length >= 4 ? EFFORT_LABELS.L : EFFORT_LABELS.M;
+  if (est <= 2) return EFFORT_LABELS.S;
+  if (est <= 5) return EFFORT_LABELS.M;
+  if (est <= 9) return EFFORT_LABELS.L;
+  return EFFORT_LABELS.XL;
+}
+
+function workTotalHours(w) {
+  if (w.spentHours != null) return w.spentHours;
+  if (w.status === "Draft" || w.status === "New" || w.status === "To do") return 0;
+  const est = workEstimateHours(w) ?? 2;
+  if (!OPEN(w)) {
+    const variance = 0.85 + ((hash(w.id) % 5) * 0.08);
+    return Math.round(est * variance * 10) / 10;
+  }
+  const doneCrit = w.criteria?.length ? w.criteria.filter((c) => c.done).length / w.criteria.length : 0.45;
+  const frac = Math.min(0.85, Math.max(0.2, doneCrit));
+  return Math.round(est * frac * 10) / 10;
+}
+
+function formatDurationHours(hours) {
+  if (!hours || hours <= 0) return "0m";
+  if (hours < 1) return `${Math.round(hours * 60)}m`;
+  const rounded = Math.round(hours * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}h` : `${rounded.toFixed(1)}h`;
+}
+
+function workAssigneeChip(who) {
+  if (!who || !M[who]) return "Unassigned";
+  const m = M[who];
+  if (m.owner) return esc(m.name);
+  return `<a class="entity-chip is-person" href="#/members/${esc(who)}" data-person="${esc(who)}"${remoteTipAttr(who)}><span class="entity-av" data-tint="${hash(who) % 7}" aria-hidden="true">${esc(initials(m.name))}</span><span class="entity-chip-lbl">${esc(m.name)}</span>${ic("chev-right", "ic14 entity-chip-go")}</a>`;
+}
+
+function workProjectChip(proj) {
+  if (!proj || !P[proj]) return "—";
+  const h = effectiveHealth(proj);
+  const tone = h === "On track" ? "ok" : h === "At risk" ? "warn" : h === "Off track" ? "bad" : "neutral";
+  return `<a class="entity-chip is-project" href="#/projects/${esc(proj)}"><span class="entity-dot tone-${tone}" aria-hidden="true"></span><span class="entity-chip-lbl">${esc(P[proj].name)}</span>${ic("chev-right", "ic14 entity-chip-go")}</a>`;
+}
+
+function workTeamChip(team) {
+  if (!team || !TEAMS[team]) return "";
+  return `<a class="entity-chip is-team" href="#/teams/${esc(team)}"><span class="entity-dot is-team-dot" aria-hidden="true"></span><span class="entity-chip-lbl">${esc(TEAMS[team].name)}</span>${ic("chev-right", "ic14 entity-chip-go")}</a>`;
+}
+
+function workDetailFields(w, team, eta, priority, totalHoursOverride = null) {
   const attention = showsNeedsYou(w) ? '<span class="work-detail-attention">· Needs you</span>' : "";
   const severity = bugSeverity(w) ? `<div><dt>Severity</dt><dd>${esc(bugSeverity(w))}</dd></div>` : "";
-  const teamRow = team ? `<div><dt>Team</dt><dd><a class="alink" href="#/teams/${esc(team)}">${esc(TEAMS[team].name)}</a></dd></div>` : "";
-  const etaRow = eta ? `<div><dt>ETA</dt><dd>${esc(eta)}</dd></div>` : "";
+  const teamRow = team ? `<div><dt>Team</dt><dd>${workTeamChip(team)}</dd></div>` : "";
+  const estHours = workEstimateHours(w);
+  const estimateTxt = estHours != null ? formatDurationHours(estHours) : (eta || "TBD");
+  const totalHours = totalHoursOverride != null ? totalHoursOverride : workTotalHours(w);
+  const totalTxt = totalHours > 0 ? formatDurationHours(totalHours) : "—";
   return `<dl class="triage-fields">
           <div><dt>Status</dt><dd>${esc(w.status)}${attention}</dd></div>
-          <div><dt>Assignee</dt><dd>${mlink(w.who)}</dd></div>
+          <div><dt>Assignee</dt><dd>${workAssigneeChip(w.who)}</dd></div>
           <div><dt>Priority</dt><dd>${priority || "No priority"}</dd></div>
           ${severity}
-          <div><dt>Project</dt><dd>${plink(w.proj)}</dd></div>
+          <div><dt>Project</dt><dd>${workProjectChip(w.proj)}</dd></div>
           ${teamRow}
-          ${etaRow}
+          <div><dt>Effort</dt><dd>${esc(workEffort(w))}</dd></div>
+          <div><dt>Estimate</dt><dd class="tnum">${esc(estimateTxt)}</dd></div>
+          <div><dt>Total time</dt><dd class="tnum" data-work-total-time="${esc(w.id)}">${esc(totalTxt)}</dd></div>
         </dl>`;
 }
 
@@ -1257,7 +1377,7 @@ function workDetailIdeation(w) {
   </section>`;
 }
 
-function workDetail(w, parent) {
+function workDetail(w, parent, opts = {}) {
   const team = workTeam(w), eta = workEta(w);
   const shown = displayedPriority(w);
   const priority = esc(shown.inferred ? `${shown.word} · inferred` : shown.word);
@@ -1279,11 +1399,18 @@ function workDetail(w, parent) {
         ${parent ? `<a class="work-parent alink" href="${esc(workItemHref(parent.id))}">${esc(parent.id)} · ${esc(parent.title)}</a>` : ""}
         <h2 tabindex="-1" id="work-detail-title">${esc(w.title)}</h2>
         ${w.description ? `<p class="triage-description work-description">${esc(w.description)}</p>` : ""}
+        ${(w.images?.length) ? `<div class="work-embedded-imgs">${w.images.map((img) => `<figure class="bn-image-card ${img.loading ? "is-loading" : ""}">
+          ${img.loading
+            ? `<div class="bn-img-skel" role="status" aria-live="polite"><div class="bn-skel-shimmer"></div><span class="bn-skel-lbl">${ic("image", "ic16")}Uploading &amp; embedding image…</span></div>`
+            : `<img class="bn-img-el" src="${esc(img.src)}" alt="${esc(img.caption)}">`}
+          <figcaption class="bn-img-cap"><span>${esc(img.caption)}</span><code>![${esc(img.caption)}](${esc(img.mdPath)})</code></figcaption>
+        </figure>`).join("")}</div>` : ""}
+        <div class="work-paste-row"><button class="btn ghost sm" type="button" data-work-img-demo="${esc(w.id)}">${ic("image", "ic14")}Paste image (or ⌘V)</button></div>
       </header>
       ${workDetailContext(w)}
       <section class="triage-context" aria-labelledby="work-detail-context">
         <h3 id="work-detail-context">Work details</h3>
-        ${workDetailFields(w, team, eta, priority)}
+        ${workDetailFields(w, team, eta, priority, opts.totalHours ?? null)}
       </section>
       ${workDetailCriteria(w)}
       ${workDetailSubtasks(w)}
@@ -1296,11 +1423,35 @@ function workDetail(w, parent) {
   </dialog>`;
 }
 
+const wantsWorkDockMode = () => document.body.classList.contains("has-chat-dock") && matchMedia("(min-width: 1080px)").matches;
+
 function showSidePanel(panel, animate = true) {
+  const docked = wantsWorkDockMode();
   panel.classList.toggle("is-opening", animate);
-  panel.showModal();
+  panel.classList.toggle("is-docked", docked);
+  if (panel.open) panel.close();
+  if (docked) panel.show();
+  else panel.showModal();
   panel.querySelector("[tabindex='-1']")?.focus({ preventScroll: true });
 }
+
+function syncWorkPanelMode() {
+  const panel = document.getElementById("work-panel");
+  if (!panel?.open) return;
+  const wantDock = wantsWorkDockMode();
+  const isModal = panel.matches(":modal");
+  panel.classList.toggle("is-docked", wantDock);
+  if (wantDock && isModal) {
+    panel.classList.remove("is-opening");
+    panel.close();
+    panel.show();
+  } else if (!wantDock && !isModal) {
+    panel.classList.remove("is-opening");
+    panel.close();
+    panel.showModal();
+  }
+}
+window.matchMedia?.("(min-width: 1080px)").addEventListener?.("change", syncWorkPanelMode);
 
 function closeWorkPanel() {
   location.hash = workItemHref();
@@ -1397,7 +1548,7 @@ const WORK_PRESETS = [["all", "All"], ["needs-me", "Needs you"], ["mine", "Mine"
 const WORK_DEFAULT_GROUP = "status";
 const WORK_GROUPS = [["project", "Project"], ["status", "Status"], ["assignee", "Assignee"]];
 const WORK_GROUP_FIELDS = { project: "proj", status: "status", assignee: "who", milestone: "milestone", feature: "feature" };
-const WORK_SORTS = [["default", "Original order"], ["title", "Title"], ["priority", "Priority"], ["eta", "ETA"]];
+const WORK_SORTS = [["default", "Default"], ["status", "Status"], ["title", "Title"], ["priority", "Priority"], ["eta", "ETA"]];
 /* On the board the default order is Attention first (expiring owner asks, other owner asks, then priority);
    Priority is the explicit priority-only order */
 const BOARD_SORTS = [["default", "Attention first"], ["priority", "Priority"], ["eta", "ETA"], ["title", "Title"]];
@@ -1467,8 +1618,11 @@ function workFilteredItems(archivedOnly = false) {
    both sort by the priority each item shows (set, else inferred); bug severity stays its own fact and never ranks priority. */
 function sortWorkItems(items, sortKey = S.workSort, order = S.workOrder) {
   const descending = order === "desc";
-  const read = { title: (w) => w.title, priority: (w) => -boardRank(w), eta: (w) => w.etaHours }[sortKey];
-  if (!read) return descending ? [...items].reverse() : items;
+  const read = { status: (w) => lifecycleStatusRank(w.status), title: (w) => w.title, priority: (w) => -boardRank(w), eta: (w) => w.etaHours }[sortKey];
+  if (!read) {
+    const ordered = [...items].sort((left, right) => workStatusRank(left.status) - workStatusRank(right.status));
+    return descending ? ordered.reverse() : ordered;
+  }
   return [...items].sort((left, right) => {
     const a = read(left), b = read(right);
     if (a == null || b == null) return Number(a == null) - Number(b == null);
@@ -1488,7 +1642,7 @@ function workResults(filtered, { view, group, subgroup }) {
   const query = canonicalWorkRef(S.workQuery).toLowerCase();
   const summary = filterParts(WORK_FACETS);
   return S.workLayout === "board" ? board(items, { needsYouView: view === "needs-me", sortKey: S.workSort, order: S.workOrder, filtered: isFiltered, summary, query, archived, emptyText: text }) : workList(items, {
-    groupBy: WORK_GROUP_FIELDS[group], subgroupBy: WORK_GROUP_FIELDS[subgroup], filtered: isFiltered,
+    groupBy: WORK_GROUP_FIELDS[group], subgroupBy: WORK_GROUP_FIELDS[subgroup], sortKey: S.workSort, order: S.workOrder, filtered: isFiltered,
   });
 }
 
@@ -1780,6 +1934,37 @@ function planGroupLabel(field, key) {
   return f ? `${featureRef(f)} ${f.title}` : "No feature";
 }
 
+function attachWorkImage(taskId, { caption = "Pasted screenshot", fileName = null, dataUrl = null }) {
+  const { item } = findWorkItem(taskId);
+  if (!item) return;
+  const slug = (fileName || `task_${Date.now().toString(36).slice(-4)}.png`).toLowerCase().replace(/[^a-z0-9._-]+/g, "_");
+  const entry = { caption, src: dataUrl || SAMPLE_IMAGE_URI, mdPath: `assets/${slug}`, loading: true };
+  (item.images ||= []).push(entry);
+  render(false);
+  setTimeout(() => {
+    entry.loading = false;
+    render(false);
+    toast("Image embedded on task as Markdown", "check-circle");
+  }, 650);
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.("[data-work-img-demo]");
+  if (!t) return;
+  attachWorkImage(t.dataset.workImgDemo, { caption: "Task screenshot" });
+});
+document.addEventListener("paste", (e) => {
+  const panel = e.target.closest?.("#work-panel");
+  if (!panel?.dataset?.item) return;
+  const items = [...(e.clipboardData?.items || [])];
+  const imgItem = items.find((it) => it.type.startsWith("image/"));
+  if (!imgItem) return;
+  e.preventDefault();
+  const file = imgItem.getAsFile();
+  const reader = new FileReader();
+  reader.onload = () => attachWorkImage(panel.dataset.item, { caption: file?.name || "Pasted image", fileName: file?.name, dataUrl: reader.result });
+  if (file) reader.readAsDataURL(file);
+});
+
 export {
   workStatus,
   boardItemHref,
@@ -1802,6 +1987,7 @@ export {
   createWorkTask,
   findWorkItem,
   fitTextarea,
+  formatDurationHours,
   isArchivedWork,
   loadWorkTasks,
   normalizeScopedWorkState,
@@ -1820,13 +2006,19 @@ export {
   selectWorkView,
   setWorkPanelExpanded,
   showSidePanel,
+  syncWorkPanelMode,
   teamWork,
+  toggleWorkGroup,
   visibleWorkItems,
   workCommentPrefix,
+  workDetail,
+  workEffort,
+  workEstimateHours,
   workGroups,
   workHref,
   workItemHref,
   workItems,
   workList,
   workSelection,
+  workTotalHours,
 };

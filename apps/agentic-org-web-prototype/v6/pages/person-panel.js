@@ -6,7 +6,7 @@
 import { CH, M, OPEN, TEAMS, W } from "../data.js";
 import { agentConversations, lastActiveLabel } from "./chat-model.js";
 import { conversationHref } from "./agent-conversations.js";
-import { av, esc, ic, kindWord, plural, presInline, presence, statusLine } from "../ui.js";
+import { av, esc, ic, isRemoteMember, kindWord, plural, presInline, presence, remoteConnectionHtml, remoteTipAttr, statusLine } from "../ui.js";
 
 const NARROW = "(max-width: 959px)";
 const WORK_LIMIT = 3;
@@ -90,7 +90,7 @@ function headerHtml(id) {
   return `<header class="pp-head">
     ${av(id, 40)}
     <div class="pp-id">
-      <h2 id="person-panel-title" tabindex="-1">${esc(m.name)}</h2>
+      <h2 id="person-panel-title" class="pp-title-row" tabindex="-1"><span${remoteTipAttr(id)}>${esc(m.name)}</span></h2>
       <p class="pp-role">${m.role ? `<span>${esc(m.role)}</span>` : ""}${kindLine(id)}</p>
     </div>
     <button class="btn ghost icon pp-close" type="button" data-person-close aria-label="Close">${ic("x", "ic20")}</button>
@@ -99,9 +99,11 @@ function headerHtml(id) {
 
 function panelHtml(id) {
   const m = M[id];
+  const conn = m.kind === "agent" && isRemoteMember(id) ? `<p class="pp-remote">${remoteConnectionHtml(id)}</p>` : "";
   return `${headerHtml(id)}
     <div class="pp-body">
       ${statusHtml(id)}
+      ${conn}
       ${m.owner ? "" : teamHtml(m)}
       ${actionsHtml(id)}
       ${workHtml(id)}
@@ -133,6 +135,7 @@ function onPanelKeydown(e) {
 /* A click on the modal backdrop lands on the dialog itself, outside its box */
 function onPanelClick(e) {
   if (e.target.closest("[data-person-close]")) { closePersonPanel(); return; }
+  if (e.target.closest('[data-act="chat-dm"]')) { closePersonPanel(false); return; }
   if (e.target !== panel || !panel.matches(":modal")) return;
   const r = panel.getBoundingClientRect();
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closePersonPanel();
@@ -142,6 +145,7 @@ const wantsModal = () => matchMedia(NARROW).matches || Boolean(document.querySel
 
 function showPanel(el) {
   const modal = wantsModal();
+  el.classList.toggle("is-docked", !modal && document.body.classList.contains("has-chat-dock"));
   if (el.open && el.matches(":modal") !== modal) el.close();
   if (!el.open) {
     el.classList.add("is-opening");
@@ -149,6 +153,18 @@ function showPanel(el) {
   }
   el.querySelector("#person-panel-title")?.focus({ preventScroll: true });
 }
+
+function syncPersonPanelMode() {
+  if (!panel?.open) return;
+  const modal = wantsModal();
+  panel.classList.toggle("is-docked", !modal && document.body.classList.contains("has-chat-dock"));
+  if (panel.matches(":modal") !== modal) {
+    panel.classList.remove("is-opening");
+    panel.close();
+    if (modal) panel.showModal(); else panel.show();
+  }
+}
+window.matchMedia?.("(min-width: 1080px)").addEventListener?.("change", syncPersonPanelMode);
 
 function openPersonPanel(id, from) {
   if (!isMember(id)) return;
@@ -202,4 +218,4 @@ function onDocumentClick(e) {
 document.addEventListener("click", onDocumentClick, true);
 addEventListener("hashchange", () => closePersonPanel(false));
 
-export { closePersonPanel, openPersonPanel };
+export { closePersonPanel, openPersonPanel, syncPersonPanelMode };

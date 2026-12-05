@@ -261,3 +261,28 @@ pub(super) fn write_regular_beneath(root: &Path, relative: &Path, bytes: &[u8]) 
     };
     stage_and_publish_at(&dir, &leaf, bytes, replacing)
 }
+
+/// Removes a regular file at `relative` beneath canonical directory `root` without following any
+/// intermediate or leaf symbolic link (`O_NOFOLLOW` directory walk +
+/// `fstatat(AT_SYMLINK_NOFOLLOW)` + `unlinkat`). Returns `Ok(true)` if removed, `Ok(false)` if
+/// missing, and refuses symlinks, directories, FIFOs, devices, and sockets without unlinking.
+pub(super) fn remove_regular_beneath(root: &Path, relative: &Path) -> io::Result<bool> {
+    let (dir, leaf) = match walk_beneath(root, relative) {
+        Ok(pair) => pair,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    match entry_kind_at(&dir, &leaf)? {
+        EntryKind::Regular => match unlink_at(&dir, &leaf) {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(err),
+        },
+        EntryKind::Missing => Ok(false),
+        EntryKind::Symlink => Err(io::Error::from_raw_os_error(libc::ELOOP)),
+        EntryKind::Directory | EntryKind::Other => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "entry is not a regular file",
+        )),
+    }
+}

@@ -39,15 +39,29 @@ function av(id, size = 32, mode = false) {
   const m = M[id]; if (!m) return `<span class="av av${size} empty" aria-hidden="true">${ic("user", "ic16")}</span>`;
   const p = mode ? presence(id) : null;
   const dot = p && p !== "unknown" ? `<span class="avdot p-${p}"></span>` : "";
+  const remote = isRemoteMember(id) ? `<span class="av-remote" aria-hidden="true">${ic("remote", "ic12")}</span>` : "";
   const tip = dot && mode === "tip";
   const person = m.owner ? "" : ` data-person="${esc(id)}"`;
-  return `<span class="av av${size}" style="--av-tint:${TINTS[hash(id) % 7]}" aria-hidden="true"${person}${tip ? ` title="${esc(m.name)} · ${PRES[p].label}"` : ""}>${esc(initials(m.name))}${dot}</span>${tip ? `<span class="sr-only">(${PRES[p].label})</span>` : ""}`;
+  return `<span class="av av${size}" style="--av-tint:${TINTS[hash(id) % 7]}" aria-hidden="true"${person}${tip ? ` title="${esc(m.name)} · ${PRES[p].label}"` : ""}>${esc(initials(m.name))}${dot}${remote}</span>${tip ? `<span class="sr-only">(${PRES[p].label})</span>` : ""}`;
 }
 const pill = (text, tone = "gray", icon = null, chip = false) => `<span class="pill t-${tone}${chip ? " chip" : ""}">${icon ? ic(icon, "ic14") : ""}${esc(text)}</span>`;
 const presPill = (id, profile = false) => { const p = presence(id); return p && (p !== "unknown" || profile) ? pill(PRES[p].label, PRES[p].tone, PRES[p].icon) : ""; };
 const presInline = (id) => { const p = presence(id); return p && p !== "unknown" ? `<span class="pin c-${PRES[p].tone}">${ic(PRES[p].icon, "ic14")}${PRES[p].label}</span>` : ""; };
 const kindWord = (id) => (M[id].owner ? "Owner" : M[id].kind === "agent" ? "Agent" : "Person");
-const mlink = (id, cls = "alink") => !M[id] ? "Unassigned" : M[id].owner ? esc(M[id].name) : `<a class="${cls}" href="#/members/${id}" data-person="${esc(id)}">${esc(M[id].name)}</a>`;
+const isRemoteMember = (id) => M[id]?.session_mode === "external" && Boolean(M[id]?.external_session);
+const remoteTipAttr = (id) => (id && M[id] && !M[id].owner ? ` data-remote-tip="${esc(id)}"` : "");
+function remoteConnectionHtml(id) {
+  const m = M[id];
+  if (!m || m.kind !== "agent") return "";
+  if (isRemoteMember(id)) {
+    const ext = m.external_session;
+    const dotCls = ext.lease_state === "expiring" ? "is-warn" : ext.lease_state === "expired" ? "is-bad" : "is-ok";
+    return `<span class="remote-conn-line">${ic("remote", "ic14")}<span><b>External harness</b> (${esc(ext.harness)}) · Connected to ${esc(ext.connected_office)} · <span class="remote-lease ${dotCls}">${esc(ext.lease_detail)}</span></span></span>`;
+  }
+  if (m.builtin) return `<span>Built-in system agent</span>`;
+  return `<span>Office-managed</span>`;
+}
+const mlink = (id, cls = "alink") => !M[id] ? "Unassigned" : M[id].owner ? esc(M[id].name) : `<a class="${cls}" href="#/members/${id}" data-person="${esc(id)}"${remoteTipAttr(id)}>${esc(M[id].name)}</a>`;
 const plink = (p) => `<a class="alink" href="#/projects/${p}">${esc(P[p].name)}</a>`;
 const joinSep = (parts) => parts.filter(Boolean).join(SEP);
 
@@ -299,6 +313,7 @@ function toast(text, icon = "info", action = null) {
 
 export {
   ATYPE,
+  PRES,
   SEP,
   acts,
   av,
@@ -317,7 +332,9 @@ export {
   hireMenu,
   ic,
   iconWithTooltip,
+  initials,
   isPerson,
+  isRemoteMember,
   joinSep,
   kindWord,
   leadOf,
@@ -339,6 +356,8 @@ export {
   projMembers,
   projPill,
   queueHeadline,
+  remoteConnectionHtml,
+  remoteTipAttr,
   itemActions,
   itemActionButtons,
   itemReplyComposer,

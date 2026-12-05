@@ -11,7 +11,7 @@ const ALL_SUITE: Array<[string, string]> = [
   ["projects/office-federation/activity", "report"],
   ["projects/agency-v1/insights", "report-dark"],
   ["chat", "classic"],
-  ["projects/agency-v1", "graphite-light"],
+  ["projects/agency-v1", "graphite"],
   ["home", "report-dark"],
 ];
 
@@ -20,13 +20,13 @@ const SWEEP_ROUTES = [
   "projects/agency-v1/insights", "projects/office-federation/activity", "projects/office-federation/team",
   "work", "chat", "chat/general", "activity", "insights", "calendar", "projects/agency-v1/calendar", "teams/platform/calendar",
   "teams", "teams/platform", "teams/members", "teams/org-chart",
-  "members/ada", "members/ada/sessions", "members/ada/journal",
-  "members/ada/memory", "members/ada/knowledge", "members/ada/settings",
+  "members/ada", "members/ada/activity", "members/ada/journal",
+  "members/ada/memory", "members/ada/knowledge", "members/ada/profile",
   "settings", "settings/offices", "settings/agents", "settings/agents/ada",
   "preferences",
 ];
 
-const ALL_THEMES = ["ocean", "classic", "report", "report-dark", "graphite", "graphite-light", "cozy"];
+const ALL_THEMES = ["ocean", "classic", "report", "report-dark", "graphite", "cozy"];
 
 /* Page headers read "Title | subtitle": the summary sits on the title line after a 1px divider, centred with the
    title, muted and regular weight, and it wraps rather than truncating (TASK-242) */
@@ -344,7 +344,7 @@ async function checkListBoardPriority(page: Page, board: ReturnType<Page["locato
   await page.goto(page.url().replace(/#.*$/, "#/work"));
   await page.locator("#main h1").first().waitFor();
   await page.getByRole("button", { name: "Work display" }).click();
-  await page.getByRole("group", { name: "Sort by" }).getByRole("menuitemradio", { name: "Original order" }).click();
+  await page.getByRole("group", { name: "Sort by" }).getByRole("menuitemradio", { name: "Default" }).click();
   await page.keyboard.press("Escape").catch(() => {});
   await page.getByRole("group", { name: "Work layout" }).getByRole("button", { name: "Board" }).click();
   await board.locator(".bcard").first().waitFor();
@@ -2034,7 +2034,7 @@ async function checkCutAuthor(page: Page) {
   await navTo(page, "#/chat/agency-v1");
   await page.waitForTimeout(400);
   const at = await page.evaluate(() => {
-    const s = document.querySelector(".chmain .msgs[data-ch]")!, band = s.querySelector(".chat-day")!.getBoundingClientRect().height;
+    const s = document.querySelector(".chmain .msgs[data-ch]")!, band = s.querySelector(":scope > .chat-day.is-stuck")?.getBoundingClientRect().height || 0;
     const line = s.getBoundingClientRect().top + band;
     const top = [...s.querySelectorAll(":scope > .msg:not(.cont)")].find((m) => m.getBoundingClientRect().bottom > line + 32)!;
     const hd = top.querySelector(".hd")!.getBoundingClientRect();
@@ -2471,7 +2471,7 @@ async function checkApprovalFacts(page: Page) {
   assert.ok(ratio >= 4.5, `The routing reason reads at 4.5:1 (${ratio.toFixed(2)})`);
 }
 async function checkRouteContrastThemes(page: Page) {
-  for (const theme of ["ocean", "classic", "report", "report-dark", "graphite", "graphite-light", "cozy"]) {
+  for (const theme of ["ocean", "classic", "report", "report-dark", "graphite", "cozy"]) {
     const u = new URL(page.url());
     u.searchParams.set("theme", theme);
     u.hash = "#/chat/agency-v1";

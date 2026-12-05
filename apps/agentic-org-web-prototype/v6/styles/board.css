@@ -40,7 +40,7 @@ html[data-theme="cozy"] .board {
   --bd-muted: color-mix(in srgb, var(--gray-400) 55%, var(--gray-300));
 }
 /* Light themes: a pale grey lane and white cards lifted by a soft shadow */
-html[data-theme="report"] .board, html[data-theme="graphite-light"] .board {
+html[data-theme="report"] .board {
   --bd-lane: color-mix(in srgb, var(--white) 4.5%, var(--bd-canvas));
   --bd-card: #ffffff;
   --bd-card-hover: #ffffff;
@@ -52,7 +52,6 @@ html[data-theme="report"] .board, html[data-theme="graphite-light"] .board {
   --bd-tip: #111827;
 }
 html[data-theme="report"] .board { --bd-canvas: #ffffff; --bd-ring: var(--tone-accent); }
-html[data-theme="graphite-light"] .board { --bd-canvas: #fafafa; --bd-ring: #3f3f46; }
 
 /* Lanes */
 /* Phones keep their own lane width and gap (one full-width lane at a time) */

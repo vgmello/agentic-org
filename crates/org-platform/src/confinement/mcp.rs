@@ -76,6 +76,43 @@ fn pinned_dirs(tree: &Path, cwd: &Path) -> io::Result<Option<(File, File, Option
     Ok(Some((root, dir, codegraph)))
 }
 
+fn is_codegraph_server(server: &Path) -> bool {
+    server.file_name() == Some(OsStr::new("codegraph"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn apply_codegraph_env_linux(command: &mut Command, server: &Path) {
+    if is_codegraph_server(server) {
+        // Inside an isolated PID namespace (`--unshare-all`) and private `/tmp`, daemon PID files
+        // (`daemon.pid`/`writer.pid`) collide deterministically across sessions (e.g. PID 17) and
+        // block subsequent launches. Direct stdio mode avoids the background daemon entirely and
+        // cleanly checkpoints WAL / releases `writer.pid` on stdin EOF (`TASK-458`).
+        command.args([
+            "--setenv",
+            "CODEGRAPH_NO_DAEMON",
+            "1",
+            "--setenv",
+            "CODEGRAPH_TELEMETRY",
+            "0",
+            "--setenv",
+            "DO_NOT_TRACK",
+            "1",
+        ]);
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn apply_codegraph_env_macos(command: &mut Command, server: &Path) {
+    if is_codegraph_server(server) {
+        // Seatbelt denies network/socket binds outside `.codegraph`, so direct stdio mode avoids
+        // daemon Unix-socket startup failures while enforcing telemetry opt-out (`TASK-458`).
+        command
+            .env("CODEGRAPH_NO_DAEMON", "1")
+            .env("CODEGRAPH_TELEMETRY", "0")
+            .env("DO_NOT_TRACK", "1");
+    }
+}
+
 /// Launch and confine the stdio MCP server.
 ///
 /// On macOS this replaces the helper directly via `exec(2)`. On Linux this stays alive as a
@@ -94,6 +131,7 @@ pub fn exec_confined_mcp(args: &[&OsStr]) -> io::Result<i32> {
     #[cfg(target_os = "linux")]
     {
         let mut command = bubblewrap_command();
+        apply_codegraph_env_linux(&mut command, &server);
         if let Some((dir, _, codegraph)) = &pinned {
             crate::posix::set_close_on_exec(dir, false)?;
             command
@@ -120,6 +158,7 @@ pub fn exec_confined_mcp(args: &[&OsStr]) -> io::Result<i32> {
             .as_ref()
             .is_some_and(|(_, _, codegraph)| codegraph.is_some());
         let mut command = seatbelt_command(tree, has_codegraph);
+        apply_codegraph_env_macos(&mut command, &server);
         if let Some((_, dir, _)) = &pinned {
             // SAFETY: this helper is single-threaded and dir owns the validated descriptor.
             if unsafe { libc::fchdir(dir.as_raw_fd()) } != 0 {
@@ -421,6 +460,41 @@ mod tests {
             }
         }
         assert_eq!(command.get_args().collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn codegraph_env_applies_direct_mode_and_no_telemetry_only_to_codegraph_server() {
+        let mut linux_cg = bubblewrap_command();
+        apply_codegraph_env_linux(&mut linux_cg, Path::new("/usr/local/bin/codegraph"));
+        let cg_args: Vec<_> = linux_cg.get_args().collect();
+        assert!(cg_args
+            .windows(3)
+            .any(|w| w == ["--setenv", "CODEGRAPH_NO_DAEMON", "1"]));
+        assert!(cg_args
+            .windows(3)
+            .any(|w| w == ["--setenv", "CODEGRAPH_TELEMETRY", "0"]));
+        assert!(cg_args
+            .windows(3)
+            .any(|w| w == ["--setenv", "DO_NOT_TRACK", "1"]));
+
+        let mut linux_other = bubblewrap_command();
+        apply_codegraph_env_linux(&mut linux_other, Path::new("/usr/local/bin/other-mcp"));
+        assert!(!linux_other
+            .get_args()
+            .any(|a| a == OsStr::new("CODEGRAPH_NO_DAEMON")));
+
+        let mut mac_cg = seatbelt_command(Path::new("/tasks/a"), true);
+        apply_codegraph_env_macos(&mut mac_cg, Path::new("/opt/homebrew/bin/codegraph"));
+        let envs: Vec<_> = mac_cg.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new("CODEGRAPH_NO_DAEMON"), Some(OsStr::new("1")))));
+        assert!(envs.contains(&(OsStr::new("CODEGRAPH_TELEMETRY"), Some(OsStr::new("0")))));
+        assert!(envs.contains(&(OsStr::new("DO_NOT_TRACK"), Some(OsStr::new("1")))));
+
+        let mut mac_other = seatbelt_command(Path::new("/tasks/a"), false);
+        apply_codegraph_env_macos(&mut mac_other, Path::new("/opt/homebrew/bin/other-mcp"));
+        assert!(!mac_other
+            .get_envs()
+            .any(|(k, _)| k == OsStr::new("CODEGRAPH_NO_DAEMON")));
     }
 
     #[test]

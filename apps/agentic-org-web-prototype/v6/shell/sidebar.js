@@ -2,7 +2,6 @@ import { P, TEAMS } from "../data.js";
 import { fitTextarea } from "../pages/work.js";
 import { CMDK, closeCmdk } from "./cmdk.js";
 import { own, render } from "./router.js";
-import { getRunningJobs, unreadNotificationsCount } from "./topbar-utils.js";
 import { FONT_OPTIONS, S, THEME_OPTIONS, applyNavCollapsed, saveNavWorkspace, sidebarHasOpenMenu } from "../state.js";
 import { effectiveHealth, esc, ic, seg, unhandled } from "../ui.js";
 
@@ -54,37 +53,6 @@ function navFavoritesHtml(favs, r0, r1, homeError, favsOpen) {
 }
 
 
-/* Organization is organizable like Workspace (owner): pinned items show, the rest sit under "More"; hover an item
-   for the pin icon to move it either way. Saved per browser (S.navOrg). */
-const ORG_ITEMS = [
-  ["teams", "#/teams", "Teams", "user-group"],
-  ["settings", "#/settings", "Settings", "cog"],
-  ["processes", "#/processes", "Processes", "refresh"],
-  ["standards", "#/processes/standards", "Standards", "scale"],
-  ["dev-processes", "#/dev-processes", "Development processes", "files"],
-];
-function orgCurrent(key, r0, r1) {
-  if (key === "teams") return r0 === "teams" || r0 === "members";
-  if (key === "settings") return r0 === "settings" || r0 === "preferences";
-  if (key === "processes") return r0 === "processes" && r1 !== "standards";
-  if (key === "standards") return r0 === "processes" && r1 === "standards";
-  return r0 === key;
-}
-function orgItemHtml([key, href, label, icon], cur, pinned) {
-  const pin = `<button class="nav-pin" type="button" data-act="nav-org-pin" data-v="${key}" aria-label="${pinned ? "Move" : "Pin"} ${esc(label)} ${pinned ? "to More" : "to the sidebar"}" title="${pinned ? "Move to More" : "Pin to sidebar"}">${ic(pinned ? "minimize" : "plus", "ic14")}</button>`;
-  return `<li class="nav-org-item"><a class="nav-item" href="${href}" title="${esc(label)}" ${cur ? 'aria-current="page"' : ""}>${ic(icon)}<span class="lbl">${esc(label)}</span></a>${pin}</li>`;
-}
-function orgNavHtml(r0, r1) {
-  const isCur = (k) => orgCurrent(k, r0, r1);
-  const pinned = S.navOrg.map((k) => ORG_ITEMS.find((it) => it[0] === k)).filter(Boolean), extra = ORG_ITEMS.filter(([k]) => !S.navOrg.includes(k));
-  const head = pinned.map((it) => orgItemHtml(it, isCur(it[0]), true)).join("");
-  if (!extra.length) return head;
-  const open = S.v4Open["nav-org-more"] ?? extra.some(([k]) => isCur(k));
-  const btn = `<li><button class="nav-item nav-more-btn" type="button" data-act="v4-acc" data-id="nav-org-more" aria-expanded="${!!open}" aria-controls="nav-org-more-list" title="More">${ic("ellipsis")}<span class="lbl">More</span>${ic("chev-down", "ic14 nav-more-chev")}</button></li>`;
-  const list = open ? `<li><ul class="nav-list nav-more-list" id="nav-org-more-list" role="list" aria-label="More organization pages">${extra.map((it) => orgItemHtml(it, isCur(it[0]), false)).join("")}</ul></li>` : "";
-  return head + btn + list;
-}
-
 /* Workspace group is organizable: pinned items show in the list (registry order), the rest sit under
    "More". Hover an item to pin or unpin it; the choice is saved per browser (S.navPinned). */
 const WORKSPACE_ITEMS = [
@@ -97,8 +65,12 @@ const WORKSPACE_ITEMS = [
 ];
 function workspaceItemHtml([key, href, label, icon, srSuffix = ""], cur, pinned) {
   const drag = ` draggable="true" data-ws-key="${key}" data-ws-zone="${pinned ? "pinned" : "more"}"`;
+  const dockBtn = key === "chat"
+    ? `<button class="nav-chat-dock${S.chatDock ? " is-active" : ""}" type="button" data-act="chat-dock-toggle" aria-pressed="${!!S.chatDock}" aria-label="${S.chatDock ? "Unpin Chat side tab" : "Pin Chat as a side tab on every page"}" title="${S.chatDock ? "Unpin Chat side tab" : "Keep Chat open on every page"}">${ic("panel-right", "ic16")}</button>`
+    : "";
   const pin = `<button class="nav-pin" type="button" data-act="nav-pin" data-v="${key}" aria-label="${pinned ? "Move" : "Pin"} ${esc(label)} ${pinned ? "to More" : "to the sidebar"}" title="${pinned ? "Move to More" : "Pin to sidebar"}">${ic(pinned ? "minimize" : "plus", "ic14")}</button>`;
-  return `<li class="nav-org-item"${drag}><a class="nav-item" href="${href}" title="${esc(label)} (drag or Alt+Up/Down to reorder)" ${cur ? 'aria-current="page"' : ""}>${ic(icon)}<span class="lbl">${esc(label)}</span>${srSuffix ? `<span class="sr-only">${esc(srSuffix)}</span>` : ""}</a>${pin}</li>`;
+  const rowCls = key === "chat" ? "nav-org-item nav-chat-row" : "nav-org-item";
+  return `<li class="${rowCls}"${drag}><a class="nav-item" href="${href}" title="${esc(label)} (drag or Alt+Up/Down to reorder)" ${cur ? 'aria-current="page"' : ""}>${ic(icon)}<span class="lbl">${esc(label)}</span>${srSuffix ? `<span class="sr-only">${esc(srSuffix)}</span>` : ""}</a>${dockBtn}${pin}</li>`;
 }
 function workspaceNavHtml(r0, r1) {
   const isCur = (key) => r0 === key && (key !== "projects" || !r1);
@@ -181,12 +153,14 @@ function renderNav(route) {
   const [r0, r1] = route;
   const homeEmpty = r0 === "home" && S.homeState === "empty";
   const homeError = r0 === "home" && S.homeState === "error";
-  const badge = (homeEmpty || homeError) ? 0 : unhandled().length + unreadNotificationsCount() + getRunningJobs().length;
+  /* Separate counts (TASK-437): Inbox badge = strictly blocking decisions; durable FYIs live in Notifications */
+  const badge = (homeEmpty || homeError) ? 0 : unhandled().length;
   syncNavSearchChrome(homeError);
   syncOfficeNavStatus(homeError);
   const item = (href, label, icon, cur, extra = "") => `<li><a class="nav-item" href="${href}" title="${esc(label)}" ${cur ? 'aria-current="page"' : ""}>${ic(icon)}<span class="lbl">${esc(label)}</span>${extra}</a></li>`;
   const favs = homeEmpty ? [] : S.favProjs.filter((p) => P[p] && !P[p].archived);
   const favsOpen = S.v4Open["nav-favs"] !== false;
+  const orgOpen = S.v4Open["nav-org"] === true;
   const nav = document.getElementById("nav"); if (!nav) return;
   bindWorkspaceDrag(nav);
   nav.innerHTML = `<ul class="nav-scroll" role="list">
@@ -204,10 +178,17 @@ function renderNav(route) {
       </ul>
     </li>
     ${navFavoritesHtml(favs, r0, r1, homeError, favsOpen)}
-    <li>
-      <div class="nav-label">Organization</div>
-      <ul class="nav-list" role="list">
-        ${orgNavHtml(r0, r1)}
+    <li class="nav-org-group"${orgOpen ? "" : " data-folded"}>
+      <div class="nav-group-hd">
+        <button class="nav-group-btn" type="button" data-act="v4-acc" data-id="nav-org" aria-expanded="${orgOpen}" aria-controls="nav-sub-org" aria-label="${orgOpen ? "Collapse" : "Expand"} organization">
+          <span class="nav-group-title" id="organization-nav-label">Organization</span>
+          <span class="nav-fold-btn" aria-hidden="true">${ic("chev-right")}</span>
+        </button>
+      </div>
+      <ul class="nav-list nav-org-list" id="nav-sub-org" role="list" aria-labelledby="organization-nav-label">
+        ${item("#/organization", "Organization", "office", r0 === "organization")}
+        ${item("#/teams", "Teams", "user-group", r0 === "teams" || r0 === "members")}
+        ${item("#/settings", "Settings", "cog", r0 === "settings" || r0 === "preferences")}
       </ul>
     </li>
   </ul>`;

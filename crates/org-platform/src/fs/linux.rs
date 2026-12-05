@@ -104,7 +104,7 @@ pub(super) fn require_disk(dir: &File, path: &Path) -> Result<(), FilesystemRefu
 }
 
 pub(super) use super::beneath::{
-    open_directory_beneath, open_regular_beneath, write_regular_beneath,
+    open_directory_beneath, open_regular_beneath, remove_regular_beneath, write_regular_beneath,
 };
 pub(super) use super::shared::{
     create_owner_only_dir, create_owner_only_dir_all, create_symlink, effective_uid,

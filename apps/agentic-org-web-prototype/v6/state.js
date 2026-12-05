@@ -3,7 +3,7 @@ const S = { theme: "ocean", fontStyle: "inter", homeState: "filled", inboxKind: 
   scopedWorkView: "all", scopedWorkLayout: "list", scopedWorkStatus: "all", scopedWorkProject: "all", scopedWorkTeam: "all", scopedWorkGroup: "status", scopedWorkSubgroup: "none", scopedWorkSort: "default", scopedWorkOrder: "asc",
   actView: "assembly", actProject: "all", actFilter: "all", actPanel: null,
   projectActView: "assembly", projectActFilter: "all", openRuns: {}, people: "all", thread: null, showArchived: false, answered: {}, lastRoute: null, consoleAgent: "ada",
-  consoleView: "activity", consoleScope: "all", consoleTools: false, agentFocusTools: false, openTraces: {}, openKnow: {}, openIdeation: {}, v4Open: { "nav-favs": true }, favProjs: ["agency-v1", "look-feel"], navCollapsed: false, spotIdx: 0, askQ: "", askAns: null, briefLens: "today", briefView: "highlights", searchOpen: {}, projectQuery: "", pjDecision: null, calDate: null, calView: "week", calEvent: null, calPicker: false, calPickerMonth: null, navWorkspace: ["work", "chat", "activity", "insights", "projects"], navOrg: ["teams", "settings"], briefExpanded: false, confirmDeny: null, briefCopied: false };
+  consoleScope: "all", consoleTools: false, agentFocusTools: false, agentNeedsIdx: {}, openTraces: {}, openKnow: {}, openIdeation: {}, v4Open: { "nav-favs": true, "nav-org": false }, favProjs: ["agency-v1", "look-feel"], navCollapsed: false, spotIdx: 0, askQ: "", askAns: null, briefLens: "today", briefView: "highlights", searchOpen: {}, projectQuery: "", pjDecision: null, calDate: null, calView: "week", calEvent: null, calPicker: false, calPickerMonth: null, navWorkspace: ["work", "chat", "activity", "insights", "projects"], briefExpanded: false, confirmDeny: null, briefCopied: false };
 const ORG_NAME_STORE = "agentic-org.v6.organizationName";
 let orgName = "Agentic Org";
 try { orgName = localStorage.getItem(ORG_NAME_STORE)?.trim().slice(0, 80) || orgName; } catch (e) {}
@@ -21,9 +21,35 @@ const THEME_STORE = "agentic-org.v6.theme";
 const COZY_CONTRAST_STORE = "agentic-org.v6.cozyContrast";
 S.cozyContrast = false;
 try { S.cozyContrast = localStorage.getItem(COZY_CONTRAST_STORE) === "1"; } catch (e) {}
+const CHAT_SURFACE_STORE = "agentic-org.v6.chatSurface";
+const CHAT_SURFACE_OPTIONS = [["auto", "Match theme"], ["light", "Light"]];
+S.chatSurface = "auto";
+try {
+  const savedChatSurface = localStorage.getItem(CHAT_SURFACE_STORE);
+  if (savedChatSurface === "light" || savedChatSurface === "auto") S.chatSurface = savedChatSurface;
+} catch (e) {}
+function saveChatSurface() {
+  try { localStorage.setItem(CHAT_SURFACE_STORE, S.chatSurface === "light" ? "light" : "auto"); } catch (e) {}
+}
+const CHAT_DOCK_STORE = "agentic-org.v6.chatDock";
+const CHAT_DOCK_CH_STORE = "agentic-org.v6.chatDockCh";
+S.chatDock = false;
+S.chatDockCh = "c-v1";
+S.lastNonChatRoute = "#/home";
+try { S.chatDock = localStorage.getItem(CHAT_DOCK_STORE) === "1"; } catch (e) {}
+try {
+  const savedDockCh = localStorage.getItem(CHAT_DOCK_CH_STORE);
+  if (savedDockCh) S.chatDockCh = savedDockCh;
+} catch (e) {}
+function saveChatDock() {
+  try {
+    localStorage.setItem(CHAT_DOCK_STORE, S.chatDock ? "1" : "0");
+    if (S.chatDockCh) localStorage.setItem(CHAT_DOCK_CH_STORE, S.chatDockCh);
+  } catch (e) {}
+}
 const THEME_OPTIONS = [
   ["ocean", "Ocean"], ["classic", "Classic"], ["report", "Report"],
-  ["report-dark", "Report Night"], ["graphite", "Graphite"], ["graphite-light", "Graphite Light"], ["cozy", "Cozy Glass"]
+  ["report-dark", "Report Night"], ["graphite", "Graphite"], ["cozy", "Cozy Glass"]
 ];
 const VALID_THEMES = new Set(THEME_OPTIONS.map(([value]) => value));
 const normalizeTheme = (t) => (t === "light" ? "report" : t);
@@ -42,7 +68,7 @@ function applyCozyContrast() {
 function applyTheme(remember = false) {
   const t = VALID_THEMES.has(normalizeTheme(S.theme)) ? normalizeTheme(S.theme) : "ocean";
   S.theme = t;
-  const isLight = t === "report" || t === "graphite-light";
+  const isLight = t === "report";
   document.documentElement.dataset.theme = t;
   document.documentElement.classList.toggle("dark", !isLight);
   document.documentElement.classList.toggle("light", isLight);
@@ -57,26 +83,25 @@ function applyTheme(remember = false) {
 }
 applyTheme();
 const NAV_WS_STORE = "agentic-org.v6.navWorkspace.v2";
+const NAV_GROUPS_STORE = "agentic-org.v6.navGroups";
+const PERSISTED_NAV_GROUPS = ["nav-org", "nav-favs", "nav-more"];
 try { const saved = JSON.parse(localStorage.getItem(NAV_WS_STORE) || "null"); if (Array.isArray(saved)) S.navWorkspace = saved; } catch (e) {}
 try { const favs = JSON.parse(localStorage.getItem("agentic-org.v6.favProjs") || "null"); if (Array.isArray(favs)) S.favProjs = favs.filter((x) => typeof x === "string"); } catch (e) {}
+try {
+  const groups = JSON.parse(localStorage.getItem(NAV_GROUPS_STORE) || "null");
+  if (groups && typeof groups === "object") {
+    for (const key of PERSISTED_NAV_GROUPS) if (typeof groups[key] === "boolean") S.v4Open[key] = groups[key];
+  }
+} catch (e) {}
 function saveNavWorkspace() { try { localStorage.setItem(NAV_WS_STORE, JSON.stringify(S.navWorkspace)); } catch (e) {} }
-const NAV_ORG_STORE = "agentic-org.v6.navOrg.v1";
-try { const saved = JSON.parse(localStorage.getItem(NAV_ORG_STORE) || "null"); if (Array.isArray(saved)) S.navOrg = saved.filter((k) => typeof k === "string"); } catch (e) {}
-function saveNavOrg() { try { localStorage.setItem(NAV_ORG_STORE, JSON.stringify(S.navOrg)); } catch (e) {} }
+function saveNavGroups() {
+  const payload = Object.fromEntries(PERSISTED_NAV_GROUPS.filter((k) => typeof S.v4Open[k] === "boolean").map((k) => [k, S.v4Open[k]]));
+  try { localStorage.setItem(NAV_GROUPS_STORE, JSON.stringify(payload)); } catch (e) {}
+}
 const FONT_STORE = "agentic-org.v6.fontStyle.v5";
 const FONT_OPTIONS = [
   ["inter", "Inter"],
-  ["noto-sans", "Noto Sans (Ellosoft)"],
-  ["instrument", "Instrument Sans"],
   ["manrope", "Manrope"],
-  ["outfit", "Outfit"],
-  ["schibsted", "Schibsted Grotesk"],
-  ["albert", "Albert Sans"],
-  ["swiss", "Geist"],
-  ["dm-sans", "DM Sans"],
-  ["ibm-plex", "IBM Plex Sans"],
-  ["system", "SF Pro (System)"],
-  ["editorial", "Newsreader (Editorial)"],
 ];
 const VALID_FONTS = new Set(FONT_OPTIONS.map(([value]) => value));
 const urlFont = new URLSearchParams(location.search).get("font");
@@ -202,17 +227,19 @@ function applyShortcuts() {
   if (on) nav.setAttribute("aria-keyshortcuts", "S"); else nav.removeAttribute("aria-keyshortcuts");
 }
 const inTextField = (el) => !!el && (["input", "textarea", "select"].includes((el.tagName || "").toLowerCase()) || !!el.isContentEditable);
-const overlayOpen = () => !!(document.querySelector(".sheet, dialog[open], .menu:not([hidden]), .af-shell, #tess-panel.is-expanded:not([hidden])") || document.body.classList.contains("drawer"));
+const overlayOpen = () => !!(document.querySelector(".sheet, dialog[open]:not(.side-panel.is-docked), .menu:not([hidden]), .af-shell, #tess-panel.is-expanded:not([hidden])") || document.body.classList.contains("drawer"));
 const qs = () => new URLSearchParams((location.hash.split("?")[1]) || "");
 
 export {
-  saveNavOrg,
+  saveNavGroups,
   saveNavWorkspace,
   ARCHIVE_AFTER_DAYS_STORE,
   ARCHIVE_DAY_OPTIONS,
   ASSEMBLY_DIVIDERS_STORE,
   CHAT_SEND_SHORTCUTS,
   CHAT_SEND_STORE,
+  CHAT_SURFACE_OPTIONS,
+  CHAT_SURFACE_STORE,
   COZY_CONTRAST_STORE,
   FONT_OPTIONS,
   INBOX_DIVIDERS_STORE,
@@ -233,6 +260,8 @@ export {
   inTextField,
   overlayOpen,
   qs,
+  saveChatDock,
+  saveChatSurface,
   setOrgName,
   showOrgName,
   sidebarHasOpenMenu,
