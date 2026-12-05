@@ -467,6 +467,40 @@ pub(super) fn handle_denied(
     }
 }
 
+pub(super) async fn handle_denied_async(
+    api: &SessionApi,
+    caller: CallerAuth,
+    forbidden_message: &'static str,
+) -> ApiReply {
+    match caller {
+        CallerAuth::LocalAuthless => {
+            api.set_auth_enabled(true);
+            signed_out()
+        }
+        CallerAuth::Pair(pair) => {
+            let recheck = api
+                .host
+                .request_then_async::<SessionValidate>(
+                    &SessionValidateParams {
+                        cookie_digest: pair.cookie_digest,
+                        proof_digest: pair.proof_digest,
+                        origin: api.origin.clone(),
+                    },
+                    Some(Box::new(api.caching(&pair))),
+                )
+                .await;
+            match recheck {
+                Ok(_) => ApiReply::error(
+                    StatusCode::FORBIDDEN,
+                    WebErrorCode::NotAuthorized,
+                    forbidden_message,
+                ),
+                Err(error) => failure(error),
+            }
+        }
+    }
+}
+
 fn map_account_failure(err: Failure) -> ApiReply {
     match err {
         Failure::NotFound => not_found(),
