@@ -1,114 +1,8 @@
-//! SSRF-hardened GitHub API endpoint validation and repository slug validation.
+//! SSRF-hardened GitHub URL/IP validation and repository slug validation.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::error::GitHubError;
-
-/// Default public GitHub REST API base URL.
-pub const DEFAULT_GITHUB_API_BASE_URL: &str = "https://api.github.com";
-
-const MAX_URL_BYTES: usize = 512;
-
-/// Validated canonical GitHub REST API base URL (HTTPS-only, SSRF-hardened).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValidatedApiBaseUrl {
-    host: String,
-    port: u16,
-    path_prefix: String,
-    canonical: String,
-}
-
-impl ValidatedApiBaseUrl {
-    /// Parses and validates an HTTPS GitHub API base URL (defaulting to `https://api.github.com`
-    /// when `raw` is `None` or blank).
-    ///
-    /// Refuses plaintext HTTP, embedded credentials (`@`), queries, fragments, non-canonical IP
-    /// literals, localhost, link-local, RFC1918 private, CGNAT, ULA, multicast, and unspecified
-    /// addresses.
-    pub fn parse_or_default(raw: Option<&str>) -> Result<Self, GitHubError> {
-        let target = raw
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(DEFAULT_GITHUB_API_BASE_URL);
-        Self::parse(target)
-    }
-
-    /// Parses and validates an explicit HTTPS GitHub API base URL.
-    pub fn parse(raw: &str) -> Result<Self, GitHubError> {
-        if raw.chars().any(char::is_control) {
-            return Err(GitHubError::InvalidEndpoint(
-                "GitHub API base URL must not contain control characters".into(),
-            ));
-        }
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.len() > MAX_URL_BYTES || !is_safe_url_chars(trimmed) {
-            return Err(GitHubError::InvalidEndpoint(
-                "GitHub API base URL is empty, too long, or contains disallowed characters".into(),
-            ));
-        }
-        let Some(rest) = trimmed.strip_prefix("https://") else {
-            return Err(GitHubError::InvalidEndpoint(
-                "GitHub API base URL must use https://".into(),
-            ));
-        };
-        if rest.contains('?') || rest.contains('#') {
-            return Err(GitHubError::InvalidEndpoint(
-                "GitHub API base URL must not include query parameters or fragments".into(),
-            ));
-        }
-        let (authority, raw_path) = match rest.find('/') {
-            Some(idx) => (&rest[..idx], &rest[idx..]),
-            None => (rest, ""),
-        };
-        if authority.is_empty() || authority.contains('@') {
-            return Err(GitHubError::InvalidEndpoint(
-                "GitHub API base URL must include a host and must not embed credentials".into(),
-            ));
-        }
-        let (host_raw, port) = split_strict_authority(authority)?;
-        let host = host_raw.to_ascii_lowercase();
-        validate_public_host(&host)?;
-        let path_prefix = validate_path_prefix(raw_path)?;
-        let host_disp = if host.contains(':') {
-            format!("[{host}]")
-        } else {
-            host.clone()
-        };
-        let canonical = if port == 443 {
-            format!("https://{host_disp}{path_prefix}")
-        } else {
-            format!("https://{host_disp}:{port}{path_prefix}")
-        };
-        Ok(Self {
-            host,
-            port,
-            path_prefix,
-            canonical,
-        })
-    }
-
-    pub fn host(&self) -> &str {
-        &self.host
-    }
-
-    pub fn port(&self) -> u16 {
-        self.port
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.canonical
-    }
-
-    /// Joins an API endpoint path starting with `/` (e.g. `/repos/acme/app/pulls`).
-    pub fn endpoint(&self, api_path: &str) -> Result<String, GitHubError> {
-        if !api_path.starts_with('/') || !is_safe_url_chars(api_path) {
-            return Err(GitHubError::InvalidEndpoint(
-                "GitHub API endpoint path is malformed".into(),
-            ));
-        }
-        Ok(format!("{}{}", self.canonical, api_path))
-    }
-}
 
 /// Strictly validated GitHub repository `owner/repo` slug (zero traversal or control characters).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,19 +117,6 @@ fn validate_repo_segment(repo: &str) -> Result<(), GitHubError> {
         ));
     }
     Ok(())
-}
-
-fn validate_path_prefix(raw_path: &str) -> Result<String, GitHubError> {
-    if raw_path.is_empty() || raw_path == "/" {
-        return Ok(String::new());
-    }
-    let trimmed = raw_path.trim_end_matches('/');
-    if trimmed.contains("..") || trimmed.contains("//") || trimmed.contains('%') {
-        return Err(GitHubError::InvalidEndpoint(
-            "GitHub API base URL path prefix cannot contain traversal or encoded segments".into(),
-        ));
-    }
-    Ok(trimmed.to_owned())
 }
 
 fn validate_public_host(host_lower: &str) -> Result<(), GitHubError> {

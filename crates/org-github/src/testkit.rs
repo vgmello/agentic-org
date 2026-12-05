@@ -4,14 +4,18 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use crate::error::GitHubError;
-use crate::http::{GitHubHttpClient, GitHubHttpRequest, GitHubHttpResponse, HttpMethod};
+use crate::http::{
+    validate_request, AcceptHeader, GitHubHttpClient, GitHubHttpRequest, GitHubHttpResponse,
+    HttpAuth, HttpMethod,
+};
 
 /// Recorded outbound HTTP call captured by [`FakeGitHubHttpClient`].
 #[derive(Debug, Clone)]
 pub struct RecordedGitHubCall {
     pub method: HttpMethod,
     pub url: String,
-    pub bearer_token: String,
+    pub bearer_token: Option<String>,
+    pub accept: AcceptHeader,
     pub json_body: Option<String>,
 }
 
@@ -46,10 +50,10 @@ impl FakeGitHubHttpClient {
         self.push_rule(
             method,
             url_contains,
-            vec![Ok(GitHubHttpResponse {
+            vec![Ok(GitHubHttpResponse::new(
                 status,
-                body: body.into().into_bytes(),
-            })],
+                body.into().into_bytes(),
+            ))],
             true,
         );
     }
@@ -91,21 +95,28 @@ impl FakeGitHubHttpClient {
 
 impl GitHubHttpClient for FakeGitHubHttpClient {
     fn send(&self, req: &GitHubHttpRequest) -> Result<GitHubHttpResponse, GitHubError> {
+        validate_request(req)?;
+        let url = req.endpoint.full_url();
+        let bearer_token = match &req.auth {
+            HttpAuth::None => None,
+            HttpAuth::Bearer(tok) => Some(tok.as_str().to_owned()),
+        };
         self.recorded
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(RecordedGitHubCall {
                 method: req.method,
-                url: req.url.clone(),
-                bearer_token: req.bearer_token.as_str().to_owned(),
-                json_body: req.json_body.clone(),
+                url: url.clone(),
+                bearer_token,
+                accept: req.accept,
+                json_body: req.json_body.as_ref().map(|b| b.as_str().to_owned()),
             });
 
         let mut rules = self.rules.lock().unwrap_or_else(|e| e.into_inner());
         let best_idx = rules
             .iter()
             .enumerate()
-            .filter(|(_, rule)| rule.method == req.method && req.url.contains(&rule.url_contains))
+            .filter(|(_, rule)| rule.method == req.method && url.contains(&rule.url_contains))
             .max_by_key(|(_, rule)| rule.url_contains.len())
             .map(|(idx, _)| idx);
         if let Some(idx) = best_idx {

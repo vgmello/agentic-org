@@ -1,10 +1,12 @@
 //! Consumer-owned [`GitHubHttpClient`] port and SSRF-hardened production HTTPS adapter.
 //!
-//! The production adapter (`SystemGitHubHttpClient`) mirrors `org-subscription-usage`'s hardened
-//! `/usr/bin/curl` invocation: `--disable` first, cleared child environment, proxies disabled,
-//! redirects disabled (`--no-location`), DNS resolved and validated against the SSRF IP blocklist
-//! before pinning via `--resolve`, credentials passed strictly over stdin (`--config -`) in a
-//! zeroizing buffer, finite deadlines, and strict `<= 2 MiB` bounded stdout reading.
+//! Endpoints are fixed to `https://api.github.com` (bearer auth required) and
+//! `https://github.com/login/...` (no auth, `Accept: application/json`), constructible only inside
+//! `org-github`. The production adapter (`SystemGitHubHttpClient`) invokes `/usr/bin/curl` with
+//! `--disable` first, cleared child environment, proxies disabled (`--noproxy *`), redirects
+//! disabled (`--no-location`), DNS resolved and validated against the SSRF IP blocklist before
+//! pinning via `--resolve`, credentials passed strictly over stdin (`--config -`) in a zeroizing
+//! buffer, finite deadlines, and strict `<= 2 MiB` bounded stdout reading into a zeroizing buffer.
 
 use std::fmt;
 use std::io::{Read, Write};
@@ -16,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
-use crate::config::{is_disallowed_ip, is_safe_url_chars, ValidatedApiBaseUrl};
+use crate::config::{is_disallowed_ip, is_safe_url_chars};
 use crate::error::GitHubError;
 
 /// Strict maximum HTTP response body size accepted from GitHub APIs (2 MiB).
@@ -25,6 +27,10 @@ pub const MAX_GITHUB_HTTP_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 /// Default finite timeout for one GitHub API request.
 pub const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
+const GITHUB_API_HOST: &str = "api.github.com";
+const GITHUB_LOGIN_HOST: &str = "github.com";
+const HTTPS_PORT: u16 = 443;
+const MAX_URL_BYTES: usize = 2048;
 const MAX_DNS_TIMEOUT: Duration = Duration::from_millis(1_500);
 const MAX_CONCURRENT_DNS_LOOKUPS: usize = 16;
 
@@ -74,33 +80,218 @@ impl HttpMethod {
     }
 }
 
-/// Outbound GitHub REST API request. Bearer tokens are zeroized on drop and redacted in `Debug`.
+/// Fixed GitHub login endpoints used for OAuth device flow (no Authorization header allowed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoginEndpoint {
+    DeviceCode,
+    AccessToken,
+}
+
+impl LoginEndpoint {
+    fn path(self) -> &'static str {
+        match self {
+            Self::DeviceCode => "/login/device/code",
+            Self::AccessToken => "/login/oauth/access_token",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum EndpointInner {
+    Api(String),
+    Login(LoginEndpoint),
+}
+
+/// Fixed GitHub HTTPS endpoint, constructible only inside `org-github`.
+///
+/// `Debug` prints `https://<host><path>` without any query string.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Endpoint(EndpointInner);
+
+impl Endpoint {
+    pub(crate) fn api(path: impl Into<String>) -> Result<Self, GitHubError> {
+        let path = path.into();
+        if !path.starts_with('/')
+            || path.len() > MAX_URL_BYTES - 32
+            || !is_safe_url_chars(&path)
+            || path.contains('#')
+        {
+            return Err(GitHubError::InvalidEndpoint(
+                "GitHub API endpoint path is malformed".into(),
+            ));
+        }
+        let path_part = path.split('?').next().unwrap_or("");
+        if path_part.contains("..") || path_part.contains("//") {
+            return Err(GitHubError::InvalidEndpoint(
+                "GitHub API endpoint path cannot contain traversal segments".into(),
+            ));
+        }
+        Ok(Self(EndpointInner::Api(path)))
+    }
+
+    pub(crate) fn login(kind: LoginEndpoint) -> Self {
+        Self(EndpointInner::Login(kind))
+    }
+
+    /// Fixed HTTPS host name (`api.github.com` or `github.com`).
+    pub fn host(&self) -> &'static str {
+        match &self.0 {
+            EndpointInner::Api(_) => GITHUB_API_HOST,
+            EndpointInner::Login(_) => GITHUB_LOGIN_HOST,
+        }
+    }
+
+    /// Path component without any query string (safe for `Debug` and logging).
+    pub fn path_without_query(&self) -> &str {
+        match &self.0 {
+            EndpointInner::Api(path) => path.split('?').next().unwrap_or(path),
+            EndpointInner::Login(kind) => kind.path(),
+        }
+    }
+
+    pub(crate) fn full_url(&self) -> String {
+        match &self.0 {
+            EndpointInner::Api(path) => format!("https://{GITHUB_API_HOST}{path}"),
+            EndpointInner::Login(kind) => format!("https://{GITHUB_LOGIN_HOST}{}", kind.path()),
+        }
+    }
+
+    fn is_api(&self) -> bool {
+        matches!(self.0, EndpointInner::Api(_))
+    }
+}
+
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "https://{}{}", self.host(), self.path_without_query())
+    }
+}
+
+/// Authentication attached to an outbound [`GitHubHttpRequest`].
+#[derive(Clone)]
+pub(crate) enum HttpAuth {
+    None,
+    Bearer(Zeroizing<String>),
+}
+
+impl fmt::Debug for HttpAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            Self::Bearer(_) => f.write_str("Bearer(<redacted>)"),
+        }
+    }
+}
+
+/// `Accept` header profile for an outbound [`GitHubHttpRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptHeader {
+    /// `application/vnd.github+json` plus `X-GitHub-Api-Version: 2022-11-28`.
+    GitHubJson,
+    /// `application/json` (used for `/login/*` device flow endpoints).
+    Json,
+}
+
+/// Outbound GitHub HTTPS request.
+///
+/// Constructible only inside `org-github`. Bearer tokens and request bodies are zeroized on drop,
+/// and `Debug` prints only `host + path` (never query strings, tokens, or bodies).
 #[derive(Clone)]
 pub struct GitHubHttpRequest {
-    pub method: HttpMethod,
-    pub url: String,
-    pub bearer_token: Zeroizing<String>,
-    pub json_body: Option<String>,
-    pub timeout: Duration,
+    pub(crate) method: HttpMethod,
+    pub(crate) endpoint: Endpoint,
+    pub(crate) auth: HttpAuth,
+    pub(crate) accept: AcceptHeader,
+    pub(crate) json_body: Option<Zeroizing<String>>,
+    pub(crate) timeout: Duration,
+}
+
+impl GitHubHttpRequest {
+    pub(crate) fn api(
+        method: HttpMethod,
+        path: impl Into<String>,
+        bearer_token: Zeroizing<String>,
+        json_body: Option<Zeroizing<String>>,
+        timeout: Duration,
+    ) -> Result<Self, GitHubError> {
+        let req = Self {
+            method,
+            endpoint: Endpoint::api(path)?,
+            auth: HttpAuth::Bearer(bearer_token),
+            accept: AcceptHeader::GitHubJson,
+            json_body,
+            timeout,
+        };
+        validate_request(&req)?;
+        Ok(req)
+    }
+
+    pub(crate) fn login(
+        endpoint: LoginEndpoint,
+        json_body: Zeroizing<String>,
+        timeout: Duration,
+    ) -> Result<Self, GitHubError> {
+        let req = Self {
+            method: HttpMethod::Post,
+            endpoint: Endpoint::login(endpoint),
+            auth: HttpAuth::None,
+            accept: AcceptHeader::Json,
+            json_body: Some(json_body),
+            timeout,
+        };
+        validate_request(&req)?;
+        Ok(req)
+    }
+
+    pub fn method(&self) -> HttpMethod {
+        self.method
+    }
+
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
+    pub fn accept(&self) -> AcceptHeader {
+        self.accept
+    }
+
+    pub fn has_auth(&self) -> bool {
+        matches!(self.auth, HttpAuth::Bearer(_))
+    }
+
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
 }
 
 impl fmt::Debug for GitHubHttpRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GitHubHttpRequest")
             .field("method", &self.method)
-            .field("url", &self.url)
-            .field("bearer_token", &"<redacted>")
+            .field("endpoint", &self.endpoint)
+            .field("auth", &self.auth)
+            .field("accept", &self.accept)
             .field("has_body", &self.json_body.is_some())
             .field("timeout", &self.timeout)
             .finish()
     }
 }
 
-/// Bounded HTTP response returned by [`GitHubHttpClient`].
+/// Bounded HTTP response returned by [`GitHubHttpClient`]. Body bytes are zeroized on drop and
+/// never printed in `Debug`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GitHubHttpResponse {
     pub status: u16,
-    pub body: Vec<u8>,
+    pub body: Zeroizing<Vec<u8>>,
+}
+
+impl GitHubHttpResponse {
+    pub fn new(status: u16, body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status,
+            body: Zeroizing::new(body.into()),
+        }
+    }
 }
 
 impl fmt::Debug for GitHubHttpResponse {
@@ -112,7 +303,7 @@ impl fmt::Debug for GitHubHttpResponse {
     }
 }
 
-/// Consumer-owned HTTPS transport port for GitHub REST API calls.
+/// Consumer-owned HTTPS transport port for GitHub calls.
 pub trait GitHubHttpClient: Send + Sync {
     fn send(&self, req: &GitHubHttpRequest) -> Result<GitHubHttpResponse, GitHubError>;
 }
@@ -123,21 +314,20 @@ pub struct SystemGitHubHttpClient;
 
 impl GitHubHttpClient for SystemGitHubHttpClient {
     fn send(&self, req: &GitHubHttpRequest) -> Result<GitHubHttpResponse, GitHubError> {
-        let base_origin = extract_origin_for_validation(&req.url)?;
-        let validated = ValidatedApiBaseUrl::parse(&base_origin)?;
-        validate_bearer_token(req.bearer_token.as_str())?;
+        validate_request(req)?;
+        let host = req.endpoint.host();
         let deadline = Instant::now()
             + req
                 .timeout
                 .clamp(Duration::from_millis(200), Duration::from_secs(30));
-        let pinned_ip = resolve_and_validate_ip(&validated, deadline)?;
+        let pinned_ip = resolve_and_validate_ip(host, HTTPS_PORT, deadline)?;
         let rem = deadline
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())
             .ok_or(GitHubError::Timeout)?;
         let max_secs = format!("{:.3}", rem.as_secs_f64().clamp(0.1, 30.0));
         let connect_secs = format!("{:.3}", rem.as_secs_f64().clamp(0.1, 5.0));
-        let config_body = build_curl_stdin_config(req, &validated, pinned_ip)?;
+        let config_body = build_curl_stdin_config(req, host, pinned_ip)?;
 
         let mut child = Command::new("/usr/bin/curl")
             .env_clear()
@@ -203,26 +393,37 @@ impl GitHubHttpClient for SystemGitHubHttpClient {
     }
 }
 
-fn extract_origin_for_validation(url: &str) -> Result<String, GitHubError> {
-    let trimmed = url.trim();
-    if trimmed.len() > 2048 || !is_safe_url_chars(trimmed) {
+pub(crate) fn validate_request(req: &GitHubHttpRequest) -> Result<(), GitHubError> {
+    let url = req.endpoint.full_url();
+    if url.len() > MAX_URL_BYTES || !is_safe_url_chars(&url) || url.contains('#') {
         return Err(GitHubError::InvalidEndpoint(
             "GitHub request URL is too long or contains disallowed characters".into(),
         ));
     }
-    let rest = trimmed.strip_prefix("https://").ok_or_else(|| {
-        GitHubError::InvalidEndpoint("GitHub request URL must use https://".into())
-    })?;
-    if rest.contains('#') {
-        return Err(GitHubError::InvalidEndpoint(
-            "GitHub request URL must not contain fragments".into(),
-        ));
+    match (&req.endpoint.is_api(), &req.auth) {
+        (true, HttpAuth::Bearer(tok)) => validate_bearer_token(tok.as_str())?,
+        (true, HttpAuth::None) => {
+            return Err(GitHubError::InvalidConfig(
+                "GitHub API requests require a bearer token".into(),
+            ));
+        }
+        (false, HttpAuth::Bearer(_)) => {
+            return Err(GitHubError::InvalidConfig(
+                "bearer token is not allowed on non-API GitHub endpoints".into(),
+            ));
+        }
+        (false, HttpAuth::None) => {
+            if req.accept != AcceptHeader::Json {
+                return Err(GitHubError::InvalidConfig(
+                    "GitHub login endpoints require Accept: application/json".into(),
+                ));
+            }
+        }
     }
-    let authority = rest.split(['/', '?']).next().unwrap_or("");
-    Ok(format!("https://{authority}"))
+    Ok(())
 }
 
-fn validate_bearer_token(token: &str) -> Result<(), GitHubError> {
+pub(crate) fn validate_bearer_token(token: &str) -> Result<(), GitHubError> {
     if token.is_empty()
         || token.len() > 8192
         || !token
@@ -237,10 +438,11 @@ fn validate_bearer_token(token: &str) -> Result<(), GitHubError> {
 }
 
 fn resolve_and_validate_ip(
-    ep: &ValidatedApiBaseUrl,
+    host: &str,
+    port: u16,
     deadline: Instant,
 ) -> Result<IpAddr, GitHubError> {
-    if let Ok(ip) = ep.host().parse::<IpAddr>() {
+    if let Ok(ip) = host.parse::<IpAddr>() {
         if is_disallowed_ip(ip) {
             return Err(GitHubError::InvalidEndpoint(
                 "GitHub API host cannot target private or loopback IP".into(),
@@ -254,12 +456,11 @@ fn resolve_and_validate_ip(
         .ok_or(GitHubError::Timeout)?;
     let permit = DnsPermit::try_acquire()
         .ok_or_else(|| GitHubError::Transport("DNS resolver concurrency limit reached".into()))?;
-    let host = ep.host().to_owned();
-    let port = ep.port();
+    let host_owned = host.to_owned();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _permit = permit;
-        let res = (host.as_str(), port)
+        let res = (host_owned.as_str(), port)
             .to_socket_addrs()
             .map(|iter| iter.map(|sa| sa.ip()).collect::<Vec<_>>());
         let _ = tx.send(res);
@@ -287,13 +488,13 @@ fn resolve_and_validate_ip(
     Ok(addrs[0])
 }
 
-fn escape_curl_value(raw: &str) -> Result<String, GitHubError> {
+fn escape_curl_value(raw: &str) -> Result<Zeroizing<String>, GitHubError> {
     if raw.chars().any(char::is_control) {
         return Err(GitHubError::InvalidConfig(
             "request payload contains control characters".into(),
         ));
     }
-    let mut out = String::with_capacity(raw.len() + 8);
+    let mut out = Zeroizing::new(String::with_capacity(raw.len() + 8));
     for ch in raw.chars() {
         match ch {
             '\\' => out.push_str("\\\\"),
@@ -304,40 +505,46 @@ fn escape_curl_value(raw: &str) -> Result<String, GitHubError> {
     Ok(out)
 }
 
-fn build_curl_stdin_config(
+pub(crate) fn build_curl_stdin_config(
     req: &GitHubHttpRequest,
-    ep: &ValidatedApiBaseUrl,
+    host: &str,
     pinned_ip: IpAddr,
 ) -> Result<Zeroizing<String>, GitHubError> {
+    validate_request(req)?;
+    let url = req.endpoint.full_url();
     let mut cfg = Zeroizing::new(String::with_capacity(512));
     cfg.push_str("request = \"");
     cfg.push_str(req.method.as_str());
     cfg.push_str("\"\nurl = \"");
-    cfg.push_str(req.url.trim());
+    cfg.push_str(&url);
     cfg.push_str("\"\n");
-    if ep.host().parse::<IpAddr>().is_err() {
+    if host.parse::<IpAddr>().is_err() {
         let ip_str = match pinned_ip {
             IpAddr::V4(v4) => v4.to_string(),
             IpAddr::V6(v6) => format!("[{v6}]"),
         };
-        cfg.push_str(&format!(
-            "resolve = \"{}:{}:{}\"\n",
-            ep.host(),
-            ep.port(),
-            ip_str
-        ));
+        cfg.push_str(&format!("resolve = \"{host}:{HTTPS_PORT}:{ip_str}\"\n"));
     }
-    cfg.push_str("header = \"Authorization: Bearer ");
-    cfg.push_str(req.bearer_token.as_str());
-    cfg.push_str("\"\n");
-    cfg.push_str("header = \"Accept: application/vnd.github+json\"\n");
-    cfg.push_str("header = \"X-GitHub-Api-Version: 2022-11-28\"\n");
+    if let HttpAuth::Bearer(token) = &req.auth {
+        cfg.push_str("header = \"Authorization: Bearer ");
+        cfg.push_str(token.as_str());
+        cfg.push_str("\"\n");
+    }
+    match req.accept {
+        AcceptHeader::GitHubJson => {
+            cfg.push_str("header = \"Accept: application/vnd.github+json\"\n");
+            cfg.push_str("header = \"X-GitHub-Api-Version: 2022-11-28\"\n");
+        }
+        AcceptHeader::Json => {
+            cfg.push_str("header = \"Accept: application/json\"\n");
+        }
+    }
     cfg.push_str("header = \"User-Agent: agentic-org-github/1\"\n");
     if let Some(body) = req.json_body.as_deref() {
         let escaped = escape_curl_value(body)?;
         cfg.push_str("header = \"Content-Type: application/json\"\n");
         cfg.push_str("data-raw = \"");
-        cfg.push_str(&escaped);
+        cfg.push_str(escaped.as_str());
         cfg.push_str("\"\n");
     }
     Ok(cfg)
@@ -383,11 +590,14 @@ pub(crate) fn parse_curl_output(raw: &[u8]) -> Result<GitHubHttpResponse, GitHub
         .trim()
         .parse()
         .map_err(|_| GitHubError::Transport("unparseable HTTP status from transport".into()))?;
-    let body = raw[..split].to_vec();
-    if body.len() > MAX_GITHUB_HTTP_RESPONSE_BYTES {
+    let body_slice = &raw[..split];
+    if body_slice.len() > MAX_GITHUB_HTTP_RESPONSE_BYTES {
         return Err(GitHubError::Transport(
             "GitHub API response exceeded maximum 2 MiB size limit".into(),
         ));
     }
-    Ok(GitHubHttpResponse { status, body })
+    Ok(GitHubHttpResponse {
+        status,
+        body: Zeroizing::new(body_slice.to_vec()),
+    })
 }
