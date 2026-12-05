@@ -19,7 +19,7 @@
 	import type { MessageRows } from '../../row-data';
 	import { useDraftStore } from '../../drafts/context';
 
-	/** A thread on the right (CHAT-8): the message, its replies, and a box that can also send to the channel. */
+	/** A thread on the right (CHAT-8): the message, its replies, and a box that can also send to the conversation. */
 	let {
 		root,
 		conversation,
@@ -242,7 +242,7 @@
 		{ctx}
 		resetKey="thread:{root.id}"
 		draft={drafts.reply}
-		alsoIn={conversation.kind === 'channel' ? title : undefined}
+		alsoIn={title || undefined}
 		{onsend}
 	/>
 </aside>
