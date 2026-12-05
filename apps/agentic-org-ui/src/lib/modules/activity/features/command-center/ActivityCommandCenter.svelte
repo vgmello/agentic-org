@@ -148,7 +148,7 @@
 	});
 
 	$effect(() => {
-		if (!panelOpen || typeof window === 'undefined') return;
+		if (typeof window === 'undefined') return;
 		const timer = window.setInterval(() => {
 			feed.nowMs = Date.now();
 		}, 30_000);

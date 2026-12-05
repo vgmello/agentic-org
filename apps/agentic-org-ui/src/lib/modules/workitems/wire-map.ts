@@ -303,20 +303,31 @@ function mapOutputFiles(task: WireTaskView): OutputItem[] {
 	}));
 }
 
-function mapTaskTime(row: TaskRow): TaskTime {
+function mapTaskTime(row: TaskRow, history?: WireTaskEvent[]): TaskTime {
 	const createdMs = Date.parse(row.createdAt);
 	const endMs = isOpen(row.status) ? Date.now() : Date.parse(row.updatedAt);
 	const leadSeconds =
 		Number.isFinite(createdMs) && Number.isFinite(endMs)
 			? Math.max(0, Math.floor((endMs - createdMs) / 1000))
 			: null;
+	const firstStart = history
+		?.filter(
+			(e) => e.change?.type === 'status_changed' && e.change?.to === 'in_progress' && e.occurred_at
+		)
+		.sort((a, b) => a.revision - b.revision)[0]?.occurred_at;
+	const startedAt = firstStart ?? (row.status === 'in_progress' ? row.createdAt : null);
+	const startedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+	const cycleSeconds =
+		Number.isFinite(startedMs) && Number.isFinite(endMs)
+			? Math.max(0, Math.floor((endMs - startedMs) / 1000))
+			: null;
 	return {
 		createdAt: row.createdAt,
-		startedAt: null,
+		startedAt,
 		startUnavailable: false,
 		open: isOpen(row.status),
 		leadSeconds,
-		cycleSeconds: null,
+		cycleSeconds,
 		waitingOnYouSeconds: 0,
 		blockedSeconds: 0
 	};
@@ -442,7 +453,7 @@ export function mapTaskDetail(
 		relatesTo: [...dependsOn.filter((t) => t.type !== 'bug'), ...dependents],
 		repositories: [],
 		why: [],
-		time: mapTaskTime(row),
+		time: mapTaskTime(row, inspect.history),
 		...(row.type === 'bug' ? { bug: mapBugDetails(inspect.task, row, lookup, dependents) } : {}),
 		...(row.type === 'request' ? { request: mapRequestDetails(inspect.task) } : {}),
 		...(run ? { run } : {}),
