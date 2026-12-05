@@ -46,6 +46,17 @@ function chatDocTitle(id) {
 }
 const clock = () => new Date().toTimeString().slice(0, 5);
 const authorWord = (who) => (M[who].owner ? "" : kindWord(who));
+/* Global per-member name color slot (0..11, or "owner" for You): deterministic by member identity so each person/agent
+   keeps the exact same name color across every channel, DM, and thread. */
+const ROSTER_SLOTS = Object.keys(M).filter((k) => !M[k].owner);
+function memberColorSlot(who) {
+  if (M[who]?.owner) return "owner";
+  const idx = ROSTER_SLOTS.indexOf(who);
+  if (idx >= 0) return String(idx % 12);
+  let h = 2166136261;
+  for (const ch of String(who || "")) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return String((h >>> 0) % 12);
+}
 
 /* ---------------------------------------------------------------- message text: T- refs and @mentions become links */
 function mentionRef(match, name) {
@@ -124,6 +135,7 @@ function messageHtml(m, prev, opts = {}) {
   if (opts.timeline) {
     const member = M[m.who];
     const role = member?.owner ? "owner" : member?.kind === "agent" ? "agent" : "person";
+    const colorSlot = memberColorSlot(m.who);
     const needsId = m.needs || m.ref;
     const hasOpenNeeds = Boolean(needsId && !S.answered[needsId]);
     const timeHtml = m.pending ? sendingStatus() : time ? `<time class="msg-time">${esc(time)}</time>` : "";
@@ -133,7 +145,7 @@ function messageHtml(m, prev, opts = {}) {
       : `<span class="hd"><b>${mlink(m.who)}</b><span class="msg-colon">:</span></span>`;
     const bodyText = m.text || status ? `<span class="tx">${refChipsHtml(richText(m.text || ""), m, opts.ch)}${status}</span>` : "";
     const line = cont && !bodyText ? author : `<div class="msg-line">${author}${!cont && bodyText ? " " : ""}${bodyText}</div>`;
-    return `<div class="msg msg-tl${cont ? " cont" : ""}${m.pending ? " is-pending" : ""}" data-mid="${esc(m.id)}" data-role="${role}"${hasOpenNeeds ? ' data-needs="open"' : ""}><span class="msg-tl-time">${timeHtml}</span><div class="body">${line}${messageAttachmentsHtml(m, opts.ch)}${tools}${askLine(m)}${sourceLine(m)}${threadCopyLine(m)}${threadHitLine(m, opts.q)}${needs}${threadButton(m)}</div></div>`;
+    return `<div class="msg msg-tl${cont ? " cont" : ""}${m.pending ? " is-pending" : ""}" data-mid="${esc(m.id)}" data-role="${role}" data-speaker="${colorSlot}"${hasOpenNeeds ? ' data-needs="open"' : ""}><span class="msg-tl-time">${timeHtml}</span><div class="body">${line}${messageAttachmentsHtml(m, opts.ch)}${tools}${askLine(m)}${sourceLine(m)}${threadCopyLine(m)}${threadHitLine(m, opts.q)}${needs}${threadButton(m)}</div></div>`;
   }
   const head = cont ? `<p class="sr-only">${esc(M[m.who].name)}</p>` : messageHead(m, time);
   const gutter = cont ? `<span class="msg-gutter">${m.pending ? "" : `<time class="msg-time">${esc(time)}</time>`}</span>` : av(m.who, 32);
