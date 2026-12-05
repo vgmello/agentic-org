@@ -60,6 +60,7 @@ impl CommandTable {
 
 /// The catalogue's last line when the table has shorthands:
 /// `Shorthands: who = directory list; context = session context.`
+#[cfg(feature = "testkit")]
 pub(crate) fn shorthands_line(table: &CommandTable) -> Option<String> {
     shorthands_line_where(table, &|_| true)
 }
