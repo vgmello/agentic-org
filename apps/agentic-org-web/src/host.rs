@@ -226,7 +226,7 @@ impl HostControl {
         });
         let encoded = encode_control_params(params)?;
         let payload = self
-            .call_raw_async_inner(C::METHOD, encoded, raw_hook)
+            .call_raw_async_inner(C::METHOD, encoded, DEADLINE, raw_hook)
             .await?;
         payload.decode(&|| self.close())
     }
@@ -430,13 +430,14 @@ impl HostControl {
         &self,
         method: &'static str,
         params_json: Zeroizing<Vec<u8>>,
+        timeout: Duration,
         hook: Option<RawReplyHook>,
     ) -> Result<ControlPayload, Failure> {
         if !self.live() {
             return Err(Failure::Unavailable);
         }
         let id = self.next_request_id()?;
-        let until = Instant::now() + DEADLINE;
+        let until = Instant::now() + timeout;
         let line = encode_control_request_frame(id, method, params_json)?;
         let (answer, receiver) = tokio::sync::oneshot::channel();
         let claimed = Arc::new(AtomicBool::new(false));
@@ -546,7 +547,17 @@ impl ControlPlaneTransport for HostControl {
         params_json: Zeroizing<Vec<u8>>,
         hook: Option<RawReplyHook>,
     ) -> BoxFuture<'_, Result<ControlPayload, Failure>> {
-        Box::pin(self.call_raw_async_inner(method, params_json, hook))
+        Box::pin(self.call_raw_async_inner(method, params_json, DEADLINE, hook))
+    }
+
+    fn call_raw_async_with_timeout(
+        &self,
+        method: &'static str,
+        params_json: Zeroizing<Vec<u8>>,
+        timeout: Duration,
+        hook: Option<RawReplyHook>,
+    ) -> BoxFuture<'_, Result<ControlPayload, Failure>> {
+        Box::pin(self.call_raw_async_inner(method, params_json, timeout, hook))
     }
 }
 

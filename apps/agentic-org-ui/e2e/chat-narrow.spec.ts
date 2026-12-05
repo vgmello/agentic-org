@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { resolveMembersOpener } from './chat-header-helpers';
 import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
@@ -111,7 +112,7 @@ for (const panel of ['thread', 'members'] as const) {
 		const opener =
 			panel === 'thread'
 				? page.getByTestId('replies-link').first()
-				: page.getByRole('button', { name: 'Members', exact: true });
+				: await resolveMembersOpener(page);
 		await opener.scrollIntoViewIfNeeded();
 		await opener.press('Enter');
 		const pane = page.getByTestId(`${panel}-panel`);
@@ -202,7 +203,7 @@ for (const panel of ['thread', 'members'] as const) {
 		const opener =
 			panel === 'thread'
 				? page.getByTestId('replies-link').first()
-				: page.getByRole('button', { name: 'Members', exact: true });
+				: await resolveMembersOpener(page);
 		await opener.scrollIntoViewIfNeeded();
 		await opener.press('Enter');
 		const pane = page.getByTestId(`${panel}-panel`);
