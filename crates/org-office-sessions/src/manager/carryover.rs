@@ -320,7 +320,7 @@ impl SessionManager {
             self.live_runtime_session_id(emp_id)
         };
         let secrets = self.redaction_secrets()?;
-        let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+        let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
         let effective_req = AirlockSeedRequest {
             live_runtime_session_id: if is_cos {
                 None
@@ -370,7 +370,7 @@ impl SessionManager {
             }
         }
         let secrets = self.redaction_secrets()?;
-        let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+        let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
         // Atomic validation first: zero session, wake, or store side effects on any failure.
         let validated = org_context_projection::merge_projection_delta(req, &refs)
             .map_err(map_airlock_projection_error)?;
