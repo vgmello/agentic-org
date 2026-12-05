@@ -14,7 +14,7 @@ use org_proto::github::{
 };
 use org_proto::{ApiError, ErrorCode};
 
-use crate::live::LiveEvents;
+use super::OrgChangeNotifier;
 
 use super::linking::{resolve_pr_links, ProjectReviewLinkCache};
 use super::store::{
@@ -47,7 +47,7 @@ impl WebhookApplyOutcome {
 
 pub(super) fn handle_webhook_ingest(
     office: &Office,
-    live: &LiveEvents,
+    live: &dyn OrgChangeNotifier,
     store_lock: &Mutex<()>,
     params: GitHubWebhookIngestParams,
 ) -> Result<GitHubWebhookIngestResult, ApiError> {

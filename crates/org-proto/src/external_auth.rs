@@ -610,6 +610,41 @@ impl Call for MemberExternalPending {
     type Result = MemberExternalPendingResult;
 }
 
+/// Calls an externally bound connection may make by exact name.
+pub const EXTERNAL_ALLOWED_CALLS: &[&str] = &[
+    "agent.resume",
+    "who",
+    "status.set",
+    "org.snapshot",
+    "project.list",
+    "project.inspect",
+    "search.query",
+    "skill.list",
+    "skill.read",
+    "process.show",
+    "process.effective",
+    "budget.agent_own",
+    "subscribe",
+];
+
+/// Call families an externally bound connection may make: messages, chat, tasks, reviews (each
+/// call is still bounded by the reviewer authorization of its handler) and their files
+/// (`attachment.*`, each file decided by the office's policy; never a private one).
+/// External connections are never grant-backed (`via_grant == false`), so task routing label
+/// mutations (`model:*` / `effort:*`) remain refused inside `task_calls` (`TASK-136`).
+pub const EXTERNAL_ALLOWED_FAMILIES: &[&str] =
+    &["msg.", "chat.", "dm.", "tasks.", "attachment.", "review."];
+
+/// Whether an externally bound connection may call `method`: the organization's collaboration
+/// primitives only. Shared between `org-office-server` enforcement and `agent-os context`
+/// catalogue filtering so advertised commands cannot drift from the server gate (`TASK-396`).
+pub fn external_may_call(method: &str) -> bool {
+    EXTERNAL_ALLOWED_CALLS.contains(&method)
+        || EXTERNAL_ALLOWED_FAMILIES
+            .iter()
+            .any(|family| method.starts_with(family))
+}
+
 #[cfg(test)]
 #[path = "external_auth_tests.rs"]
 mod tests;

@@ -2014,6 +2014,38 @@ fn a_shorthand_is_its_command_for_a_call_its_help_its_schema_and_a_check() {
 }
 
 #[test]
+fn catalogue_where_filters_verbs_omits_empty_resources_and_drops_excluded_shorthands() {
+    const FILTERED_ALIASES: &[org_command::Alias] = &[
+        org_command::Alias {
+            words: &["ls"],
+            command: &["sample", "list"],
+        },
+        org_command::Alias {
+            words: &["s"],
+            command: &["sample"],
+        },
+    ];
+    let table = sample_table().with_aliases(FILTERED_ALIASES);
+
+    // Keep only `sample inspect`: `ls = sample list` is excluded, resource shorthand `s = sample` stays.
+    let inspect_only = table.catalogue_where(|cmd| cmd.verb == "inspect");
+    assert!(
+        inspect_only.contains("\nsample: inspect\n"),
+        "{inspect_only}"
+    );
+    assert!(!inspect_only.contains("ls = sample list"), "{inspect_only}");
+    assert!(
+        inspect_only.ends_with("\nShorthands: s = sample.\n"),
+        "{inspect_only}"
+    );
+
+    // Exclude everything: no resource lines and no Shorthands line remain.
+    let empty = table.catalogue_where(|_| false);
+    assert!(!empty.contains("sample:"), "{empty}");
+    assert!(!empty.contains("Shorthands:"), "{empty}");
+}
+
+#[test]
 fn fields_option_propagates_deduplicated_top_level_roots_to_request() {
     let table = sample_table();
     let (out_with, office_with) = run_stub(

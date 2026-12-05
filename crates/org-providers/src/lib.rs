@@ -1,9 +1,12 @@
+#![forbid(unsafe_code)]
+
 //! Consumer-owned port and pure domain model for `L4` office-local provider connection bindings,
 //! freshness-bounded readiness/model discovery, and dual-authority quota permit/cooldown coordination
 //! (`TASK-54`, `FC-098`, `FC-099`, `doc-88`, `doc-89`, `TASK-2` offline execution).
 
 pub mod memory;
 
+use org_office_core::OfficeError;
 use org_proto::providers::{
     ConnectionQuotaStatus, ConnectionQuotaView, ConnectionReadinessStatus,
     DiscoveredModelEntitlement, OfficeConnectionBindingView, OfficeConnectionModelView,
@@ -11,8 +14,6 @@ use org_proto::providers::{
 };
 use org_proto::ApiError;
 use serde::{Deserialize, Serialize};
-
-use crate::error::OfficeError;
 
 /// Default turn permit lease duration (`doc-88` §6: 60 seconds, renewed every 10s in memory).
 pub const PERMIT_LEASE_MS: u64 = 60_000;

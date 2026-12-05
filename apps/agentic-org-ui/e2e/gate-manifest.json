@@ -776,7 +776,7 @@
 			"src/lib/page-title.ts",
 			"src/lib/format.ts",
 			"src/lib/proto*.ts",
-			"src/lib/modules/organization/{actions,agent-actions,agent-lifecycle,agent-lifecycle-api,api,commands,http-api,live,live-state.svelte,load,mock,model,reducer,sample,session}.ts",
+			"src/lib/modules/organization/{actions,agent-actions,agent-lifecycle,agent-lifecycle-api,api,commands,feed-subscription,http-api,live,live-state.svelte,load,mock,model,reducer,sample,session}.ts",
 			"src/lib/platform/{feature-factory,unavailable-api}.ts",
 			"src/lib/platform/http/**",
 			"src/lib/platform/auth/**",

@@ -8,9 +8,10 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use org_proto::{ApiError, ErrorCode, Outcome, Request, Response};
+use org_socket::WakePipe;
 use org_sync_proto::SyncFrame;
 
-use super::{is_proxied_session_method, WakePipe, MAX_INFLIGHT_PROXIED_RPCS};
+use super::{is_proxied_session_method, MAX_INFLIGHT_PROXIED_RPCS};
 
 /// Outbound HQ->Satellite proxied session RPC awaiting transmission and reply.
 pub(crate) struct PendingSessionRpc {

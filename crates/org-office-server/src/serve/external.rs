@@ -103,38 +103,9 @@ pub trait ExternalAuthPort: Send + Sync {
 /// Most `auth.*` calls one office-socket connection may make; the next one closes it.
 pub(super) const MAX_AUTH_CALLS_PER_CONNECTION: u32 = 64;
 
-/// Calls an externally bound connection may make by exact name.
-const EXTERNAL_CALLS: &[&str] = &[
-    "agent.resume",
-    "who",
-    "status.set",
-    "org.snapshot",
-    "project.list",
-    "project.inspect",
-    "search.query",
-    "skill.list",
-    "skill.read",
-    "process.show",
-    "process.effective",
-    "budget.agent_own",
-    "subscribe",
-];
-
-/// Call families an externally bound connection may make: messages, chat, tasks, reviews (each
-/// call is still bounded by the reviewer authorization of its handler) and their
-/// files (`attachment.*`, each file decided by the office's policy; never a private one).
-/// External connections are never grant-backed (`via_grant == false`), so task routing label
-/// mutations (`model:*` / `effort:*`) remain refused inside `task_calls` (`TASK-136`).
-const EXTERNAL_FAMILIES: &[&str] = &["msg.", "chat.", "dm.", "tasks.", "attachment.", "review."];
-
 /// Whether an externally bound connection may call `method`: the organization's collaboration
-/// primitives only.
-pub(super) fn external_may_call(method: &str) -> bool {
-    EXTERNAL_CALLS.contains(&method)
-        || EXTERNAL_FAMILIES
-            .iter()
-            .any(|family| method.starts_with(family))
-}
+/// primitives only (single source of truth in [`org_proto::external_auth::external_may_call`]).
+pub(super) use org_proto::external_auth::external_may_call;
 
 /// The refusal an externally bound connection gets for anything else.
 pub(super) fn external_refusal(id: u64) -> Response {

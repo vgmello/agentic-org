@@ -150,10 +150,6 @@ impl LiveEvents {
         self.org_changes.load(Ordering::Acquire)
     }
 
-    #[cfg(test)]
-    pub(crate) fn org_change_head(&self) -> u64 {
-        self.org_changed_head()
-    }
     /// Marks one committed change to an Inbox source (owner mailbox, pending tool approval,
     /// budget hold, or review) so `inbox::Hint` recounts and emits `inbox.changed` (`TASK-102`).
     pub(crate) fn record_inbox_changed(&self) {
@@ -379,6 +375,13 @@ impl MessageEvents for LiveEvents {
             // adapter does not forward the additional delivery-failed notification.
             MessageEvent::DeliveryFailed(_) => {}
         }
+    }
+}
+
+/// GitHub webhook/sync commits publish org-change refresh signals here.
+impl org_office_github::OrgChangeNotifier for LiveEvents {
+    fn record_org_changed(&self) {
+        Self::record_org_changed(self);
     }
 }
 

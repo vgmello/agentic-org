@@ -26,14 +26,31 @@ impl CommandTable {
     /// The summaries are in `--help`, so the catalogue grows by a word, not a line, for each
     /// command and stays far under [`CATALOGUE_LIMIT`]. An empty table has the heading alone.
     pub fn catalogue(&self) -> String {
+        self.catalogue_where(|_| true)
+    }
+
+    /// The launch catalogue filtered to commands matching `include`: resources with no matching
+    /// verbs are omitted, and shorthands whose target command is excluded are omitted.
+    pub fn catalogue_where<F>(&self, include: F) -> String
+    where
+        F: Fn(&Command) -> bool,
+    {
         let mut out = CATALOGUE_HEADING.to_owned();
         for resource in self.resources() {
+            let verbs: Vec<&'static Command> = self
+                .verbs(resource)
+                .into_iter()
+                .filter(|cmd| include(cmd))
+                .collect();
+            if verbs.is_empty() {
+                continue;
+            }
             out.push_str(resource);
             out.push_str(": ");
-            out.push_str(&verb_names(&self.verbs(resource)));
+            out.push_str(&verb_names(&verbs));
             out.push('\n');
         }
-        if let Some(line) = shorthands_line(self) {
+        if let Some(line) = shorthands_line_where(self, &include) {
             out.push_str(&line);
             out.push('\n');
         }
@@ -44,15 +61,24 @@ impl CommandTable {
 /// The catalogue's last line when the table has shorthands:
 /// `Shorthands: who = directory list; context = session context.`
 pub(crate) fn shorthands_line(table: &CommandTable) -> Option<String> {
-    let aliases = table.aliases();
-    if aliases.is_empty() {
-        return None;
-    }
-    let pairs: Vec<String> = aliases
+    shorthands_line_where(table, &|_| true)
+}
+
+fn shorthands_line_where<F>(table: &CommandTable, include: &F) -> Option<String>
+where
+    F: Fn(&Command) -> bool,
+{
+    let pairs: Vec<String> = table
+        .aliases()
         .iter()
+        .filter(|alias| match alias.command {
+            [resource] => table.verbs(resource).into_iter().any(include),
+            [resource, verb, ..] => table.find(resource, verb).is_some_and(include),
+            [] => false,
+        })
         .map(|alias| format!("{} = {}", alias.words.join(" "), alias.command.join(" ")))
         .collect();
-    Some(format!("Shorthands: {}.", pairs.join("; ")))
+    (!pairs.is_empty()).then(|| format!("Shorthands: {}.", pairs.join("; ")))
 }
 
 fn verb_names(rows: &[&'static Command]) -> String {

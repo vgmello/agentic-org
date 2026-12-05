@@ -19,7 +19,7 @@ use org_proto::github::{
 };
 use org_proto::{ApiError, ErrorCode};
 
-use crate::live::LiveEvents;
+use super::OrgChangeNotifier;
 
 use super::linking::{resolve_pr_links, ProjectReviewLinkCache};
 use super::scope::resolve_authorized_project_repos;
@@ -258,7 +258,7 @@ pub(super) fn handle_pr_checks(
 
 pub(super) fn handle_pr_sync(
     office: &Office,
-    live: &LiveEvents,
+    live: &dyn OrgChangeNotifier,
     tokens: &InstallationTokenManager,
     store_lock: &Mutex<()>,
     member: &str,

@@ -227,6 +227,9 @@ export interface Sidebar {
 	asOwner: ConversationRow[];
 }
 
+const isJoinedMember = (c: Conversation, actor: string) =>
+	c.is_member !== false && isMember(c, actor);
+
 const rowOf = (s: ChatState, ctx: ChatContext, c: Conversation): ConversationRow => {
 	const other =
 		c.kind === 'dm'
@@ -244,7 +247,7 @@ const rowOf = (s: ChatState, ctx: ChatContext, c: Conversation): ConversationRow
 		...(other ? { other } : {}),
 		...(presence ? { presence } : {}),
 		...(remote ? { remote } : {}),
-		readingAsOwner: !isMember(c, ctx.actor)
+		readingAsOwner: !isJoinedMember(c, ctx.actor)
 	};
 };
 
@@ -255,7 +258,7 @@ const lastAt = (s: ChatState, c: Conversation) =>
 
 export function sidebar(s: ChatState, ctx: ChatContext): Sidebar {
 	const live = s.conversations.filter((c) => !c.archived && canRead(ctx, ctx.actor, c));
-	const mine = live.filter((c) => isMember(c, ctx.actor));
+	const mine = live.filter((c) => isJoinedMember(c, ctx.actor));
 	const byName = (a: ConversationRow, b: ConversationRow) =>
 		a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
 	return {
@@ -271,7 +274,7 @@ export function sidebar(s: ChatState, ctx: ChatContext): Sidebar {
 			.sort((a, b) => lastAt(s, b) - lastAt(s, a))
 			.map((c) => rowOf(s, ctx, c)),
 		asOwner: live
-			.filter((c) => !isMember(c, ctx.actor))
+			.filter((c) => !isJoinedMember(c, ctx.actor))
 			.map((c) => rowOf(s, ctx, c))
 			.sort(byName)
 	};

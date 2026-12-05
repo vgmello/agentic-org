@@ -88,16 +88,19 @@ impl BoundOffice {
                 "Set AGENT_OS_RUNTIME_DIR or ORG_OFFICE_HOME to the office runtime directory.",
             ));
         };
-        if !runtime_dir.is_absolute() || selected_office_socket_in(runtime_dir, office_id).is_none()
-        {
+        let Some(socket) = runtime_dir
+            .is_absolute()
+            .then(|| selected_office_socket_in(runtime_dir, office_id))
+            .flatten()
+        else {
             return Err(Refusal::new(
                 ErrorCode::NotFound,
                 format!("Office `{office_id}` cannot be addressed under that runtime directory."),
                 "Pass an absolute AGENT_OS_RUNTIME_DIR for a valid UUIDv7 office.",
             ));
-        }
+        };
         Client::connect_selected_office(office_id, runtime_dir)
-            .map_err(|e| map_connect_error(e, Some(office_id)))
+            .map_err(|e| map_connect_error(e, Some(office_id), Some(socket.as_path())))
     }
 
     fn bind_agent(&self, client: &Client, agent_id: &str) -> Result<Option<String>, Refusal> {
@@ -139,8 +142,9 @@ impl BoundOffice {
             ));
         }
         let client = if let Some(socket) = &self.binding.socket {
-            Client::connect(socket)
-                .map_err(|e| map_connect_error(e, self.binding.office_id.as_deref()))?
+            Client::connect(socket).map_err(|e| {
+                map_connect_error(e, self.binding.office_id.as_deref(), Some(socket.as_path()))
+            })?
         } else if let Some(office_id) = &self.binding.office_id {
             self.connect_selected(office_id)?
         } else {
