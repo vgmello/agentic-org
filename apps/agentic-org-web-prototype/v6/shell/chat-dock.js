@@ -154,8 +154,8 @@ function renderChatDock(currentRoute = route()) {
       ${dockSwitcherHtml(id)}
       <div class="chat-dock-acts">
         ${chatSurfaceButton()}
-        <a class="btn ghost icon" href="#/chat/${esc(id)}" aria-label="Open full Chat" title="Open full Chat">${ic("open", "ic16")}</a>
-        <button class="btn ghost icon" type="button" data-act="chat-dock-toggle" aria-label="Unpin Chat side tab" title="Unpin Chat side tab">${ic("x", "ic16")}</button>
+        <a class="btn ghost icon" href="#/chat/${esc(id)}" aria-label="Maximize to full Chat" title="Maximize to full Chat">${ic("maximize", "ic16")}</a>
+        <button class="btn ghost icon" type="button" data-act="chat-dock-toggle" aria-label="Close Chat side tab" title="Close Chat side tab">${ic("x", "ic16")}</button>
       </div>
     </header>
     <section class="chmain" aria-label="${esc(title)} messages">
@@ -174,16 +174,22 @@ function renderChatDock(currentRoute = route()) {
   }
 }
 
+function minimizeChatToDock() {
+  S.chatDock = true;
+  saveChatDock();
+  const dest = S.lastNonChatRoute && !/^#\/?chat(\/|$)/.test(S.lastNonChatRoute) ? S.lastNonChatRoute : "#/home";
+  location.hash = dest;
+}
+
 function toggleChatDock() {
   const r = route();
-  S.chatDock = !S.chatDock;
-  saveChatDock();
-  if (S.chatDock && r[0] === "chat") {
-    const dest = S.lastNonChatRoute && !/^#\/?chat(\/|$)/.test(S.lastNonChatRoute) ? S.lastNonChatRoute : "#/home";
-    location.hash = dest;
+  if (!S.chatDock && r[0] === "chat") {
+    minimizeChatToDock();
     toast("Chat pinned as a side tab on every page.", "check-circle");
     return;
   }
+  S.chatDock = !S.chatDock;
+  saveChatDock();
   renderNav(r);
   renderChatDock(r);
   window.dispatchEvent(new Event("resize"));
@@ -198,6 +204,7 @@ function selectChatDockChannel(id) {
 }
 
 export {
+  minimizeChatToDock,
   renderChatDock,
   selectChatDockChannel,
   toggleChatDock,

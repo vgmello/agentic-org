@@ -589,6 +589,9 @@ function chatSurfaceButton() {
   const label = isLight ? "Chat background: Light mode (switch to match theme)" : "Switch Chat background to Light mode";
   return `<button class="btn ghost icon chat-surface-btn" type="button" data-act="chat-surface" aria-pressed="${isLight}" aria-label="${label}" title="${label}">${ic(isLight ? "moon" : "sun", "ic16")}</button>`;
 }
+function chatMinimizeButton() {
+  return `<button class="btn ghost icon chat-minimize-btn" type="button" data-act="chat-dock-minimize" aria-label="Minimize to side panel" title="Minimize to side panel">${ic("minimize", "ic16")}</button>`;
+}
 function headerActions(id, title, meta = "", menu = "") {
   const open = local.search?.id === id;
   return `<div class="ph-actions chat-actions">
@@ -597,6 +600,7 @@ function headerActions(id, title, meta = "", menu = "") {
       <button class="btn ghost sm chat-details-btn" type="button" data-act="chat-details" aria-expanded="${local.details}" aria-controls="chat-details" title="Details">${ic("info", "ic16")}<span class="chat-details-word">Details</span></button>
       <button class="btn ghost icon chat-search" type="button" data-act="chat-search" aria-expanded="${open}" aria-controls="chat-search-row" aria-label="Search in ${esc(title)}" title="Search in ${esc(title)} (/)" aria-keyshortcuts="/">${ic("search", "ic20")}</button>
       ${chatSurfaceButton()}
+      ${chatMinimizeButton()}
       ${menu}
     </div>`;
 }
@@ -754,7 +758,7 @@ function pageChatView(kind) {
   const view = CHAT_VIEWS[kind];
   const header = `<header class="ph chhead">${listButton(kind)}
     <div class="ph-t chat-title"><div class="chat-heading">${titleLine(view.title, view.about)}</div></div>
-    <div class="ph-actions chat-actions">${chatSurfaceButton()}</div></header>`;
+    <div class="ph-actions chat-actions">${chatSurfaceButton()}${chatMinimizeButton()}</div></header>`;
   return chatFrame(kind, [], header, chatViewHtml(kind));
 }
 function pageChat(id) {

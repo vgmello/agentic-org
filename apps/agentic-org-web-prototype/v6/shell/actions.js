@@ -14,7 +14,7 @@ import { reopenFilterMenu, showFilterPanel, toggleFacetValue } from "../pages/wo
 import { addIdeationComment, boardPlace, clearWorkFilterState, changeWorkCriterion, focusRevealedWork, shownWorkIds, closeWorkPanel, createWorkTask, fitTextarea, jumpToBoardLane, normalizeScopedWorkState, openWorkTask, publishDraftTask, refreshScopedWorkResults, refreshWorkResults, scopedWorkQueries, scopedWorkType, scopedWorkView, selectWorkView, setDoneHistory, setWorkPanelExpanded, toggleWorkGroup, workCommentPrefix, workItemHref, workSelection } from "../pages/work.js";
 import { openSmartTaskComposer } from "../pages/task-composer.js";
 import { CMDK, askInCmdk, closeCmdk, closeNarrowSearch, closeSearch, endSearch, goSearch, narrowSearch, openCmdk, renderCmdk, runCmdkItem, setCmdkMode } from "./cmdk.js";
-import { selectChatDockChannel, toggleChatDock } from "./chat-dock.js";
+import { minimizeChatToDock, selectChatDockChannel, toggleChatDock } from "./chat-dock.js";
 import { rememberBoardExit, returnToBoard } from "./board-return.js";
 import { closePopoverMenu, isPopoverMenu, openPopoverMenu, tabOutOfPopoverMenu } from "./popover-menu.js";
 import { closeSheet, openAddTeam, openAssign, openConfirmOffboard, openConfirmRemove, openHealth, openShortcutsHelp, setSheetReturn } from "./dialogs.js";
@@ -403,6 +403,7 @@ const CLICK_ACTIONS = {
     document.querySelector(inDock ? '#chat-dock [data-act="chat-surface"]' : '[data-act="chat-surface"]')?.focus();
   },
   "chat-dock-toggle": () => toggleChatDock(),
+  "chat-dock-minimize": () => minimizeChatToDock(),
   "chat-dock-ch": (_e, _t, id) => { closeMenus(); selectChatDockChannel(id); },
   "agent-focus-open": (_e, t, id) => { if (id) openAgentFocus(id, t); },
   "agent-needs-step": (_e, _t, id, v) => {
