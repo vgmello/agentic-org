@@ -1,0 +1,338 @@
+/*
+ * Theme: classic — Classic Slate (v0 #1e2939 canvas, #161f2d sidebar, #615fff indigo,
+ * #FBBF24 unified gold, #34D399/#6EE7B7 emerald, #FB7185/#FDA4AF rose, flat zero-blur surfaces)
+ * Strictly scoped to `html[data-ui-theme='classic']` and `.swatch-classic`.
+ * Binds both executive tokens and app-wide look tokens to Classic's single semantic ramp.
+ */
+
+html[data-ui-theme='classic'] {
+	color-scheme: dark;
+
+	/* Intra-theme unified semantic tokens */
+	--bar-track: rgba(148, 163, 184, 0.2);
+
+	--tone-accent: #86a9cc;
+	--tone-accent-bar: #86a9cc;
+	--tone-accent-hi: #a3c1df;
+	--tone-accent-ink: #b8d1eb;
+	--tone-accent-bg: rgba(134, 169, 204, 0.14);
+	--tone-accent-ring: rgba(134, 169, 204, 0.34);
+	--chart-series-1: #86a9cc;
+	--chart-series-2: #b9c1cc;
+	--page-header-light: rgba(134, 169, 204, 0.08);
+
+	--tone-ok: #34d399;
+	--tone-ok-bar: #34d399;
+	--tone-ok-ink: #6ee7b7;
+	--tone-ok-bg: rgba(52, 211, 153, 0.12);
+	--tone-ok-ring: rgba(52, 211, 153, 0.26);
+
+	--tone-warn: #fbbf24;
+	--tone-warn-bar: #fbbf24;
+	--tone-warn-ink: #fbbf24;
+	--tone-warn-bg: rgba(251, 191, 36, 0.12);
+	--tone-warn-ring: rgba(251, 191, 36, 0.32);
+
+	--tone-bad: #fb7185;
+	--tone-bad-bar: #fb7185;
+	--tone-bad-ink: #fda4af;
+	--tone-bad-bg: rgba(251, 113, 133, 0.12);
+	--tone-bad-ring: rgba(251, 113, 133, 0.28);
+
+	--tone-queued: #a78bfa;
+	--tone-queued-ink: #c4b5fd;
+
+	/* App-wide look tokens (Work, Projects, Teams, Offices, Chat, Costs, Settings, Pills) */
+	--surface: #1e2939;
+	--surface-sunken: #161f2d;
+	--surface-chip: #243144;
+	--field-border: #7e889b;
+	--fg: #ffffff;
+	--fg-bright: #ffffff;
+	--fg-body: #d1d5dc;
+	--fg-secondary: #d1d5dc;
+	--fg-muted: #99a1af;
+	--fg-subtle: #99a1af;
+
+	--primary: #4a7096;
+	--primary-hover: #3d5f82;
+	--ring: var(--tone-accent-hi);
+	--brand: var(--tone-accent-hi);
+	--focus: var(--tone-accent-hi);
+	--link: var(--tone-accent-ink);
+	--brand-text: var(--tone-accent-ink);
+	--brand-text-strong: #d4e3f2;
+	--brand-text-stronger: #e8f1fa;
+
+	--info: var(--tone-accent);
+	--info-emphasis: #4a7096;
+	--info-text: var(--tone-accent-ink);
+	--info-text-strong: #c7d2fe;
+	--info-text-stronger: #e0e7ff;
+
+	--success: var(--tone-ok);
+	--success-emphasis: var(--tone-ok);
+	--success-text: var(--tone-ok-ink);
+	--positive: var(--tone-ok);
+	--positive-emphasis: var(--tone-ok);
+	--positive-text: var(--tone-ok-ink);
+	--positive-text-strong: var(--tone-ok-ink);
+
+	--warning: var(--tone-warn);
+	--warning-emphasis: var(--tone-warn);
+	--warning-deep: var(--tone-warn);
+	--warning-text: var(--tone-warn-ink);
+	--warning-text-strong: var(--tone-warn-ink);
+	--warning-text-stronger: var(--tone-warn-ink);
+
+	--danger: var(--tone-bad);
+	--danger-emphasis: var(--tone-bad);
+	--danger-text: var(--tone-bad-ink);
+	--danger-text-strong: var(--tone-bad-ink);
+	--danger-text-stronger: var(--tone-bad-ink);
+
+	/* shadcn-svelte semantic bindings */
+	--background: #1e2939;
+	--card: #243144;
+	--popover: #182230;
+	--border: rgba(255, 255, 255, 0.1);
+
+	/* Classic flat surfaces */
+	--exec-bg: #1e2939;
+	--exec-sidebar-bg: #161f2d;
+	--exec-sidebar-blur: none;
+	--exec-sidebar-sheen: none;
+	--exec-surface: #243144;
+	--exec-surface-hi: #29384d;
+	--exec-well: #1a2433;
+	--exec-panel-sheen: none;
+	--exec-border: rgba(255, 255, 255, 0.1);
+	--exec-border-hi: rgba(255, 255, 255, 0.18);
+	--exec-scrim-bg: rgba(4, 7, 16, 0.56);
+	--exec-tess-bg: #182230;
+	--exec-tess-border: #56667d;
+	--exec-tess-radius: 12px;
+	--exec-tess-shadow: 0 24px 60px -12px rgba(2, 6, 23, 0.68);
+	--exec-tess-pill-shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.52);
+	--exec-notif-bg: #182230;
+	--exec-notif-border: #56667d;
+	--exec-notif-shadow: 0 22px 54px rgba(0, 0, 0, 0.52);
+	--exec-blur: none;
+	--exec-shadow: inset 0 0 0 1px var(--exec-border);
+	--exec-shadow-hi: inset 0 0 0 1px var(--exec-border-hi);
+	--exec-ink: #ffffff;
+	--exec-body: #d1d5dc;
+	--exec-muted: #99a1af;
+	--exec-dim: #99a1af;
+	--exec-pillar-name-ink: #99a1af;
+
+	/* Crisp 5px/7px corner radii matching Graphite (Prototype Release 3c4e3541) */
+	--exec-panel-radius: 7px;
+	--exec-lenses-radius: 5px;
+	--exec-sm-radius: 5px;
+	--exec-ctrl-radius: 5px;
+	--exec-inset-radius: 7px;
+	--exec-memo-radius: 7px;
+
+	/* Classic top bar & command pill */
+	--exec-topbar-height: 68px;
+	--exec-topbar-bg: #1e2939;
+	--exec-topbar-border: 1px solid rgba(255, 255, 255, 0.06);
+	--exec-topbar-fade: none;
+	--exec-topbar-fade-blur: none;
+	--exec-cmdk-radius: 5px;
+	--exec-cmdk-bg: #16202e;
+	--exec-cmdk-bg-hover: #16202e;
+	--exec-cmdk-blur: none;
+	--exec-cmdk-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+	--exec-cmdk-shadow-hover: inset 0 0 0 1px var(--tone-accent-hi);
+	--exec-cmdk-hover-lift: none;
+	--exec-cmdk-trigger-radius: 5px;
+	--exec-cmdk-trigger-ink: #99a1af;
+	--exec-cmdk-trigger-hover-bg: transparent;
+	--exec-cmdk-icon: #99a1af;
+	--exec-cmdk-icon-hover: var(--tone-accent-ink);
+	--exec-cmdk-kbd-radius: 5px;
+	--exec-cmdk-kbd-bg: #101828;
+	--exec-cmdk-kbd-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+	--exec-cmdk-kbd-ink: #d1d5dc;
+	--exec-cmdk-sep: rgba(255, 255, 255, 0.11);
+	--exec-ai-radius: 5px;
+	--exec-ai-bg: var(--tone-accent-bg);
+	--exec-ai-bg-hover: #4a7096;
+	--exec-ai-shadow: inset 0 0 0 1px var(--tone-accent-ring);
+	--exec-ai-shadow-hover: inset 0 0 0 1px var(--tone-accent-hi);
+	--exec-ai-ink: #e0e7ff;
+	--exec-ai-ink-hover: #ffffff;
+	--exec-ai-ico: var(--tone-accent-ink);
+	--exec-ai-ico-hover: #ffffff;
+
+	/* Solid flat bars bound to unified --tone-*-bar ramp */
+	--exec-bar-budget: var(--tone-accent-bar);
+	--exec-bar-sky: var(--tone-accent-bar);
+	--exec-bar-ok: var(--tone-ok-bar);
+	--exec-bar-warn: var(--tone-warn-bar);
+	--exec-bar-bad: var(--tone-bad-bar);
+	--exec-seg-agents: var(--tone-accent-bar);
+	--exec-seg-ci: var(--tone-ok-bar);
+	--exec-seg-human: var(--tone-warn-bar);
+	--exec-seg-queued: var(--tone-queued);
+	--exec-seg-queued-high: var(--tone-bad-bar);
+
+	--exec-cta-bg: #4a7096;
+	--exec-cta-fill: #3d5f82;
+	--exec-cta-shadow: inset 0 0 0 1px rgba(134, 169, 204, 0.45);
+	--exec-cta-shadow-hover: inset 0 0 0 1px rgba(134, 169, 204, 0.65);
+	--exec-cta-hover-lift: none;
+	--exec-cta-glass-radius: 5px;
+	--exec-cta-glass-bg: rgba(134, 169, 204, 0.14);
+	--exec-cta-glass-bg-hover: #4a7096;
+	--exec-cta-glass-blur: none;
+	--exec-cta-glass-shadow: inset 0 0 0 1px var(--tone-accent-ring);
+	--exec-cta-glass-shadow-hover: inset 0 0 0 1px var(--tone-accent-hi);
+	--exec-cta-glass-ink: #e8f1fa;
+	--exec-cta-glass-ico: var(--tone-accent-ink);
+	--exec-btn-outline-bg: #1e2939;
+	--exec-btn-outline-bg-hover: #4a7096;
+	--exec-btn-outline-ink: #d1d5dc;
+	--exec-btn-outline-ink-hover: #ffffff;
+	--exec-btn-outline-ring: rgba(255, 255, 255, 0.16);
+	--exec-btn-outline-ring-hover: var(--tone-accent-hi);
+	--exec-btn-ghost-bg-hover: rgba(255, 255, 255, 0.05);
+	--exec-avatar-bg: #1e2939;
+	--exec-avatar-ring: #243144;
+
+	--exec-cos-bg: #16202e;
+	--exec-cos-fade: #16202e;
+	--exec-cos-border: rgba(255, 255, 255, 0.09);
+	--exec-lens-on-bg: #4a7096;
+	--exec-lens-on-ink: #ffffff;
+	--exec-lens-on-shadow: none;
+	--exec-cmdk-dialog-radius: 7px;
+	--exec-cmdk-tab-grp-radius: 5px;
+	--exec-cmdk-tab-radius: 5px;
+	--exec-cmdk-esc-radius: 5px;
+	--exec-cmdk-opt-radius: 7px;
+	--exec-cmdk-menu-bg: #182230;
+	--exec-cmdk-menu-blur: none;
+	--exec-cmdk-menu-shadow:
+		inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 24px 60px -16px rgba(0, 0, 0, 0.58);
+	--exec-cmdk-tag-bg: #243144;
+	--exec-cmdk-foot-bg: #131b27;
+	--exec-cmdk-foot-kbd-bg: #1e2939;
+	--exec-cmdk-foot-kbd-ring: rgba(255, 255, 255, 0.14);
+	--exec-cmdk-foot-kbd-ink: #d1d5dc;
+
+	--exec-nav-dot: var(--tone-warn);
+	--exec-nav-dot-halo: rgba(251, 191, 36, 0.16);
+	--exec-nav-dot-ring: #161f2d;
+
+	/* Classic workspace surfaces (Prototype Release 53728c05) */
+	--detail-panel-surface: #1e2939;
+	--side-panel-surface: #1e2939;
+	--assembly-surface: #1e2939;
+	--workspace-secondary-surface: #1b2533;
+	--triage-row-hover: rgba(255, 255, 255, 0.05);
+	--triage-row-selected: rgba(134, 169, 204, 0.16);
+}
+
+html[data-ui-theme='classic'] .exec-canvas::before {
+	display: none;
+}
+
+html[data-ui-theme='classic'] .exec-card {
+	border-radius: 7px;
+}
+
+html[data-ui-theme='classic'] .exec-well {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	border-radius: 5px;
+	box-shadow: inset 0 0 0 1px var(--exec-border);
+}
+
+html[data-ui-theme='classic'] .exec-cta,
+html[data-ui-theme='classic'] .exec-cta-glass {
+	border-radius: 5px;
+}
+
+html[data-ui-theme='classic'] .exec-cta .exec-cta-sheen {
+	display: none;
+}
+
+/* Dark interior header tokens & workspace panel surfaces (Prototype Release 53728c05) */
+html[data-ui-theme='classic'][data-interior-page] {
+	--workspace-header: #2d3b50;
+	--workspace-header-divider: #7b8ca4;
+	--workspace-mode-selected: #363e60;
+}
+
+html[data-ui-theme='classic'][data-interior-page]
+	:is(.triage-reading, .work-reading, .assembly-release, .project-telemetry) {
+	background-color: var(--detail-panel-surface);
+	background-image: none;
+}
+
+html[data-ui-theme='classic'][data-interior-page] .triage-workspace {
+	background: var(--exec-bg);
+}
+
+html[data-ui-theme='classic'][data-interior-page] .triage-queue,
+html[data-ui-theme='classic'][data-interior-page] .triage-group-head {
+	background: rgba(255, 255, 255, 0.03);
+}
+
+/* Separate the workspace command dialog from the dark page behind it with crisp contrast (TASK-145) */
+html[data-ui-theme='classic'] .exec-cmdk-dialog {
+	background-color: #182230;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	box-shadow: 0 28px 72px -12px rgba(0, 0, 0, 0.72);
+}
+
+html[data-ui-theme='classic'] .exec-cmdk-tabs {
+	background: #131b27;
+	border-bottom-color: rgba(255, 255, 255, 0.09);
+}
+
+html[data-ui-theme='classic'] .exec-cmdk-tab-grp {
+	background: #1d2839;
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+html[data-ui-theme='classic'] .exec-cmdk-tab {
+	color: #a7b6cc;
+}
+
+html[data-ui-theme='classic'] .exec-cmdk-tab:hover {
+	color: #ffffff;
+}
+
+html[data-ui-theme='classic'] .exec-cmdk-tab[aria-selected='true'] {
+	background: #2b3a54;
+	color: #ffffff;
+	box-shadow: inset 0 0 0 1px rgba(139, 152, 255, 0.44);
+}
+
+html[data-ui-theme='classic'] .exec-cmdk-tab[aria-selected='true'] svg {
+	color: var(--tone-accent-ink);
+}
+
+html[data-ui-theme='classic'] .exec-cmdk-close {
+	background: #1d2839;
+	color: #d6dfec;
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+}
+
+html[data-ui-theme='classic'] .exec-cmdk-close:hover {
+	background: #2b3a54;
+	color: #ffffff;
+}
+
+/* Settings preview swatch */
+.swatch-classic {
+	background: #1e2939;
+}
+
+.swatch-classic .swatch-bar {
+	background: #5f84a8;
+}

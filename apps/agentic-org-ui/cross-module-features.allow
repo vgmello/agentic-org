@@ -1,0 +1,2 @@
+# Legacy cross-module /features/ imports (shrink-only; new imports must use public index.ts or ui.ts).
+# Empty: all cross-module UI imports route through public module ui.ts entry points.

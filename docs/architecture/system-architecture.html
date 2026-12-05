@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentic Org System Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600&display=swap">
+<style>
+/* Layout: engineering reference sheet. Sticky section index on the left, one reading column,
+   diagrams break out to full column width. Status (built / in progress / planned v1 / planned v2)
+   is the one encoding that repeats on every component, edge and table row. */
+:root {
+  --bg: #f2f4f8;
+  --surface: #ffffff;
+  --sunken: #e9edf3;
+  --ink: #152030;
+  --muted: #56637a;
+  --line: #cbd3e0;
+  --accent: #2346c4;
+  --accent-soft: #e2e8fb;
+  --ok: #17794d;
+  --ok-soft: #dcf1e6;
+  --part: #9a5c06;
+  --part-soft: #f8ead0;
+  --target: #6646c2;
+  --target-soft: #ebe5fa;
+  --defer: #667086;
+  --defer-soft: #e4e7ee;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d131e;
+    --surface: #151d2c;
+    --sunken: #101825;
+    --ink: #e5eaf4;
+    --muted: #9ba8c0;
+    --line: #2c374b;
+    --accent: #8ea6ff;
+    --accent-soft: #1b2648;
+    --ok: #52c890;
+    --ok-soft: #123324;
+    --part: #e3ab4c;
+    --part-soft: #3a2b0e;
+    --target: #b5a0ff;
+    --target-soft: #29204a;
+    --defer: #8f99ae;
+    --defer-soft: #222a39;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d131e;
+  --surface: #151d2c;
+  --sunken: #101825;
+  --ink: #e5eaf4;
+  --muted: #9ba8c0;
+  --line: #2c374b;
+  --accent: #8ea6ff;
+  --accent-soft: #1b2648;
+  --ok: #52c890;
+  --ok-soft: #123324;
+  --part: #e3ab4c;
+  --part-soft: #3a2b0e;
+  --target: #b5a0ff;
+  --target-soft: #29204a;
+  --defer: #8f99ae;
+  --defer-soft: #222a39;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+.page {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding-block: 28px 80px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 48px;
+}
+.toc {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + 20px);
+  align-self: start;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+.toc .doc-id {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 14px;
+}
+.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; counter-reset: sec; }
+.toc li { counter-increment: sec; }
+.toc a {
+  display: grid; grid-template-columns: 22px 1fr; gap: 4px;
+  padding: 5px 8px; border-radius: 4px;
+  color: var(--muted); text-decoration: none;
+}
+.toc .sibling a::before { content: none !important; }
+.toc a::before { content: counter(sec); font-family: var(--font-mono); font-size: 11px; padding-top: 2px; }
+.toc a:hover { color: var(--ink); background: var(--sunken); }
+.toc a:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toc .sibling { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+.toc .sibling a { display: block; padding: 4px 0; }
+
+main { min-width: 0; }
+header.doc-head { padding-bottom: 26px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.eyebrow {
+  font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--accent); margin: 0 0 10px;
+}
+h1 { font-size: clamp(30px, 4.6vw, 44px); line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 14px; text-wrap: balance; }
+.lede { font-size: 18px; line-height: 1.55; color: var(--muted); max-width: 68ch; margin: 0; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 18px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.meta b { color: var(--ink); font-weight: 500; }
+
+section { padding-top: 44px; scroll-margin-top: 12px; }
+h2 {
+  font-size: 25px; line-height: 1.2; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 6px; text-wrap: balance;
+  display: flex; gap: 12px; align-items: baseline;
+}
+h2 .num { font-family: var(--font-mono); font-size: 13px; font-weight: 400; color: var(--accent); flex: none; }
+h3 { font-size: 17.5px; line-height: 1.3; font-weight: 600; margin: 30px 0 6px; text-wrap: balance; }
+h4 { font-size: 12px; font-family: var(--font-mono); font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 22px 0 6px; }
+p, ul, ol { max-width: 72ch; margin: 10px 0; }
+main ul, main ol { padding-left: 22px; }
+main li { margin: 4px 0; }
+main li::marker { color: var(--muted); }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+code { background: var(--sunken); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+.sec-lede { color: var(--muted); margin-top: 0; }
+strong { font-weight: 600; }
+
+/* status vocabulary */
+.st {
+  display: inline-block; font-family: var(--font-mono); font-size: 11px; line-height: 1.5; font-weight: 500;
+  padding: 1px 7px; border-radius: 3px; white-space: nowrap; vertical-align: 1px;
+}
+.st.ok { color: var(--ok); background: var(--ok-soft); }
+.st.part { color: var(--part); background: var(--part-soft); }
+.st.target { color: var(--target); background: var(--target-soft); }
+.st.defer { color: var(--defer); background: var(--defer-soft); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13.5px; color: var(--muted); margin: 14px 0; padding: 12px 14px; background: var(--sunken); border-radius: 6px; max-width: none; }
+.legend span.item { display: inline-flex; gap: 8px; align-items: baseline; }
+
+/* figures */
+figure { margin: 22px 0; }
+.fig-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.fig-scroll svg { display: block; width: 100%; height: auto; min-width: 720px; color: var(--ink); font-family: var(--font-body); }
+figcaption { font-size: 13.5px; color: var(--muted); margin-top: 8px; max-width: 78ch; }
+figcaption b { color: var(--ink); font-weight: 600; }
+.d-box { fill: var(--surface); stroke: currentColor; stroke-width: 1.3; }
+.d-box.sunk { fill: var(--sunken); }
+.d-box.accent { fill: var(--accent-soft); stroke: var(--accent); }
+.d-box.target { stroke: var(--target); stroke-dasharray: 5 4; fill: var(--target-soft); }
+.d-box.part { stroke: var(--part); fill: var(--part-soft); }
+.d-box.ok { stroke: var(--ok); fill: var(--ok-soft); }
+.d-zone { fill: none; stroke: var(--line); stroke-width: 1.3; }
+.d-zone.fill { fill: var(--sunken); }
+.d-zone.trust { stroke: var(--muted); stroke-dasharray: 2 4; }
+.d-t { fill: currentColor; font-size: 13px; font-weight: 600; }
+.d-s { fill: var(--muted); font-size: 11px; }
+.d-m { fill: var(--muted); font-size: 10.5px; font-family: var(--font-mono); }
+.d-z { fill: var(--muted); font-size: 10.5px; font-family: var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.d-e { fill: none; stroke: currentColor; stroke-width: 1.3; }
+.d-e.target { stroke: var(--target); stroke-dasharray: 5 4; }
+.d-e.part { stroke: var(--part); }
+.d-ah.part { fill: var(--part); }
+.d-l.part { fill: var(--part); }
+.d-e.accent { stroke: var(--accent); stroke-width: 1.8; }
+.d-e.soft { stroke: var(--muted); }
+.d-l { fill: currentColor; font-size: 11px; }
+.d-l.target { fill: var(--target); }
+.d-l.accent { fill: var(--accent); }
+.d-lbg { fill: var(--surface); }
+.d-lbg.sunk { fill: var(--sunken); }
+.d-ah { fill: currentColor; }
+.d-ah.target { fill: var(--target); }
+.d-ah.accent { fill: var(--accent); }
+.d-ah.soft { fill: var(--muted); }
+
+/* tables */
+.tbl { overflow-x: auto; margin: 16px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.45; }
+th { text-align: left; font-family: var(--font-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--sunken); }
+td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 500; }
+td.k { font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tbl.wide table { min-width: 860px; }
+
+/* principle / rule list */
+.rules { list-style: none; padding: 0; margin: 16px 0; max-width: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 0 32px; }
+.rules li { margin: 0; padding: 14px 0; border-top: 1px solid var(--line); }
+.rules b { display: block; font-weight: 600; margin-bottom: 2px; }
+.rules span { color: var(--muted); font-size: 14.5px; }
+
+/* callouts */
+.note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; border-radius: 0 6px 6px 0; margin: 18px 0; max-width: 78ch; font-size: 15px; }
+.note.warn { border-color: var(--part); background: var(--part-soft); }
+.note.gap { border-color: var(--target); background: var(--target-soft); }
+.note p { margin: 4px 0; }
+.note b:first-child { font-weight: 600; }
+
+/* flows */
+.flow { list-style: none; padding: 0; margin: 14px 0; max-width: none; counter-reset: step; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.flow li { counter-increment: step; margin: 0; padding: 11px 14px 11px 46px; border-bottom: 1px solid var(--line); position: relative; font-size: 14.5px; }
+.flow li:last-child { border-bottom: 0; }
+.flow li::before { content: counter(step); position: absolute; left: 14px; top: 12px; font-family: var(--font-mono); font-size: 12px; color: var(--accent); width: 20px; }
+.hop { font-family: var(--font-mono); font-size: 12px; color: var(--muted); display: block; margin-bottom: 1px; }
+.hop i { font-style: normal; color: var(--accent); }
+
+details { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); margin: 12px 0; }
+summary { cursor: pointer; padding: 11px 14px; font-weight: 600; font-size: 15px; }
+details > .body { padding: 0 14px 12px; }
+details .tbl { border: 0; border-top: 1px solid var(--line); border-radius: 0; margin: 0; }
+
+pre.tree { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; margin: 16px 0; }
+pre.tree .c { color: var(--muted); }
+pre.tree .a { color: var(--accent); }
+
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px 32px; margin: 14px 0; }
+.cols > div { min-width: 0; }
+.src { font-size: 12.5px; color: var(--muted); font-family: var(--font-mono); margin-top: 6px; max-width: none; overflow-wrap: anywhere; }
+footer.doc-foot { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+
+@media (max-width: 900px) {
+  .page { grid-template-columns: minmax(0, 1fr); gap: 20px; padding-block: 18px 56px; }
+  .toc { position: static; max-height: none; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--surface); }
+  .toc ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  section { padding-top: 34px; }
+}
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+
+</style>
+</head>
+<body>
+<div class="page">
+<nav class="toc" aria-label="Sections">
+  <div class="doc-id">Agentic Org · AO-ARCH-2</div>
+  <ol>
+    <li><a href="#topology">Process topology</a></li>
+    <li><a href="#connections">Connections</a></li>
+    <li><a href="#crates">Code structure</a></li>
+    <li><a href="#storage">Storage</a></li>
+    <li><a href="#identity">Identity and numbering</a></li>
+    <li><a href="#requests">Browser request path</a></li>
+    <li><a href="#writes">Accepted writes</a></li>
+    <li><a href="#execution">Agent execution</a></li>
+    <li><a href="#control">Providers, usage, budgets</a></li>
+    <li><a href="#messaging">Messaging</a></li>
+    <li><a href="#git">Git and repositories</a></li>
+    <li><a href="#federation">HQ and satellites</a></li>
+    <li><a href="#security">Secrets and trust</a></li>
+    <li><a href="#lifecycle">Install and recovery</a></li>
+    <li><a href="#dev-processes">Processes, docs &amp; search</a></li>
+    <li><a href="#matrix">Status matrix</a></li>
+    <li><a href="#conflicts">Decisions &amp; drift notes</a></li>
+  </ol>
+  <div class="sibling">Companions:<br><a href="architecture-overview.html">Architecture overview</a><a href="architecture-and-data-audit.html">2026-11-20 data audit</a></div>
+</nav>
+
+<main>
+<header class="doc-head">
+  <p class="eyebrow">Agentic Org · Architecture</p>
+  <h1>System architecture</h1>
+  <p class="lede">Detailed technical reference for every process, wire connection, crate boundary, storage partition, turn pipeline, federation transport, and security invariant. Synchronized against live <code>v1</code> source code and Backlog.md milestones <code>m-0</code> (v1) and <code>m-1</code> (v2).</p>
+  <div class="meta">
+    <span>Branch <b>v1 @ 58898d89</b></span>
+    <span>Data contract <b>organization-data rev 2.24</b></span>
+    <span>ADRs <b>0001 to 0035</b></span>
+    <span>Written <b>2026-11-17</b></span>
+    <span>Updated <b>2026-11-26</b></span>
+  </div>
+</header>
+
+<div class="legend" role="note" aria-label="Status vocabulary">
+  <span class="item"><span class="st ok">Runs in v1</span> built, wired, and verified on <code>v1</code></span>
+  <span class="item"><span class="st part">In progress (v1)</span> core live on <code>v1</code>; hardening, parity or UI wiring tracked in <code>m-0</code></span>
+  <span class="item"><span class="st target">Planned (v1)</span> designed and tracked in <code>m-0</code>, not yet built</span>
+  <span class="item"><span class="st defer">Planned (v2)</span> deferred beyond v1; tracked in <code>m-1</code></span>
+</div>
+
+<section id="topology">
+  <h2><span class="num">01</span>Process topology</h2>
+  <p class="sec-lede">One named instance runs as one OS user on macOS, Linux, or inside a container. The OS service manager (or container foreground entrypoint) starts <code>agentic-org serve</code>; the host starts and supervises everything else.</p>
+  <figure><div class="fig-scroll"><svg viewBox="0 0 1180 670" role="img" aria-label="Process topology with fourteen numbered connections between service manager, CLI, browser, host, web server, office worker, agent runtimes, agent-os, and external Git, satellite, code repositories and model providers." xmlns="http://www.w3.org/2000/svg"><rect class="d-zone " x="250" y="20" width="660" height="600" rx="8"/><text class="d-z" x="262" y="38">Instance · single OS user (same-user v1 today · os-sandbox/dedicated-user planned in m-0)</text><rect class="d-box ok" x="270" y="44" width="620" height="72" rx="5"/><text class="d-t" x="580" y="78.5" text-anchor="middle">agentic-org serve · host (crates/org-host)</text><text class="d-s" x="580" y="92.5" text-anchor="middle">key store · host-registry.db · release pins · catalog · host.sock</text><rect class="d-box ok" x="270" y="220" width="190" height="92" rx="5"/><text class="d-t" x="365" y="254.5" text-anchor="middle">agentic-org-web</text><text class="d-s" x="365" y="268.5" text-anchor="middle">HTTP / opt-in HTTPS · SSE</text><text class="d-s" x="365" y="282.5" text-anchor="middle">Seatbelt / Landlock+seccomp</text><text class="d-s" x="365" y="296.5" text-anchor="middle">no DB · no office keys</text><rect class="d-box accent" x="570" y="200" width="230" height="132" rx="5"/><text class="d-t" x="685" y="246.5" text-anchor="middle">agentic-org-office (HQ / Sat)</text><text class="d-s" x="685" y="260.5" text-anchor="middle">190 served ops · org-store writer</text><text class="d-s" x="685" y="274.5" text-anchor="middle">SessionManager · MidTurn router</text><text class="d-s" x="685" y="288.5" text-anchor="middle">org-git · Org-CA mTLS hub</text><text class="d-s" x="685" y="302.5" text-anchor="middle">provider pools · budgets</text><rect class="d-box sunk" x="636" y="396" width="176" height="74" rx="5"/><text class="d-t" x="724" y="421.5" text-anchor="middle">Office data</text><text class="d-s" x="724" y="435.5" text-anchor="middle">durable/ + office.db</text><text class="d-s" x="724" y="449.5" text-anchor="middle">+ 5 protected DBs + task-notes</text><rect class="d-box ok" x="270" y="520" width="190" height="76" rx="5"/><text class="d-t" x="365" y="549.5" text-anchor="middle">Agent runtime</text><text class="d-s" x="365" y="563.5" text-anchor="middle">claude · codex · agy</text><text class="d-s" x="365" y="577.5" text-anchor="middle">0700 home · bwrap / Seatbelt</text><rect class="d-box ok" x="556" y="530" width="150" height="56" rx="5"/><text class="d-t" x="631" y="556.5" text-anchor="middle">agent-os</text><text class="d-s" x="631" y="570.5" text-anchor="middle">92 cmds · session attach</text><rect class="d-box ok" x="20" y="52" width="170" height="56" rx="5"/><text class="d-t" x="105" y="78.5" text-anchor="middle">Service manager</text><text class="d-s" x="105" y="92.5" text-anchor="middle">launchd · systemd · container</text><rect class="d-box ok" x="20" y="140" width="170" height="56" rx="5"/><text class="d-t" x="105" y="166.5" text-anchor="middle">agentic-org CLI</text><text class="d-s" x="105" y="180.5" text-anchor="middle">setup · org · office · admin</text><rect class="d-box ok" x="20" y="238" width="170" height="56" rx="5"/><text class="d-t" x="105" y="264.5" text-anchor="middle">Browser</text><text class="d-s" x="105" y="278.5" text-anchor="middle">agentic-org-ui (69 routes)</text><rect class="d-box part" x="980" y="52" width="180" height="56" rx="5"/><text class="d-t" x="1070" y="78.5" text-anchor="middle">Organization Git</text><text class="d-s" x="1070" y="92.5" text-anchor="middle">import live · auto-pub WIP</text><rect class="d-box ok" x="980" y="204" width="180" height="64" rx="5"/><text class="d-t" x="1070" y="234.5" text-anchor="middle">Satellite office</text><text class="d-s" x="1070" y="248.5" text-anchor="middle">same worker · macOS / Linux</text><rect class="d-box ok" x="980" y="398" width="180" height="64" rx="5"/><text class="d-t" x="1070" y="428.5" text-anchor="middle">Code repositories</text><text class="d-s" x="1070" y="442.5" text-anchor="middle">plain Git · 0700 creds</text><rect class="d-box ok" x="980" y="530" width="180" height="56" rx="5"/><text class="d-t" x="1070" y="563.5" text-anchor="middle">Model providers</text><path class="d-e " d="M190 80 L270 80"/><polygon class="d-ah " points="270,80 262.0,76.4 262.0,83.6"/><path class="d-e " d="M190 168 L230 168 L230 100 L270 100"/><polygon class="d-ah " points="270,100 262.0,96.4 262.0,103.6"/><path class="d-e " d="M685 116 L685 200"/><polygon class="d-ah " points="685,200 688.6,192.0 681.4,192.0"/><path class="d-e " d="M365 116 L365 220"/><polygon class="d-ah " points="365,220 368.6,212.0 361.4,212.0"/><path class="d-e " d="M190 266 L270 266"/><polygon class="d-ah " points="270,266 262.0,262.4 262.0,269.6"/><path class="d-e " d="M460 266 L570 266"/><polygon class="d-ah " points="570,266 562.0,262.4 562.0,269.6"/><path class="d-e " d="M724 332 L724 396"/><polygon class="d-ah " points="724,396 727.6,388.0 720.4,388.0"/><path class="d-e " d="M590 332 L590 364 L365 364 L365 520"/><polygon class="d-ah " points="365,520 368.6,512.0 361.4,512.0"/><path class="d-e " d="M460 558 L556 558"/><polygon class="d-ah " points="556,558 548.0,554.4 548.0,561.6"/><path class="d-e " d="M620 530 L620 332"/><polygon class="d-ah " points="620,332 616.4,340.0 623.6,340.0"/><path class="d-e " d="M365 596 L365 644 L1070 644 L1070 586"/><polygon class="d-ah " points="1070,586 1066.4,594.0 1073.6,594.0"/><path class="d-e part" d="M780 200 L780 160 L945 160 L945 80 L980 80"/><polygon class="d-ah part" points="980,80 972.0,76.4 972.0,83.6"/><path class="d-e " d="M980 236 L800 236"/><polygon class="d-ah " points="800,236 808.0,239.6 808.0,232.4"/><polygon class="d-ah " points="980,236 972.0,232.4 972.0,239.6"/><path class="d-e " d="M812 430 L980 430"/><polygon class="d-ah " points="980,430 972.0,426.4 972.0,433.6"/><rect class="d-lbg " x="222.1" y="73.0" width="15.9" height="17" rx="2"/><text class="d-l " x="230" y="84.0" text-anchor="middle">1</text><rect class="d-lbg " x="222.1" y="127.0" width="15.9" height="17" rx="2"/><text class="d-l " x="230" y="138.0" text-anchor="middle">2</text><rect class="d-lbg " x="641.6" y="151.0" width="86.7" height="17" rx="2"/><text class="d-l " x="685" y="162.0" text-anchor="middle">3 rendezvous</text><rect class="d-lbg " x="283.3" y="161.0" width="163.4" height="17" rx="2"/><text class="d-l " x="365" y="172.0" text-anchor="middle">4 rendezvous + listener fd</text><rect class="d-lbg " x="222.1" y="259.0" width="15.9" height="17" rx="2"/><text class="d-l " x="230" y="270.0" text-anchor="middle">5</text><rect class="d-lbg " x="470.0" y="259.0" width="90.0" height="17" rx="2"/><text class="d-l " x="515" y="270.0" text-anchor="middle">6 Web channel fd</text><rect class="d-lbg " x="681.6" y="357.0" width="86.7" height="17" rx="2"/><text class="d-l " x="725" y="368.0" text-anchor="middle">7 sole writer</text><rect class="d-lbg " x="415.0" y="357.0" width="124.0" height="17" rx="2"/><text class="d-l " x="477" y="368.0" text-anchor="middle">8 stdio JSON / ACP</text><rect class="d-lbg " x="470.6" y="551.0" width="74.9" height="17" rx="2"/><text class="d-l " x="508" y="562.0" text-anchor="middle">9 tool call</text><rect class="d-lbg " x="572.0" y="485.0" width="96.0" height="17" rx="2"/><text class="d-l " x="620" y="496.0" text-anchor="middle">10 Unix socket</text><rect class="d-lbg sunk" x="564.5" y="637.0" width="310.9" height="17" rx="2"/><text class="d-l " x="720" y="648.0" text-anchor="middle">11 model calls over the vendor CLI's own connection</text><rect class="d-lbg " x="802.0" y="153.0" width="120.0" height="17" rx="2"/><text class="d-l part" x="862" y="164.0" text-anchor="middle">12 import / pub</text><rect class="d-lbg " x="826.0" y="229.0" width="128.0" height="17" rx="2"/><text class="d-l " x="890" y="240.0" text-anchor="middle">13 Org-CA mTLS</text><rect class="d-lbg " x="840.8" y="423.0" width="98.5" height="17" rx="2"/><text class="d-l " x="890" y="434.0" text-anchor="middle">14 fetch · push</text></svg></div><figcaption><b>Every process and connection on v1.</b> Numbers match the table in section 02. Connections 1–11, 13, and 14 run on the production path across macOS and Linux today; connection 12 (Organization Git import live; periodic state-branch auto-publication in progress) is amber.</figcaption></figure>
+
+  <h3>What each process is responsible for</h3>
+  <div class="tbl wide"><table>
+    <thead><tr><th>Process</th><th>Started by · lifetime</th><th>Owns</th><th>Confinement</th></tr></thead>
+    <tbody>
+      <tr><td class="k">agentic-org serve</td><td>launchd per-user agent (macOS), systemd user unit (Linux), or foreground container entrypoint, one per named instance.</td><td><code>host.lock</code>, <code>host.sock</code>, office secrets keys, instance catalog, account/session registry (<code>host-registry.db</code>), TLS config, release store &amp; pins, verified launch of children.</td><td>macOS hardened runtime + Data Protection keychain; Linux sealed executable verification + private <code>0700</code> key storage (<code>org-platform-host</code>).</td></tr>
+      <tr><td class="k">agentic-org-office</td><td>Spawned by host over verified rendezvous (code-signature check on macOS; sealed executable copy hash on Linux). One per office (HQ or satellite). Exits on stdin EOF.</td><td><code>office.lock</code>, <code>office.json</code>, sole <code>org-store</code> writer, 190 served ops, <code>SessionManager</code> &amp; <code>MidTurnDelivery</code> router, bare Git caches/worktrees, office TLS key, HQ Org-CA key.</td><td>Three pipes only, working directory <code>/</code>. Never touches a host key store.</td></tr>
+      <tr><td class="k">agentic-org-web</td><td>Supervised child of host, started for every registered instance (authless HTTP by default or opted-in auth/HTTPS). Killed when host exits.</td><td>HTTP/HTTPS listener (handed over as an fd), bounded in-memory cache of host-stored sessions, preloaded static UI assets, multiplexed office channels.</td><td>Sandboxes itself before receiving any secret: macOS Seatbelt (ADR-0008), Linux Landlock + seccomp (ADR-0017, <code>TASK-63</code>). Refuses on unsupported platforms.</td></tr>
+      <tr><td class="k">agentic-org-ui</td><td>Static files built by SvelteKit static adapter (no Node server), served by <code>agentic-org-web</code>.</td><td>Session proof (when auth enabled) and view state; <code>productionImportGuard</code> at <code>error</code>.</td><td>Browser origin + strict CSP.</td></tr>
+      <tr><td class="k">agent-os</td><td>Invoked by an agent as a tool (or <code>session attach</code> long-running batch mode) under its run binding. People use <code>agentic-org</code>.</td><td>Nothing durable (<code>org-spool</code> deleted in <code>TASK-15</code>).</td><td>Employee-scoped binding + OS peer-PID ancestry. No host entitlement.</td></tr>
+      <tr><td class="k">Agent runtime</td><td>Child of <code>agentic-org-office</code> via <code>org-supervise</code>. Warm process reused when launch digest matches; recycled on OAuth expiry or execution-config change.</td><td>Vendor CLI native context inside an office-owned <code>0700</code> private home.</td><td>Vendor sandbox (Linux <code>bwrap</code> / macOS Seatbelt / Agy <code>--sandbox</code>) + <code>SessionManager</code> approval bridge + explicit env allowlist + <code>CARGO_NET_OFFLINE=true</code>. <code>same-user</code> live; <code>os-sandbox</code> (<code>TASK-57</code>) &amp; <code>dedicated-user</code> (<code>TASK-58</code>) planned in <code>m-0</code>.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="connections">
+  <h2><span class="num">02</span>Connections</h2>
+  <p class="sec-lede">Complete inventory of inter-process and network links matching the topology diagram.</p>
+  <div class="tbl wide"><table>
+    <thead><tr><th>#</th><th>From → to</th><th>Transport · protocol</th><th>Authentication</th><th>Carries</th><th>State (2026-11-26)</th></tr></thead>
+    <tbody>
+      <tr><td class="n">1</td><td>Service manager → host</td><td>launchd user agent (macOS), systemd user unit (Linux), or container foreground</td><td>OS service ownership</td><td>Start and stop of <code>agentic-org serve</code></td><td><span class="st ok">Runs in v1</span> macOS, Linux, and container (<code>TASK-62</code>/<code>63</code>). Service unit refresh on upgrade in <code>TASK-155</code>; container release image in <code>TASK-64</code>.</td></tr>
+      <tr><td class="n">2</td><td>CLI → host</td><td>Unix socket <code>host.sock</code>, mode <code>0600</code>, JSON lines</td><td>Peer UID check; signed-peer check for admin/account ops</td><td>Instance status, setup/admin links, org create/open, satellite join/federation, TLS upgrade, office channel opens</td><td><span class="st ok">Runs in v1</span> Full native CLI for orgs, satellites &amp; federation (<code>TASK-113</code>), admin TLS/auth controls (<code>TASK-62</code>/<code>76</code>).</td></tr>
+      <tr><td class="n">3</td><td>Host → office</td><td>Per-spawn verified rendezvous Unix socket + 3 pipes</td><td>macOS audit-token code-sig check; Linux sealed executable hash check</td><td>Office secrets key delivery, grants, lifecycle events (<code>created</code>, <code>ready</code>, <code>failed</code>, <code>discarded</code>); stdin EOF = shutdown</td><td><span class="st ok">Runs in v1</span> macOS &amp; Linux.</td></tr>
+      <tr><td class="n">4</td><td>Host → web</td><td>3 pipes + per-spawn rendezvous Unix socket (<code>org-host-control</code>)</td><td>Image + sandbox check re-verified before secrets/listener handoff</td><td>Listener fd handoff, <code>account.verify</code>, <code>session.renew</code>, <code>organization.*</code>, <code>office.open_channel</code>, <code>tls.fetch</code></td><td><span class="st ok">Runs in v1</span> production builds on macOS &amp; Linux.</td></tr>
+      <tr><td class="n">5</td><td>Browser → web</td><td>HTTP by default (ADR-0033), opt-in HTTPS; HTTP/1.1 JSON under <code>/api/v1</code> + <code>text/event-stream</code> SSE</td><td>Authless local HQ default (ADR-0034); opt-in HttpOnly cookie + 256-bit <code>X-Org-Session-Proof</code> + Host/Origin check</td><td>Onboarding, 13 domain route modules (org, teams, projects, work, chat, asks, sessions, providers, costs, processes, git, offices, access), SSE</td><td><span class="st ok">Runs in v1</span> SSE currently polls office at 150 ms (<code>apps/agentic-org-web/src/sse.rs:39</code>); push-driven subscribe tracked in <code>TASK-140</code>.</td></tr>
+      <tr><td class="n">6</td><td>Web → office</td><td>Host-opened Unix fd (<code>ChannelKind::Web</code>), <code>org-proto</code> via <code>org-client</code></td><td>Human principal + host-issued cryptographic grant</td><td>190 served typed commands and queries</td><td><span class="st ok">Runs in v1</span> <code>MAX_CHANNELS = 8</code> (<code>org-office-launch/src/contract.rs:57</code>; raising ceiling in <code>TASK-140</code>).</td></tr>
+      <tr><td class="n">7</td><td>Office → its data</td><td><code>org-store</code> single writer thread + reader pool; plain SQLite WAL + atomic durable files</td><td>OS <code>0700</code>/<code>0600</code> permissions; private keys &amp; provider creds HKDF-wrapped</td><td><code>durable/</code> files, acceptance journal, <code>office.db</code>, 5 <code>protected/*.db</code>, HQ <code>private/task-notes.db</code></td><td><span class="st ok">Runs in v1</span> Dual-engine <code>SqliteEngine</code> &amp; <code>MemoryEngine</code> parity.</td></tr>
+      <tr><td class="n">8</td><td>Office → agent runtime</td><td>Child process stdio JSON lines (4 MiB framer): <code>claude -p stream-json</code>, <code>codex app-server --stdio</code>, <code>agy acp --stdio</code></td><td>Fsync'd ownership mark (PID, start time, boot ID) before input</td><td>Turns, tool approvals, mid-turn delivery (ADR-0035), usage, cancellation</td><td><span class="st ok">Runs in v1</span> All three native adapters live (<code>TASK-42</code>/<code>83</code>/<code>115</code>/<code>118</code>).</td></tr>
+      <tr><td class="n">9</td><td>Agent → <code>agent-os</code></td><td>Subprocess invocation (or <code>session attach</code> stdio pipe)</td><td>Run-binding session token + OS peer-PID ancestry (<code>AGENT_OS_*</code> env is context only)</td><td>92 product commands in unified <code>org-command</code> grammar + JSON/YAML/compact envelope</td><td><span class="st ok">Runs in v1</span> External BYOA Ed25519+RAM-token auth (<code>TASK-137</code>) planned in <code>m-0</code>.</td></tr>
+      <tr><td class="n">10</td><td><code>agent-os</code> → office</td><td>Unix socket <code>&lt;run&gt;/&lt;id&gt;.sock</code> (mode <code>0600</code>), <code>org-proto</code> JSON lines (1 MiB frames)</td><td>Peer UID + <code>msg.bind</code> token &amp; ancestry verification (placement-checked on satellites)</td><td>Requests, responses (with optional lock-free <code>meta.waiting_messages</code>), subscribe events</td><td><span class="st ok">Runs in v1</span> <code>org-spool</code> deleted in <code>TASK-15</code>.</td></tr>
+      <tr><td class="n">11</td><td>Agent runtime → model provider</td><td>Vendor CLI's own HTTPS connection</td><td>Office-local wrapped binding (FD handoff / scrubbed env for Claude; app-server tokens for Codex; isolated Agy home)</td><td>Model inference &amp; tool reasoning</td><td><span class="st ok">Runs in v1</span> No in-process model gateway.</td></tr>
+      <tr><td class="n">12</td><td>HQ office → organization Git</td><td>Git clone/import &amp; state-branch sync</td><td>Office-held Git credentials</td><td>Portable definitions &amp; open work under <code>durable/state/</code></td><td><span class="st part">In progress (v1)</span> Opening an existing org from Git files runs today (<code>TASK-39</code>); automated periodic state-branch publisher remains partial.</td></tr>
+      <tr><td class="n">13</td><td>Satellite → HQ office</td><td>Outbound TLS terminating at HQ worker (<code>org-sync-proto</code> + federation framing)</td><td>Org-CA-signed X.509 office certs (<code>OfficeCertRole::Hq</code> / <code>Satellite</code>), revocation checked fail-closed</td><td>Enrollment, snapshots, org events, work streams, durable cross-office message/wake relay, permits</td><td><span class="st ok">Runs in v1</span> live across remote Linux satellites over private mTLS/VPN networks (<code>TASK-52</code>/<code>117</code>/<code>120</code>). Currently reconnect-per-tick (500 ms poll / 250 ms read timeout); persistent bidirectional mTLS in <code>TASK-140</code>, HQ→sat session proxy in <code>TASK-143</code> AC #3.</td></tr>
+      <tr><td class="n">14</td><td>Office → code repositories</td><td>Plain Git fetch &amp; non-force push from per-office bare cache (<code>org-git</code>)</td><td>Strict <code>0700</code> office-local <code>security/{git-https-helper,git-ssh-key,git-known-hosts}</code> (<code>TASK-161</code>)</td><td>Isolated <code>task/&lt;ref&gt;-&lt;slug&gt;</code> branches; never default branch, never force push</td><td><span class="st ok">Runs in v1</span> (<code>TASK-51</code>/<code>161</code>). <code>org-github</code> provider app deferred to v2 (<code>TASK-74</code>).</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Wire &amp; protocol facts</h3>
+  <ul>
+    <li>Local frames are UTF-8 JSON lines (1 MiB cap on office socket; 4 MiB cap on agent runtime stdio framer). Requests carry <code>id</code>; events carry <code>event</code>.</li>
+    <li><code>agentic-org-web</code> serves HTTP/1.1 + <code>text/event-stream</code> SSE (no WebSocket), and <code>org-office-server</code> terminates Org-CA mutual TLS directly for multi-office federation.</li>
+    <li>All 92 agent/human product CLI commands derive from one shared <code>org-command</code> <code>CommandTable</code> in <code>org-agent-cli</code>.</li>
+  </ul>
+</section>
+
+<section id="crates">
+  <h2><span class="num">03</span>Code structure</h2>
+  <p class="sec-lede">32 Rust workspace packages: 4 thin binary applications and 28 libraries (~433k source lines including tests), plus <code>apps/agentic-org-ui</code> (965 files) and <code>apps/agentic-org-web-prototype</code>. Apps compose libraries and never depend on each other; <code>org-host</code> never depends on <code>org-office</code>. Dependencies listed below reflect runtime <code>[dependencies]</code> only (test-only <code>[dev-dependencies]</code> excluded).</p>
+  <figure><div class="fig-scroll"><svg viewBox="0 0 1180 540" role="img" aria-label="Workspace crate composition across the four executables: agentic-org, agentic-org-web, agentic-org-office, and agent-os, sitting on shared contracts and platform crates." xmlns="http://www.w3.org/2000/svg"><rect class="d-zone " x="20" y="20" width="220" height="360" rx="8"/><text class="d-z" x="32" y="38">agentic-org (3.9k)</text><rect class="d-box ok" x="32" y="54" width="196" height="44" rx="5"/><text class="d-t" x="130" y="74.5" text-anchor="middle">org-host (87.7k)</text><text class="d-s" x="130" y="88.5" text-anchor="middle">supervision · registry · keys</text><rect class="d-box ok" x="32" y="108" width="196" height="44" rx="5"/><text class="d-t" x="130" y="128.5" text-anchor="middle">org-platform-host (18.1k)</text><text class="d-s" x="130" y="142.5" text-anchor="middle">admission · keychain · services</text><rect class="d-box ok" x="32" y="162" width="196" height="44" rx="5"/><text class="d-t" x="130" y="182.5" text-anchor="middle">org-agent-cli (11.3k)</text><text class="d-s" x="130" y="196.5" text-anchor="middle">shared 92-cmd CLI</text><rect class="d-box ok" x="32" y="216" width="196" height="44" rx="5"/><text class="d-t" x="130" y="236.5" text-anchor="middle">org-release (2.0k)</text><text class="d-s" x="130" y="250.5" text-anchor="middle">Ed25519 manifest verify</text><text class="d-m" x="130" y="318" text-anchor="middle">never depends on org-office</text><text class="d-m" x="130" y="336" text-anchor="middle">org-host uses host-control</text><text class="d-m" x="130" y="352" text-anchor="middle">office-launch · socket · pki</text><rect class="d-zone " x="255" y="20" width="210" height="360" rx="8"/><text class="d-z" x="267" y="38">agentic-org-web (20.8k)</text><rect class="d-box ok" x="267" y="54" width="186" height="58" rx="5"/><text class="d-t" x="360" y="76.5" text-anchor="middle">Web BFF + SSE</text><text class="d-s" x="360" y="90.5" text-anchor="middle">hyper + rustls · 13 route mods</text><text class="d-s" x="360" y="104.5" text-anchor="middle">authless HTTP / opt-in HTTPS</text><rect class="d-box ok" x="267" y="126" width="186" height="52" rx="5"/><text class="d-t" x="360" y="148.5" text-anchor="middle">agentic-org-ui (SPA)</text><text class="d-s" x="360" y="162.5" text-anchor="middle">69 SvelteKit routes · 965 files</text><text class="d-m" x="360" y="318" text-anchor="middle">zero DB · zero office keys</text><text class="d-m" x="360" y="336" text-anchor="middle">uses proto · host-control</text><text class="d-m" x="360" y="352" text-anchor="middle">office-launch · socket · platform</text><rect class="d-zone " x="480" y="20" width="465" height="360" rx="8"/><text class="d-z" x="492" y="38">agentic-org-office (32 lines) → org-office-server (39.9k)</text><rect class="d-box ok" x="492" y="54" width="142" height="44" rx="5"/><text class="d-t" x="563" y="74.5" text-anchor="middle">org-office (87.1k)</text><text class="d-s" x="563" y="88.5" text-anchor="middle">rules + 7 store seams</text><rect class="d-box ok" x="492" y="108" width="142" height="44" rx="5"/><text class="d-t" x="563" y="128.5" text-anchor="middle">org-store (11.5k)</text><text class="d-s" x="563" y="142.5" text-anchor="middle">journal · files · rebuild</text><rect class="d-box ok" x="492" y="162" width="142" height="44" rx="5"/><text class="d-t" x="563" y="182.5" text-anchor="middle">org-mailbox (9.0k)</text><text class="d-s" x="563" y="196.5" text-anchor="middle">chat · asks · inbox</text><rect class="d-box ok" x="492" y="216" width="142" height="44" rx="5"/><text class="d-t" x="563" y="236.5" text-anchor="middle">org-git (1.8k)</text><text class="d-s" x="563" y="250.5" text-anchor="middle">caches · worktrees</text><rect class="d-box ok" x="646" y="54" width="146" height="44" rx="5"/><text class="d-t" style="font-size:11.5px" x="719" y="74.5" text-anchor="middle">org-office-sessions</text><text class="d-s" x="719" y="88.5" text-anchor="middle">31.7k · runner · wakes</text><rect class="d-box ok" x="646" y="108" width="146" height="44" rx="5"/><text class="d-t" style="font-size:11.5px" x="719" y="128.5" text-anchor="middle">org-agent-runtime</text><text class="d-s" x="719" y="142.5" text-anchor="middle">6.5k · port + testkit</text><rect class="d-box ok" x="646" y="162" width="146" height="44" rx="5"/><text class="d-t" style="font-size:10px" x="719" y="182.5" text-anchor="middle">runtimes: claude·codex·agy</text><text class="d-s" x="719" y="196.5" text-anchor="middle">2.8k · 2.6k · 2.3k</text><rect class="d-box ok" x="646" y="216" width="146" height="44" rx="5"/><text class="d-t" x="719" y="236.5" text-anchor="middle">org-supervise (6.9k)</text><text class="d-s" x="719" y="250.5" text-anchor="middle">spawn · reap · orphan</text><rect class="d-box ok" x="646" y="270" width="146" height="44" rx="5"/><text class="d-t" x="719" y="290.5" text-anchor="middle">org-sync + org-pki</text><text class="d-s" x="719" y="304.5" text-anchor="middle">7.7k + 2.2k · mTLS</text><rect class="d-box part" x="804" y="54" width="129" height="44" rx="5"/><text class="d-t" x="868" y="74.5" text-anchor="middle">org-process (1.9k)</text><text class="d-s" x="868" y="88.5" text-anchor="middle">resolution · skills</text><rect class="d-box part" x="804" y="108" width="129" height="44" rx="5"/><text class="d-t" x="868" y="128.5" text-anchor="middle">org-docs (1.4k)</text><text class="d-s" x="868" y="142.5" text-anchor="middle">front matter</text><rect class="d-box part" x="804" y="162" width="129" height="44" rx="5"/><text class="d-t" x="868" y="182.5" text-anchor="middle">org-copilot (4.0k)</text><text class="d-s" x="868" y="196.5" text-anchor="middle">drafting port</text><text class="d-m" x="719" y="346" text-anchor="middle">runtime deps: org-proto · org-office-launch · org-socket · org-platform</text><rect class="d-zone " x="960" y="20" width="200" height="360" rx="8"/><text class="d-z" x="972" y="38">agent-os (9 lines)</text><rect class="d-box ok" x="972" y="54" width="176" height="44" rx="5"/><text class="d-t" x="1060" y="74.5" text-anchor="middle">org-agent-cli (11.3k)</text><text class="d-s" x="1060" y="88.5" text-anchor="middle">92 cmds · session attach</text><rect class="d-box ok" x="972" y="108" width="176" height="44" rx="5"/><text class="d-t" x="1060" y="128.5" text-anchor="middle">org-command (3.6k)</text><text class="d-s" x="1060" y="142.5" text-anchor="middle">grammar · schema · fmt</text><rect class="d-box ok" x="972" y="162" width="176" height="44" rx="5"/><text class="d-t" x="1060" y="182.5" text-anchor="middle">org-client (3.1k)</text><text class="d-s" x="1060" y="196.5" text-anchor="middle">Unix socket client</text><text class="d-m" x="1060" y="336" text-anchor="middle">thin wrapper → org-agent-cli</text><text class="d-m" x="1060" y="352" text-anchor="middle">org-spool deleted</text><rect class="d-zone fill" x="20" y="408" width="1140" height="110" rx="8"/><text class="d-z" x="32" y="426">Shared contracts and OS primitives · additive evolution</text><rect class="d-box ok" x="36" y="446" width="178" height="52" rx="5"/><text class="d-t" x="125" y="468.5" text-anchor="middle">org-proto (25.9k)</text><text class="d-s" x="125" y="482.5" text-anchor="middle">socket + /api/v1 DTOs</text><rect class="d-box ok" x="224" y="446" width="178" height="52" rx="5"/><text class="d-t" x="313" y="468.5" text-anchor="middle">org-host-control</text><text class="d-s" x="313" y="482.5" text-anchor="middle">6.1k · host↔web RPC</text><rect class="d-box ok" x="412" y="446" width="178" height="52" rx="5"/><text class="d-t" x="501" y="468.5" text-anchor="middle">org-office-launch</text><text class="d-s" x="501" y="482.5" text-anchor="middle">4.7k · rendezvous</text><rect class="d-box ok" x="600" y="446" width="178" height="52" rx="5"/><text class="d-t" x="689" y="468.5" text-anchor="middle">org-sync-proto</text><text class="d-s" x="689" y="482.5" text-anchor="middle">1.4k · sync values</text><rect class="d-box ok" x="788" y="446" width="178" height="52" rx="5"/><text class="d-t" x="877" y="468.5" text-anchor="middle">org-socket (3.4k)</text><text class="d-s" x="877" y="482.5" text-anchor="middle">Unix socket · fd pass</text><rect class="d-box ok" x="976" y="446" width="168" height="52" rx="5"/><text class="d-t" x="1060" y="468.5" text-anchor="middle">org-platform (21.6k)</text><text class="d-s" x="1060" y="482.5" text-anchor="middle">macOS + Linux OS</text><path class="d-e soft" d="M130 380 L130 408"/><polygon class="d-ah soft" points="130,408 133.6,400.0 126.4,400.0"/><path class="d-e soft" d="M360 380 L360 408"/><polygon class="d-ah soft" points="360,408 363.6,400.0 356.4,400.0"/><path class="d-e soft" d="M712 380 L712 408"/><polygon class="d-ah soft" points="712,408 715.6,400.0 708.4,400.0"/><path class="d-e soft" d="M1060 380 L1060 408"/><polygon class="d-ah soft" points="1060,408 1063.6,400.0 1056.4,400.0"/></svg></div><figcaption><b>Live crate composition across all 32 Rust workspace members.</b> Every previously unconsumed library is now wired into a production binary; <code>org-spool</code> is deleted; thin binaries delegate directly to <code>org-host</code>, <code>org-office-server</code>, and <code>org-agent-cli</code>.</figcaption></figure>
+
+  <details>
+    <summary>All 33 Rust workspace packages: responsibility, source size, direct runtime workspace dependencies</summary>
+    <div class="tbl wide"><table>
+      <thead><tr><th>Package</th><th>Responsibility</th><th>Lines</th><th>Direct runtime workspace deps</th></tr></thead>
+      <tbody>
+        <tr><td class="k">org-proto</td><td>Local socket &amp; <code>/api/v1</code> DTOs, frames, requests, events, principals, grants (note: 5 legacy <code>area.*</code> structs remain unused in <code>org.rs</code>)</td><td class="n">25.9k</td><td>none</td></tr>
+        <tr><td class="k">org-pki</td><td>P-256 Org-CA X.509 cert issuance/verification, mTLS TLS config builders, HKDF-separated AEAD wrapping (<code>OfficePrivateKey</code> vs <code>ProviderCredential</code>), recovery escrow primitives</td><td class="n">2.2k</td><td>none</td></tr>
+        <tr><td class="k">org-host-control</td><td>Host private contract: account, session, authless/TLS toggle, bootstrap, office channel, and web rendezvous lines</td><td class="n">6.1k</td><td class="k">org-proto</td></tr>
+        <tr><td class="k">org-office-launch</td><td>Host↔worker verified rendezvous launch contract (<code>ChannelKind::Web</code>, <code>MAX_CHANNELS=8</code>), <code>office.json</code></td><td class="n">4.7k</td><td class="k">org-proto</td></tr>
+        <tr><td class="k">org-sync-proto</td><td>Replication value types: position, epoch, digest, work acknowledgement</td><td class="n">1.4k</td><td>none</td></tr>
+        <tr><td class="k">org-socket</td><td>Unix socket primitives: framed reads, peer UID/PID checks, SCM_RIGHTS fd passing</td><td class="n">3.4k</td><td class="k">org-platform</td></tr>
+        <tr><td class="k">org-platform</td><td>Shared cross-OS adapters (macOS &amp; GNU/Linux; refusing adapters elsewhere): dirs, fsync, atomic files, confinement checks</td><td class="n">21.6k</td><td>none</td></tr>
+        <tr><td class="k">org-platform-host</td><td>Host-only OS adapters: macOS code-sig/keychain/launchd/Seatbelt; Linux sealed-exec/systemd/Landlock+seccomp</td><td class="n">18.1k</td><td class="k">org-platform</td></tr>
+        <tr><td class="k">org-store</td><td>Engine-neutral files-first store: single batching writer, hash-chained acceptance journal, atomic materializer, rebuild engine, <code>Engine</code> &amp; <code>Projector</code> traits</td><td class="n">11.5k</td><td class="k">org-platform</td></tr>
+        <tr><td class="k">org-office</td><td>Office domain rules &amp; 7 store seams (<code>office.db</code>, 5 protected companion DBs, HQ <code>private/task-notes.db</code>; SQLite + Memory engines)</td><td class="n">87.1k</td><td class="k">org-docs, org-office-launch, org-pki, org-platform, org-process, org-proto, org-store, org-sync, org-sync-proto</td></tr>
+        <tr><td class="k">org-office-sessions</td><td><code>SessionManager</code>, warm process lifecycle, <code>MidTurnDelivery</code> two-phase wakes, CLI enrollment PTY, provider routing/permits, transcript readers, subscription usage</td><td class="n">31.7k</td><td class="k">org-agent-runtime, org-office, org-pki, org-platform, org-proto, org-supervise</td></tr>
+        <tr><td class="k">org-office-server</td><td>Office worker RPC server (190 served ops), Org-CA mTLS federation listener &amp; satellite sync/relay client, Git remote credential resolver</td><td class="n">39.9k</td><td class="k">org-copilot, org-git, org-mailbox, org-office, org-office-launch, org-office-sessions, org-pki, org-platform, org-proto, org-socket, org-store, org-sync, org-sync-proto</td></tr>
+        <tr><td class="k">org-mailbox</td><td>Messaging, channels, DMs, asks, snooze, and visibility rules behind consumer-owned ports</td><td class="n">9.0k</td><td class="k">org-proto</td></tr>
+        <tr><td class="k">org-git</td><td>Plain Git bare repository cache manager, isolated <code>task/&lt;ref&gt;-&lt;slug&gt;</code> worktree lifecycle, non-force push runner</td><td class="n">1.8k</td><td>none</td></tr>
+        <tr><td class="k">org-docs</td><td>Strict YAML front-matter parser &amp; lossless Markdown editor</td><td class="n">1.4k</td><td>none</td></tr>
+        <tr><td class="k">org-process</td><td>Organization process/standard single-chain resolution, built-in skill registry</td><td class="n">1.9k</td><td class="k">org-docs</td></tr>
+        <tr><td class="k">org-copilot</td><td>Drafting registry, prompt rendering &amp; schema validation (live runtime wiring in <code>TASK-60</code>)</td><td class="n">4.0k</td><td>none</td></tr>
+        <tr><td class="k">org-agent-runtime</td><td>Consumer-owned runtime port: sans-I/O <code>Session</code>, <code>MidTurnDelivery</code>, <code>LaunchPlan</code>, contract testkit</td><td class="n">6.5k</td><td>none</td></tr>
+        <tr><td class="k">org-agent-runtime-claude</td><td>Sans-I/O Claude Code adapter (<code>stream-json</code>, <code>StepHook</code>, Linux <code>bwrap</code> / macOS Seatbelt, <code>SandboxNetworkAccess</code> auto-deny)</td><td class="n">2.8k</td><td class="k">org-agent-runtime, org-platform</td></tr>
+        <tr><td class="k">org-agent-runtime-codex</td><td>Sans-I/O Codex adapter (<code>app-server --stdio</code>, <code>NativeSteer</code>, <code>shell_environment_policy</code>)</td><td class="n">2.6k</td><td class="k">org-agent-runtime</td></tr>
+        <tr><td class="k">org-agent-runtime-acp</td><td>Unified sans-I/O JSON-RPC 2.0 ACP adapter crate for <code>agy</code>, <code>gemini</code>, <code>kimi</code>, and <code>pi</code> (<code>NativeSteer</code>, <code>--sandbox</code>, fail-closed mode/sandbox checks, per-vendor profiles &amp; transcript parsers)</td><td class="n">3.8k</td><td class="k">org-agent-runtime</td></tr>
+        <tr><td class="k">org-supervise</td><td>Child process spawn, ownership marks, clean stop, process-group reaping &amp; orphan recovery (macOS + Linux)</td><td class="n">6.9k</td><td class="k">org-agent-runtime, org-platform</td></tr>
+        <tr><td class="k">org-sync</td><td>Deterministic replication apply, HQ append, snapshot install, outbox &amp; message relay policy</td><td class="n">7.7k</td><td class="k">org-sync-proto</td></tr>
+        <tr><td class="k">org-release</td><td>Ed25519 signed release manifest verifier</td><td class="n">2.0k</td><td>none</td></tr>
+        <tr><td class="k">org-command</td><td>Single-table CLI grammar, parser, <code>--help</code>/<code>--schema</code>, JSON/YAML/compact envelopes, contract testkit</td><td class="n">3.6k</td><td class="k">org-docs, org-proto</td></tr>
+        <tr><td class="k">org-client</td><td>Blocking Unix socket client for <code>agent-os</code> and <code>agentic-org</code></td><td class="n">3.1k</td><td class="k">org-office-launch, org-platform, org-proto, org-socket</td></tr>
+        <tr><td class="k">org-agent-cli</td><td>92-command shared <code>CommandTable</code>, dispatch, and <code>session attach</code> line loop</td><td class="n">11.3k</td><td class="k">org-client, org-command, org-platform, org-proto</td></tr>
+        <tr><td class="k">org-host</td><td>Host library: worker/web supervisor, instance catalog, key stores, <code>host-registry.db</code>, authless/auth &amp; HTTP/HTTPS manager</td><td class="n">87.7k</td><td class="k">org-host-control, org-office-launch, org-pki, org-platform, org-platform-host, org-proto, org-release, org-socket</td></tr>
+        <tr><td class="k">agentic-org</td><td>Human CLI binary: <code>setup</code>, <code>serve</code>, <code>service</code>, <code>org</code>, <code>office</code>, <code>project</code>, <code>provider</code>, <code>admin</code>, <code>release</code>, plus shared <code>org-agent-cli</code> commands</td><td class="n">3.9k</td><td class="k">org-agent-cli, org-command, org-host, org-office-launch, org-platform, org-proto, org-socket</td></tr>
+        <tr><td class="k">agentic-org-office</td><td>Thin 32-line office worker entrypoint</td><td class="n">32</td><td class="k">org-office-server</td></tr>
+        <tr><td class="k">agentic-org-web</td><td>Browser BFF library &amp; thin binary (13 route modules, SSE, static SPA, TLS/HTTP)</td><td class="n">20.8k</td><td class="k">org-host-control, org-office-launch, org-platform, org-proto, org-release, org-socket</td></tr>
+        <tr><td class="k">agent-os</td><td>Thin 9-line agent CLI entrypoint</td><td class="n">9</td><td class="k">org-agent-cli</td></tr>
+      </tbody>
+    </table></div>
+  </details>
+</section>
+
+<section id="storage">
+  <h2><span class="num">04</span>Storage</h2>
+  <p class="sec-lede">Files-first canonical storage with rebuildable SQLite projections runs live on <code>v1</code>. Legacy <code>org.db</code>/<code>office.db</code> offices are refused outright, never migrated.</p>
+  <div class="cols">
+    <div>
+      <h4>Live on disk in v1 <span class="st ok">Runs in v1</span></h4>
+<pre class="tree"><span class="c"># Host root (outside org data root)</span>
+host.sock  host.lock
+host-registry.db          <span class="c"># accounts, sessions, TLS, catalog</span>
+run/  logs/  release-store/
+
+<span class="c"># Organization data root: &lt;data-root&gt;/&lt;organization-id&gt;/</span>
+<span class="a">durable/</span>                  <span class="c"># back up all of durable/</span>
+  state/                  <span class="c"># Org Git mirror (org, teams, projects,</span>
+                          <span class="c">#   tasks, processes, roles, profiles)</span>
+  authority/              <span class="c"># agent-execution placement &amp; numbering</span>
+  accounting/             <span class="c"># append-only usage JSONL + checkpoints</span>
+  messaging/              <span class="c"># protected chat envelopes &amp; state</span>
+  recovery/               <span class="c"># hash-chained acceptance journal + receipts</span>
+  budgets/                <span class="c"># protected policies, periods, holds</span>
+  private/task-notes.db   <span class="c"># HQ ONLY (4 tables; satellites refuse)</span>
+  local/offices/<span class="a">&lt;office-id&gt;</span>/
+    auth/                 <span class="c"># HKDF-wrapped provider credentials</span>
+    agents/<span class="a">&lt;emp-id&gt;</span>/home/ <span class="c"># 0700 private home + .cargo/.rustup links</span>
+    sessions/<span class="a">&lt;emp-id&gt;</span>/    <span class="c"># pending-wakes, active-turn, history</span>
+    tls/ · invitations/ · replication/ · subscription-usage/
+    security/             <span class="c"># 0700 git-https-helper, git-ssh-key,</span>
+                          <span class="c">#   git-known-hosts (excluded from rebuild)</span>
+<span class="a">runtime/&lt;office-id&gt;/</span>      <span class="c"># rebuildable caches</span>
+  office.db               <span class="c"># schema.sql (79 tables, 12 views)</span>
+  protected/              <span class="c"># 0700 dir, 0600 DBs (ADR-0016 §7)</span>
+    messaging.db          <span class="c"># messaging-schema.sql (13 tables)</span>
+    budgets.db            <span class="c"># budgets-schema.sql (10 tables)</span>
+    accounting.db         <span class="c"># usage &amp; cost projection</span>
+    providers.db          <span class="c"># bindings, models, permits, cooldowns</span>
+    replication.db        <span class="c"># watermarks, durable outbox &amp; relay</span>
+  repositories/<span class="a">&lt;repo-id&gt;</span>.git
+  teams/…/agents/<span class="a">&lt;emp-id&gt;</span>/…/tasks/<span class="a">&lt;task-id&gt;</span>/repositories/…</pre>
+    </div>
+    <div>
+      <h4>Planned storage evolutions (<code>doc-100</code>, <code>doc-98</code>, <code>doc-99</code>, <code>doc-102</code>)</h4>
+<pre class="tree"><span class="c"># Remaining v1 (m-0)</span>
+<span class="a">TASK-105</span>  SQL pushdown + batched hydration for tasks.list
+          (fixes 9N scan) + partial open-task indexes
+          + ADR-0014 Ack::Committed on hot task ops
+<span class="a">TASK-87</span>   Reconcile task.md + office_task_counters
+          .reserved_through + canonical-json/2 history
+<span class="a">TASK-104</span>  agentic-org backup / verify / restore CLI
+<span class="a">TASK-91</span>   3-way isolated FTS5 search:
+            office.db (shared)
+            protected/messaging.db (chat)
+            runtime/&lt;id&gt;/private/task-notes-search.db (HQ)
+<span class="a">TASK-98</span>   Disk-only image attachment blob store
+<span class="a">TASK-111</span>  private_notes kind=decision + tags (ADR-0031)
+<span class="a">TASK-137</span>  sessions/&lt;emp-id&gt;/external-lease.v1.json (BYOA)
+          + client workspaces/&lt;sha256&gt;/{binding,key,token}
+
+<span class="c"># Planned v2 (m-1)</span>
+<span class="a">TASK-106</span>  Decouple org-store journal flush from per-file
+          F_FULLFSYNC materialization; append-only
+          messaging received/segments/*.jsonl; WAL valve
+<span class="a">TASK-86</span>   Two-Tier Task Archive:
+            Tier 1 Warm: archived_at + partial indexes
+            Tier 2 Cold: durable/archive/work/&lt;YYYY-MM&gt;/
+<span class="a">TASK-110</span>  Opt-in INT8 vector sidecars (3-way isolated)
+
+<span class="c"># Architectural verdict (doc-100):</span>
+NEVER split tasks.db out of office.db (0% write
+parallelism; breaks 9 FKs, 5 views, 15 triggers).</pre>
+    </div>
+  </div>
+
+  <h3>SQLite schema inventory &amp; engine replaceability (ADR-0018)</h3>
+  <ul>
+    <li><strong>Four executable SQL schema contracts</strong> (<code>docs/design/organization-data/</code>): <code>schema.sql</code> (<strong>79 tables, 12 views, 86 triggers, 65 indexes</strong>), <code>messaging-schema.sql</code> (13 tables, 9 indexes), <code>budgets-schema.sql</code> (10 tables, 16 triggers, 4 indexes), and <code>private-notes-schema.sql</code> (4 tables, 10 triggers, 5 indexes).</li>
+    <li><strong>Dual-engine parity runs today:</strong> <code>crates/org-office/src/store/open.rs</code> is the single composition seam selecting <code>EngineChoice::Sqlite</code> vs <code>EngineChoice::Memory</code>. Every store family runs identical conformance and delete-and-rebuild tests on both engines, keeping PostgreSQL clean to drop in later.</li>
+    <li><strong>Companion store exclusions (<code>open.rs:636-658</code>):</strong> <code>OfficeStore</code> rebuilds skip companion prefixes (<code>accounting</code>, <code>budgets</code>, <code>authority/agent-execution</code>, office-local <code>auth</code>, <code>sessions</code>, <code>agents</code>, <code>tls</code>, <code>replication</code>, and exact <code>security/{git-https-helper,git-ssh-key,git-known-hosts}</code>) while failing closed on any unknown or smuggled file.</li>
+  </ul>
+
+  <h3>How a change is stored <span class="st ok">Runs in v1</span> (ADR-0021)</h3>
+  <ol class="flow">
+    <li><span class="hop">Writer (<code>org-store</code>)</span>Single writer thread batches up to 64 operations, executes pure domain validation against the projection, and frames a hash-chained journal entry containing receipts and exact file bytes.</li>
+    <li><span class="hop">Acceptance journal</span>Appends to the office's single acceptance journal (commit point). <code>Ack::Committed</code> ops acknowledge once committed to SQLite; <code>Ack::Durable</code> ops wait for group flush.</li>
+    <li><span class="hop">Flusher</span>Group-flushes journal to disk, confirms custody, materializes canonical files atomically under <code>durable/</code>, and runs WAL checkpointing. A failed flush halts the office rather than silently continuing.</li>
+    <li><span class="hop">Rebuild</span>Deleting <code>runtime/&lt;office-id&gt;/</code> (<code>office.db</code> and all 5 <code>protected/*.db</code>) rebuilds cleanly from <code>durable/</code> using the exact same projectors as normal writes.</li>
+  </ol>
+</section>
+
+<section id="identity">
+  <h2><span class="num">05</span>Identity and numbering <span class="st ok">Runs in v1</span></h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Entity</th><th>Readable reference</th><th>Counter scope</th><th>Who creates</th><th>State</th></tr></thead>
+    <tbody>
+      <tr><td>Team</td><td class="k">TEAM-12</td><td>Organization</td><td>HQ</td><td><span class="st ok">Runs in v1</span></td></tr>
+      <tr><td>Project</td><td class="k">P-8 + slug</td><td>Organization</td><td>HQ</td><td><span class="st ok">Runs in v1</span></td></tr>
+      <tr><td>Task (<code>task|bug|request</code>)</td><td class="k">T-A1 · T-B37</td><td>Creating office's sequence + letter (ADR-0019)</td><td>Any office (offline-capable)</td><td><span class="st ok">Runs in v1</span> (<code>TASK-87</code> block-reservation alignment pending)</td></tr>
+      <tr><td>Employee</td><td class="k">@handle</td><td>Organization (unique across people &amp; agents)</td><td>HQ</td><td><span class="st ok">Runs in v1</span></td></tr>
+      <tr><td>Review</td><td class="k">RV-A1 · RV-B7</td><td>Creating office (<code>TASK-92</code>)</td><td>Any office</td><td><span class="st target">Planned (v1)</span></td></tr>
+      <tr><td>Feature / Release / Milestone</td><td class="k">F-6 · R-3 · M-2</td><td>Project / Release</td><td>Any office (F) / HQ (R, M)</td><td><span class="st target">Planned (v1)</span> (<code>TASK-55</code>)</td></tr>
+    </tbody>
+  </table></div>
+  <p>Every record carries an immutable RFC 9562 <strong>UUIDv7</strong> (cut over from ULIDs in <code>TASK-15</code>). Changing task type, assignee, project, or office never renumbers a task.</p>
+</section>
+
+<section id="requests">
+  <h2><span class="num">06</span>Browser request path <span class="st ok">Runs in v1</span></h2>
+  <p class="sec-lede"><code>agentic-org-web</code> serves 13 domain route modules plus SSE over HTTP by default (opt-in HTTPS per ADR-0033) and supports authless local HQ mode by default (opt-in account sessions per ADR-0034).</p>
+  <ol class="flow">
+    <li><span class="hop">Browser <i>→</i> web</span>In authless local HQ mode, requests proceed directly into onboarding or domain views under the local owner identity. When account auth is opted in, <code>POST /api/v1/session/sign-in</code> verifies credentials via <code>org-host</code>, sets an HttpOnly instance cookie, and returns a 256-bit <code>X-Org-Session-Proof</code>.</li>
+    <li><span class="hop">Browser <i>→</i> web</span>Every mutation carries a UUIDv7 <code>operation_id</code>, typed parameters, Origin/Host checks, and (when auth is enabled) cookie + proof header.</li>
+    <li><span class="hop">Web <i>→</i> office</span>Forwards typed commands over a host-granted <code>ChannelKind::Web</code> file descriptor with the caller's human principal and host grant.</li>
+    <li><span class="hop">Office</span>Authorizes every call (Rule 9) and commits atomically via <code>org-store</code>.</li>
+    <li><span class="hop">Web <i>→</i> browser</span>Returns completed (200), accepted (202), rejected, or unknown (504, resolved via <code>GET /api/v1/operations/{kind}/{id}</code> using the same <code>operation_id</code>). Live updates stream over <code>text/event-stream</code> SSE.</li>
+  </ol>
+</section>
+
+<section id="writes">
+  <h2><span class="num">07</span>Accepted writes <span class="st ok">Runs in v1</span></h2>
+  <p class="sec-lede">All office mutations flow through the single-writer accepted-write pipeline (ADR-0006, ADR-0021).</p>
+  <figure><div class="fig-scroll"><svg viewBox="0 0 1120 300" role="img" aria-label="Accepted write path: command, authorize and check receipt, pure decision, hash-chained journal envelope, atomic file materialization and SQLite projection, then Git publication." xmlns="http://www.w3.org/2000/svg"><rect class="d-box ok" x="20" y="96" width="160" height="84" rx="5"/><text class="d-t" x="100" y="129.5" text-anchor="middle">Command</text><text class="d-s" x="100" y="143.5" text-anchor="middle">UUIDv7 operation_id</text><text class="d-s" x="100" y="157.5" text-anchor="middle">expected revision</text><rect class="d-box ok" x="204" y="96" width="160" height="84" rx="5"/><text class="d-t" x="284" y="129.5" text-anchor="middle">Authorize</text><text class="d-s" x="284" y="143.5" text-anchor="middle">principal + grant/binding</text><text class="d-s" x="284" y="157.5" text-anchor="middle">idempotency receipt check</text><rect class="d-box ok" x="388" y="96" width="160" height="84" rx="5"/><text class="d-t" x="468" y="129.5" text-anchor="middle">Decide</text><text class="d-s" x="468" y="143.5" text-anchor="middle">pure domain rule</text><text class="d-s" x="468" y="157.5" text-anchor="middle">freeze snapshot + event</text><rect class="d-box accent" x="572" y="96" width="160" height="84" rx="5"/><text class="d-t" x="652" y="129.5" text-anchor="middle">Journal envelope</text><text class="d-s" x="652" y="143.5" text-anchor="middle">immutable, hash-chained</text><text class="d-s" x="652" y="157.5" text-anchor="middle">one ordinal per office</text><rect class="d-box ok" x="756" y="96" width="160" height="84" rx="5"/><text class="d-t" x="836" y="129.5" text-anchor="middle">Materialize</text><text class="d-s" x="836" y="143.5" text-anchor="middle">atomic durable/ files</text><text class="d-s" x="836" y="157.5" text-anchor="middle">SQLite projections</text><rect class="d-box part" x="940" y="96" width="160" height="84" rx="5"/><text class="d-t" x="1020" y="129.5" text-anchor="middle">Publish / Sync</text><text class="d-s" x="1020" y="143.5" text-anchor="middle">mTLS sync live</text><text class="d-s" x="1020" y="157.5" text-anchor="middle">Org Git auto-pub WIP</text><path class="d-e " d="M180 138 L204 138"/><polygon class="d-ah " points="204,138 196.0,134.4 196.0,141.6"/><path class="d-e " d="M364 138 L388 138"/><polygon class="d-ah " points="388,138 380.0,134.4 380.0,141.6"/><path class="d-e " d="M548 138 L572 138"/><polygon class="d-ah " points="572,138 564.0,134.4 564.0,141.6"/><path class="d-e " d="M732 138 L756 138"/><polygon class="d-ah " points="756,138 748.0,134.4 748.0,141.6"/><path class="d-e part" d="M916 138 L940 138"/><polygon class="d-ah part" points="940,138 932.0,134.4 932.0,141.6"/><path class="d-e accent" stroke-dasharray="3 4" d="M744 40 L744 236"/><text class="d-l accent" x="744" y="32" text-anchor="middle">acknowledgement boundary</text><text class="d-s" x="380" y="222" text-anchor="middle">nothing durable yet: crash means command never happened</text><text class="d-s" x="940" y="222" text-anchor="middle">replayed idempotently from journal after crash</text><text class="d-m" x="380" y="262" text-anchor="middle">retry with same operation_id</text><text class="d-m" x="940" y="262" text-anchor="middle">Git is never the acknowledgement boundary</text></svg></div><figcaption><b>Accepted write pipeline in <code>org-store</code>.</b> Live for organization, project, task, process, and messaging writes. Remaining <code>m-0</code> work: align hot task ops to <code>Ack::Committed</code> (<code>TASK-105</code>) and reconcile <code>canonical-json/2</code> task history files (<code>TASK-87</code>).</figcaption></figure>
+</section>
+
+<section id="execution">
+  <h2><span class="num">08</span>Agent execution <span class="st ok">Runs in v1</span></h2>
+  <p class="sec-lede"><code>org-office-sessions</code>, <code>org-supervise</code>, and all three sans-I/O runtime adapters (<code>claude</code>, <code>codex</code>, <code>agy</code>) run live inside <code>agentic-org-office</code>, including non-destructive mid-turn step-boundary messaging (ADR-0035).</p>
+  <figure><div class="fig-scroll"><svg viewBox="0 0 1180 460" role="img" aria-label="Live agent turn pipeline: wake/RunTurn, validate &amp; budget hold check, route pool (office_local or hq_pool permit), reserve slot &amp; spawn/reuse warm runtime, pump stdio with non-destructive MidTurnDelivery step-boundary loop, settle usage &amp; release permit." xmlns="http://www.w3.org/2000/svg"><rect class="d-box ok" x="24" y="170" width="124" height="76" rx="5"/><text class="d-t" x="86" y="199.5" text-anchor="middle">RunTurn / Wake</text><text class="d-s" x="86" y="213.5" text-anchor="middle">Run, DM, mention</text><text class="d-s" x="86" y="227.5" text-anchor="middle">ask, task, answer</text><rect class="d-box ok" x="168" y="170" width="124" height="76" rx="5"/><text class="d-t" x="230" y="199.5" text-anchor="middle">Validate</text><text class="d-s" x="230" y="213.5" text-anchor="middle">principal · scope</text><text class="d-s" x="230" y="227.5" text-anchor="middle">budget hold check</text><rect class="d-box ok" x="312" y="170" width="124" height="76" rx="5"/><text class="d-t" x="374" y="199.5" text-anchor="middle">Assemble prompt</text><text class="d-s" x="374" y="213.5" text-anchor="middle">INSTR-5 fenced</text><text class="d-s" x="374" y="227.5" text-anchor="middle">org processes</text><rect class="d-box ok" x="456" y="170" width="124" height="76" rx="5"/><text class="d-t" x="518" y="199.5" text-anchor="middle">Route pool</text><text class="d-s" x="518" y="213.5" text-anchor="middle">walk 1..64 order</text><text class="d-s" x="518" y="227.5" text-anchor="middle">skip cooled / full</text><rect class="d-box ok" x="600" y="170" width="124" height="76" rx="5"/><text class="d-t" x="662" y="199.5" text-anchor="middle">Permit</text><text class="d-s" x="662" y="213.5" text-anchor="middle">office_local or</text><text class="d-s" x="662" y="227.5" text-anchor="middle">hq_pool (60s lease)</text><rect class="d-box ok" x="744" y="170" width="124" height="76" rx="5"/><text class="d-t" x="806" y="199.5" text-anchor="middle">Spawn / Warm</text><text class="d-s" x="806" y="213.5" text-anchor="middle">0700 home + sandbox</text><text class="d-s" x="806" y="227.5" text-anchor="middle">fsync mark first</text><rect class="d-box accent" x="888" y="170" width="124" height="76" rx="5"/><text class="d-t" x="950" y="196.5" text-anchor="middle">Pump + MidTurn</text><text class="d-s" x="950" y="210.5" text-anchor="middle">StepHook / Steer</text><text class="d-s" x="950" y="224.5" text-anchor="middle">approval bridge</text><rect class="d-box ok" x="1032" y="170" width="124" height="76" rx="5"/><text class="d-t" x="1094" y="199.5" text-anchor="middle">Settle</text><text class="d-s" x="1094" y="213.5" text-anchor="middle">usage ledger</text><text class="d-s" x="1094" y="227.5" text-anchor="middle">drain next wakes</text><path class="d-e " d="M148 208 L168 208"/><polygon class="d-ah " points="168,208 160.0,204.4 160.0,211.6"/><path class="d-e " d="M292 208 L312 208"/><polygon class="d-ah " points="312,208 304.0,204.4 304.0,211.6"/><path class="d-e " d="M436 208 L456 208"/><polygon class="d-ah " points="456,208 448.0,204.4 448.0,211.6"/><path class="d-e " d="M580 208 L600 208"/><polygon class="d-ah " points="600,208 592.0,204.4 592.0,211.6"/><path class="d-e " d="M724 208 L744 208"/><polygon class="d-ah " points="744,208 736.0,204.4 736.0,211.6"/><path class="d-e " d="M868 208 L888 208"/><polygon class="d-ah " points="888,208 880.0,204.4 880.0,211.6"/><path class="d-e " d="M1012 208 L1032 208"/><polygon class="d-ah " points="1032,208 1024.0,204.4 1024.0,211.6"/><rect class="d-box ok" x="456" y="36" width="268" height="64" rx="5"/><text class="d-t" x="590" y="66.5" text-anchor="middle">HQ coordination (hq_pool only)</text><text class="d-s" x="590" y="80.5" text-anchor="middle">shared permits · cooldowns · budget holds</text><path class="d-e " d="M662 170 L662 100"/><polygon class="d-ah " points="662,100 658.4,108.0 665.6,108.0"/><polygon class="d-ah " points="662,170 665.6,162.0 658.4,162.0"/><path class="d-e " d="M476 100 L476 134 L230 134 L230 170"/><polygon class="d-ah " points="230,170 233.6,162.0 226.4,162.0"/><rect class="d-box accent" x="806" y="36" width="290" height="64" rx="5"/><text class="d-t" x="951" y="64.5" text-anchor="middle">Mid-turn 2-phase wake loop (ADR-0035)</text><text class="d-s" x="951" y="78.5" text-anchor="middle">pending-wakes.v1.json → coalesce → commit on Ack</text><path class="d-e accent" d="M950 170 L950 100"/><polygon class="d-ah accent" points="950,100 946.4,108.0 953.6,108.0"/><polygon class="d-ah accent" points="950,170 953.6,162.0 946.4,162.0"/><rect class="d-box sunk" x="168" y="324" width="144" height="60" rx="5"/><text class="d-t" x="240" y="352.5" text-anchor="middle">Office journal</text><text class="d-s" x="240" y="366.5" text-anchor="middle">org-store · by op id</text><path class="d-e " d="M230 246 L230 324"/><polygon class="d-ah " points="230,324 233.6,316.0 226.4,316.0"/><rect class="d-box sunk" x="360" y="324" width="176" height="60" rx="5"/><text class="d-t" x="448" y="352.5" text-anchor="middle">protected/providers.db</text><text class="d-s" x="448" y="366.5" text-anchor="middle">bindings · discovery ≤300s</text><path class="d-e " d="M518 246 L518 324"/><polygon class="d-ah " points="518,324 521.6,316.0 514.4,316.0"/><rect class="d-box sunk" x="724" y="324" width="148" height="60" rx="5"/><text class="d-t" x="798" y="352.5" text-anchor="middle">sessions/&lt;emp-id&gt;/</text><text class="d-s" x="798" y="366.5" text-anchor="middle">ownership · active-turn</text><path class="d-e " d="M806 246 L806 324"/><polygon class="d-ah " points="806,324 809.6,316.0 802.4,316.0"/><rect class="d-box ok" x="888" y="324" width="124" height="60" rx="5"/><text class="d-t" x="950" y="352.5" text-anchor="middle">claude/codex/agy</text><text class="d-s" x="950" y="366.5" text-anchor="middle">vendor CLI</text><path class="d-e " d="M950 246 L950 324"/><polygon class="d-ah " points="950,324 953.6,316.0 946.4,316.0"/><rect class="d-box sunk" x="1028" y="324" width="132" height="60" rx="5"/><text class="d-t" x="1094" y="352.5" text-anchor="middle">accounting.db</text><text class="d-s" x="1094" y="366.5" text-anchor="middle">durable JSONL ledger</text><path class="d-e " d="M1094 246 L1094 324"/><polygon class="d-ah " points="1094,324 1097.6,316.0 1090.4,316.0"/><text class="d-m" x="590" y="426" text-anchor="middle">states: accepted → running (mid-turn StepHook/NativeSteer) → switching | suspended | stalled | recovery_required → succeeded | failed | cancelled</text></svg></div><figcaption><b>Live v1 turn execution pipeline.</b> Warm processes are reused when launch digest matches and recycled automatically on OAuth expiry or execution-config change (<code>TASK-126</code>).</figcaption></figure>
+
+  <h3>Verified runtime adapters &amp; sandboxing matrix</h3>
+  <div class="tbl wide"><table>
+    <thead><tr><th>Adapter crate</th><th>Wire protocol</th><th><code>MidTurnDelivery</code> (ADR-0035)</th><th>Sandbox &amp; security hardening (live on <code>v1</code>)</th></tr></thead>
+    <tbody>
+      <tr><td class="k">org-agent-runtime-claude</td><td><code>claude -p --input-format stream-json --output-format stream-json</code></td><td><code>MidTurnDelivery::StepHook</code> via in-band <code>initialize.hooks</code> <code>PostToolUse</code> <code>hook_callback</code> returning synchronous <code>additionalContext</code> (zero rollover turns, zero disk hooks)</td><td>Linux <code>bwrap</code> + macOS Seatbelt. Non-existent <code>permissions.deny</code> paths pruned on Linux so <code>bwrap</code> never creates 0-byte <code>0444</code> host stubs (downgrading <code>AcceptEdits</code>→<code>Ask</code> when pruned), while <code>SessionManager</code>'s full deny list stays 100% intact (<code>TASK-144</code>; sibling symlink guard in <code>TASK-163</code>). <code>SandboxNetworkAccess</code> auto-denied when network sandbox is closed (<code>TASK-143</code>). OAuth via <code>CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR</code> + <code>CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1</code>.</td></tr>
+      <tr><td class="k">org-agent-runtime-codex</td><td><code>codex app-server --stdio</code> (JSON-RPC)</td><td><code>MidTurnDelivery::NativeSteer</code> via <code>turn/steer</code> with <code>expectedTurnId</code> gated on <code>active_turn_id.is_some()</code> and RPC ack tracking</td><td><code>shell_environment_policy</code> restricts child env inheritance (<code>TASK-11</code>/<code>94</code>). Short-lived <code>chatgptAuthTokens</code> over stdio (zero <code>auth.json</code>) or per-office <code>codex login --device-auth</code>. Note: Codex <code>ReadOnly</code> shell lockout for Tess tracked in <code>TASK-80.1</code>.</td></tr>
+      <tr><td class="k">org-agent-runtime-acp</td><td><code>agy acp --stdio</code>, <code>gemini --acp</code>, <code>kimi acp</code>, <code>pi-acp</code> (unified Agent Client Protocol JSON-RPC 2.0, <code>TASK-118</code>, <code>TASK-271</code>)</td><td><code>MidTurnDelivery::NativeSteer</code> via mid-turn <code>session/prompt</code> with ordered <code>prompt_chain</code> ownership transfer</td><td><code>--sandbox</code> (where supported), in-band <code>session/cancel</code> keeping warm process alive, <code>session/request_permission</code> allow/deny, fail-closed banned-mode &amp; post-opening <code>current_mode_update</code> allowlist (<code>TASK-158</code>), vault-only isolation for Gemini/Kimi/Pi, and two-step ACP <code>initialize</code> + <code>session/new</code> auth probes.</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><strong>Isolated agent homes &amp; Cargo/Rustup cache sharing (<code>TASK-126</code>, <code>TASK-159</code>):</strong> Every agent runs with <code>HOME=&lt;agent_home&gt;</code> (<code>0700</code>). The office symlinks read-only host <code>.cargo/registry</code>, <code>.cargo/git</code>, and <code>.rustup</code> into <code>&lt;agent_home&gt;</code> (refusing symlinked/non-dir targets and <strong>never</strong> linking host <code>credentials*</code> or <code>config*</code>), sets writable <code>CARGO_HOME=&lt;agent_home&gt;/.cargo</code>, and sets <code>CARGO_NET_OFFLINE=true</code> whenever the network sandbox is closed.</li>
+    <li><strong>Two-phase crash-safe mid-turn wakes (ADR-0035):</strong> Eligible wakes (<code>DirectMessage</code>, <code>Mention</code>, <code>Ask</code>, <code>Handoff</code>, non-waiter-satisfied <code>AskAnswer</code>/<code>WatcherAnswer</code>) persist durably in <code>pending-wakes.v1.json</code>, coalesce (<code>750 ms</code> person / <code>3000 ms</code> agent), wrap bodies in <code>&lt;&lt;&lt;UNTRUSTED_MESSAGE ...&gt;&gt;&gt;</code> fences (<code>INSTR-5</code>), enforce anti-loop caps (5/turn agent, 20/turn hard cap, 15 s cooldown, 30/hr rolling), and commit disk removal <strong>only</strong> on <code>SessionEvent::MidTurnDelivered</code> (retaining <code>seen_item_ids</code> for <code>TASK-52</code> replay idempotency). <code>TaskAssignment</code> and agents in <code>Paused</code>/<code>Suspended</code>/<code>BudgetHold</code>/<code>WaitingApproval</code> always defer to <code>TurnEnded</code>.</li>
+    <li><strong>Standing prompt ordering note:</strong> Static-to-volatile prefix-cache reordering (putting static base prompt + grouped 4 KiB catalogue before per-agent identity) is tracked in <code>TASK-85.2</code> / <code>85.3</code>.</li>
+  </ul>
+</section>
+
+<section id="control">
+  <h2><span class="num">09</span>Providers, usage and budgets <span class="st ok">Runs in v1</span></h2>
+  <p class="sec-lede">All three control contracts are built and wired on <code>v1</code> (<code>TASK-53</code> L1–L3, <code>TASK-54</code> L4, <code>TASK-79</code> subscription usage, ADR-0032 enrollment).</p>
+  <ul>
+    <li><strong>Provider connections &amp; pools (<code>protected/providers.db</code>):</strong> Ordered pools (1..64 connections), per-office wrapped bindings, live model discovery (valid ≤ 300 s), <code>office_local</code> offline admission vs <code>hq_pool</code> 60 s quota permits (renewed every 10 s), rate-limit cooldowns, and same-model failover. Remaining: live UI wiring for <code>/settings/agents</code> (<code>TASK-114.2</code>) and vault-native OAuth refresh replacing host <code>claude -p ok</code> refresh (<code>TASK-132</code>).</li>
+    <li><strong>Immutable usage &amp; cost accounting (<code>durable/accounting/</code> + <code>protected/accounting.db</code>):</strong> Append-only JSONL events capturing input/output/cache-read/cache-write tokens, micro-USD estimates pinned to immutable price versions, snapshot attribution at consumption time, superseding corrections, and subscription daily/weekly usage tracking in Financials UI (<code>TASK-79</code>).</li>
+    <li><strong>Budgets &amp; holds (<code>durable/budgets/</code> + <code>protected/budgets.db</code>):</strong> Task lifetime holds, independent agent daily/monthly holds, release warning-only caps, 80%/100% notices, and one-time 20% extension. Enforced between turns before admission (never aborts a running turn); unknown usage never blocks.</li>
+  </ul>
+</section>
+
+<section id="messaging">
+  <h2><span class="num">10</span>Messaging <span class="st ok">Runs in v1</span></h2>
+  <p class="sec-lede">Office-first routing (ADR-0003) on isolated <code>0700/0600</code> <code>protected/messaging.db</code> (<code>TASK-45</code>–<code>48</code>, <code>TASK-81</code>, <code>TASK-115</code>, <code>TASK-117</code>).</p>
+  <ol class="flow">
+    <li><span class="hop"><code>agent-os</code> <i>→</i> local office</span>Binds via session token + peer-PID ancestry (checked against agent placement on satellites) and commits message locally with origin sequence.</li>
+    <li><span class="hop">Same-office recipient</span>Wakes idle agent immediately or stages non-destructive mid-turn delivery (ADR-0035) if busy; pushes SSE notification to browser clients.</li>
+    <li><span class="hop">Cross-office recipient</span>Durable outbox streams to HQ over Org-CA mTLS; HQ deduplicates by origin office/incarnation/sequence, persists, and relays to destination satellite (triggering local wake + clean UUIDv7 <code>source_id</code>, <code>TASK-157</code>).</li>
+    <li><span class="hop">Asks &amp; channel watcher</span><code>ChatService</code> tracks active <code>AskWaiters</code> so inline answers are not duplicated while busy askers without an active waiter receive answers mid-turn. Required asks suspend unanswered agents and resume the same session on answer (ADR-0020). Channel watchers run a lighter model with no tools to route channel answers into askers' inboxes (ADR-0024). Inbox snooze &amp; resurfacing live (<code>TASK-81</code>).</li>
+  </ol>
+  <p>Planned <code>m-0</code> messaging upgrades: Channel Catch-Up Ladder watermarks/<code>--since-read</code> (<code>TASK-99</code>), end-to-end multimodal image attachments (<code>TASK-98</code>), and Chat UI Stop / Interrupt &amp; Redirect / Steer controls (<code>TASK-103</code>). Known open bug: satellite <code>chat.send(to="owner")</code> handle resolution (<code>TASK-141</code>).</p>
+</section>
+
+<section id="git">
+  <h2><span class="num">11</span>Git and repositories <span class="st ok">Runs in v1</span></h2>
+  <p class="sec-lede"><code>crates/org-git</code> and <code>org-office-server::git_calls</code> run all network Git. Agents work inside isolated task worktrees and never hold push credentials (<code>doc-35</code>, <code>TASK-51</code>, <code>TASK-161</code>).</p>
+  <ol class="flow">
+    <li><span class="hop">HQ</span>Registers repositories once and links them to projects with an explicit integration branch (<code>agent-os repo register|attach</code>).</li>
+    <li><span class="hop">Office</span>Maintains one bare cache per repository at <code>runtime/&lt;office-id&gt;/repositories/&lt;repository-id&gt;.git</code>.</li>
+    <li><span class="hop">Office</span>Prepares isolated worktree on branch <code>task/&lt;ref&gt;-&lt;slug&gt;</code> under the employee's runtime path (<code>agent-os worktree prepare</code>).</li>
+    <li><span class="hop">Agent</span>Edits and commits locally (owner author + agent co-author).</li>
+    <li><span class="hop">Agent <i>→</i> <code>agent-os repo push</code> <i>→</i> Office</span>Office resolves strict <code>0700</code> office-local credentials under <code>durable/local/offices/&lt;office-id&gt;/security/{git-https-helper,git-ssh-key,git-known-hosts}</code> (origin-scoped HTTPS helper or SSH key + known_hosts; UID, mode, and symlink checked fail-closed; excluded from <code>OfficeStore</code> rebuilds) and performs a non-force push of the task branch only.</li>
+  </ol>
+  <p>Open <code>m-0</code> fix: refreshing warm sandbox writable roots when <code>agent-os worktree prepare</code> runs mid-turn (<code>TASK-160</code>). Hosting-provider integrations (<code>org-github</code>/GitLab app, PRs, short-lived installation tokens) are deferred to v2 (<code>TASK-74</code>).</p>
+</section>
+
+<section id="federation">
+  <h2><span class="num">12</span>HQ and satellites <span class="st ok">Runs in v1</span></h2>
+  <p class="sec-lede">Satellites run the same <code>agentic-org-office</code> binary on remote macOS/Linux hosts, connecting outbound to HQ over Org-CA mTLS (<code>TASK-52</code>, <code>TASK-113</code>, <code>TASK-117</code>, <code>TASK-120</code>, <code>TASK-124</code>).</p>
+  <figure><div class="fig-scroll"><svg viewBox="0 0 1100 400" role="img" aria-label="HQ and satellite offices exchange organization events, snapshots, work streams, durable command/message relays, permits, and remote session control over Org-CA mTLS." xmlns="http://www.w3.org/2000/svg"><rect class="d-zone fill" x="24" y="24" width="310" height="330" rx="8"/><text class="d-z" x="36" y="42">HQ office · organization authority</text><text class="d-l" x="44" y="70" text-anchor="start">Creates teams, projects, releases</text><text class="d-l" x="44" y="102" text-anchor="start">Allocates TEAM-, P-, F-, R-, M- numbers</text><text class="d-l" x="44" y="134" text-anchor="start">Issues hq_pool permits &amp; cooldowns</text><text class="d-l" x="44" y="166" text-anchor="start">Holds placement generations &amp; budgets</text><text class="d-l" x="44" y="198" text-anchor="start">Hosts durable/private/task-notes.db</text><text class="d-l" x="44" y="230" text-anchor="start">Serves browser &amp; Org-CA mTLS hub</text><text class="d-l" x="44" y="262" text-anchor="start">Relays cross-office chat &amp; wakes</text><text class="d-l" x="44" y="294" text-anchor="start">Holds wrapped Org-CA private key</text><rect class="d-zone fill" x="766" y="24" width="310" height="330" rx="8"/><text class="d-z" x="778" y="42">Satellite office · macOS / Linux</text><text class="d-l" x="786" y="70" text-anchor="start">Places &amp; supervises local agents</text><text class="d-l" x="786" y="102" text-anchor="start">Caches org state + replication.db</text><text class="d-l" x="786" y="134" text-anchor="start">Mints local T-&lt;LETTER&gt;&lt;N&gt; tasks</text><text class="d-l" x="786" y="166" text-anchor="start">Runs office_local models offline</text><text class="d-l" x="786" y="198" text-anchor="start">Holds local 0700 auth &amp; Git creds</text><text class="d-l" x="786" y="230" text-anchor="start">Never listens publicly</text><text class="d-l" x="786" y="262" text-anchor="start">Never promotes itself</text><text class="d-l" x="786" y="294" text-anchor="start">Satellites refuse private task notes</text><path class="d-e " d="M334 66 L766 66"/><polygon class="d-ah " points="766,66 758.0,62.4 758.0,69.6"/><path class="d-e " d="M766 110 L334 110"/><polygon class="d-ah " points="334,110 342.0,113.6 342.0,106.4"/><path class="d-e " d="M334 154 L766 154"/><polygon class="d-ah " points="766,154 758.0,150.4 758.0,157.6"/><path class="d-e " d="M334 198 L766 198"/><polygon class="d-ah " points="766,198 758.0,194.4 758.0,201.6"/><polygon class="d-ah " points="334,198 342.0,201.6 342.0,194.4"/><path class="d-e " d="M766 242 L334 242"/><polygon class="d-ah " points="334,242 342.0,245.6 342.0,238.4"/><path class="d-e part" d="M334 286 L766 286"/><polygon class="d-ah part" points="766,286 758.0,282.4 758.0,289.6"/><polygon class="d-ah part" points="334,286 342.0,289.6 342.0,282.4"/><text class="d-m" x="550" y="384" text-anchor="middle">Org-CA mTLS · live (reconnect-per-tick today; persistent bidirectional stream in TASK-140)</text><rect class="d-lbg " x="406.4" y="59.0" width="287.3" height="17" rx="2"/><text class="d-l " x="550" y="70.0" text-anchor="middle">organization events at (epoch, seq) · snapshots</text><rect class="d-lbg " x="450.6" y="103.0" width="198.8" height="17" rx="2"/><text class="d-l " x="550" y="114.0" text-anchor="middle">per-origin work stream → WorkAck</text><rect class="d-lbg " x="480.1" y="147.0" width="139.8" height="17" rx="2"/><text class="d-l " x="550" y="158.0" text-anchor="middle">durable command outbox</text><rect class="d-lbg " x="424.0" y="191.0" width="252.0" height="17" rx="2"/><text class="d-l " x="550" y="202.0" text-anchor="middle">relayed messages &amp; wakes (office↔HQ↔office)</text><rect class="d-lbg " x="468.3" y="235.0" width="163.4" height="17" rx="2"/><text class="d-l " x="550" y="246.0" text-anchor="middle">hq_pool permits &amp; cooldowns</text><rect class="d-lbg " x="415.0" y="279.0" width="270.0" height="17" rx="2"/><text class="d-l part" x="550" y="290.0" text-anchor="middle">HQ→sat session/approval proxy (TASK-143 #3)</text></svg></div><figcaption><b>Live HQ↔satellite federation.</b> Enrollment, Org-CA certificate issuance/revocation, deterministic snapshot/delta sync, durable cross-office relay, and remote wakes run live today (verified across remote Linux satellites over private mTLS/VPN networks). Two key <code>m-0</code> upgrades remain: persistent bidirectional mTLS sync cutting LAN cross-office RTT from ~724 ms to &lt;50 ms (<code>TASK-140</code>), and proxying <code>member.session_{inspect,approval,stop,start,transcript}</code> from HQ to the placed satellite (<code>TASK-143</code> AC #3).</figcaption></figure>
+</section>
+
+<section id="security">
+  <h2><span class="num">13</span>Secrets and trust boundaries</h2>
+  <div class="tbl wide"><table>
+    <thead><tr><th>Secret</th><th>Held by</th><th>Handed to</th><th>Never seen by</th></tr></thead>
+    <tbody>
+      <tr><td>Office secrets key (wraps private keys &amp; provider creds only, ADR-0016)</td><td>Host key store (macOS Data Protection keychain / Linux <code>0700</code> store)</td><td>Office worker over verified launch rendezvous</td><td>Web process, agents, <code>agent-os</code>, Git</td></tr>
+      <tr><td>Accounts, password verifiers, stored sessions &amp; one-time links</td><td>Host <code>host-registry.db</code> (digests only for cookies &amp; links)</td><td>Nobody; web process verifies via host-control</td><td>Office worker, agents</td></tr>
+      <tr><td>Organization CA key &amp; office TLS identity key</td><td>Office local store, AEAD-wrapped under <code>KeyClass::OfficePrivateKey</code></td><td>In-memory worker TLS/CA ops only</td><td>Host, web, other offices, agents, Git</td></tr>
+      <tr><td>Model provider credentials (ADR-0032)</td><td><code>durable/local/offices/&lt;id&gt;/auth/&lt;conn&gt;/</code>, AEAD-wrapped under HKDF-separated <code>KeyClass::ProviderCredential</code> (<code>agentic-org/provider-credential/v1</code>)</td><td>Approved vendor CLI context only (Claude FD handoff + env scrub; Codex stdio tokens)</td><td>Child tool subprocesses, logs, transcripts, Git, SQLite</td></tr>
+      <tr><td>Office Git credentials (<code>TASK-161</code>)</td><td><code>0700</code> <code>durable/local/offices/&lt;id&gt;/security/{git-https-helper,git-ssh-key,git-known-hosts}</code></td><td>Office worker's own <code>git</code> push/fetch subprocesses</td><td>Agents, worktrees, <code>OfficeStore</code> rebuilds, Org Git</td></tr>
+      <tr><td>Release signing trust</td><td>Build-pinned Ed25519 publisher key (<code>org-release</code>)</td><td>Installer &amp; host verifier</td><td>No unsigned fallback</td></tr>
+      <tr><td>Recovery code &amp; CA escrow</td><td>Deferred to v2 (owner decision D24, <code>TASK-72</code>)</td><td>—</td><td>—</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Agent isolation levels &amp; permission presets</h3>
+  <div class="tbl wide"><table>
+    <thead><tr><th>Level</th><th>Mechanism</th><th>Needs</th><th>State (2026-11-26)</th></tr></thead>
+    <tbody>
+      <tr><td>0 · Vendor sandbox + private home + presets</td><td><code>0700</code> isolated home, Linux <code>bwrap</code> / macOS Seatbelt / Agy <code>--sandbox</code>, <code>SessionManager</code> approval bridge, 4 <code>ADR-0032</code> presets (<code>safe_ask</code> default, <code>read_only</code>, <code>workspace_edits</code>, <code>autonomous_sandboxed</code>; zero bypass mode)</td><td>Nothing</td><td><span class="st ok">Runs in v1</span></td></tr>
+      <tr><td>1 · <code>os-sandbox</code></td><td>OS sandbox wrapping whole runtime process, same user (<code>doc-61</code>)</td><td>No admin rights</td><td><span class="st target">Planned (v1)</span> (<code>TASK-57</code>, L15)</td></tr>
+      <tr><td>2 · <code>dedicated-user</code></td><td>Dedicated non-administrator OS account owning only agent workspaces + privileged launcher (ADR-0015, <code>doc-61</code>)</td><td>One-prompt setup step</td><td><span class="st target">Planned (v1)</span> (<code>TASK-58</code>, L16; Containers/Xcode extensions in <code>TASK-59</code>, L17)</td></tr>
+      <tr><td>3 · Container / VM</td><td>Full filesystem isolation</td><td>Container runtime or VM</td><td><span class="st defer">Planned (v2)</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="lifecycle">
+  <h2><span class="num">14</span>Install, release and recovery</h2>
+  <ul>
+    <li><strong>Install &amp; first run (<span class="st ok">Runs in v1</span>):</strong> One-command <code>install.sh</code> downloads fail-closed prebuilt macOS/Linux binaries (<code>TASK-121</code>/<code>125</code>). <code>agentic-org setup</code> registers launchd/systemd and starts local HQ over HTTP without auth directly into the browser onboarding wizard (ADR-0033/0034). Teams opt into account auth and HTTPS from Settings → Security &amp; Access or CLI at any time.</li>
+    <li><strong>Open existing organization from Git (<span class="st ok">Runs in v1</span>):</strong> <code>TASK-39</code> imports and validates an existing organization's <code>durable/state/</code> files into a fresh host/office and rebuilds all projections deterministically.</li>
+    <li><strong>Backup &amp; restore CLI (<span class="st target">Planned (v1)</span>):</strong> One-command consistent local org backup, verification, and restore covering <code>durable/</code> + host metadata (<code>TASK-104</code>).</li>
+    <li><strong>Pull-verified auto-updates (<span class="st target">Planned (v1)</span>):</strong> Background Ed25519 release staging, idle drain, service unit refresh, and safe rollback (<code>TASK-60</code>, <code>TASK-134</code>, <code>TASK-155</code>).</li>
+    <li><strong>Recovery code &amp; HQ CA escrow (<span class="st defer">Planned (v2)</span>):</strong> Deferred from v1 by owner decision D24 (2026-11-20) and tracked in <code>TASK-72</code> (<code>org-pki</code> primitives remain ready).</li>
+  </ul>
+</section>
+
+<section id="dev-processes">
+  <h2><span class="num">15</span>Processes, documentation, search &amp; Embedded Tess</h2>
+  <p class="sec-lede">Four converging knowledge &amp; intelligence layers span active <code>m-0</code> (v1) and <code>m-1</code> (v2) work.</p>
+  <div class="tbl wide"><table>
+    <thead><tr><th>Layer</th><th>Design contract</th><th>Architecture</th><th>State (2026-11-26)</th></tr></thead>
+    <tbody>
+      <tr><td>Organization processes &amp; standards</td><td class="k">doc-34, doc-99</td><td>Org → accountable team chain → project single-chain resolution; <code>overridable: false</code> injected in full (fail-closed), overridable capped at 24 KiB.</td><td><span class="st part">In progress (v1)</span> Backend done (<code>TASK-44</code> ACs 1–2); UI live wiring in AC 3.</td></tr>
+      <tr><td>Composable development processes &amp; project doc tree</td><td class="k">doc-31, doc-32, doc-86, doc-99</td><td>Content-only packages (<strong>DSS</strong>, <strong>Kanban Flow</strong>, <strong>Feature Delivery</strong>) declaring seed roles, role skills (≤ 8 KiB), generic project tabs, and doc sections; <code>projects/&lt;id&gt;/docs/</code> with office-maintained <code>index.yaml</code>, immutable issued versions, code links, and derived convergence.</td><td><span class="st target">Planned (v1)</span> <code>TASK-55</code> (doc tree, features, releases) &amp; <code>TASK-56</code> (dev processes, DSS/Kanban/Feature Delivery).</td></tr>
+      <tr><td>Unified cross-entity search &amp; decision capture</td><td class="k">doc-98, doc-99</td><td>Consumer-owned <code>SearchRead</code> port over 3 physically isolated SQLite FTS5 partitions (<code>office.db</code>, <code>protected/messaging.db</code>, HQ disposable <code>private/task-notes-search.db</code>) + <code>agent-os note --kind decision</code> / <code>note promote</code> to Org-Git ADRs with zero private provenance leaked.</td><td><span class="st target">Planned (v1)</span> FTS5 search (<code>TASK-91</code>) &amp; decision capture/promotion (<code>TASK-111</code>/<code>112</code>). <span class="st defer">Planned (v2)</span> Opt-in hybrid INT8 vector search + RRF (<code>TASK-110</code>).</td></tr>
+      <tr><td>Embedded Tess (Chief of Staff)</td><td class="k">doc-97</td><td>Built-in employee (<code>builtin_key = 'chief_of_staff'</code>) running on <code>org-office-sessions</code> + <code>agent-os</code> (no 5th server, no MCP), <code>OperatorSandboxed</code> preset, per-caller session partitioning + <code>caller ∩ tess</code> security, two-phase <code>HostChannel</code> Apply cards, persistent right-hand Side Panel.</td><td><span class="st target">Planned (v1)</span> Interactive Side Panel &amp; safe operator backend (<code>TASK-80.1</code>/<code>4</code>/<code>5</code>). <span class="st defer">Planned (v2)</span> Scheduled Executive Brief &amp; proactive Suggestions Queue (<code>TASK-80.2</code>/<code>3</code>).</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="matrix">
+  <h2><span class="num">16</span>Status matrix</h2>
+  <p class="sec-lede">One row per architectural element, grounded in <code>v1 @ 58898d89</code>.</p>
+  <div class="tbl wide"><table>
+    <thead><tr><th>Element</th><th>State</th><th>What runs on <code>v1</code> today</th><th>Remaining work (Backlog)</th></tr></thead>
+    <tbody>
+      <tr><td>Host supervision &amp; OS adapters (macOS + Linux + container)</td><td><span class="st ok">Runs in v1</span></td><td><code>org-host</code>, <code>org-platform</code>, <code>org-platform-host</code>, launchd/systemd/container, zero allowlist predicates (<code>TASK-63</code>)</td><td>Container release image (<code>TASK-64</code>), upgrade unit refresh (<code>TASK-155</code>)</td></tr>
+      <tr><td>HTTP default, authless local HQ, opt-in auth &amp; HTTPS</td><td><span class="st ok">Runs in v1</span></td><td>Direct onboarding over HTTP, stored sessions (ADR-0013), multi-person invites, live HTTPS cert toggle/rotation (<code>TASK-38</code>/<code>62</code>/<code>76</code>)</td><td>Populate empty prose bodies of <code>decision-33</code>/<code>34</code> (<code>TASK-162</code>)</td></tr>
+      <tr><td>Browser BFF &amp; static SvelteKit UI</td><td><span class="st part">In progress (v1)</span></td><td>13 BFF route modules + SSE; 69 SvelteKit routes, <code>FSL-1.1-ALv2</code>, core views live-wired</td><td>Push-driven SSE (<code>TASK-140</code>), <code>/settings/agents</code> &amp; <code>/teams/hire</code> wiring (<code>TASK-114.2</code>/<code>3</code>), Tess panel (<code>TASK-80.5</code>), closing matrix (<code>TASK-71</code>)</td></tr>
+      <tr><td>Files-first <code>org-store</code> &amp; 8 isolated SQLite DBs</td><td><span class="st ok">Runs in v1</span></td><td>Single writer, acceptance journal, atomic materialization, dual <code>SqliteEngine</code>/<code>MemoryEngine</code> parity, <code>office.db</code> + 5 protected DBs + HQ <code>task-notes.db</code></td><td>SQL pushdown/partial indexes/<code>Ack::Committed</code> (<code>TASK-105</code>), task storage reconciliation (<code>TASK-87</code>), backup CLI (<code>TASK-104</code>); v2 archive &amp; flusher split (<code>TASK-86</code>/<code>106</code>)</td></tr>
+      <tr><td>Agent runtimes &amp; <code>MidTurnDelivery</code></td><td><span class="st ok">Runs in v1</span></td><td><code>claude</code> (<code>StepHook</code>, <code>bwrap</code>/Seatbelt, <code>TASK-144</code>), <code>codex</code> (<code>NativeSteer</code>), <code>agy</code> (<code>agy acp --stdio</code> <code>NativeSteer</code>, <code>TASK-118</code>/<code>158</code>), isolated homes + <code>.cargo</code>/<code>.rustup</code> symlinks + <code>CARGO_NET_OFFLINE</code> (<code>TASK-159</code>)</td><td>HQ→sat session/approval proxy (<code>TASK-143</code> AC #3), sibling symlink <code>bwrap</code> guard (<code>TASK-163</code>), warm-session RSS hibernation (<code>TASK-133</code>), vault-native OAuth refresh (<code>TASK-132</code>)</td></tr>
+      <tr><td><code>agent-os</code> CLI &amp; Agent Experience (AX)</td><td><span class="st ok">Runs in v1</span></td><td>92 commands via <code>org-command</code>, <code>session attach</code>, lock-free <code>meta.waiting_messages</code>, <code>org-spool</code> deleted</td><td>Prefix-cached instructions, 4 KiB grouped catalogue &amp; built-in skills (<code>TASK-85.2</code>–<code>85.4</code>), surgical task CLI (<code>TASK-90</code>), external BYOA <code>login/boot/exec</code> (<code>TASK-137</code>)</td></tr>
+      <tr><td>Messaging, asks, watcher &amp; cross-office wakes</td><td><span class="st ok">Runs in v1</span></td><td>Channels, DMs, structured asks, snooze, required-ask suspend/resume, channel watcher, cross-office A2A relay &amp; wakes (<code>TASK-45</code>–<code>48</code>, <code>81</code>, <code>115</code>, <code>117</code>, <code>157</code>)</td><td>Channel catch-up watermarks (<code>TASK-99</code>), image attachments (<code>TASK-98</code>), Chat Stop/Steer UI (<code>TASK-103</code>), satellite <code>@owner</code> handle fix (<code>TASK-141</code>)</td></tr>
+      <tr><td>Typed tasks, dependencies &amp; private task notes</td><td><span class="st ok">Runs in v1</span></td><td>UUIDv7, office-minted <code>T-A1</code>/<code>T-B37</code>, checklists, deps, labels, modified files, HQ-only <code>task-notes.db</code> (<code>TASK-49</code>/<code>50</code>/<code>77</code>)</td><td>Blocking model (<code>TASK-84</code>), DoD checklist gate (<code>TASK-88</code>), Universal Reviews (<code>TASK-92</code>), decision capture/promotion (<code>TASK-111</code>/<code>112</code>), v2 drafts/subtasks (<code>TASK-89</code>)</td></tr>
+      <tr><td>Provider pools, usage ledger &amp; budgets</td><td><span class="st ok">Runs in v1</span></td><td>Pools, discovery, <code>office_local</code> vs <code>hq_pool</code> permits, cooldown/failover, immutable JSONL ledger, subscription usage UI, budget holds (<code>TASK-53</code>/<code>54</code>/<code>79</code>)</td><td><code>/settings/agents</code> live UI wiring (<code>TASK-114.2</code>)</td></tr>
+      <tr><td>Local Git, worktrees &amp; office push</td><td><span class="st ok">Runs in v1</span></td><td>Bare caches, <code>task/&lt;ref&gt;-&lt;slug&gt;</code> worktrees, non-force push, strict <code>0700</code> <code>security/git-*</code> creds (<code>TASK-51</code>/<code>161</code>)</td><td>Mid-turn worktree sandbox refresh (<code>TASK-160</code>); v2 <code>org-github</code> (<code>TASK-74</code>)</td></tr>
+      <tr><td>Multi-office Org-CA mTLS federation</td><td><span class="st ok">Runs in v1</span></td><td>Enrollment, X.509 issuance/revocation, snapshot/delta sync, durable outbox &amp; relay live across remote Linux satellites over private mTLS/VPN networks (<code>TASK-52</code>/<code>113</code>/<code>120</code>/<code>124</code>)</td><td>Persistent bidirectional mTLS stream &amp; higher <code>MAX_CHANNELS</code> (<code>TASK-140</code>), HQ→sat session proxy (<code>TASK-143</code> AC #3)</td></tr>
+      <tr><td>Org processes, dev processes, project docs &amp; search</td><td><span class="st part">In progress (v1)</span></td><td>Org process single-chain resolution backend (<code>TASK-44</code>)</td><td>UI wiring (<code>TASK-44</code> AC 3), doc tree/features/releases (<code>TASK-55</code>), DSS/Kanban/Feature Delivery (<code>TASK-56</code>), FTS5 search (<code>TASK-91</code>); v2 vector search (<code>TASK-110</code>)</td></tr>
+      <tr><td>Embedded Tess (Chief of Staff)</td><td><span class="st target">Planned (v1)</span></td><td>Design ratified (<code>doc-97</code>); offline deterministic summary in UI</td><td>v1 Side Panel &amp; safe operator backend (<code>TASK-80.1</code>/<code>4</code>/<code>5</code>); v2 Executive Brief &amp; Suggestions Queue (<code>TASK-80.2</code>/<code>3</code>)</td></tr>
+      <tr><td>Stronger OS isolation &amp; extensions</td><td><span class="st target">Planned (v1)</span></td><td>Design proposed (<code>doc-61</code>)</td><td><code>os-sandbox</code> (<code>TASK-57</code>), dedicated accounts (<code>TASK-58</code>), Containers/Xcode extensions (<code>TASK-59</code>)</td></tr>
+      <tr><td>Recovery code/CA escrow, archive, <code>org-github</code>, routines</td><td><span class="st defer">Planned (v2)</span></td><td><code>org-pki</code> escrow primitives &amp; <code>doc-100</code> design only</td><td><code>TASK-72</code>, <code>TASK-73</code>, <code>TASK-74</code>, <code>TASK-75</code>, <code>TASK-78</code>, <code>TASK-86</code>, <code>TASK-93</code>, <code>TASK-106</code></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="conflicts">
+  <h2><span class="num">17</span>Decisions &amp; verified code-vs-contract notes</h2>
+  <p class="sec-lede">Summary of recent architectural decisions (ADRs 0032–0035 and <code>doc-96..102</code>) plus concrete code-vs-doc discrepancies observed during the 2026-11-26 audit.</p>
+  <div class="tbl wide"><table>
+    <thead><tr><th>ADR / Doc</th><th>Decision / Blueprint</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td class="k">ADR-0032</td><td>Browser-driven CLI sign-in enrollment (narrow bounded PTY), HKDF-separated <code>provider-credential/v1</code> wrapping, Org-CA mTLS distribution, 4 safe permission presets (zero bypass mode).</td><td><span class="st ok">Runs in v1</span> (UI <code>/settings/agents</code> in <code>TASK-114.2</code>)</td></tr>
+      <tr><td class="k">ADR-0033</td><td>Default HTTP hosting between browser and office across macOS, Linux, and containers; opt-in HTTPS enabled in-app (<code>POST /api/v1/instance/tls</code>) or via <code>admin tls set</code>.</td><td><span class="st ok">Runs in v1</span> (<code>TASK-62</code>)</td></tr>
+      <tr><td class="k">ADR-0034</td><td>Local HQ starts authless over HTTP directly into the onboarding wizard; multi-person account auth and HTTPS are opt-in.</td><td><span class="st ok">Runs in v1</span> (<code>TASK-76</code>)</td></tr>
+      <tr><td class="k">ADR-0035 / doc-101</td><td>Refines Rule 11: non-destructive mid-turn step-boundary message delivery via <code>MidTurnDelivery</code> (<code>StepHook</code> on Claude, <code>NativeSteer</code> on Codex &amp; Agy ACP), crash-safe 2-phase <code>pending-wakes.v1.json</code>, <code>INSTR-5</code> fencing, lock-free <code>meta.waiting_messages</code>.</td><td><span class="st ok">Runs in v1</span> (<code>TASK-115</code>, <code>TASK-118</code>)</td></tr>
+      <tr><td class="k">doc-96 .. doc-102</td><td>AX discipline &amp; skills (<code>doc-96</code>), Embedded Tess (<code>doc-97</code>), Two-tier decision capture (<code>doc-98</code>), Dynamic docs/Kanban/FTS5+Hybrid search (<code>doc-99</code>), Storage scalability verdict &amp; two-tier archive (<code>doc-100</code>), External agent BYOA &amp; OS CLI lifecycle (<code>doc-102</code>).</td><td><span class="st target">Planned (v1)</span> + <span class="st defer">Planned (v2)</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Verified code-vs-architecture drift items (2026-11-26 audit, tracked in <code>TASK-162</code>)</h3>
+  <ul>
+    <li><strong>Empty ADR-0033 &amp; ADR-0034 prose bodies:</strong> <code>backlog/decisions/decision-33</code> and <code>decision-34</code> hold accepted metadata/titles but blank <code>Context</code>/<code>Decision</code>/<code>Consequences</code> sections despite <code>TASK-62</code> and <code>TASK-76</code> being Done.</li>
+    <li><strong>Legacy <code>area.*</code> DTOs still in <code>org-proto</code>:</strong> <code>crates/org-proto/src/org.rs:1194-1246</code> still declares 5 removed <code>area.*</code> request structs (refused at runtime by <code>org-office-server</code>).</li>
+    <li><strong>Private-notes &amp; host DB filename drift in docs:</strong> <code>doc-98</code> and <code>doc-100</code> reference <code>durable/private/notes.db</code> and <code>registry.db</code>, whereas live code uses <code>durable/private/task-notes.db</code> (<code>crates/org-office/src/store/sqlite/private_notes.rs:41</code>) and <code>host-registry.db</code> (<code>crates/org-host/src/hostdb/sqlite/mod.rs:36</code>).</li>
+    <li><strong>Stale table count &amp; Tailwind Plus line in governance docs:</strong> <code>doc-72:44</code> still cites 76 tables in <code>schema.sql</code> (live file has 79 tables, 12 views, 86 triggers, 65 indexes); <code>doc-7:123</code> still mentions Tailwind Plus even though <code>TASK-122</code>/<code>123</code> removed it; <code>doc-3</code>/<code>doc-4</code> checklist counts lag behind recently completed <code>m-0</code> tasks.</li>
+  </ul>
+</section>
+
+<footer class="doc-foot">
+  Synchronized 2026-11-26 against branch <code>v1 @ 58898d89</code>, <code>organization-data rev 2.24</code>, ADRs 0001–0035, design specs <code>doc-62..102</code>, and Backlog.md milestones <code>m-0</code>/<code>m-1</code>. All crate sizes, runtime dependencies, schema counts, route inventories, and protocol claims were checked directly against live workspace source files.
+</footer>
+</main>
+</div>
+</body>
+</html>

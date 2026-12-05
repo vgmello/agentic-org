@@ -1,0 +1,2 @@
+# Legacy production UI files > 700 lines (TASK-225, CAP=700, TARGET=500).
+# Sorted by path. Entries may ONLY shrink or be deleted; never raise or add.

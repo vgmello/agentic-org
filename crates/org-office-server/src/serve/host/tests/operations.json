@@ -1,0 +1,164 @@
+[
+  {
+    "method": "team.create",
+    "params": {
+      "name": "fixture",
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "team.rename",
+    "params": {
+      "team_id": "fixture",
+      "expected_version": 1,
+      "name": "fixture",
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "team.move",
+    "params": {
+      "team_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "team.set_lead",
+    "params": {
+      "team_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "team.delete",
+    "params": {
+      "team_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "team.set_title",
+    "params": {
+      "membership_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.add_person",
+    "params": {
+      "name": "fixture",
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.add_agent",
+    "params": {
+      "member_id": "fixture",
+      "name": "fixture",
+      "office_id": "fixture",
+      "profile": {
+        "role": "engineer",
+        "title": "Engineer",
+        "runtime": "codex",
+        "messaging_name": "agent",
+        "status": "active"
+      },
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.update_agent",
+    "params": {
+      "member_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.set_agent_status",
+    "params": {
+      "member_id": "fixture",
+      "expected_version": 1,
+      "status": "active",
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.offboard",
+    "params": {
+      "member_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.set_run_mode",
+    "params": {
+      "member_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.update_person",
+    "params": {
+      "member_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.move",
+    "params": {
+      "membership_id": "fixture",
+      "expected_version": 1,
+      "new_membership_id": "fixture",
+      "to_team_id": "fixture",
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.remove",
+    "params": {
+      "member_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "member.set_reports_to",
+    "params": {
+      "member_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "project.create",
+    "params": {
+      "name": "fixture",
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "project.add_team",
+    "params": {
+      "project_team_id": "fixture",
+      "project_id": "fixture",
+      "team_id": "fixture",
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  },
+  {
+    "method": "project.remove_team",
+    "params": {
+      "project_team_id": "fixture",
+      "expected_version": 1,
+      "command_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    }
+  }
+]

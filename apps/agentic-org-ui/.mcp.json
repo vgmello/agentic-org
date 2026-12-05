@@ -1,0 +1,10 @@
+{
+	"mcpServers": {
+		"svelte": {
+			"type": "stdio",
+			"command": "node",
+			"env": {},
+			"args": ["./scripts/svelte-mcp.mjs"]
+		}
+	}
+}

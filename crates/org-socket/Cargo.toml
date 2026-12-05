@@ -1,0 +1,24 @@
+[package]
+name = "org-socket"
+description = "Unix-socket I/O primitives without protocol or domain knowledge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+tokio = ["dep:tokio"]
+
+[dependencies]
+libc.workspace = true
+org-platform = { path = "../org-platform" }
+tokio = { workspace = true, optional = true }
+
+[dev-dependencies]
+# tests/confinement_example.rs: a container profile that refuses the Linux
+# confinement calls (ADR-0017 LNX-3).
+org-platform = { path = "../org-platform", features = ["test-support"] }
+
+[lints]
+workspace = true

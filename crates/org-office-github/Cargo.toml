@@ -1,0 +1,12 @@
+[package]
+name = "org-office-github"
+description = "Office-side GitHub integration service (ADR-0051)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

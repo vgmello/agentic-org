@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "codegraph": {
+      "args": [
+        "serve",
+        "--mcp",
+        "--no-telemetry"
+      ],
+      "command": "codegraph"
+    }
+  }
+}

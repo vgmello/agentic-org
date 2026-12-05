@@ -1,0 +1,417 @@
+/*
+ * Theme: cozy — Cozy Glass (Warm Espresso Frosted Glass over Ambient Studio Room)
+ * Warm cream typography (#faf6f0 / #dcd2c6 / #c6bab0), warm teal & emerald accents,
+ * frosted espresso glass shell/panels, rounded pill Ask bar (9999px),
+ * optional High Contrast mode (`html[data-ui-theme='cozy'][data-cozy-contrast='high']`).
+ * Strictly scoped to `.cozy-room`, `.cozy-shell`, `html[data-ui-theme='cozy']`, and `.swatch-cozy`.
+ * Strictly CSP-safe: self-hosted OFL fonts only (`font-src 'self'`), zero external URLs, zero data: URIs.
+ * All backdrop-filter rules list `-webkit-backdrop-filter` FIRST, `backdrop-filter` SECOND.
+ */
+
+@font-face {
+	font-family: 'Cozy JetBrains Mono';
+	src: url('/fonts/cozy-jetbrains-mono.woff2') format('woff2');
+	font-weight: 400 650;
+	font-display: swap;
+}
+
+.cozy-room,
+.cozy-shell {
+	display: none;
+}
+
+html[data-ui-theme='cozy'] {
+	color-scheme: dark;
+	--cozy-mono: 'Cozy JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+
+	/* Cozy Glass layered warm espresso tokens (lightened to match POC warm studio glass while keeping Svelte emerald CTAs) */
+	--cozy-shell: linear-gradient(155deg, rgba(52, 44, 38, 0.56), rgba(36, 30, 26, 0.64));
+	--cozy-panel-sheen: linear-gradient(165deg, rgba(72, 61, 52, 0.3), transparent 75%);
+	--cozy-sidebar-sheen: linear-gradient(155deg, rgba(64, 54, 46, 0.26), transparent 72%);
+	--cozy-panel-edge: rgba(255, 246, 235, 0.16);
+	--cozy-well: rgba(18, 14, 12, 0.38);
+	--cozy-well-edge: rgba(255, 245, 232, 0.12);
+	--cozy-summary-surface: linear-gradient(
+		90deg,
+		var(--cozy-well),
+		color-mix(in srgb, var(--cozy-well) 80%, transparent)
+	);
+	--cozy-work-canvas: #463c30;
+	--cozy-panel-shadow:
+		0 10px 30px -8px rgba(12, 9, 7, 0.44), inset 0 1px 0 rgba(255, 248, 238, 0.15),
+		inset 0 0 0 1px var(--cozy-panel-edge);
+	--cozy-panel-shadow-hi:
+		0 12px 34px -8px rgba(12, 9, 7, 0.52), inset 0 1px 0 rgba(255, 248, 238, 0.2),
+		inset 0 0 0 1px rgba(255, 246, 235, 0.24);
+	--cozy-secondary: rgba(255, 248, 240, 0.08);
+	--cozy-secondary-hover: rgba(255, 248, 240, 0.14);
+	--cozy-secondary-edge: rgba(255, 248, 240, 0.18);
+
+	/* Intra-theme unified semantic tokens */
+	--bar-track: rgba(255, 245, 232, 0.16);
+
+	--tone-accent: #6ec4c7;
+	--tone-accent-bar: #6ec4c7;
+	--tone-accent-hi: #8fd6d8;
+	--tone-accent-ink: #9edfe0;
+	--tone-accent-bg: rgba(110, 196, 199, 0.13);
+	--tone-accent-ring: rgba(158, 223, 224, 0.74);
+
+	--tone-ok: #2ec27e;
+	--tone-ok-bar: #2ec27e;
+	--tone-ok-ink: #88dfae;
+	--tone-ok-bg: rgba(46, 194, 126, 0.13);
+	--tone-ok-ring: rgba(46, 194, 126, 0.36);
+
+	--tone-warn: #e8a94e;
+	--tone-warn-bar: #e8a94e;
+	--tone-warn-ink: #f3c97e;
+	--tone-warn-bg: rgba(232, 169, 78, 0.14);
+	--tone-warn-ring: rgba(232, 169, 78, 0.34);
+
+	--tone-bad: #e26d66;
+	--tone-bad-bar: #e26d66;
+	--tone-bad-ink: #ffb0a8;
+	--tone-bad-bg: rgba(226, 109, 102, 0.14);
+	--tone-bad-ring: rgba(226, 109, 102, 0.36);
+
+	--tone-queued: #bdab9b;
+	--tone-queued-ink: #dac8b6;
+
+	/* App-wide look tokens — keep --surface opaque deep espresso so Chat drawers stay opaque */
+	--surface: #241e19;
+	--surface-sunken: #1a1512;
+	--surface-chip: #312821;
+	--surface-raised: rgba(255, 248, 240, 0.06);
+	--surface-overlay: rgba(255, 248, 240, 0.11);
+	--line-subtle: rgba(255, 245, 232, 0.1);
+	--line: rgba(255, 245, 232, 0.14);
+	--line-strong: rgba(255, 245, 232, 0.24);
+	--field-border: rgba(255, 245, 232, 0.46);
+
+	--fg: #faf6f0;
+	--fg-bright: #faf6f0;
+	--fg-body: #dcd2c6;
+	--fg-secondary: #d5cbbf;
+	--fg-muted: #c6bab0;
+	--fg-subtle: #b8aba0;
+	--on-emphasis: #ffffff;
+
+	--primary: #275753;
+	--primary-hover: #214a47;
+	--ring: var(--tone-accent-ink);
+	--brand: var(--tone-accent);
+	--focus: var(--tone-accent-ink);
+	--link: var(--tone-accent-ink);
+	--brand-text: var(--tone-accent-ink);
+	--brand-text-strong: #c4eded;
+	--brand-text-stronger: #def5f4;
+
+	--info: var(--tone-accent);
+	--info-emphasis: #275753;
+	--info-text: var(--tone-accent-ink);
+	--info-text-strong: #c4eded;
+	--info-text-stronger: #def5f4;
+
+	--success: var(--tone-ok);
+	--success-emphasis: #1e5c40;
+	--success-text: var(--tone-ok-ink);
+	--positive: var(--tone-ok);
+	--positive-emphasis: #1e5c40;
+	--positive-text: var(--tone-ok-ink);
+	--positive-text-strong: var(--tone-ok-ink);
+
+	--warning: var(--tone-warn);
+	--warning-emphasis: var(--tone-warn);
+	--warning-deep: var(--tone-warn);
+	--warning-text: var(--tone-warn-ink);
+	--warning-text-strong: var(--tone-warn-ink);
+	--warning-text-stronger: var(--tone-warn-ink);
+
+	--danger: var(--tone-bad);
+	--danger-emphasis: #8d3f3a;
+	--danger-text: var(--tone-bad-ink);
+	--danger-text-strong: #ffd3ce;
+	--danger-text-stronger: #ffd3ce;
+
+	/* shadcn-svelte semantic bindings */
+	--background: #241e19;
+	--foreground: #faf6f0;
+	--card: rgba(38, 32, 27, 0.72);
+	--card-foreground: #faf6f0;
+	--popover: rgba(28, 23, 19, 0.96);
+	--popover-foreground: #faf6f0;
+	--primary-foreground: #ffffff;
+	--secondary: rgba(255, 248, 240, 0.08);
+	--secondary-foreground: #faf6f0;
+	--muted: rgba(16, 13, 11, 0.44);
+	--muted-foreground: #c6bab0;
+	--accent: rgba(255, 248, 240, 0.1);
+	--accent-foreground: #faf6f0;
+	--destructive: var(--tone-bad-ink);
+	--border: rgba(255, 245, 232, 0.14);
+	--input: rgba(255, 245, 232, 0.46);
+
+	/* Cozy Glass executive surfaces */
+	--exec-bg: #3f342b;
+	--exec-sidebar-bg: rgba(46, 39, 34, 0.58);
+	--exec-sidebar-blur: blur(28px) saturate(135%);
+	--exec-sidebar-sheen: var(--cozy-sidebar-sheen);
+	--exec-surface: rgba(52, 44, 38, 0.46);
+	--exec-surface-hi: rgba(62, 52, 45, 0.56);
+	--exec-well: var(--cozy-well);
+	--exec-panel-sheen: var(--cozy-panel-sheen);
+	--exec-panel-bg: var(--cozy-panel-sheen), var(--exec-surface);
+	--exec-panel-bg-hover: var(--cozy-panel-sheen), var(--exec-surface-hi);
+	--exec-border: rgba(255, 245, 232, 0.14);
+	--exec-border-hi: rgba(255, 245, 232, 0.24);
+	--exec-blur: blur(20px) saturate(125%);
+	--exec-shadow: var(--cozy-panel-shadow);
+	--exec-shadow-hi: var(--cozy-panel-shadow-hi);
+	--exec-ink: #faf6f0;
+	--exec-body: #dcd2c6;
+	--exec-muted: #c6bab0;
+	--exec-dim: #c6bab0;
+	--exec-pillar-name-ink: #c6bab0;
+	--exec-on-accent: #ffffff;
+	--exec-accent: #275753;
+
+	/* Warm 8px panel radii */
+	--exec-panel-radius: 8px;
+	--exec-inset-radius: 8px;
+	--exec-memo-radius: 8px;
+	--exec-lenses-radius: 8px;
+	--exec-ctrl-radius: 8px;
+	--exec-sm-radius: 6px;
+
+	/* Cozy floating top bar & rounded pill command + Ask bar (9999px) */
+	--exec-topbar-height: 68px;
+	--exec-topbar-bg: transparent;
+	--exec-topbar-border: 0px solid transparent;
+	--exec-topbar-fade: linear-gradient(
+		180deg,
+		rgba(48, 40, 34, 0.56) 0%,
+		rgba(42, 35, 30, 0.26) 72%,
+		rgba(42, 35, 30, 0) 100%
+	);
+	--exec-topbar-fade-blur: blur(18px);
+	--exec-cmdk-radius: 9999px;
+	--exec-cmdk-bg: rgba(24, 20, 17, 0.38);
+	--exec-cmdk-bg-hover: rgba(32, 26, 22, 0.48);
+	--exec-cmdk-blur: blur(20px) saturate(125%);
+	--exec-cmdk-dialog-radius: 8px;
+	--exec-cmdk-tab-grp-radius: 8px;
+	--exec-cmdk-tab-radius: 8px;
+	--exec-cmdk-esc-radius: 8px;
+	--exec-cmdk-opt-radius: 8px;
+	--exec-cmdk-menu-bg: linear-gradient(165deg, rgba(56, 48, 42, 0.88), rgba(36, 31, 27, 0.92));
+	--exec-cmdk-menu-blur: blur(28px) saturate(135%);
+	--exec-cmdk-menu-shadow:
+		inset 0 1px 0 rgba(255, 248, 238, 0.16), inset 0 0 0 1px rgba(255, 246, 235, 0.16),
+		0 24px 60px -12px rgba(12, 9, 7, 0.62);
+	--exec-cmdk-tabs-bg: rgba(16, 13, 11, 0.38);
+	--exec-cmdk-foot-bg: rgba(16, 13, 11, 0.38);
+	--exec-cmdk-tag-bg: rgba(255, 248, 240, 0.08);
+	--exec-cmdk-opt-ring: rgba(110, 196, 199, 0.34);
+	--exec-cmdk-shadow: var(--cozy-panel-shadow);
+	--exec-cmdk-shadow-hover: var(--cozy-panel-shadow-hi);
+	--exec-cmdk-hover-lift: none;
+	--exec-cmdk-trigger-radius: 9999px;
+	--exec-cmdk-trigger-ink: #c6bab0;
+	--exec-cmdk-trigger-hover-bg: rgba(255, 248, 240, 0.09);
+	--exec-cmdk-icon: #c6bab0;
+	--exec-cmdk-icon-hover: #faf6f0;
+	--exec-cmdk-kbd-radius: 6px;
+	--exec-cmdk-kbd-bg: rgba(16, 13, 11, 0.44);
+	--exec-cmdk-kbd-shadow: inset 0 0 0 1px rgba(255, 245, 232, 0.14);
+	--exec-cmdk-kbd-ink: #dcd2c6;
+	--exec-cmdk-sep: rgba(255, 245, 232, 0.14);
+	--exec-ai-radius: 9999px;
+	--exec-ai-bg: var(--cozy-secondary);
+	--exec-ai-bg-hover: var(--cozy-secondary-hover);
+	--exec-ai-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 0 0 1px var(--cozy-secondary-edge),
+		0 2px 6px rgba(10, 8, 6, 0.25);
+	--exec-ai-shadow-hover:
+		inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 248, 240, 0.28),
+		0 2px 8px rgba(10, 8, 6, 0.32);
+	--exec-ai-ink: #faf6f0;
+	--exec-ai-ink-hover: #ffffff;
+	--exec-ai-ico: var(--tone-accent-ink);
+	--exec-ai-ico-hover: #ffffff;
+
+	/* Progress bars & chart fills */
+	--exec-bar-budget: linear-gradient(90deg, #6ec4c7 0%, #e8a94e 100%);
+	--exec-bar-sky: var(--tone-accent-bar);
+	--exec-bar-ok: var(--tone-ok-bar);
+	--exec-bar-warn: var(--tone-warn-bar);
+	--exec-bar-bad: var(--tone-bad-bar);
+	--exec-seg-agents: var(--tone-accent-bar);
+	--exec-seg-ci: var(--tone-ok-bar);
+	--exec-seg-human: var(--tone-warn-bar);
+	--exec-seg-queued: var(--tone-queued);
+	--exec-seg-queued-high: var(--tone-bad-bar);
+
+	/* Emerald frosted glass primary CTA (white >= 7.08:1 rest, >= 5.37:1 composited hover over peak glow) */
+	--exec-cta-bg: linear-gradient(180deg, rgba(24, 108, 70, 0.84), rgba(18, 86, 55, 0.9));
+	--exec-cta-fill: linear-gradient(180deg, rgba(28, 122, 78, 0.9), rgba(20, 96, 62, 0.94));
+	--exec-cta-shadow:
+		0 4px 12px -2px rgba(10, 8, 6, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22),
+		inset 0 0 0 1px rgba(74, 222, 154, 0.56);
+	--exec-cta-shadow-hover:
+		0 6px 16px -2px rgba(10, 8, 6, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.28),
+		inset 0 0 0 1px rgba(74, 222, 154, 0.76);
+	--exec-cta-hover-lift: none;
+	--exec-cta-glass-radius: 8px;
+	--exec-cta-glass-bg: var(--exec-cta-bg);
+	--exec-cta-glass-bg-hover: var(--exec-cta-fill);
+	--exec-cta-glass-blur: blur(12px);
+	--exec-cta-glass-shadow: var(--exec-cta-shadow);
+	--exec-cta-glass-shadow-hover: var(--exec-cta-shadow-hover);
+	--exec-cta-glass-ink: #ffffff;
+	--exec-cta-glass-ico: #ffffff;
+	--exec-btn-outline-bg: var(--cozy-secondary);
+	--exec-btn-outline-bg-hover: var(--cozy-secondary-hover);
+	--exec-btn-outline-ink: #faf6f0;
+	--exec-btn-outline-ink-hover: #ffffff;
+	--exec-btn-outline-ring: var(--cozy-secondary-edge);
+	--exec-btn-outline-ring-hover: rgba(255, 248, 240, 0.3);
+	--exec-btn-ghost-bg-hover: rgba(255, 248, 240, 0.09);
+	--exec-avatar-bg: rgba(49, 40, 33, 0.9);
+	--exec-avatar-ring: #241e19;
+
+	/* Deny guard (white on #8d3f3a = 7.23:1, hover #7a322d = 9.05:1) */
+	--exec-deny-bg: transparent;
+	--exec-deny-bg-hover: rgba(226, 109, 102, 0.16);
+	--exec-deny-ink: var(--tone-bad-ink);
+	--exec-deny-ink-hover: #ffd3ce;
+	--exec-deny-ring: var(--tone-bad-ring);
+	--exec-deny-ring-hover: rgba(226, 109, 102, 0.56);
+	--exec-deny-guard-bg: var(--tone-bad-bg);
+	--exec-deny-guard-ring: var(--tone-bad-ring);
+	--exec-deny-confirm-bg: #8d3f3a;
+	--exec-deny-confirm-hover: #7a322d;
+	--exec-deny-confirm-ink: #ffffff;
+
+	/* Executive Brief memo */
+	--exec-cos-bg: var(--cozy-well);
+	--exec-cos-fade: #2c241e;
+	--exec-cos-border: var(--cozy-well-edge);
+
+	/* Unread rail dot */
+	--exec-nav-dot: var(--tone-warn);
+	--exec-nav-dot-halo: rgba(232, 169, 78, 0.18);
+	--exec-nav-dot-ring: #241e19;
+
+	--exec-lens-on-bg: rgba(110, 196, 199, 0.16);
+	--exec-lens-on-ink: #faf6f0;
+	--exec-lens-on-shadow: inset 0 0 0 1px rgba(158, 223, 224, 0.45);
+
+	--exec-hor-item-bg: var(--cozy-well);
+	--exec-hor-item-bg-hover: rgba(255, 248, 240, 0.09);
+	--exec-hor-date-bg: rgba(16, 13, 11, 0.56);
+	--exec-hor-date-month-ink: #c6bab0;
+	--exec-hor-date-day-ink: #faf6f0;
+	--side-panel-surface: #352b22;
+	--assembly-surface: transparent;
+	--triage-row-hover: rgba(255, 248, 240, 0.09);
+	--triage-row-selected: var(--tone-accent-bg);
+	--exec-scrim-bg: rgba(10, 7, 5, 0.58);
+	--exec-tess-bg: rgba(38, 31, 25, 0.88);
+	--exec-tess-border: var(--cozy-panel-edge);
+	--exec-tess-blur: blur(28px) saturate(145%);
+	--exec-tess-shadow: 0 28px 68px -12px rgba(10, 7, 5, 0.74), inset 0 1px rgba(255, 248, 238, 0.18);
+	--exec-tess-pill-shadow: 0 14px 36px -8px rgba(10, 7, 5, 0.6);
+	--exec-notif-bg: rgba(38, 31, 25, 0.88);
+	--exec-notif-border: var(--cozy-panel-edge);
+	--exec-notif-blur: blur(28px) saturate(145%);
+	--exec-notif-shadow:
+		0 28px 68px -12px rgba(10, 7, 5, 0.74), inset 0 1px rgba(255, 248, 238, 0.18);
+	--exec-analysis-bg:
+		radial-gradient(circle at 26% 52%, rgba(206, 142, 74, 0.13), transparent 48%), #211a14;
+}
+
+/* Cozy Glass High Contrast mode (`data-cozy-contrast='high'`) */
+html[data-ui-theme='cozy'][data-cozy-contrast='high'] {
+	--tone-accent-ring: #9edfe0;
+	--cozy-shell: rgba(26, 21, 18, 0.95);
+	--cozy-panel-sheen: none;
+	--cozy-sidebar-sheen: none;
+	--cozy-panel-edge: rgba(255, 248, 238, 0.3);
+	--cozy-well: rgba(20, 16, 14, 0.96);
+	--cozy-well-edge: rgba(255, 248, 238, 0.32);
+	--cozy-summary-surface: var(--cozy-well);
+	--cozy-work-canvas: var(--cozy-shell);
+	--cozy-secondary: rgba(255, 248, 240, 0.1);
+	--cozy-secondary-hover: rgba(255, 248, 240, 0.18);
+	--cozy-secondary-edge: rgba(255, 248, 238, 0.42);
+
+	--line: rgba(255, 248, 238, 0.28);
+	--line-strong: rgba(255, 248, 238, 0.44);
+	--field-border: rgba(255, 248, 238, 0.56);
+	--border: rgba(255, 248, 238, 0.28);
+	--input: rgba(255, 248, 238, 0.56);
+
+	--fg: #ffffff;
+	--fg-bright: #ffffff;
+	--fg-body: #ede6dc;
+	--fg-secondary: #ede6dc;
+	--fg-muted: #c8beb2;
+	--fg-subtle: #c8beb2;
+	--muted-foreground: #c8beb2;
+	--card: rgba(26, 21, 18, 0.96);
+
+	--exec-sidebar-bg: rgba(26, 21, 18, 0.96);
+	--exec-surface: rgba(26, 21, 18, 0.95);
+	--exec-surface-hi: rgba(38, 31, 27, 0.97);
+	--exec-well: rgba(20, 16, 14, 0.96);
+	--exec-panel-bg: var(--exec-surface);
+	--exec-panel-bg-hover: var(--exec-surface-hi);
+	--exec-border: rgba(255, 248, 238, 0.28);
+	--exec-border-hi: rgba(255, 248, 238, 0.44);
+	--exec-ink: #ffffff;
+	--exec-body: #ede6dc;
+	--exec-muted: #c8beb2;
+	--exec-dim: #c8beb2;
+	--exec-pillar-name-ink: #ede6dc;
+
+	--exec-cmdk-bg: rgba(20, 16, 14, 0.96);
+	--exec-cmdk-bg-hover: rgba(30, 24, 20, 0.98);
+	--exec-cmdk-shadow: inset 0 0 0 1px rgba(255, 248, 238, 0.42);
+	--exec-cmdk-shadow-hover: inset 0 0 0 1px rgba(255, 248, 238, 0.62);
+	--exec-cmdk-trigger-ink: #ede6dc;
+	--exec-cmdk-icon: #ede6dc;
+	--exec-ai-shadow: inset 0 0 0 1px rgba(255, 248, 238, 0.42);
+
+	--exec-cta-bg: #185e3e;
+	--exec-cta-fill: #1f724d;
+	--exec-cta-shadow: inset 0 0 0 1px #6fd2a6;
+	--exec-cta-shadow-hover: inset 0 0 0 1px #88dfae;
+	--exec-cta-glass-bg: #185e3e;
+	--exec-cta-glass-bg-hover: #1f724d;
+	--exec-cta-glass-shadow: inset 0 0 0 1px #6fd2a6;
+	--exec-cta-glass-shadow-hover: inset 0 0 0 1px #88dfae;
+	--exec-tess-bg: #1a1512;
+	--exec-tess-blur: none;
+	--exec-notif-bg: #1a1512;
+	--exec-notif-blur: none;
+
+	--exec-cos-fade: #1a1512;
+	--side-panel-surface: #1a1512;
+	--triage-row-hover: rgba(255, 248, 240, 0.12);
+	--triage-row-selected: rgba(39, 87, 83, 0.72);
+}
+
+html[data-ui-theme='cozy']
+	:is(
+		code,
+		pre,
+		.font-mono,
+		.work-ref,
+		.triage-queue-count,
+		.interior-search-kbd,
+		.interior-workspace-btn kbd,
+		.exec-cmdk-opt-tag
+	) {
+	font-family: var(--cozy-mono);
+}

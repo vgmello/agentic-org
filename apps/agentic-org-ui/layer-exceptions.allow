@@ -1,0 +1,2 @@
+# Legacy components -> platform/shell imports (shrink-only; zero new edges permitted).
+# Empty: all shared components decoupled from platform/shell.

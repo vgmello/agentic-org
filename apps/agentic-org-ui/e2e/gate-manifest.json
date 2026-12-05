@@ -1,0 +1,851 @@
+{
+	"version": 1,
+	"notes": [
+		"Single source of truth for the tiered UI gate (see e2e/README-gate.md). Paths are relative to apps/agentic-org-ui unless a glob starts with ../ (repo root).",
+		"Journeys are the tests tagged @journey in the specs. Each entry names one test declaration (spec + a unique substring of its test( line) and how many Playwright tests it expands to.",
+		"A change that matches a category's sources runs that whole category in addition to the journeys. A path that matches nothing and is not ignored runs the full suite (fail closed).",
+		"webkit: true marks journeys that are also in the WebKit subset; the flag must equal whether the journey's test( line carries the @webkit tag that the webkit project in playwright.config.ts selects.",
+		"webkitExempt lists the files Playwright runs that exercise keyboard or focus (directly or through a local e2e helper) but that the webkit project does not select (a statically skipped test does not count), each with a reason; ui-gate.test.ts (reading Playwright's own --list) fails on such a file that is not listed, and on a stale entry. A @webkit tag counts only where the webkit project selects it. Known limits (README-gate.md): coverage is per file, so one @webkit test covers the whole file (BUG-169c), and a skip decided at run time is not visible to --list."
+	],
+	"budget": {
+		"maxJourneyTests": 60,
+		"maxChromiumSeconds": 300,
+		"measured": {
+			"tests": 50,
+			"chromiumSeconds": 104,
+			"workers": 2,
+			"date": "2026-11-27"
+		}
+	},
+	"projectFiles": {
+		"chat-followups-default-font.ts": "chromium-chat-default-font",
+		"focus-primitives-default-font.ts": "chromium-focus-default-font",
+		"dialog-title-words-default-font.ts": "chromium-title-default-font"
+	},
+	"cspIgnoredSpecs": ["shot.spec.ts", "production-unavailable.spec.ts"],
+	"webkitExempt": [
+		{
+			"spec": "projects.spec.ts",
+			"why": "rewritten for the new Projects screens; not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "docs-features-releases.spec.ts",
+			"why": "new Step 6 spec; not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "costs.spec.ts",
+			"why": "new spec; not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "insights.spec.ts",
+			"why": "new Step 7 spec; not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "updates.spec.ts",
+			"why": "new spec; not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "executive-ui.spec.ts",
+			"why": "new executive shell spec; not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "agents-roster.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "bugs.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "chat.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "chat-accessibility.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "chat-default-font.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "chat-narrow.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "chat-validation.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "copilot.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "org-chart.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "processes-bugs.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "requests.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "tasks.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "work.spec.ts",
+			"why": "not yet run on WebKit (BUG-169b)"
+		},
+		{
+			"spec": "production-unavailable.spec.ts",
+			"why": "runs only in the production project, against the static release; the webkit project ignores it"
+		},
+		{
+			"spec": "chat-followups-default-font.ts",
+			"why": "a Chromium-only font-size project file; its base spec is the WebKit-relevant one"
+		},
+		{
+			"spec": "focus-primitives-default-font.ts",
+			"why": "a Chromium-only font-size project file; its base spec is the WebKit-relevant one"
+		},
+		{
+			"spec": "dialog-title-words-default-font.ts",
+			"why": "a Chromium-only font-size project file; its base spec is the WebKit-relevant one"
+		}
+	],
+	"journeys": [
+		{
+			"name": "shell-navigation",
+			"why": "Every main section opens and is marked current; one main landmark; Back and pointer focus on WebKit.",
+			"tests": [
+				{
+					"spec": "navigation.spec.ts",
+					"match": "the sidebar lists every section",
+					"count": 1
+				},
+				{
+					"spec": "navigation.spec.ts",
+					"match": "opens its page and is marked current",
+					"count": 5
+				},
+				{
+					"spec": "shell-landmarks.spec.ts",
+					"match": "one main landmark",
+					"count": 1
+				},
+				{
+					"spec": "dialog-focus-webkit.spec.ts",
+					"match": "pointer-opened dialog restores focus on close in WebKit and ShortcutsDialog",
+					"count": 1,
+					"webkit": true
+				},
+				{
+					"spec": "desktop-navigation-focus.spec.ts",
+					"match": "navigation and Back preserve the retained Chat thread draft",
+					"count": 1,
+					"webkit": true
+				},
+				{
+					"spec": "desktop-navigation-focus.spec.ts",
+					"match": "Switch organization keeps its non-shell navigation",
+					"count": 1,
+					"webkit": true
+				},
+				{
+					"spec": "shell-responsive.spec.ts",
+					"match": "browser Back dismisses Menu before leaving the page",
+					"count": 1,
+					"webkit": true
+				}
+			]
+		},
+		{
+			"name": "chat-with-agents",
+			"why": "Read a conversation, answer an ask, message an agent, recover from a failed send, and see live delivery once.",
+			"tests": [
+				{
+					"spec": "chat.spec.ts",
+					"match": "CHAT-1: Chat is in the nav",
+					"count": 1
+				},
+				{
+					"spec": "chat.spec.ts",
+					"match": "CHAT-5: an ask is a card",
+					"count": 1
+				},
+				{
+					"spec": "chat.spec.ts",
+					"match": "CHAT-7: messaging an asleep agent",
+					"count": 1
+				},
+				{
+					"spec": "chat.spec.ts",
+					"match": "states: the office is not running",
+					"count": 1
+				},
+				{
+					"spec": "chat-live-delivery.spec.ts",
+					"match": "offers a delivered message once",
+					"count": 2,
+					"webkit": true
+				},
+				{
+					"spec": "chat-live-delivery.spec.ts",
+					"match": "an incoming open-DM reply is offered once",
+					"count": 1,
+					"webkit": true
+				}
+			]
+		},
+		{
+			"name": "agents-roster",
+			"why": "Members directory: list people and agents, add a person, open a member's profile.",
+			"tests": [
+				{
+					"spec": "agents-roster.spec.ts",
+					"match": "Members lists people and agents A–Z",
+					"count": 1
+				},
+				{
+					"spec": "agents-roster.spec.ts",
+					"match": "a name in the directory opens",
+					"count": 1
+				},
+				{
+					"spec": "agents-roster.spec.ts",
+					"match": "Add a person adds the row once",
+					"count": 1
+				}
+			]
+		},
+		{
+			"name": "org-chart",
+			"why": "One reporting tree under the owner bar; change a manager, hand over ownership, add a person.",
+			"tests": [
+				{
+					"spec": "org-chart.spec.ts",
+					"match": "the owner bar sits above one reporting tree",
+					"count": 1
+				},
+				{
+					"spec": "org-chart.spec.ts",
+					"match": "a changed manager moves the node",
+					"count": 1
+				},
+				{
+					"spec": "org-chart.spec.ts",
+					"match": "Hand over ownership names the effect",
+					"count": 1
+				},
+				{
+					"spec": "org-chart.spec.ts",
+					"match": "Add a person starts at the top-level team",
+					"count": 1
+				}
+			]
+		},
+		{
+			"name": "projects-work-tasks-bugs",
+			"why": "Projects, a project page, work across projects, create/move/complete a task, report and triage a bug.",
+			"tests": [
+				{
+					"spec": "projects.spec.ts",
+					"match": "PROJ-1: the list shows every project",
+					"count": 1
+				},
+				{
+					"spec": "projects.spec.ts",
+					"match": "PROJ-2: New project creates its own team",
+					"count": 1
+				},
+				{
+					"spec": "projects.spec.ts",
+					"match": "PROJ-3: a project page has its header",
+					"count": 1
+				},
+				{
+					"spec": "work.spec.ts",
+					"match": "WORK-1/2/11: /work defaults to Needs me",
+					"count": 1
+				},
+				{
+					"spec": "tasks.spec.ts",
+					"match": "TSK-5 and TSK-10: New task needs only a title",
+					"count": 1
+				},
+				{
+					"spec": "tasks.spec.ts",
+					"match": "TSK-2 and TSK-3: a card moves",
+					"count": 1
+				},
+				{
+					"spec": "tasks.spec.ts",
+					"match": "CHK: the task page assigns",
+					"count": 1
+				},
+				{
+					"spec": "bugs.spec.ts",
+					"match": "BUG-1: Report a bug needs a title",
+					"count": 1
+				},
+				{
+					"spec": "bugs.spec.ts",
+					"match": "TRI and FIX: triage a New bug",
+					"count": 1
+				}
+			]
+		},
+		{
+			"name": "offices",
+			"why": "Office list and details, connection checking, unreachable, restart a crashed office; pointer focus on WebKit.",
+			"tests": [
+				{
+					"spec": "offices.spec.ts",
+					"match": "OFC-1: the list shows HQ first",
+					"count": 1
+				},
+				{
+					"spec": "offices.spec.ts",
+					"match": "OFC-1: a row opens a slide-over",
+					"count": 1
+				},
+				{
+					"spec": "offices.spec.ts",
+					"match": "OFC-12: HQ says Checking",
+					"count": 1
+				},
+				{
+					"spec": "offices.spec.ts",
+					"match": "OFC-12: when the office does not answer",
+					"count": 1
+				},
+				{
+					"spec": "offices.spec.ts",
+					"match": "OFC-11: Restart office brings a crashed office back",
+					"count": 1
+				},
+				{
+					"spec": "offices.spec.ts",
+					"match": "BUG-24: pointer disclosure focuses the repair toggle",
+					"count": 1,
+					"webkit": true
+				},
+				{
+					"spec": "offices.spec.ts",
+					"match": "BUG-27: pointer activation without focus",
+					"count": 1,
+					"webkit": true
+				}
+			]
+		},
+		{
+			"name": "requests",
+			"why": "Create a request and route it; approve it into tasks; send it back or decline it.",
+			"tests": [
+				{
+					"spec": "requests.spec.ts",
+					"match": "RQS-2/3/5: the words are enough",
+					"count": 1
+				},
+				{
+					"spec": "requests.spec.ts",
+					"match": "RQS-9/14: scoped by an agent",
+					"count": 1
+				},
+				{
+					"spec": "requests.spec.ts",
+					"match": "RQS-10: asking for changes",
+					"count": 1
+				}
+			]
+		},
+		{
+			"name": "processes",
+			"why": "Effective processes and why a process applies.",
+			"tests": [
+				{
+					"spec": "processes.spec.ts",
+					"match": "PROC-9: the organization",
+					"count": 1
+				},
+				{
+					"spec": "processes.spec.ts",
+					"match": "PROC-8: a process opens with its text",
+					"count": 1
+				}
+			]
+		},
+		{
+			"name": "copilot-drafting",
+			"why": "The copilot drafts a form and nothing is reported until the person confirms.",
+			"tests": [
+				{
+					"spec": "copilot.spec.ts",
+					"match": "a sentence drafts the fields of the real form",
+					"count": 1
+				}
+			]
+		},
+		{
+			"name": "retired-import",
+			"why": "Existing-team import and native window controls stay absent.",
+			"tests": [
+				{
+					"spec": "retired-import.spec.ts",
+					"match": "IMP-retired",
+					"count": 1
+				}
+			]
+		},
+		{
+			"name": "production-unavailable",
+			"why": "The static release keeps unserved areas unavailable and fakes cannot be enabled from the browser.",
+			"tests": [
+				{
+					"spec": "production-unavailable.spec.ts",
+					"match": "SRV-18 / BUG-53: unavailable pages explain",
+					"count": 1
+				},
+				{
+					"spec": "production-unavailable.spec.ts",
+					"match": "SRV-18: browser query parameters",
+					"count": 1
+				}
+			]
+		}
+	],
+	"categories": {
+		"dialog-title-words": {
+			"specs": ["dialog-title-words.spec.ts", "dialog-title-words-default-font.ts"],
+			"sources": ["e2e/dialog-title-open.ts", "e2e/org-chart-menu.ts"]
+		},
+		"chat": {
+			"specs": [
+				"chat.spec.ts",
+				"chat-*.spec.ts",
+				"chat-followups-default-font.ts",
+				"attachments.spec.ts"
+			],
+			"sources": [
+				"src/routes/(shell)/chat/**",
+				"src/lib/modules/chat/**",
+				"src/lib/modules/messaging/**",
+				"e2e/fixtures/heroicons-*.json",
+				"e2e/chat-followups.ts",
+				"e2e/chat-header-helpers.ts",
+				"e2e/memory/**"
+			]
+		},
+		"org-chart": {
+			"specs": ["org-chart*.spec.ts", "agents-roster.spec.ts", "hire.spec.ts"],
+			"sources": [
+				"src/routes/(shell)/teams/(views)/org-chart/**",
+				"src/routes/(shell)/teams/(views)/members/**",
+				"src/routes/(shell)/teams/{hire,hires}/**",
+				"src/lib/modules/employees/**",
+				"src/lib/modules/organization/people-edit*",
+				"src/lib/modules/organization/team-edit*",
+				"src/lib/modules/org-chart/**",
+				"src/lib/modules/organization/ui.ts",
+				"src/lib/modules/organization/features/{add-person/AddPersonSheet,teams/{MoveTeamDialog,NewTeamSheet,RenameTeamDialog}}.svelte",
+				"e2e/org-chart-menu.ts"
+			]
+		},
+		"offices": {
+			"specs": ["offices.spec.ts", "office-status-refresh.spec.ts"],
+			"sources": ["src/routes/(shell)/settings/offices/**", "src/lib/modules/offices/**"]
+		},
+		"shell-look": {
+			"specs": [
+				"navigation.spec.ts",
+				"shell-*.spec.ts",
+				"executive-ui.spec.ts",
+				"activity-item-panel.spec.ts",
+				"person-panel.spec.ts",
+				"command-palette-person.spec.ts",
+				"desktop-navigation-focus.spec.ts",
+				"team-page.spec.ts",
+				"look-primitives.spec.ts",
+				"focus-primitives.spec.ts",
+				"focus-primitives-default-font.ts",
+				"shot.spec.ts",
+				"member-profile.spec.ts",
+				"member-presence.spec.ts",
+				"member-chrome.spec.ts",
+				"external-auth.spec.ts",
+				"tool-approvals.spec.ts",
+				"roles.spec.ts",
+				"access.spec.ts",
+				"agent-setup.spec.ts",
+				"agent-setup-pages.spec.ts",
+				"agent-setup-connections-edit.spec.ts",
+				"costs.spec.ts",
+				"insights.spec.ts",
+				"updates.spec.ts",
+				"settings-domains.spec.ts"
+			],
+			"sources": [
+				"src/routes/(shell)/{home,inbox,activity,search,preferences,insights,members}/**",
+				"src/routes/(shell)/teams/(views)/+page.svelte",
+				"src/routes/(shell)/teams/[teamId]/**",
+				"src/routes/(shell)/settings/{+page.svelte,agents/**,roles/**,access/**,security/**,domains/**,costs/**,updates/**}",
+				"src/lib/components/testing/look-primitives.*",
+				"src/lib/components/testing/focus-primitives.*",
+				"e2e/focus-primitives.ts"
+			]
+		},
+		"projects-work": {
+			"specs": [
+				"projects.spec.ts",
+				"files-attachments.spec.ts",
+				"docs-features-releases.spec.ts",
+				"work.spec.ts",
+				"tasks.spec.ts",
+				"dialog-block-title.spec.ts",
+				"dialog-focus-webkit.spec.ts",
+				"bugs.spec.ts"
+			],
+			"sources": [
+				"src/routes/(shell)/projects/**",
+				"src/lib/modules/projects/**",
+				"src/routes/(shell)/files/**",
+				"src/lib/modules/files/**",
+				"src/routes/(shell)/work/**",
+				"src/lib/modules/organization/projects*",
+				"src/lib/modules/organization/team-edit*",
+				"src/lib/modules/copilot/**",
+				"src/lib/modules/work/components/SeverityIcon.svelte",
+				"e2e/org-chart-menu.ts"
+			]
+		},
+		"processes": {
+			"specs": ["processes.spec.ts", "processes-bugs.spec.ts"],
+			"sources": ["src/routes/(shell)/settings/processes/**", "src/lib/modules/processes/**"]
+		},
+		"requests-copilot": {
+			"specs": ["requests.spec.ts", "copilot.spec.ts"],
+			"sources": [
+				"src/lib/modules/copilot/**",
+				"src/routes/(shell)/work/**",
+				"src/lib/modules/work/components/SeverityIcon.svelte"
+			]
+		},
+		"org-lifecycle": {
+			"specs": [
+				"retired-import.spec.ts",
+				"session-foundation.spec.ts",
+				"accessibility.spec.ts",
+				"organizations.spec.ts",
+				"local-access-and-tls.spec.ts",
+				"access-flows.spec.ts"
+			],
+			"sources": [
+				"src/routes/(onboarding)/**",
+				"src/lib/open-flow.ts",
+				"src/lib/platform/organizations/**"
+			]
+		},
+		"production": {
+			"specs": ["production-unavailable.spec.ts"],
+			"sources": []
+		},
+		"organization": {
+			"specs": ["organization.spec.ts"],
+			"sources": [
+				"src/routes/(shell)/organization/**",
+				"src/lib/modules/organization/features/overview/**"
+			]
+		}
+	},
+	"alsoRuns": [
+		{
+			"category": "dialog-title-words",
+			"files": [
+				"src/lib/modules/organization/features/teams/MoveTeamDialog.svelte",
+				"src/lib/modules/organization/features/teams/RenameTeamDialog.svelte",
+				"src/lib/modules/employees/features/offboard-employee/OffboardAgentDialog.svelte",
+				"src/lib/modules/messaging/features/manage-channel/ChannelDialog.svelte",
+				"src/lib/modules/messaging/features/open-dm/NewMessageDialog.svelte",
+				"src/lib/modules/chat/features/browse-channels/BrowseChannelsDialog.svelte",
+				"src/lib/modules/messaging/features/run-command/CommandDialog.svelte"
+			],
+			"why": "Every migrated DialogTitle consumer also runs exact heading/accessible name/selection, closing text and word geometry regressions in the title category. Existing owning categories, shared FULL and unknown fail-closed mappings remain in effect. Route visits live in the helper; the literal route scanner cannot inventory them."
+		},
+		{
+			"category": "shell-look",
+			"files": ["src/routes/(shell)/work/+page.svelte", "src/lib/modules/work/work-toolbar.ts"],
+			"why": "Work header, toolbar, search, and board changes also run shell-look's executive-ui.spec.ts parity suite alongside Work's owning categories."
+		}
+	],
+	"allowedCoupling": [
+		{
+			"from": "e2e/member-presence.spec.ts",
+			"to": "src/routes/(shell)/{chat,work}/+page.svelte",
+			"why": "TASK-376 checks one presence word across Chat, the task Assignee list and the profile; the chat and work specs own those pages, this spec only reads the shared presence store's word on them."
+		},
+		{
+			"from": "src/lib/modules/projects/{components/ProcessSelect,features/overview/ProjectOverview}.svelte",
+			"to": "src/lib/modules/processes/index.ts",
+			"why": "A project chooses its development process from the processes module's catalogue and links to it (development-processes §3, PKG-4), through that module's public index; the processes specs cover the catalogue, the projects spec covers the choice."
+		},
+		{
+			"from": "src/lib/modules/members/features/directory/MembersDirectory.svelte",
+			"to": "src/lib/modules/organization/ui.ts",
+			"why": "The Members directory's Add a person opens the organization's existing add-a-person flow, as the top-bar New and a team's page do, without owning it; the org-chart specs cover that flow. It moves into the members module when the org chart slice is rebuilt."
+		},
+		{
+			"from": "src/lib/modules/members/features/profile/{IdentityDialog,MoveHomeTeamDialog,ProfileFrame}.svelte",
+			"to": "src/lib/modules/organization/{people-edit,team-edit}.ts",
+			"why": "The profile's own Edit, Move home team and Remove person dialogs check a person's name, list the team tree and summarize removal with the organization's existing rules instead of copying them; the org-chart and projects-work specs keep covering those rules."
+		},
+		{
+			"from": "src/lib/modules/settings/recovery.ts",
+			"to": "src/lib/platform/organizations/command.ts",
+			"why": "The Recovery row's commands quote names with the one POSIX quoting rule the organization pages own (shellQuote) instead of a copy; selection.test.ts covers the rule and recovery.test.ts the Recovery row's commands."
+		},
+		{
+			"from": "src/lib/platform/shell/NewMenu.svelte",
+			"to": "src/lib/modules/{organization/features/add-person/AddPersonSheet.svelte,employees/hire.ts,messaging/{features/open-dm/NewMessageDialog.svelte,model.ts,api.ts}}",
+			"why": "The top-bar New menu opens the existing creation flows lazily (work item, request, message, hire, add a person) via direct non-barrel imports to keep the shell bundle lean; their categories keep their specs, and the shell journeys open the menu."
+		},
+		{
+			"from": "src/lib/platform/shell/{ExecutiveCommandBar.svelte,shell-chat-nav.ts}",
+			"to": "src/lib/modules/messaging/{types,api}.ts",
+			"why": "CmdK # channel jump and shell DM navigation lazily read or open live Chat conversations via messaging/api (mirroring NewMenu) and types from messaging/types without importing the messaging barrel or chat mocks; the chat and shell-look specs cover it."
+		},
+		{
+			"from": "src/lib/modules/activity/{http-chat,features/command-center/conversation-access}.ts",
+			"to": "src/lib/modules/messaging/index.ts",
+			"why": "Activity consumes messaging's public ConversationAccessFence and Chat wire decoders through $lib/modules/messaging (TASK-324); those underlying files are in rules.shared so edits trigger both Chat and Activity suites."
+		},
+		{
+			"from": "e2e/*.spec.ts",
+			"to": "src/routes/(onboarding)/*/+page.svelte",
+			"why": "Every spec creates its organization through /create or /welcome as set-up; the org-lifecycle category and the create/open journeys cover those pages."
+		},
+		{
+			"from": "e2e/{shell-*,desktop-navigation-focus}.spec.ts",
+			"to": "src/routes/(shell)/{settings/offices,chat}/+page.svelte",
+			"why": "These specs open Offices or Chat mainly for shell chrome (topbar, footer, navigation focus, Back), but they also assert page-owned states (for example a stopped office or an offline chat shown inside the shell). Accepted speed tradeoff: a page change does not re-run them; a shared or unknown change does."
+		},
+		{
+			"from": "e2e/{tasks,copilot}.spec.ts",
+			"to": "src/routes/(shell)/{teams/(views)/org-chart,projects}/+page.svelte",
+			"why": "tasks pauses an agent through the org chart; copilot opens a project page only to reach the report and task dialogs, which requests-copilot owns too."
+		},
+		{
+			"from": "src/lib/modules/teams/features/{team-actions/TeamDialogs,team-page/AddPersonToTeam}.svelte",
+			"to": "src/lib/modules/organization/{ui,team-edit}.ts",
+			"why": "The Teams index and a team's page reuse the org chart's team dialogs (new, move, rename) through TeamDialogs, and read the org chart's team helpers (the team list for Home team, Delete's effects on contributed projects), without owning them; the org-chart specs cover those dialogs and helpers. Archive, Delete and Add a person from a team are the teams module's own (team-page.spec.ts)."
+		},
+		{
+			"from": "src/lib/modules/teams/features/{browse-teams/TeamsIndex,team-page/TeamPage}.svelte",
+			"to": "src/lib/modules/employees/index.ts",
+			"why": "The Teams index and a team's page link to the Hire flow and Hire requests through the employees module's public URL helpers (hireUrl, HIRE_REQUESTS_URL); the org-chart category owns and tests the employees module."
+		},
+		{
+			"from": "src/routes/(shell)/settings/agents/+page.svelte",
+			"to": "src/lib/modules/employees/index.ts",
+			"why": "The Agent setup route composes Hire an agent from the employees module's public URL helper (hireUrl) and hands it to the agent-setup list, so agent-setup itself depends on no module that depends on members (members links to agent setup; no cycle). The org-chart category owns and tests the employees module."
+		},
+		{
+			"from": "src/lib/modules/offices/features/list/OfficesDialogs.svelte",
+			"to": "src/lib/modules/employees/{index,ui}.ts",
+			"why": "Offices lists unplaced agents and opens the employees module's Offboard agent dialog; the org-chart category owns and tests that dialog."
+		},
+		{
+			"from": "e2e/fakes/modules/employees.ts",
+			"to": "src/lib/modules/employees/{api,types}.ts",
+			"why": "The dev-mock fake implements the employees module's api contract and only needs its types; the fake is never part of a production build."
+		},
+		{
+			"from": "e2e/fakes/{modules/offices,poc-dataset}.ts",
+			"to": "src/lib/modules/offices/{api,types}.ts",
+			"why": "The dev-mock fakes implement the offices module's api contract and POC mirror dataset and only need its types; the fakes are never part of a production build."
+		},
+		{
+			"from": "src/routes/(shell)/{+layout,home/+page}.svelte",
+			"to": "src/lib/modules/offices/{index,api,layer}.ts",
+			"why": "The Executive shell and Home Workforce & Offices KPI read layered satellite office counts through the offices module's API/layer helpers (officesApi, layerOffices); the offices specs cover that module."
+		},
+		{
+			"from": "e2e/fakes/modules/org-chart.ts",
+			"to": "src/lib/modules/org-chart/{api,types}.ts",
+			"why": "The dev-mock fake implements the org chart module's api contract and only needs its types; the fake is never part of a production build."
+		},
+		{
+			"from": "src/lib/modules/{teams/features/team-page/TeamProcesses,members/features/profile-tabs/ProcessesTab}.svelte",
+			"to": "src/lib/modules/processes/{index,ui}.ts",
+			"why": "A team's and an agent's Processes tab (processes-ux §2 \"Where\") embed the processes module's own view through its public index (PlaceProcesses, readPlace), so the inheritance view has one owner; the processes specs cover it and team-page/member-profile specs open those tabs."
+		},
+		{
+			"from": "e2e/fakes/modules/processes.ts",
+			"to": "src/lib/modules/processes/{api,types}.ts",
+			"why": "The processes mock stands in for the module's api.ts by name under dev:mock (README-screens \"Mock data\") and so implements its interface and types; e2e/fakes is shared, so a change to it runs the full suite anyway."
+		},
+		{
+			"from": "e2e/fakes/modules/copilot.ts",
+			"to": "src/lib/modules/copilot/{api,mock}.ts",
+			"why": "The dev-mock fake stands in for the copilot module's api.ts by name under dev:mock and composes its scripted mock; the fake is never part of a production build."
+		},
+		{
+			"from": "e2e/fakes/modules/{chat,chat-sample,messaging}.ts",
+			"to": "src/lib/modules/messaging/{api,engine,model,types,testing/chat-engine}.ts",
+			"why": "The dev-mock fakes stand in for the chat and messaging modules' api.ts by name under dev:mock and compose the in-memory chat engine and sample fixture; fakes are never part of a production build."
+		},
+		{
+			"from": "e2e/processes{,-bugs}.spec.ts",
+			"to": "src/routes/(shell)/settings/+page.svelte",
+			"why": "The route scanner reads only the first path segment, so /settings/processes/** (owned by processes) is seen as the General settings page; the processes specs never open General itself."
+		},
+		{
+			"from": "e2e/executive-ui.spec.ts",
+			"to": "src/routes/(shell)/work/+page.svelte",
+			"why": "The executive UI parity spec opens /work to verify Work's unified queue header, theme surfaces, and responsive hit targets alongside the shell; projects-work and requests-copilot own and test Work's domain flows."
+		},
+		{
+			"from": "e2e/{local-access-and-tls,access-flows}.spec.ts",
+			"to": "src/routes/(shell)/settings/+page.svelte",
+			"why": "The route scanner reads only the first path segment, so /settings/security (which composes the shared InstanceSecurityPanel) is seen as the General settings page; these specs never open General itself."
+		},
+		{
+			"from": "e2e/insights.spec.ts",
+			"to": "src/routes/(shell)/projects/+page.svelte",
+			"why": "The route scanner reads only the first path segment, so /projects/[id]/insights (covered alongside /insights and /members/[id]/cost in Step 7) is seen as the Projects list page; this spec never opens /projects itself."
+		}
+	],
+	"rules": {
+		"ignore": [
+			"**/*.md",
+			"e2e-real/**",
+			"src/**/*.{test,spec}.{js,ts}",
+			"vitest-client-environment.ts",
+			"scripts/ui-gate*.ts",
+			"scripts/look-tokens*.ts",
+			".gitignore",
+			".mcp.json",
+			"eslint.config.js",
+			"eslint-suppressions.json",
+			"scripts/check-format.ts",
+			"scripts/svelte-mcp.mjs",
+			"scripts/format-baseline.json",
+			".prettierrc.json",
+			".prettierignore",
+			"large-files.allow",
+			"bundle-budget.json",
+			"cross-module-features.allow",
+			"layer-exceptions.allow",
+			"suppressions.allow",
+			"audit-checkpoint.json",
+			"scripts/check-audit-cadence.ts",
+			"scripts/run-ui-audit.sh"
+		],
+		"noImpact": [
+			"../agent-os/**",
+			"../agentic-org-office/**",
+			"../agentic-org/**",
+			"../../docs/**",
+			"../../spikes/**",
+			"../../LICENSE",
+			"../../.github/CODEOWNERS"
+		],
+		"shared": [
+			"src/lib/components/ApprovalCommandPreview.svelte",
+			"src/lib/components/ui/**",
+			"src/lib/components/ask/**",
+			"src/lib/components/SafeMarkdown.svelte",
+			"src/lib/platform/markdown.ts",
+			"src/lib/components/attachments/**",
+			"src/app.*",
+			"src/hooks.*",
+			"src/params/**",
+			"src/routes/+*",
+			"src/routes/(shell)/+*",
+			"src/routes/(onboarding)/+*",
+			"src/lib/utils.ts",
+			"src/lib/name.ts",
+			"src/lib/modules/offices/{office-api,http-api,load,mock}.ts",
+			"src/lib/modules/work/*.ts",
+			"src/lib/modules/organization/agents*",
+			"src/lib/modules/organization/reporting*",
+			"src/lib/modules/messaging/drafts/**",
+			"src/lib/modules/messaging/{conversation-access-fence,http-wire,http-wire-attachments,types}.ts",
+			"src/lib/nav.ts",
+			"src/lib/page-title.ts",
+			"src/lib/format.ts",
+			"src/lib/proto*.ts",
+			"src/lib/modules/organization/{actions,agent-actions,agent-lifecycle,agent-lifecycle-api,api,commands,feed-subscription,http-api,live,live-state.svelte,load,mock,model,reducer,sample,session}.ts",
+			"src/lib/platform/{feature-factory,unavailable-api}.ts",
+			"src/lib/platform/http/**",
+			"src/lib/platform/auth/**",
+			"src/lib/platform/organizations/{readers,selection}.ts",
+			"src/lib/platform/tooling/**",
+			"src/lib/platform/shell/**",
+			"src/lib/platform/workspace/**",
+			"src/lib/components/shell/**",
+			"src/lib/styles/**",
+			"src/lib/modules/shell/**",
+			"src/lib/modules/{home,inbox,activity,preferences,search,teams,members,settings,roles,agent-setup,projects,workitems,docs,features,releases,insights,costs,budgets,access,updates,tess}/**",
+			"src/routes/(shell)/{home,inbox,activity,search,preferences,insights,members}/**",
+			"src/routes/{agents,org-chart,offices,processes,sessions}/+page.ts",
+			"src/routes/(shell)/teams/(views)/+{layout.svelte,page.ts}",
+			"src/routes/(shell)/settings/+layout.svelte",
+			"src/lib/components/{MiniIcon,PageHeader,ScopedSearchInput,TabsNav,EmptyState,ErrorState,SkeletonRows,DescriptionList,Section,Avatar,StatTile,NotBuilt,Loaded,ConfirmDialog,CopyButton,WorkReadingPanel,WorkReadingHeaderActions,Breadcrumbs,SectionHead,InlineSearchToggle,InlineSearchRow}.svelte",
+			"src/lib/components/{Callout,DividedRow,StatusPill,icons,HeroIcon,heroicons,LiveBanner,Logo,resource,classes,focus,pills,work-reading-inert,chart-math}.*",
+			"static/**",
+			"vite.config.ts",
+			"svelte.config.js",
+			"tsconfig.json",
+			"package.json",
+			"bun.lock",
+			"components.json",
+			"playwright.config.ts",
+			"e2e/gate-manifest.json",
+			"e2e/fakes/**",
+			"../../.github/workflows/**",
+			"e2e/ready.ts",
+			"e2e/theme-token.ts",
+			"e2e/mock-organization.ts",
+			"e2e/web-session.ts",
+			"e2e/shot.ts",
+			"e2e/vite-composition.ts",
+			"e2e/session-browser-harness.ts",
+			"e2e/session-foundation.spec.ts"
+		],
+		"cspFull": [
+			"e2e-csp/{collector,teardown,vite-policy}.ts",
+			"e2e-csp/*.spec.ts",
+			"playwright*.config.ts",
+			"vite.config.ts",
+			"svelte.config.js",
+			"package.json",
+			"bun.lock",
+			"src/app.html",
+			"src/hooks.*",
+			"e2e/vite-composition.ts",
+			"scripts/check-build-assets.ts",
+			"../../config/csp/**"
+		],
+		"gateway": [
+			"../agentic-org-web/**",
+			"../../crates/**",
+			"../../Cargo.toml",
+			"../../Cargo.lock",
+			"../../rust-toolchain.toml",
+			"../../config/csp/**",
+			"e2e-csp-gateway/{control.ts,csp-gateway.spec.ts}",
+			"playwright.csp-gateway.config.ts",
+			"scripts/csp-gateway.ts",
+			"scripts/check-build-assets.ts",
+			"src/app.html",
+			"vite.config.ts",
+			"svelte.config.js",
+			"package.json",
+			"bun.lock"
+		]
+	}
+}

@@ -1,0 +1,518 @@
+mod typed;
+use super::*;
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, FromRawFd};
+use std::os::unix::net::{UnixDatagram, UnixListener};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::socket::testing::{bind_path, seqpacket_pair, CONNECTED_STREAM_CAN_LISTEN, SEQPACKET};
+use crate::socket::PEER_CLOSED_IS_EINVAL;
+
+#[test]
+fn connected_pair_is_owned_usable_and_keeps_cloexec() {
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    let descriptor = OwnedFd::from(stream);
+    let original = descriptor.as_raw_fd();
+    // SAFETY: F_GETFD only queries the live descriptor owned above.
+    let before = unsafe { libc::fcntl(original, libc::F_GETFD) };
+    assert_ne!(before & libc::FD_CLOEXEC, 0);
+    let mut stream = connected_unix_stream(descriptor).unwrap();
+    assert_eq!(stream.as_raw_fd(), original, "adoption must not duplicate");
+    // SAFETY: the adopted stream still owns original; F_GETFD only queries flags.
+    assert_eq!(unsafe { libc::fcntl(original, libc::F_GETFD) }, before);
+    stream.write_all(b"request").unwrap();
+    let mut body = [0; 7];
+    peer.read_exact(&mut body).unwrap();
+    assert_eq!(&body, b"request");
+    peer.write_all(b"reply").unwrap();
+    stream.read_exact(&mut body[..5]).unwrap();
+    assert_eq!(&body[..5], b"reply");
+    drop(stream);
+    assert!(crate::posix::poll_readable(peer.as_raw_fd(), Duration::from_secs(1)).unwrap());
+    assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
+fn syscall_status_accepts_zero_and_positive_but_refuses_every_negative() {
+    for result in [-2, -1, 0, 1, libc::FD_CLOEXEC] {
+        // SAFETY: an invalid fd only sets errno; it owns no resource.
+        assert_eq!(unsafe { libc::close(-1) }, -1);
+        match succeeded(result) {
+            Ok(()) => assert!(result >= 0),
+            Err(error) => {
+                assert!(result < 0);
+                assert_eq!(error.raw_os_error(), Some(libc::EBADF));
+            }
+        }
+    }
+}
+
+/// Whether this system can build the socket of `case`: some exist on one system only.
+fn this_system_has(case: &str) -> bool {
+    match case {
+        // Unix seqpacket sockets (not on macOS).
+        "seqpacket" => SEQPACKET,
+        // A connected stream that then listens (macOS only).
+        "listener-crafted" | "listener-crafted-queued" => CONNECTED_STREAM_CAN_LISTEN,
+        // A peer-query EINVAL that is a refusal, not a closed peer (not on macOS).
+        "fault-peer-einval" => !PEER_CLOSED_IS_EINVAL,
+        _ => true,
+    }
+}
+
+#[test]
+fn wrong_descriptor_classes_are_refused_and_owned_fds_close() {
+    for case in [
+        "pipe",
+        "file",
+        "datagram",
+        "seqpacket",
+        "listener",
+        "listener-queued",
+        "listener-crafted",
+        "listener-crafted-queued",
+        "inet",
+        "never-connected",
+        "no-cloexec",
+        "fault-peer",
+        "fault-peer-einval",
+        "fault-listener",
+        "fault-family",
+        "fault-flags",
+    ] {
+        if this_system_has(case) {
+            run_case(case);
+        }
+    }
+}
+
+#[test]
+fn native_platform_state_table_checks_real_peer_errno_and_adoption_outcome() {
+    for case in [
+        "connected",
+        "peer-closed",
+        "never-connected",
+        "listener",
+        "listener-queued",
+        "listener-crafted",
+        "listener-crafted-queued",
+        "datagram",
+        "pipe",
+        "seqpacket",
+    ] {
+        if this_system_has(case) {
+            run_case(case);
+        }
+    }
+    // SAFETY: querying -1 owns no resource and reports the real EBADF result.
+    assert_eq!(unsafe { libc::fcntl(-1, libc::F_GETFD) }, -1);
+    assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EBADF));
+}
+
+fn run_case(case: &str) {
+    run_child(
+        "socket::rights::stream::tests::adoption_child",
+        "ORG_SOCKET_ADOPTION_CASE",
+        case,
+    );
+}
+
+fn run_child(test: &str, variable: &str, case: &str) {
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(variable, case)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            let output = child.wait_with_output().unwrap();
+            panic!("adoption {case} hung: {output:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "adoption {case}: {output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("verified and closed"));
+}
+
+// Single-test children make EBADF a valid ownership observation: no concurrent
+// test can allocate the just-closed descriptor number.
+#[test]
+fn adoption_child() {
+    let Ok(case) = std::env::var("ORG_SOCKET_ADOPTION_CASE") else {
+        return;
+    };
+    let dir = tempfile_dir();
+    let mut unix_peer = None;
+    let descriptor: OwnedFd = match case.as_str() {
+        "connected" | "peer-closed" => {
+            let (stream, peer) = UnixStream::pair().unwrap();
+            if case == "connected" {
+                unix_peer = Some(peer);
+            }
+            stream.into()
+        }
+        "pipe" => {
+            let mut fds = [-1; 2];
+            // SAFETY: pipe writes exactly two new descriptors; each gets one owner.
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            // SAFETY: successful pipe created these two fresh fds; wrap each once.
+            let read = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+            // SAFETY: the second fresh pipe fd has not yet been wrapped or closed.
+            drop(unsafe { OwnedFd::from_raw_fd(fds[1]) });
+            read
+        }
+        "file" => std::fs::File::create(dir.join("file")).unwrap().into(),
+        "datagram" => {
+            let (socket, peer) = UnixDatagram::pair().unwrap();
+            drop(peer);
+            socket.into()
+        }
+        "seqpacket" => {
+            let (socket, peer) = seqpacket_pair()
+                .unwrap()
+                .expect("a system with Unix seqpacket sockets");
+            unix_peer = Some(UnixStream::from(peer));
+            socket
+        }
+        "listener-crafted" | "listener-crafted-queued" => {
+            let (stream, peer) = UnixStream::pair().unwrap();
+            let path = dir.join("crafted");
+            bind_path(stream.as_fd(), &path).unwrap();
+            drop(peer);
+            // macOS has been seen to refuse listen (EINVAL) for a moment after the peer
+            // closed, under load; org-platform's probe of this fact retries the same way.
+            let listened = (0..100).any(|_| {
+                // SAFETY: this test-owned bound socket's peer has closed; this system
+                // permits listen.
+                let status = unsafe { libc::listen(stream.as_raw_fd(), 1) };
+                if status != 0 {
+                    let error = io::Error::last_os_error();
+                    assert_eq!(error.raw_os_error(), Some(libc::EINVAL), "{error}");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                status == 0
+            });
+            assert!(listened, "listen kept answering EINVAL");
+            let listener = UnixListener::from(OwnedFd::from(stream));
+            let connected = UnixStream::connect(path).unwrap();
+            if case == "listener-crafted-queued" {
+                unix_peer = Some(connected);
+            } else {
+                let (accepted, _) = listener.accept().unwrap();
+                drop(accepted);
+                drop(connected);
+            }
+            listener.into()
+        }
+        "listener" | "listener-queued" => {
+            let path = dir.join("listener");
+            let listener = UnixListener::bind(&path).unwrap();
+            if case == "listener-queued" {
+                unix_peer = Some(UnixStream::connect(path).unwrap());
+            }
+            listener.into()
+        }
+        "inet" => {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (peer, _) = listener.accept().unwrap();
+            drop(peer);
+            stream.into()
+        }
+        "never-connected" => {
+            // SAFETY: socket creates one fd, wrapped exactly once after checking success.
+            let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+            assert!(fd >= 0);
+            // SAFETY: successful socket returned one fresh fd, wrapped once here.
+            let descriptor = unsafe { OwnedFd::from_raw_fd(fd) };
+            // SAFETY: F_SETFD updates this test-owned descriptor with a valid flag.
+            let rc = unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+            assert_eq!(rc, 0);
+            descriptor
+        }
+        "no-cloexec" => {
+            let (stream, peer) = UnixStream::pair().unwrap();
+            // SAFETY: clear flags only on this test-owned fd to construct the refusal.
+            let rc = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_SETFD, 0) };
+            assert_eq!(rc, 0);
+            unix_peer = Some(peer);
+            stream.into()
+        }
+        "fault-peer" | "fault-peer-einval" | "fault-listener" | "fault-family" | "fault-flags" => {
+            let (stream, peer) = UnixStream::pair().unwrap();
+            unix_peer = Some(peer);
+            FAULT.with(|fault| {
+                fault.set(Some(match case.as_str() {
+                    "fault-peer" => Fault::Peer,
+                    "fault-peer-einval" => Fault::PeerEinval,
+                    "fault-listener" => Fault::Listener,
+                    "fault-family" => Fault::Family,
+                    _ => Fault::Flags,
+                }))
+            });
+            stream.into()
+        }
+        _ => panic!("unknown adoption case"),
+    };
+    let raw = descriptor.as_raw_fd();
+    if matches!(
+        case.as_str(),
+        "connected"
+            | "peer-closed"
+            | "never-connected"
+            | "listener"
+            | "listener-queued"
+            | "listener-crafted"
+            | "listener-crafted-queued"
+    ) {
+        // SAFETY: zero initializes every byte of the kernel output storage.
+        let mut address: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+        let mut length = std::mem::size_of_val(&address) as libc::socklen_t;
+        // SAFETY: raw is live; initialized storage and length cover the kernel's output.
+        let status = unsafe {
+            libc::getpeername(
+                raw,
+                (&mut address as *mut libc::sockaddr_storage).cast(),
+                &mut length,
+            )
+        };
+        let errno = (status < 0).then(|| io::Error::last_os_error().raw_os_error().unwrap());
+        let expected = match case.as_str() {
+            "connected" => None,
+            "peer-closed" | "listener-crafted" | "listener-crafted-queued"
+                if PEER_CLOSED_IS_EINVAL =>
+            {
+                Some(libc::EINVAL)
+            }
+            "peer-closed" => None,
+            _ => Some(libc::ENOTCONN),
+        };
+        assert_eq!(errno, expected, "actual peer query for {case}");
+    }
+    let result = connected_unix_stream(descriptor);
+    if matches!(case.as_str(), "connected" | "peer-closed") {
+        let mut stream = result.unwrap();
+        assert_eq!(stream.as_raw_fd(), raw);
+        if case == "peer-closed" {
+            assert!(crate::posix::poll_readable(raw, Duration::from_secs(1)).unwrap());
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+        }
+        drop(stream);
+        // SAFETY: isolated single-test child prevents reuse of the just-closed number.
+        assert_eq!(unsafe { libc::fcntl(raw, libc::F_GETFD) }, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EBADF));
+        println!("verified and closed");
+        return;
+    }
+    let error = result.expect_err("invalid descriptor adopted");
+    FAULT.with(|fault| fault.set(None));
+    // SAFETY: F_GETFD safely queries even a closed number; this child runs one test.
+    assert_eq!(unsafe { libc::fcntl(raw, libc::F_GETFD) }, -1);
+    assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EBADF));
+    if case == "fault-peer-einval" {
+        assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
+    } else if case.starts_with("fault-") {
+        assert_eq!(error.raw_os_error(), Some(libc::EBADF));
+    } else if matches!(case.as_str(), "pipe" | "file") {
+        assert_eq!(error.raw_os_error(), Some(libc::ENOTSOCK));
+    } else if case == "never-connected" {
+        assert_eq!(error.raw_os_error(), Some(libc::ENOTCONN));
+    } else {
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+    if let Some(mut peer) = unix_peer.filter(|_| !case.starts_with("listener")) {
+        assert!(crate::posix::poll_readable(peer.as_raw_fd(), Duration::from_secs(1)).unwrap());
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    }
+    drop(dir);
+    println!("verified and closed");
+}
+
+struct TestDirectory(std::path::PathBuf);
+
+impl std::ops::Deref for TestDirectory {
+    type Target = std::path::Path;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tempfile_dir() -> TestDirectory {
+    // Skip stale/colliding entries without deleting anything this run does not own.
+    use std::os::unix::fs::DirBuilderExt;
+    let base = format!("org-adopt-{}", std::process::id());
+    for suffix in 0u64.. {
+        let name = if suffix == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{suffix}")
+        };
+        let path = std::env::temp_dir().join(name);
+        match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return TestDirectory(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("private test directory: {error}"),
+        }
+    }
+    unreachable!("temporary directory suffix exhausted")
+}
+
+#[test]
+fn unix_family_policy_is_tested_before_the_std_peer_guard_can_mask_it() {
+    for family in [0, libc::AF_UNIX, libc::AF_INET, libc::AF_INET6] {
+        match require_unix(family) {
+            Ok(()) => assert_eq!(family, libc::AF_UNIX),
+            Err(error) => {
+                assert_ne!(family, libc::AF_UNIX);
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            }
+        }
+    }
+}
+
+#[test]
+fn received_descriptor_passes_validation_without_a_second_flags_update() {
+    let (sender, socket) = UnixDatagram::pair().unwrap();
+    let (source, mut peer) = UnixStream::pair().unwrap();
+    super::super::tests::send_rights(sender.as_raw_fd(), b"!", &[source.as_raw_fd()]);
+    let mut receiver = crate::socket::rights::DatagramReceiver::new(socket);
+    let mut received = receiver
+        .receive_up_to(&mut [0], 1, &std::sync::Mutex::new(()))
+        .unwrap();
+    assert_eq!(received.descriptors.len(), 1);
+    drop(source);
+    let descriptor = received.descriptors.pop().unwrap();
+    let number = descriptor.as_raw_fd();
+    // SAFETY: the live received descriptor owns number; F_GETFD only reads flags.
+    let before = unsafe { libc::fcntl(number, libc::F_GETFD) };
+    assert_ne!(before & libc::FD_CLOEXEC, 0);
+    let mut stream = connected_unix_stream(descriptor).unwrap();
+    assert_eq!(stream.as_raw_fd(), number);
+    // SAFETY: stream still owns the same number; F_GETFD only reads flags.
+    assert_eq!(unsafe { libc::fcntl(number, libc::F_GETFD) }, before);
+    stream.write_all(b"x").unwrap();
+    let mut byte = [0];
+    peer.read_exact(&mut byte).unwrap();
+    assert_eq!(byte, [b'x']);
+    drop(stream);
+    assert!(crate::posix::poll_readable(peer.as_raw_fd(), Duration::from_secs(1)).unwrap());
+    assert_eq!(peer.read(&mut byte).unwrap(), 0);
+}
+
+// Test-only syscall interposition leaves the live fd owned, so each real helper
+// call site's error propagation and descriptor drop can be observed separately.
+// The platform's listener query is interposed as a whole: how each system's query
+// itself fails is tested with its adapter in org-platform.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    Kind,
+    Peer,
+    PeerEinval,
+    Listener,
+    Family,
+    Flags,
+}
+thread_local! { static FAULT: std::cell::Cell<Option<Fault>> = const { std::cell::Cell::new(None) }; }
+fn injected(fault: Fault) -> bool {
+    let fail = FAULT.with(|value| value.get() == Some(fault));
+    if fail {
+        // SAFETY: no descriptor is closed; this sets a genuine thread-local EBADF.
+        assert_eq!(unsafe { libc::close(-1) }, -1);
+    }
+    fail
+}
+pub(super) unsafe fn getsockname(
+    fd: libc::c_int,
+    address: *mut libc::sockaddr,
+    length: *mut libc::socklen_t,
+) -> libc::c_int {
+    if injected(Fault::Family) {
+        return -1;
+    }
+    // SAFETY: the helper supplies a live descriptor and valid kernel output buffers.
+    unsafe { libc::getsockname(fd, address, length) }
+}
+pub(super) unsafe fn fcntl(fd: libc::c_int, command: libc::c_int) -> libc::c_int {
+    if injected(Fault::Flags) {
+        return -1;
+    }
+    // SAFETY: the helper uses F_GETFD, which requires no third argument.
+    unsafe { libc::fcntl(fd, command) }
+}
+
+#[test]
+fn temporary_directory_retries_pid_collisions_without_touching_existing_dirs() {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let base = format!("org-adopt-{}", std::process::id());
+    let mut owned = Vec::new();
+    let collisions: Vec<_> = [base.clone(), format!("{base}-1")]
+        .into_iter()
+        .map(|name| std::env::temp_dir().join(name))
+        .collect();
+    for path in &collisions {
+        match std::fs::DirBuilder::new().mode(0o700).create(path) {
+            Ok(()) => owned.push(TestDirectory(path.clone())),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("collision fixture: {error}"),
+        }
+    }
+    let fresh = tempfile_dir();
+    assert!(!collisions.contains(&fresh.0));
+    assert!(collisions
+        .iter()
+        .all(|path| std::fs::symlink_metadata(path).is_ok()));
+    assert_eq!(
+        std::fs::metadata(&fresh.0).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    drop(fresh);
+    drop(owned);
+}
+
+// Only the selected syscall fails; every other metadata query uses real libc.
+pub(super) unsafe fn getsockopt(
+    fd: libc::c_int,
+    level: libc::c_int,
+    option: libc::c_int,
+    value: *mut libc::c_void,
+    length: *mut libc::socklen_t,
+) -> libc::c_int {
+    if option == libc::SO_TYPE && injected(Fault::Kind) {
+        return -1;
+    }
+    // SAFETY: socket_option supplies valid buffers for a live fd and integer option.
+    unsafe { libc::getsockopt(fd, level, option, value, length) }
+}
+pub(super) fn listening(fd: RawFd) -> io::Result<bool> {
+    if injected(Fault::Listener) {
+        return Err(io::Error::last_os_error());
+    }
+    crate::socket::listening(fd)
+}
+
+pub(super) fn peer_address(stream: &UnixStream) -> io::Result<SocketAddr> {
+    if injected(Fault::Peer) {
+        return Err(io::Error::last_os_error());
+    }
+    if FAULT.with(|fault| fault.get() == Some(Fault::PeerEinval)) {
+        // SAFETY: invalid how changes no state on this live socket and sets real EINVAL.
+        assert_eq!(unsafe { libc::shutdown(stream.as_raw_fd(), 99) }, -1);
+        let error = io::Error::last_os_error();
+        assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
+        return Err(error);
+    }
+    stream.peer_addr()
+}

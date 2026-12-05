@@ -1,0 +1,32 @@
+{
+  "mcpServers": {
+    "rust_analyzer": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "root=\"$(git rev-parse --show-toplevel)\" && exec node \"$root/scripts/lsp-mcp-bridge.mjs\" --workspace \"$root\" --lsp rust-analyzer"
+      ]
+    },
+    "typescript_lsp": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "root=\"$(git rev-parse --show-toplevel)\" && exec node \"$root/scripts/lsp-mcp-bridge.mjs\" --workspace \"$root/apps/agentic-org-ui\" --lsp typescript-language-server -- --stdio"
+      ]
+    },
+    "svelte_lsp": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "root=\"$(git rev-parse --show-toplevel)\" && exec node \"$root/scripts/lsp-mcp-bridge.mjs\" --workspace \"$root/apps/agentic-org-ui\" --lsp svelteserver -- --stdio"
+      ]
+    },
+    "svelte": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "cd \"$(git rev-parse --show-toplevel)/apps/agentic-org-ui\" && exec node scripts/svelte-mcp.mjs"
+      ]
+    }
+  }
+}

@@ -1,0 +1,14 @@
+# The scheduled full test run (scripts/scheduled-full-tests.sh), started by
+# agentic-org-full-tests.timer. A user unit: install it with the commands in
+# DEVELOPMENT.md ("Scheduled full test run").
+[Unit]
+Description=Agentic Org scheduled full test run
+
+[Service]
+Type=oneshot
+Environment=ORG_PROJECT_ROOT=%h/projects/agentic-org
+Environment=CARGO_BUILD_JOBS=2
+Environment=PATH=%h/.cargo/bin:%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/projects/agentic-org/repos/agentic-org/scripts/scheduled-full-tests.sh
+Nice=10
+IOSchedulingClass=idle

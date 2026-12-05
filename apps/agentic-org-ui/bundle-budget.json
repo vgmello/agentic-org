@@ -1,0 +1,14 @@
+{
+	"shellJsGzipKb": 256,
+	"shellCssGzipKb": 51,
+	"shellTotalGzipKb": 312,
+	"onboardingShellJsGzipKb": 89,
+	"onboardingShellCssGzipKb": 46,
+	"onboardingShellTotalGzipKb": 134,
+	"nestedLayoutMaxJsGzipKb": 150,
+	"nestedLayoutOverrides": {},
+	"routeMaxJsGzipKb": 150,
+	"routeOverrides": {},
+	"onboardingRouteMaxJsGzipKb": 150,
+	"onboardingRouteOverrides": {}
+}
