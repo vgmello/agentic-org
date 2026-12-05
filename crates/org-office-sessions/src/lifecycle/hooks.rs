@@ -123,7 +123,7 @@ impl SessionManager {
         let on_recovery_required: crate::pump::RecoveryRequiredHook =
             Arc::new(move |emp_id, reason| {
                 if let Some(mgr) = recovery_weak.as_ref().and_then(|w| w.upgrade()) {
-                    mgr.on_recovery_required_entered(emp_id, reason);
+                    mgr.on_recovery_required_entered(emp_id, reason, true);
                 }
             });
 

@@ -405,7 +405,7 @@ pub(crate) fn install_unrecovered_pre_pump_handle(
         }
     }
     if freshly_entered {
-        mgr.on_recovery_required_entered(emp_id, reason.as_deref());
+        mgr.on_recovery_required_entered(emp_id, reason.as_deref(), true);
     }
 }
 
@@ -521,6 +521,7 @@ pub(super) fn abort_pre_pump_shutdown(
             reason
                 .as_deref()
                 .or(Some("child process cleanup could not be verified")),
+            false,
         );
     }
     let _ = persist_shutdown_cancellation(mgr, emp_id, &pump_ctx.run_id, !cleanup_verified);
@@ -657,6 +658,7 @@ pub(super) fn abort_post_spawn_shutdown(
             None,
             None,
             reason.as_deref(),
+            false,
         );
     }
     if let Some(cancelled_run_id) = cancelled_run_id {

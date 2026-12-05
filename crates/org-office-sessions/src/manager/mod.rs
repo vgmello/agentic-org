@@ -757,7 +757,7 @@ impl SessionManager {
             }
         }
         for (employee_id, reason) in &report.newly_recovery_required {
-            self.on_recovery_required_entered(employee_id, Some(reason));
+            self.on_recovery_required_entered(employee_id, Some(reason), false);
         }
         *self
             .startup_recovery
@@ -807,9 +807,10 @@ impl SessionManager {
                     rec.active = false;
                     rec.recovery_required = true;
                     rec.recovery_reason = Some(reason.clone());
+                    rec.updated_at = rfc3339_now();
                 });
                 if freshly_entered {
-                    self.on_recovery_required_entered(employee_id, Some(&reason));
+                    self.on_recovery_required_entered(employee_id, Some(&reason), owner_cleared);
                 }
                 serde_json::json!({
                     "type": "restart_recovery_refused",

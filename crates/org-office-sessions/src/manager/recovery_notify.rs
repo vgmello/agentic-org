@@ -14,11 +14,13 @@ use org_proto::org::Position;
 use org_proto::sessions::SessionState;
 use org_proto::ApiError;
 
-use crate::credentials::rfc3339_now;
+use crate::credentials::{now_ms, rfc3339_now};
+use crate::pump::PumpCommand;
 use crate::redact::redact_text;
 use crate::redact::sanitize::sanitize_single_line_display;
+use crate::wake::{PendingWakeItem, PendingWakeQueueRecord, WakeKind};
 
-use super::SessionManager;
+use super::{set_waiting_messages_count, spawn_bg_worker, SessionManager};
 
 /// Callback invoked outside state locks whenever any agent enters or exits `recovery_required`.
 /// Carries the committed office-originated notification header when a fresh manager DM was sent.
@@ -64,6 +66,7 @@ impl SessionManager {
         session_id: Option<&str>,
         runtime_session_id: Option<&str>,
         reason: Option<&str>,
+        dispatch_wake: bool,
     ) {
         if let Ok(true) = self.store.persist_recovery_required_with_reason(
             employee_id,
@@ -72,15 +75,24 @@ impl SessionManager {
             runtime_session_id,
             reason,
         ) {
-            self.on_recovery_required_entered(employee_id, reason);
+            self.on_recovery_required_entered(employee_id, reason, dispatch_wake);
         }
     }
 
     /// Called strictly outside session/employee/store locks when `employee_id` freshly transitions
-    /// into `recovery_required` (`false -> true`). Fails safely: messaging errors are logged and
-    /// never abort recovery persistence.
-    pub(crate) fn on_recovery_required_entered(&self, employee_id: &str, reason: Option<&str>) {
-        let header = self.send_recovery_required_dm(employee_id, reason);
+    /// into `recovery_required` (`false -> true`). Fails safely: messaging and wake errors are
+    /// logged and never abort recovery persistence.
+    ///
+    /// Pass `dispatch_wake = false` during startup recovery or office shutdown so an agent manager
+    /// gets its durable `pending-wakes.v1.json` item without spawning prematurely before the
+    /// office socket is live (or while tearing down).
+    pub(crate) fn on_recovery_required_entered(
+        &self,
+        employee_id: &str,
+        reason: Option<&str>,
+        dispatch_wake: bool,
+    ) {
+        let header = self.send_recovery_required_dm(employee_id, reason, dispatch_wake);
         self.notify_recovery_changed(header);
     }
 
@@ -178,6 +190,7 @@ impl SessionManager {
         &self,
         employee_id: &str,
         reason: Option<&str>,
+        dispatch_wake: bool,
     ) -> Option<MessageHeader> {
         let emp = match self.office.load_employee(employee_id) {
             Ok(Some(emp)) => emp,
@@ -254,25 +267,19 @@ impl SessionManager {
         meta.insert("recovery_command".into(), serde_json::json!(recovery_cmd));
         let meta_bytes = serde_json::to_vec(&meta).map_or(0, |b| b.len() as u64);
 
+        let recipient_id = recipient.id.as_str().to_owned();
+        let recipient_is_agent = recipient.kind == EmployeeKind::Agent;
         let id = self.office.mint_id().as_str().to_owned();
         let priority = MessagePriority::High;
-        let content_hash = crate::sha256_hex(
-            format!(
-                "{}:{}:{}:{}",
-                recipient.id.as_str(),
-                KIND_INFO,
-                subject,
-                body
-            )
-            .as_bytes(),
-        );
+        let content_hash =
+            crate::sha256_hex(format!("{recipient_id}:{KIND_INFO}:{subject}:{body}").as_bytes());
         let header = MessageHeader {
             id: id.clone(),
             thread_id: id,
             reply_to: None,
             from_member_id: OFFICE_SENDER.into(),
             from_display_name: OFFICE_SENDER.into(),
-            to_member_id: recipient.id.as_str().to_owned(),
+            to_member_id: recipient_id.clone(),
             to_display_name: recipient.name,
             kind: KIND_INFO.into(),
             priority,
@@ -307,7 +314,19 @@ impl SessionManager {
             initial_state: MessageLifecycleState::Unread,
         };
         match self.office.mailbox_commit(input) {
-            Ok(Ok(committed)) if committed.inserted => Some(committed.stored.message.header),
+            Ok(Ok(committed)) if committed.inserted => {
+                let committed_msg = committed.stored.message;
+                if recipient_is_agent {
+                    self.enqueue_recovery_notice_wake(
+                        &recipient_id,
+                        &committed_msg.header.id,
+                        committed_msg.body,
+                        &secrets,
+                        dispatch_wake,
+                    );
+                }
+                Some(committed_msg.header)
+            }
             Ok(Ok(_)) => None,
             Ok(Err(api_err)) => {
                 log_notify_err(employee_id, &api_err.message);
@@ -317,6 +336,68 @@ impl SessionManager {
                 log_notify_err(employee_id, &err);
                 None
             }
+        }
+    }
+
+    /// Durably queues a `WakeKind::DirectMessage` wake for an agent manager/lead so idle agents
+    /// wake up (immediately on live transitions, or via `spawn_wake_retry_loop` after startup)
+    /// and busy warm managers receive `waiting_messages` + mid-turn delivery.
+    fn enqueue_recovery_notice_wake(
+        &self,
+        recipient_id: &str,
+        message_id: &str,
+        summary: String,
+        secrets: &[&str],
+        dispatch_wake: bool,
+    ) {
+        let item = PendingWakeItem {
+            item_id: format!("msg:{message_id}:{recipient_id}"),
+            kind: WakeKind::DirectMessage,
+            sender_id: OFFICE_SENDER.into(),
+            sender_name: OFFICE_SENDER.into(),
+            sender_handle: None,
+            sender_relation: Some("office_supervisor".into()),
+            sender_is_person: false,
+            conversation_id: None,
+            source_id: message_id.to_owned(),
+            summary,
+            enqueued_at_ms: now_ms(),
+            attachment_ids: Vec::new(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        };
+        {
+            let _lock = self.employee_locks.lock(recipient_id);
+            let mut queue = match self.store.read_pending_wakes(recipient_id) {
+                Ok(Some(q)) => q,
+                Ok(None) => PendingWakeQueueRecord::empty(recipient_id),
+                Err(err) => {
+                    log_notify_err(recipient_id, &err);
+                    return;
+                }
+            };
+            queue.push_dedup(item);
+            if let Err(err) = self.store.write_pending_wakes_redacted(&queue, secrets) {
+                log_notify_err(recipient_id, &err);
+                return;
+            }
+            set_waiting_messages_count(&self.waiting_messages, recipient_id, queue.items.len());
+        }
+        if !dispatch_wake {
+            return;
+        }
+        {
+            let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(handle) = reg.live.get(recipient_id).filter(|h| h.supports_mid_turn) {
+                let _ = handle.tx.send(PumpCommand::NotifyPendingWakes);
+            }
+        }
+        if let Some(mgr) = self.weak_self().and_then(|w| w.upgrade()) {
+            let target = recipient_id.to_owned();
+            spawn_bg_worker(&mgr, "org-recovery-wake", move |m| {
+                let _ = m.process_due_wakes_for(&target);
+            });
         }
     }
 

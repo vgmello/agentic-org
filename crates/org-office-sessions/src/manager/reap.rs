@@ -133,13 +133,17 @@ pub(crate) fn reap_live_handle(
                     .live
                     .insert(employee_id.to_owned(), handle);
                 if freshly_entered {
-                    mgr.on_recovery_required_entered(employee_id, view.last_error.as_deref());
+                    mgr.on_recovery_required_entered(employee_id, view.last_error.as_deref(), true);
                 }
                 return Err(ApiError::new(ErrorCode::Conflict, conflict_message));
             }
             ReapMode::ShutdownDrain => {
                 if freshly_entered {
-                    mgr.on_recovery_required_entered(employee_id, view.last_error.as_deref());
+                    mgr.on_recovery_required_entered(
+                        employee_id,
+                        view.last_error.as_deref(),
+                        false,
+                    );
                 }
                 return Ok(ReapedHandle {
                     view,

@@ -2,6 +2,7 @@
 //! recipient fallback resolution, redaction, and `recovery_required_sessions_for` (`T-A417` Slice 2).
 
 use std::io;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use org_office::rules::OrgCommand;
@@ -14,7 +15,7 @@ use org_proto::org::{
 use org_proto::{ErrorCode, Request};
 
 use super::{hire_agent_with_runtime, new_uuid_v7};
-use crate::credentials::rfc3339_now;
+use crate::credentials::{now_ms, rfc3339_now};
 use crate::manager::{SessionManager, SessionManagerConfig};
 use crate::recovery::{ActiveTurnRecord, ProcessExitOracle};
 use crate::wake::{PendingWakeItem, PendingWakeQueueRecord, WakeKind};
@@ -263,8 +264,11 @@ fn fresh_recovery_required_notifies_manager_once_and_deduplicates_restarts_and_r
         Some("sess-1"),
         None,
         Some("repeated persist"),
+        false,
     );
     assert_eq!(office_dms_for(&office, &manager).len(), 1);
+    // Person managers never get an agent pending-wake queue file.
+    assert!(mgr.store().read_pending_wakes(&manager).unwrap().is_none());
 
     // Clear recovery lock, then re-enter recovery_required with a secret/path in reason -> sends 1 fresh redacted DM.
     mgr.clear_stall_lock(&owner, &ada_id).unwrap();
@@ -279,6 +283,7 @@ fn fresh_recovery_required_notifies_manager_once_and_deduplicates_restarts_and_r
         Some("sess-2"),
         None,
         Some(&durable_leak),
+        false,
     );
     let mona_dms_after = office_dms_for(&office, &manager);
     assert_eq!(mona_dms_after.len(), 2);
@@ -390,6 +395,7 @@ fn recipient_fallback_resolves_team_lead_then_owner_and_skips_inactive_and_self(
         None,
         None,
         Some("absent manager fallback"),
+        false,
     );
     assert!(office_dms_for(&office, &inactive_mgr).is_empty());
     assert_eq!(office_dms_for(&office, &root_lead).len(), 1);
@@ -405,6 +411,7 @@ fn recipient_fallback_resolves_team_lead_then_owner_and_skips_inactive_and_self(
         None,
         None,
         Some("self-lead owner fallback"),
+        false,
     );
     assert!(office_dms_for(&office, &no_mgr_agent_id).is_empty());
     assert_eq!(office_dms_for(&office, &root_lead).len(), 1);
@@ -459,6 +466,7 @@ fn recovery_required_sessions_snapshot_enforces_owner_only_and_clears_after_clea
         Some("sess-9"),
         None,
         Some("failed with token sk-proj-topsecret987654321"),
+        false,
     );
     let stuck = mgr.recovery_required_sessions_for(&owner).unwrap();
     assert_eq!(stuck.len(), 1);
@@ -473,4 +481,231 @@ fn recovery_required_sessions_snapshot_enforces_owner_only_and_clears_after_clea
         .recovery_required_sessions_for(&owner)
         .unwrap()
         .is_empty());
+}
+
+struct AlwaysExitedOracle;
+impl ProcessExitOracle for AlwaysExitedOracle {
+    fn prove_exited(
+        &self,
+        _mark: &str,
+        _pid: Option<u32>,
+        _started_identity: Option<&str>,
+        _boot: Option<&str>,
+    ) -> io::Result<bool> {
+        Ok(true)
+    }
+}
+
+#[test]
+fn agent_manager_receives_dm_and_durable_wake_without_premature_startup_spawn() {
+    let _ = org_platform::process::harden_self();
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let root = office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let (lead_agent_id, _) = hire_agent_with_runtime(
+        &office,
+        &owner,
+        &root,
+        "anthropic",
+        "claude-code",
+        "ui-lead",
+        "claude-sonnet-4-6",
+    );
+    let (worker_id, _) = hire_agent_with_runtime(
+        &office,
+        &owner,
+        &root,
+        "anthropic",
+        "claude-code",
+        "ui-eng",
+        "claude-sonnet-4-6",
+    );
+    set_agent_reports_to(&office, &owner, &worker_id, Some(lead_agent_id.clone()));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mgr = Arc::new(SessionManager::new(
+        Arc::clone(&office),
+        SessionManagerConfig::production(tmp.path().join("office.sock")),
+    ));
+    SessionManager::attach_self(&mgr);
+
+    seed_active_turn(&mgr, &worker_id, false);
+    seed_pending_wakes(&mgr, &worker_id, 2);
+
+    // Startup recovery notifies the agent manager via DM + durable wake item without spawning prematurely.
+    let report = mgr.recover_on_startup_with(&AlwaysAliveOracle).unwrap();
+    assert_eq!(report.newly_recovery_required.len(), 1);
+
+    let dm_headers = office
+        .mailbox_list_headers(
+            Some(&lead_agent_id),
+            None,
+            Some(OFFICE_SENDER),
+            None,
+            false,
+            true,
+            None,
+            50,
+        )
+        .unwrap()
+        .headers;
+    assert_eq!(dm_headers.len(), 1, "agent manager must receive 1 DM");
+    let dm_id = dm_headers[0].id.clone();
+    let full = office.mailbox_get(&dm_id).unwrap().unwrap();
+    assert!(full.message.body.contains("@ui-eng"));
+    assert!(full
+        .message
+        .body
+        .contains("agentic-org agent clear-stall --member @ui-eng"));
+
+    // Durable wake item references the committed DM and updates waiting_messages.
+    let wakes = mgr
+        .store()
+        .read_pending_wakes(&lead_agent_id)
+        .unwrap()
+        .expect("agent manager must have persisted pending-wakes.v1.json");
+    assert_eq!(wakes.items.len(), 1);
+    let wake = &wakes.items[0];
+    assert_eq!(wake.kind, WakeKind::DirectMessage);
+    assert_eq!(wake.source_id, dm_id);
+    assert_eq!(wake.sender_id, OFFICE_SENDER);
+    assert_eq!(wake.sender_relation.as_deref(), Some("office_supervisor"));
+    assert!(wake.summary.contains("@ui-eng"));
+    assert!(wake
+        .summary
+        .contains("agentic-org agent clear-stall --member @ui-eng"));
+    assert_eq!(
+        mgr.waiting_messages_counter(&lead_agent_id)
+            .load(Ordering::Acquire),
+        1
+    );
+    // No premature session spawned during startup recovery.
+    assert!(
+        !mgr.registry
+            .lock()
+            .unwrap()
+            .live
+            .contains_key(&lead_agent_id),
+        "startup recovery must not spawn agent manager before socket is live"
+    );
+
+    // Second restart must not duplicate the DM or wake item.
+    let report2 = mgr.recover_on_startup_with(&AlwaysAliveOracle).unwrap();
+    assert!(report2.newly_recovery_required.is_empty());
+    assert_eq!(office_dms_for(&office, &lead_agent_id).len(), 1);
+    assert_eq!(
+        mgr.store()
+            .read_pending_wakes(&lead_agent_id)
+            .unwrap()
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn requeue_after_recovery_refusal_refreshes_updated_at_and_notifies_agent_manager() {
+    let _ = org_platform::process::harden_self();
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let root = office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let (lead_agent_id, _) = hire_agent_with_runtime(
+        &office,
+        &owner,
+        &root,
+        "anthropic",
+        "claude-code",
+        "lead-eng",
+        "claude-sonnet-4-6",
+    );
+    let (worker_id, _) = hire_agent_with_runtime(
+        &office,
+        &owner,
+        &root,
+        "anthropic",
+        "claude-code",
+        "worker-eng",
+        "claude-sonnet-4-6",
+    );
+    set_agent_reports_to(&office, &owner, &worker_id, Some(lead_agent_id.clone()));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mgr = Arc::new(SessionManager::new(
+        Arc::clone(&office),
+        SessionManagerConfig::production(tmp.path().join("office.sock")),
+    ));
+    SessionManager::attach_self(&mgr);
+
+    let stale_ts = "2020-01-01T00:00:00Z".to_owned();
+    let interrupted_wake = PendingWakeItem {
+        item_id: "dm-loop-1".into(),
+        kind: WakeKind::DirectMessage,
+        sender_id: owner.clone(),
+        sender_name: "Owner".into(),
+        sender_handle: Some("owner".into()),
+        sender_relation: Some("owner".into()),
+        sender_is_person: true,
+        conversation_id: None,
+        source_id: "dm-loop-1".into(),
+        summary: "fix bug".into(),
+        enqueued_at_ms: now_ms(),
+        attachment_ids: Vec::new(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
+    };
+    let mut queue = PendingWakeQueueRecord::empty(&worker_id);
+    queue.interrupted_item_ids = vec!["dm-loop-1".into()];
+    queue.interrupted_at_ms = Some(now_ms());
+    queue.updated_at = stale_ts.clone();
+    mgr.store().write_pending_wakes(&queue).unwrap();
+
+    mgr.store()
+        .write_active_turn(&ActiveTurnRecord {
+            version: 1,
+            employee_id: worker_id.clone(),
+            run_id: "run-loop".into(),
+            session_id: "sess-loop".into(),
+            runtime_session_id: None,
+            mark: "mark-loop".into(),
+            pid: Some(42_000),
+            pgid: None,
+            started_identity: None,
+            boot_identity: None,
+            objective: "work".into(),
+            attachment_ids: Vec::new(),
+            accepted_commands: Vec::new(),
+            resume_attempts: 0,
+            consecutive_stalls: 0,
+            stall_locked: false,
+            recovery_required: false,
+            recovery_reason: None,
+            wakes: vec![interrupted_wake],
+            active: false,
+            updated_at: stale_ts.clone(),
+        })
+        .unwrap();
+
+    // Proven exit triggers `requeue_after_recovery`, which detects the second restart interruption
+    // of `dm-loop-1`, flips `recovery_required = true`, refreshes `updated_at`, and notifies the manager.
+    mgr.recover_on_startup_with(&AlwaysExitedOracle).unwrap();
+    let persisted = mgr.store().read_active_turn(&worker_id).unwrap().unwrap();
+    assert!(persisted.recovery_required);
+    assert_ne!(
+        persisted.updated_at, stale_ts,
+        "requeue_after_recovery must refresh updated_at when entering recovery_required"
+    );
+    assert_eq!(office_dms_for(&office, &lead_agent_id).len(), 1);
+    assert_eq!(
+        mgr.store()
+            .read_pending_wakes(&lead_agent_id)
+            .unwrap()
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
 }
