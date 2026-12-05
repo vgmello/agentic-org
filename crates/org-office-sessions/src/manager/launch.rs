@@ -537,6 +537,8 @@ impl SessionManager {
             fallback_notice: _,
             auto_projection: _,
             auth_env,
+            materialized_credential,
+            vault_redaction_secrets,
             ctx,
             plan,
             session,
@@ -631,6 +633,7 @@ impl SessionManager {
         }
         binding_guard.disarm();
         drop(binding_guard);
+        let materialized_credential_cleanup = materialized_credential.map(|m| m.disarm());
 
         Ok(PreparedSessionLaunch {
             carryover: None,
@@ -664,6 +667,8 @@ impl SessionManager {
             attachments_root,
             tmpdir,
             binding_file,
+            materialized_credential_cleanup,
+            vault_redaction_secrets,
             preset_cfg,
             spec_hash,
             objective,

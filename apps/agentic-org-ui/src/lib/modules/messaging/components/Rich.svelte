@@ -1,12 +1,44 @@
 <script lang="ts">
+	import ImageIcon from '@lucide/svelte/icons/image';
+	import Paperclip from '@lucide/svelte/icons/paperclip';
 	import { resolve } from '$app/paths';
+	import {
+		buildAttachmentRefLookup,
+		type AttachmentRefTarget
+	} from '$lib/components/attachments/ref-tokens';
+	import type { AttachmentMeta } from '$lib/platform/http/attachments';
 	import { openPersonOnClick } from '$lib/platform/workspace/person-panel.svelte';
 	import { markdown, type Inline } from '../markdown';
 	import type { ChatMember } from '../rules';
 
-	/** A message's text, drawn from the safe Markdown tree: text nodes only, links for http(s), chips for item numbers. */
-	let { body, members = [] }: { body: string; members?: readonly ChatMember[] } = $props();
+	/**
+	 * A message's text, drawn from the safe Markdown tree: text nodes only, links for http(s),
+	 * work-item chips, `@member` links, `#channel` links, and interactive `[Image 1]`/`[File 1]` chips.
+	 */
+	let {
+		body,
+		members = [],
+		channels = [],
+		attachments = [],
+		activeAttachmentRef = null,
+		onselectchannel,
+		onAttachmentRefHover,
+		onOpenImageAttachment,
+		onDownloadFileAttachment
+	}: {
+		body: string;
+		members?: readonly ChatMember[];
+		channels?: readonly { id: string; name?: string }[];
+		attachments?: readonly AttachmentMeta[];
+		activeAttachmentRef?: string | null;
+		onselectchannel?: (id: string) => void;
+		onAttachmentRefHover?: (label: string | null) => void;
+		onOpenImageAttachment?: (imageIndex: number, opener: HTMLButtonElement) => void;
+		onDownloadFileAttachment?: (attachment: AttachmentMeta) => void;
+	} = $props();
+
 	const blocks = $derived(markdown(body));
+	const attLookup = $derived(buildAttachmentRefLookup(attachments));
 	const chipClass =
 		'rounded bg-surface-overlay px-1.5 py-0.5 font-mono text-xs font-semibold text-fg-bright';
 	const focusRing =
@@ -15,6 +47,24 @@
 		const h = handle.toLowerCase();
 		return members.find((m) => m.handle.toLowerCase() === h);
 	};
+	const channelOf = (name: string) => {
+		const n = name.toLowerCase();
+		return channels.find((c) => c.name?.toLowerCase() === n);
+	};
+
+	function handleChannelClick(event: MouseEvent, channelId: string) {
+		if (!onselectchannel) return;
+		if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+			return;
+		}
+		event.preventDefault();
+		onselectchannel(channelId);
+	}
+
+	function activateRef(target: AttachmentRefTarget, button: HTMLButtonElement) {
+		if (target.kind === 'image') onOpenImageAttachment?.(target.imageIndex, button);
+		else onDownloadFileAttachment?.(target.attachment);
+	}
 </script>
 
 {#snippet inl(items: Inline[])}
@@ -46,7 +96,40 @@
 				>{:else}<span
 					class="rounded bg-primary/20 px-1 font-medium text-brand-text-strong"
 					data-testid="mention">@{i.handle}</span
-				>{/if}{/if}
+				>{/if}{:else if i.t === 'channel'}{@const chan = channelOf(i.name)}{#if chan}<a
+					href={resolve(`/chat?c=${encodeURIComponent(chan.id)}` as '/chat')}
+					data-testid="channel-link"
+					data-channel-id={chan.id}
+					onclick={(event) => handleChannelClick(event, chan.id)}
+					class="rounded bg-primary/15 px-1 font-medium text-brand-text-strong hover:underline {focusRing}"
+					>#{chan.name}</a
+				>{:else}#{i.name}{/if}{:else if i.t === 'att_ref'}{@const target = attLookup.get(
+				i.label
+			)}{#if target}<button
+					type="button"
+					class="chat-ref-chip inline-flex cursor-pointer items-center gap-1 rounded px-1.5 text-[0.92em]/snug font-semibold whitespace-nowrap align-baseline transition-colors motion-reduce:transition-none {focusRing} {activeAttachmentRef ===
+					i.label
+						? 'is-ref-hit'
+						: ''}"
+					data-testid="attachment-ref-chip"
+					data-ref={i.label}
+					data-ref-kind={target.kind}
+					aria-label={target.kind === 'image'
+						? `${i.label}: ${target.attachment.title || target.attachment.filename}. Open image`
+						: `${i.label}: ${target.attachment.title || target.attachment.filename}. Download file`}
+					onpointerenter={() => onAttachmentRefHover?.(i.label)}
+					onpointerleave={() => onAttachmentRefHover?.(null)}
+					onfocus={() => onAttachmentRefHover?.(i.label)}
+					onblur={() => onAttachmentRefHover?.(null)}
+					onclick={(event) => activateRef(target, event.currentTarget)}
+				>
+					{#if target.kind === 'image'}
+						<ImageIcon class="size-3.5 shrink-0" aria-hidden="true" />
+					{:else}
+						<Paperclip class="size-3.5 shrink-0" aria-hidden="true" />
+					{/if}
+					<span>{i.label}</span>
+				</button>{:else}[{i.label}]{/if}{/if}
 	{/each}
 {/snippet}
 
@@ -89,3 +172,16 @@
 		{/if}
 	{/each}
 </div>
+
+<style>
+	.chat-ref-chip {
+		color: var(--tone-accent-ink);
+		background: var(--tone-accent-bg);
+		box-shadow: inset 0 0 0 1px transparent;
+	}
+	.chat-ref-chip:hover,
+	.chat-ref-chip.is-ref-hit {
+		box-shadow: inset 0 0 0 1px var(--tone-accent-ring);
+		background: color-mix(in srgb, var(--tone-accent-bg) 75%, var(--tone-accent-ring) 25%);
+	}
+</style>

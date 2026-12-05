@@ -14,10 +14,11 @@
 //!   organization, so membership, not that list, decides a DM). Acting for nobody (a wake),
 //!   she sees channels only, never a DM.
 //! - **One conversation or message** ([`admit`]): marking read, muting, withdrawing an ask and
-//!   triaging a message act only on a conversation the caller sees by the same rule. Where a
-//!   reply, answer or reaction may go is the partition's rule ([`super::enforce_reply_target`]). `dm.open` needs a caller named among its participants,
-//!   checked before it runs so a refused call opens or reopens nothing, and answers only a DM
-//!   the caller is in.
+//!   triaging a message act only on a conversation the caller sees by the same rule, and so do
+//!   replies, answers and reactions whenever she acts for a person or from `tess:wake` (alongside
+//!   the partition rule [`super::enforce_reply_target`]). `dm.open` needs a caller named among
+//!   its participants, checked before it runs so a refused call opens or reopens nothing, and
+//!   answers only a DM the caller is in.
 //! - **Sends and asks** ([`sends`], `TASK-240`): a message or ask goes only to a conversation
 //!   the caller sees or to the caller themself, and carries staged files only for the owner.
 //! - **Files of messages, asks and answers** ([`files`], `TASK-240`): read, listed, edited or
@@ -35,17 +36,17 @@ pub(crate) use files::check_delegated_attachment;
 
 use std::cell::OnceCell;
 
-use org_proto::ask::MsgWithdraw;
+use org_proto::ask::{ChatAnswer, MsgWithdraw};
 use org_proto::chat::{
     ChatChannelSummarize, ChatConversations, ChatInbox, ChatMarkRead, ChatMessages, ChatMute,
-    ConversationKind, ConversationSummary, DmOpen, MsgAccept,
+    ChatReact, ConversationKind, ConversationSummary, DmOpen, MsgAccept,
 };
 use org_proto::hiring::{
     HrHire, HrHireConfirm, HrHireDraft, HrHireInspect, HrHireList, HrHireWithdraw,
 };
 use org_proto::msg::{
-    MessageHeader, MsgDefer, MsgDone, MsgGet, MsgHumanNeedsYou, MsgInbox, MsgList, MsgThreads,
-    MsgUnsnooze,
+    MessageHeader, MsgDefer, MsgDone, MsgGet, MsgHumanNeedsYou, MsgInbox, MsgList, MsgReply,
+    MsgThreads, MsgUnsnooze,
 };
 use org_proto::{ApiError, Call, ErrorCode, Outcome, Request, Response};
 
@@ -158,6 +159,12 @@ fn admit_conversation(
 ) -> Result<(), Response> {
     let in_view = |conversation: &str| view.conversation(conversation);
     let on_message = |message: &str| view.message(message);
+    // An agent's `tess:dm:<id>` partition acts for nobody (`caller_id == None`), so its DM asks
+    // are gated by `enforce_reply_target` rather than the channels-only `view` for wakes. When
+    // acting for a person (`caller_id.is_some()`), or from `tess:wake`, replies, answers and
+    // reactions also require that the conversation is still visible to the caller (or a channel
+    // for a wake).
+    let check_reply_scope = delegation.caller_id.is_some() || delegation.dm_sender_id.is_none();
     match request.method.as_str() {
         // She opens or resumes a DM only for a caller who will be in it, checked before it
         // runs, and shows only one they are in ([`narrow`]).
@@ -167,6 +174,15 @@ fn admit_conversation(
         }
         ChatMute::METHOD => {
             params::<ChatMute>(request).map_or(Ok(()), |p| in_view(&p.conversation_id))
+        }
+        ChatReact::METHOD if check_reply_scope => {
+            params::<ChatReact>(request).map_or(Ok(()), |p| on_message(&p.message_id))
+        }
+        ChatAnswer::METHOD if check_reply_scope => {
+            params::<ChatAnswer>(request).map_or(Ok(()), |p| on_message(&p.ask_id))
+        }
+        MsgReply::METHOD if check_reply_scope => {
+            params::<MsgReply>(request).map_or(Ok(()), |p| on_message(&p.to_id))
         }
         MsgWithdraw::METHOD => {
             params::<MsgWithdraw>(request).map_or(Ok(()), |p| on_message(&p.ask_id))

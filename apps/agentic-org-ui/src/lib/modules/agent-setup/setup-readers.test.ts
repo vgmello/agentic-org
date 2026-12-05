@@ -15,15 +15,56 @@ const bindingRow = {
 };
 
 describe('setup readers', () => {
-	it('reads connections and drops rows without an id', async () => {
+	it('reads connections with full ProviderConnectionView fields, deduplicates ids, and supports include_archived', async () => {
+		const ctrl = new AbortController();
 		const r = readers({
 			result: {
-				connections: [{ id: 'conn-1', name: 'Claude', runtime_driver: 'claude' }, { name: 'x' }]
+				connections: [
+					{
+						id: 'conn-1',
+						revision: 3,
+						key: 'claude-team',
+						name: 'Claude',
+						provider_type: 'anthropic',
+						auth_mode: 'subscription_cli',
+						subscription_identity: 'team@acme.test',
+						runtime_driver: 'claude',
+						endpoint_url: 'https://api.anthropic.com',
+						enabled: true,
+						archived: false,
+						max_concurrent_turns: 8,
+						created_at: '2026-12-01T00:00:00Z',
+						updated_at: '2026-12-02T00:00:00Z'
+					},
+					{ id: 'conn-1', name: 'Duplicate', runtime_driver: 'claude' },
+					{ name: 'x' }
+				]
 			}
 		});
 		const out = await r.readConnections('org-1');
-		expect(out).toEqual([{ id: 'conn-1', name: 'Claude', runtimeDriver: 'claude', enabled: true }]);
+		expect(out).toEqual([
+			{
+				id: 'conn-1',
+				revision: 3,
+				key: 'claude-team',
+				name: 'Claude',
+				providerType: 'anthropic',
+				authMode: 'subscription_cli',
+				subscriptionIdentity: 'team@acme.test',
+				runtimeDriver: 'claude',
+				endpointUrl: 'https://api.anthropic.com',
+				enabled: true,
+				archived: false,
+				maxConcurrentTurns: 8,
+				createdAt: '2026-12-01T00:00:00Z',
+				updatedAt: '2026-12-02T00:00:00Z'
+			}
+		]);
 		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/provider-connections`);
+
+		await r.readConnections('org-1', { includeArchived: true, signal: ctrl.signal });
+		expect(r.read.mock.calls[1][0]).toBe(`${ORG}/provider-connections?include_archived=true`);
+		expect(r.read.mock.calls[1][1]).toBe(ctrl.signal);
 	});
 
 	it('reads profiles and rejects with the structured code on a refusal', async () => {

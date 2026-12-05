@@ -144,7 +144,7 @@ pub struct SessionManagerConfig {
     pub suspend_grace: Duration,
     pub mid_turn_limits: MidTurnLimits,
     pub runtimes: RuntimeRegistry,
-    pub enrollment_driver: Arc<dyn EnrollmentDriver>,
+    pub enrollment_driver: Option<Arc<dyn EnrollmentDriver>>,
     pub subscription_usage_collector: Arc<dyn SubscriptionUsageCollector>,
     pub hq_permits: Option<Arc<dyn crate::router::HqPermitCoordinator>>,
     /// The live `agent-os` command table builder for standing instructions; `with_runtimes` takes
@@ -179,7 +179,7 @@ impl SessionManagerConfig {
             suspend_grace: DEFAULT_SUSPEND_GRACE,
             mid_turn_limits: MidTurnLimits::default(),
             runtimes,
-            enrollment_driver: Arc::new(CliEnrollmentDriver),
+            enrollment_driver: None,
             subscription_usage_collector: Arc::new(ProviderSubscriptionUsageCollector::production()),
             hq_permits: None,
             command_catalogue: crate::instructions::installed_command_catalogue(),
@@ -366,6 +366,8 @@ struct PlannedSessionLaunch {
     fallback_notice: Option<String>,
     auto_projection: Option<affinity::AutoProjectionRequest>,
     auth_env: Vec<(OsString, OsString)>,
+    materialized_credential: Option<crate::host_auth::MaterializedCredential>,
+    vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     ctx: LaunchContext,
     plan: org_agent_runtime::LaunchPlan,
     session: Box<dyn org_agent_runtime::Session>,
@@ -407,6 +409,8 @@ struct PreparedSessionLaunch {
     attachments_root: PathBuf,
     tmpdir: PathBuf,
     binding_file: PathBuf,
+    materialized_credential_cleanup: Option<crate::host_auth::MaterializedCredentialCleanup>,
+    vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     preset_cfg: PresetConfig,
     spec_hash: String,
     objective: String,
@@ -528,12 +532,11 @@ impl SessionManager {
             .join("offices")
             .join(&info.office_id)
             .join("enroll-tmp");
-        let enrollment = EnrollmentManager::with_timeout(
-            vault,
-            enroll_tmp,
-            Arc::clone(&config.enrollment_driver),
-            config.enrollment_timeout,
-        );
+        let driver = config.enrollment_driver.clone().unwrap_or_else(|| {
+            Arc::new(CliEnrollmentDriver::with_runtimes(config.runtimes.clone()))
+        });
+        let enrollment =
+            EnrollmentManager::with_timeout(vault, enroll_tmp, driver, config.enrollment_timeout);
         let attachment_resolver = config.attachment_resolver.clone().unwrap_or_else(|| {
             Arc::new(
                 crate::turn_attachments_adapter::LocalOfficeAttachmentResolver::new(Arc::clone(

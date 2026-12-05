@@ -198,6 +198,26 @@ fn real_process_fake_cli_runs_native_agy_and_codex_adapters_end_to_end() {
         bin_dir.path(),
         "agy",
         r#"#!/bin/sh
+if [ "$1" = "acp" ] && [ "$2" = "--login" ]; then
+  gemini_dir=""
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--gemini-dir" ]; then
+      gemini_dir="$2"
+      shift 2
+      continue
+    fi
+    shift
+  done
+  echo "Open this link in a browser to log in with Google:"
+  echo ""
+  echo "  https://accounts.google.com/o/oauth2/auth?client_id=test&state=live"
+  echo ""
+  echo "Then paste the authorization code:"
+  read -r code
+  mkdir -p "$gemini_dir/antigravity-cli"
+  printf '%s' "$code" > "$gemini_dir/antigravity-cli/antigravity-oauth-token"
+  exit 0
+fi
 read init_line
 echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"antigravity","version":"1.5.17"}}}'
 read open_line
@@ -477,7 +497,7 @@ echo '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn","usage":{{"inp
     // Enroll API key credential for the agent's connection so start_session reaches build_instructions.
     let enrolled = manager
         .enrollment()
-        .start(&owner_id, &conn_id, "agy")
+        .start(&owner_id, &conn_id, "gemini")
         .unwrap();
     manager
         .enrollment()
@@ -629,7 +649,7 @@ echo '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn","usage":{{"inp
 
     let enrolled = manager
         .enrollment()
-        .start(&owner_id, &conn_id, "agy")
+        .start(&owner_id, &conn_id, "gemini")
         .unwrap();
     manager
         .enrollment()
@@ -817,4 +837,278 @@ fn unconfigured_agent_transcript_redacts_raw_vault_secrets() {
     let text = serde_json::to_string(&tx).unwrap();
     assert!(text.contains("token"), "{text}");
     assert!(!text.contains(raw_secret), "{text}");
+}
+
+#[test]
+fn agy_subscription_cli_pty_enrollment_materializes_vault_token_runs_session_redacts_and_cleans_up()
+{
+    let _ = org_platform::process::harden_self();
+    let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
+    let owner_id = office.owner_member_id().to_owned();
+    let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let conn_req = Request::new::<ProviderConnectionCreate>(
+        1,
+        &ProviderConnectionCreateParams {
+            command_id: new_uuid_v7(),
+            key: "agy-sub-vault".into(),
+            name: "Agy Subscription Vault".into(),
+            provider_type: "google".into(),
+            auth_mode: "subscription_cli".into(),
+            subscription_identity: Some("agy-user@example.com".into()),
+            runtime_driver: "agy".into(),
+            endpoint_url: None,
+            max_concurrent_turns: 2,
+        },
+    )
+    .unwrap();
+    let created = office
+        .dispatch_hiring_rpc(Some(&owner_id), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap();
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
+    office
+        .provider_binding_set(
+            &owner_id,
+            org_proto::providers::ProviderBindingSetParams {
+                operation_id: new_uuid_v7(),
+                connection_id: conn_id.clone(),
+                expected_revision: None,
+                auth_context_ref: "vault://agy-sub-vault".into(),
+                runtime_binary_path: None,
+                account_identity_ref: Some("agy-user@example.com".into()),
+            },
+        )
+        .unwrap()
+        .unwrap();
+    office
+        .provider_connection_refresh(
+            &owner_id,
+            org_proto::providers::ProviderConnectionRefreshParams {
+                connection_id: conn_id.clone(),
+                driver_version: Some("1.5.17".into()),
+                auth_signed_in: Some(true),
+                observed_subscription_identity: Some("agy-user@example.com".into()),
+                operator_attested_subscription: true,
+                models: vec![org_proto::providers::DiscoveredModelInput {
+                    model_id: "gemini-4-neon-high".into(),
+                    driver_model_id: "gemini-4-neon-high".into(),
+                    entitlement: org_proto::providers::DiscoveredModelEntitlement::Confirmed,
+                    capabilities_json: "{}".into(),
+                }],
+                issue_code: None,
+                ttl_seconds: Some(300),
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+    let agent_id = new_uuid_v7();
+    let hire_req = Request::new::<HrHire>(
+        2,
+        &HrHireParams {
+            command_id: new_uuid_v7(),
+            request_id: new_uuid_v7(),
+            employee_id: agent_id.clone(),
+            home_team_id: root_team_id,
+            role_id: None,
+            proposal: HireProposalWire {
+                name: "Agy Vault Bot".into(),
+                handle: "agy-vault-bot".into(),
+                title_in_team: Some("Engineer".into()),
+                reports_to_employee_id: Some(owner_id.clone()),
+                model_profile_id: Some(prof_id),
+                model_id: Some("gemini-4-neon-high".into()),
+                permission_preset: Some("workspace_edits".into()),
+                ..HireProposalWire::default()
+            },
+            reason: "Agy subscription vault end-to-end test".into(),
+        },
+    )
+    .unwrap();
+    office
+        .dispatch_hiring_rpc(Some(&owner_id), &hire_req)
+        .unwrap()
+        .into_result::<HrHire>()
+        .unwrap();
+
+    let bin_dir = tempfile::tempdir().unwrap();
+    let vault_access_token = "ya29.e2e-agy-vault-access-secret-998877";
+    let vault_refresh_token = "1//0g-e2e-agy-vault-refresh-secret-665544";
+    let launch_probe = bin_dir.path().join("agy-launch-probe.txt");
+    let fake_agy = write_fake_cli(
+        bin_dir.path(),
+        "agy",
+        &format!(
+            r#"#!/bin/sh
+gemini_dir=""
+is_login="0"
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--gemini-dir" ]; then
+    gemini_dir="$arg"
+    prev=""
+    continue
+  fi
+  if [ "$arg" = "--login" ]; then
+    is_login="1"
+  fi
+  if [ "$arg" = "--gemini-dir" ]; then
+    prev="--gemini-dir"
+  fi
+done
+if [ "$is_login" = "1" ]; then
+  if [ ! -t 0 ]; then
+    echo "not a tty" >&2
+    exit 9
+  fi
+  echo "Open this link in a browser to log in with Google:"
+  echo ""
+  echo "  https://accounts.google.com/o/oauth2/auth?client_id=agy-e2e&state=s42"
+  echo ""
+  echo "Then paste the authorization code:"
+  read -r code
+  mkdir -p "$gemini_dir/antigravity-cli"
+  printf '{{"access_token":"{at}","refresh_token":"{rt}","code":"%s"}}' "$code" > "$gemini_dir/antigravity-cli/antigravity-oauth-token"
+  exit 0
+fi
+tok_file="$gemini_dir/antigravity-cli/antigravity-oauth-token"
+tok_safe="$(tr '"' "'" < "$tok_file" 2>/dev/null || echo MISSING)"
+printf 'auto=%s\nlegacy_auto=%s\nlegacy_tok=%s\ncfg=%s\ngdir=%s\nhas_tok=%s\n' \
+  "$AGY_CLI_DISABLE_AUTO_UPDATE" "$AGY_DISABLE_AUTOUPDATE" "$AGY_AUTH_TOKEN" \
+  "$AGY_CONFIG_DIR" "$gemini_dir" "$(test -f "$tok_file" && echo yes || echo no)" > "{probe}"
+read init_line
+echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"antigravity","version":"1.5.17"}}}}}}'
+read open_line
+echo '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"agy-vault-1","models":{{"currentModelId":"gemini-4-neon-high"}},"modes":{{"currentModeId":"default"}}}}}}'
+read prompt_line
+printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"agy-vault-1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Vault auth ok at={at} rt={rt} file=%s"}}}}}}}}\n' "$tok_safe"
+echo '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn","usage":{{"inputTokens":15,"outputTokens":8}}}}}}'
+"#,
+            at = vault_access_token,
+            rt = vault_refresh_token,
+            probe = launch_probe.display(),
+        ),
+    );
+
+    let mut registry = RuntimeRegistry::production();
+    registry.register(
+        Arc::new(org_agent_runtime_acp::AgyRuntime::new()),
+        Some(fake_agy),
+    );
+    let sock_dir = tempfile::tempdir().unwrap();
+    let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
+    cfg.runtimes = registry;
+    cfg.helper_dir = Some(bin_dir.path().to_path_buf());
+    let manager =
+        SessionManager::with_sandbox_runner(Arc::clone(&office), cfg, Arc::new(FakeCliSandbox));
+
+    // 1. Enroll via the real RPC/PTY flow (`provider.enrollment_start` -> `submit`).
+    let start_req = Request::new::<ProviderEnrollmentStart>(
+        10,
+        &ProviderEnrollmentStartParams {
+            command_id: new_uuid_v7(),
+            connection_id: conn_id.clone(),
+            provider: None,
+        },
+    )
+    .unwrap();
+    let started = manager
+        .dispatch_rpc(Some(&owner_id), &start_req)
+        .unwrap()
+        .into_result::<ProviderEnrollmentStart>()
+        .unwrap();
+    assert_eq!(started.state, EnrollmentState::AwaitingCode);
+    assert_eq!(
+        started.auth_url.as_deref(),
+        Some("https://accounts.google.com/o/oauth2/auth?client_id=agy-e2e&state=s42")
+    );
+
+    let submit_req = Request::new::<org_proto::sessions::ProviderEnrollmentSubmit>(
+        11,
+        &org_proto::sessions::ProviderEnrollmentSubmitParams {
+            command_id: new_uuid_v7(),
+            connection_id: conn_id.clone(),
+            login_id: started.login_id.clone(),
+            code: "4/0A-e2e-oauth-code".into(),
+        },
+    )
+    .unwrap();
+    let done = manager
+        .dispatch_rpc(Some(&owner_id), &submit_req)
+        .unwrap()
+        .into_result::<org_proto::sessions::ProviderEnrollmentSubmit>()
+        .unwrap();
+    assert_eq!(done.state, EnrollmentState::Completed);
+
+    // 2. Launch the Agy agent session on that vault credential.
+    manager
+        .start_session(
+            &owner_id,
+            &MemberSessionStartParams {
+                command_id: new_uuid_v7(),
+                employee_id: agent_id.clone(),
+                instruction: Some("Verify vault auth".into()),
+                workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
+            },
+        )
+        .expect("agy subscription session started");
+
+    let reply = wait_for_reply(&manager, &owner_id, &agent_id);
+    assert!(reply.contains("Vault auth ok"), "unexpected reply: {reply}");
+    assert!(
+        reply.contains("[REDACTED]"),
+        "expected vault secret redaction: {reply}"
+    );
+    assert!(
+        !reply.contains(vault_access_token),
+        "access token leaked in reply: {reply}"
+    );
+    assert!(
+        !reply.contains(vault_refresh_token),
+        "refresh token leaked in reply: {reply}"
+    );
+    let history_raw = fs::read_to_string(manager.store().history_path(&agent_id).unwrap()).unwrap();
+    assert!(
+        history_raw.contains("Vault auth ok") && history_raw.contains("[REDACTED]"),
+        "expected redacted history entry: {history_raw}"
+    );
+    assert!(
+        !history_raw.contains(vault_access_token) && !history_raw.contains(vault_refresh_token),
+        "vault tokens leaked in history.jsonl: {history_raw}"
+    );
+
+    // 3. Verify launch env and materialized config dir.
+    let probe_text = fs::read_to_string(&launch_probe).unwrap();
+    assert!(probe_text.contains("auto=1\n"), "{probe_text}");
+    assert!(probe_text.contains("legacy_auto=\n"), "{probe_text}");
+    assert!(probe_text.contains("legacy_tok=\n"), "{probe_text}");
+    assert!(probe_text.contains("has_tok=yes\n"), "{probe_text}");
+    let gdir = probe_text
+        .lines()
+        .find_map(|l| l.strip_prefix("gdir="))
+        .expect("gdir recorded");
+    let cfg_dir = probe_text
+        .lines()
+        .find_map(|l| l.strip_prefix("cfg="))
+        .expect("cfg recorded");
+    assert_eq!(cfg_dir, gdir);
+    assert!(
+        gdir.contains(&agent_id) && gdir.ends_with("/runtime/gemini"),
+        "expected per-agent isolated gemini dir, got: {gdir}"
+    );
+
+    // 4. Stopping the session removes the materialized token file from disk.
+    let _ = manager.stop_session(&agent_id, "done");
+    let materialized_tok = Path::new(gdir).join("antigravity-cli/antigravity-oauth-token");
+    assert!(
+        !materialized_tok.exists(),
+        "materialized token file must be unlinked after session exit"
+    );
 }

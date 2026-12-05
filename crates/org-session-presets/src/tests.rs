@@ -152,3 +152,134 @@ fn operator_shell_accepts_literal_quoted_arguments_and_denies_other_commands() {
         ));
     }
 }
+
+#[test]
+fn task349_fixed_git_path_dirs_are_write_denied_and_refused_as_writable_roots_on_macos_and_linux() {
+    use org_platform::confinement::{
+        fixed_git_path_dirs, LINUX_FIXED_GIT_PATH_DIRS, MACOS_FIXED_GIT_PATH_DIRS,
+    };
+
+    let ws = SpecPath::try_from("/tmp/preset-ws-task349").unwrap();
+
+    // 1. Both macOS (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`) and Linux
+    //    (`/usr/local/bin`, `/usr/bin`, `/bin`) fixed git PATH sets produce write-only denies
+    //    that block Edit/FileChange in the approval bridge while keeping reads allowed.
+    for (os_label, dirs) in [
+        ("macos", MACOS_FIXED_GIT_PATH_DIRS),
+        ("linux", LINUX_FIXED_GIT_PATH_DIRS),
+    ] {
+        let mut cfg = build_session_policy(
+            PermissionPreset::AutonomousSandboxed,
+            true,
+            &ws,
+            None,
+            &[],
+            1,
+        )
+        .unwrap();
+        crate::append_fixed_git_path_write_denies(
+            &mut cfg.policy.deny,
+            &mut cfg.sandbox.deny_write,
+            dirs,
+        );
+        for &dir in dirs {
+            let glob = format!("{dir}/**");
+            assert!(
+                cfg.sandbox.deny_write.iter().any(|p| p.as_str() == dir),
+                "{os_label}: sandbox.deny_write missing exact `{dir}`"
+            );
+            assert!(
+                cfg.sandbox.deny_write.iter().any(|p| p.as_str() == glob),
+                "{os_label}: sandbox.deny_write missing glob `{glob}`"
+            );
+            assert!(
+                !cfg.sandbox
+                    .deny_read
+                    .iter()
+                    .any(|p| p.as_str() == dir || p.as_str() == glob),
+                "{os_label}: fixed git PATH dir `{dir}` must remain readable/executable"
+            );
+
+            for target in [format!("{dir}/git"), format!("{dir}/ssh")] {
+                let mut edit_req = ApprovalRequest::new(
+                    ApprovalId::new("edit-fixed-git"),
+                    ApprovalKind::FileChange,
+                    Escalation::None,
+                    "Edit",
+                    json!({ "file_path": target }),
+                );
+                edit_req.capability = Some(ToolCapability::Edit);
+                assert!(
+                    matches!(
+                        decide_escalation_with_roots(
+                            &edit_req,
+                            &cfg.policy,
+                            cfg.preset,
+                            None,
+                            None
+                        ),
+                        EscalationDisposition::AutoDeny { .. }
+                    ),
+                    "{os_label}: write to `{target}` must be AutoDeny even with writable_roots=None"
+                );
+            }
+
+            let mut read_req = ApprovalRequest::new(
+                ApprovalId::new("read-fixed-git"),
+                ApprovalKind::Other,
+                Escalation::None,
+                "Read",
+                json!({ "file_path": format!("{dir}/git") }),
+            );
+            read_req.capability = Some(ToolCapability::Read);
+            assert_eq!(
+                decide_escalation_with_roots(&read_req, &cfg.policy, cfg.preset, None, None),
+                EscalationDisposition::AllowByPolicy,
+                "{os_label}: read of `{dir}/git` must stay allowed"
+            );
+        }
+    }
+
+    // 2. Fail closed if workspace or an extra worktree writable root overlaps any fixed git dir.
+    for bad_ws in fixed_git_path_dirs().iter().copied().chain(["/", "/usr"]) {
+        let bad_spec = SpecPath::try_from(bad_ws).unwrap();
+        assert!(
+            matches!(
+                build_session_policy(
+                    PermissionPreset::AutonomousSandboxed,
+                    true,
+                    &bad_spec,
+                    None,
+                    &[],
+                    1,
+                ),
+                Err(crate::PresetError::InvalidPath(_))
+            ),
+            "workspace `{bad_ws}` overlapping fixed git PATH must fail closed"
+        );
+    }
+
+    let mut cfg = build_session_policy(
+        PermissionPreset::AutonomousSandboxed,
+        true,
+        &ws,
+        None,
+        &[],
+        1,
+    )
+    .unwrap();
+    let bad_roots: Vec<SpecPath> = fixed_git_path_dirs()
+        .iter()
+        .copied()
+        .chain(["/usr"])
+        .map(|p| SpecPath::try_from(p).unwrap())
+        .collect();
+    crate::apply_worktree_sandbox_rules(&mut cfg, &bad_roots, &[]);
+    for bad in &bad_roots {
+        assert!(
+            !cfg.sandbox.writable_roots.contains(bad),
+            "apply_worktree_sandbox_rules must never grant `{}` writable",
+            bad.as_str()
+        );
+    }
+}

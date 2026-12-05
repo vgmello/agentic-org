@@ -29,15 +29,21 @@
 		state: loadState,
 		connections,
 		mayCreate,
+		includeArchived = false,
 		onadd,
-		onretry
+		onretry,
+		onselect,
+		ontogglearchived
 	}: {
 		state: AgentSetupState;
 		connections: readonly ConnectionDisplay[];
-		/** The server allows only the organization owner to create connections. */
+		/** The server allows only the organization owner to create and manage connections. */
 		mayCreate: boolean;
+		includeArchived?: boolean;
 		onadd: () => void;
 		onretry: () => void;
+		onselect?: (connection: ConnectionDisplay) => void;
+		ontogglearchived?: (includeArchived: boolean) => void;
 	} = $props();
 
 	const rows = $derived(sortConnections(connections));
@@ -66,6 +72,24 @@
 	showSearch={false}
 />
 
+{#if ontogglearchived}
+	<div
+		class="flex items-center justify-end border-b border-line-subtle px-[min(1rem,16px)] py-2 min-[640px]:px-6 min-[1024px]:px-8"
+	>
+		<label
+			class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-fg-secondary min-[640px]:min-h-9"
+		>
+			<input
+				type="checkbox"
+				class="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+				checked={includeArchived}
+				onchange={(e) => ontogglearchived(e.currentTarget.checked)}
+			/>
+			<span>Show archived</span>
+		</label>
+	</div>
+{/if}
+
 {#if failure}
 	<!-- Stays mounted while Retry reloads, so focus stays on the Retry button. -->
 	<ErrorState
@@ -93,27 +117,46 @@
 		{#each rows as connection (connection.id)}
 			{@const status = overallStatus(connection.offices)}
 			<li
-				class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-4"
+				class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-4"
 				data-connection={connection.id}
+				data-archived={connection.archived ? 'true' : undefined}
 			>
-				<div class="min-w-0">
-					<p class="text-sm/6 font-semibold text-fg [overflow-wrap:anywhere]">
-						{connection.displayName}{#if !connection.enabled}<span
-								class="font-normal text-fg-muted"
-							>
-								(disabled)</span
-							>{/if}
-					</p>
+				<div class="min-w-0 flex-1">
+					<div class="flex flex-wrap items-center gap-2">
+						<p class="text-sm/6 font-semibold text-fg [overflow-wrap:anywhere]">
+							{connection.displayName}
+						</p>
+						{#if connection.archived}
+							<StatusPill label="Archived" class={tone.neutral} data-connection-state="archived" />
+						{:else if !connection.enabled}
+							<StatusPill label="Disabled" class={tone.owner} data-connection-state="disabled" />
+						{/if}
+					</div>
 					<p class="text-xs/5 text-fg-muted [overflow-wrap:anywhere]">
 						{providerLabel(connection.provider)} · {modelsText(connection.discoveredModelCount)} ·
-						{officesText(connection.offices)}
+						{officesText(connection.offices)} ·
+						<span class="font-mono">{connection.slug}</span>
 					</p>
 				</div>
-				<StatusPill
-					label={readinessWord(status)}
-					class={TONE[readinessTone(status)]}
-					data-readiness={status ?? 'unreported'}
-				/>
+				<div class="flex flex-wrap items-center gap-2.5">
+					<StatusPill
+						label={readinessWord(status)}
+						class={TONE[readinessTone(status)]}
+						data-readiness={status ?? 'unreported'}
+					/>
+					{#if onselect}
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							class="min-h-9 [@media(pointer:coarse)]:min-h-11 {mobileButton}"
+							aria-label="{mayCreate ? 'Edit' : 'View'} {connection.displayName}"
+							onclick={() => onselect(connection)}
+						>
+							{mayCreate ? 'Edit' : 'View'}
+						</Button>
+					{/if}
+				</div>
 			</li>
 		{/each}
 	</ul>

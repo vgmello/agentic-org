@@ -23,6 +23,8 @@
 			>{#if part.host}{' (opens ' + part.host + ')'}{/if}
 		{:else if part.t === 'chip'}{@render leaf(part.ref)}
 		{:else if part.t === 'mention'}{@render leaf('@' + part.handle)}
+		{:else if part.t === 'channel'}{@render leaf('#' + part.name)}
+		{:else if part.t === 'att_ref'}{@render leaf('[' + part.label + ']')}
 		{:else}{@render leaf(part.text)}{/if}
 	{/each}
 {/snippet}

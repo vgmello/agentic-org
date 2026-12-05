@@ -247,9 +247,9 @@ test('CHAT-9: /bug, /request, /task, /status, /wake and /remind open their forms
 	);
 	await page.keyboard.press('Escape');
 	// A command that is missing something says so and keeps the text.
-	await send(page, '/task');
-	await expect(page.getByText('Say which agent: /task @agent [title]')).toBeVisible();
-	await expect(composer(page)).toHaveValue('/task');
+	await send(page, '/ask');
+	await expect(page.getByText('Say which agent to ask: /ask @agent [question]')).toBeVisible();
+	await expect(composer(page)).toHaveValue('/ask');
 	await composer(page).fill('');
 	// Turn into… on a message.
 	const row = messages(page).filter({ hasText: 'Ready for review: create-org' });

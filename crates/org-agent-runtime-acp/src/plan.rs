@@ -679,4 +679,79 @@ mod plan_unit_tests {
             k.as_str() == "PI_CODING_AGENT_DIR" && v == "/agents/emp-1/home/.pi/agent"
         }));
     }
+
+    #[test]
+    fn agy_sets_agy_cli_disable_auto_update_and_forbids_legacy_env_vars() {
+        let rt = AgyRuntime::new();
+        let spec = minimal_spec("agy");
+        let mut ctx = minimal_ctx("/usr/local/bin/agy");
+        ctx.resume = Some(SessionId::try_from("conv-1").unwrap());
+        let caps = rt.capabilities();
+
+        let (headless, _) = build_headless_plan(&AGY_PROFILE, &spec, &ctx, &caps).unwrap();
+        let takeover = build_take_over_plan(&AGY_PROFILE, &spec, &ctx, &caps, 120, 40).unwrap();
+
+        for plan in [&headless, &takeover] {
+            assert!(
+                plan.env_add
+                    .iter()
+                    .any(|(k, v)| k.as_str() == "AGY_CLI_DISABLE_AUTO_UPDATE" && v == "1"),
+                "agy launch plan must set AGY_CLI_DISABLE_AUTO_UPDATE=1"
+            );
+            assert!(
+                !plan
+                    .env_add
+                    .iter()
+                    .any(|(k, _)| k.as_str() == "AGY_DISABLE_AUTOUPDATE"),
+                "legacy AGY_DISABLE_AUTOUPDATE must not be emitted"
+            );
+            assert!(
+                !plan
+                    .auth_env_names
+                    .iter()
+                    .any(|k| k.as_str() == "AGY_AUTH_TOKEN"),
+                "legacy AGY_AUTH_TOKEN must not be in auth_env_names"
+            );
+            assert!(
+                !plan
+                    .secret_env_names
+                    .iter()
+                    .any(|k| k.as_str() == "AGY_AUTH_TOKEN"),
+                "legacy AGY_AUTH_TOKEN must not be in secret_env_names"
+            );
+        }
+
+        let pctx = org_agent_runtime::ProbeContext::new(PathBuf::from("/usr/local/bin/agy"));
+        for probe in [
+            org_agent_runtime::Probe::Version,
+            org_agent_runtime::Probe::Auth,
+        ] {
+            let org_agent_runtime::ProbeRun::OneShot(pplan) =
+                rt.plan_probe(probe, &pctx).expect("agy probe planned")
+            else {
+                panic!("expected one-shot probe for agy");
+            };
+            assert!(
+                pplan
+                    .env_add
+                    .iter()
+                    .any(|(k, v)| k.as_str() == "AGY_CLI_DISABLE_AUTO_UPDATE" && v == "1"),
+                "agy {probe:?} probe must set AGY_CLI_DISABLE_AUTO_UPDATE=1"
+            );
+            assert!(
+                !pplan
+                    .env_add
+                    .iter()
+                    .any(|(k, _)| k.as_str() == "AGY_DISABLE_AUTOUPDATE"),
+                "agy {probe:?} probe must not set legacy AGY_DISABLE_AUTOUPDATE"
+            );
+        }
+
+        assert_eq!(rt.auth_env_var(true, "any-token"), None);
+        assert_eq!(rt.auth_env_var(false, "AIza-key"), Some("GEMINI_API_KEY"));
+        assert_eq!(
+            rt.host_profile().vault_config_credential_rel,
+            Some("antigravity-cli/antigravity-oauth-token")
+        );
+    }
 }

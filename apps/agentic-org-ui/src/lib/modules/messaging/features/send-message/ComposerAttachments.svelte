@@ -70,13 +70,23 @@
 		disabled = false,
 		resetKey = '',
 		attachButton,
-		onItemsChange
+		showRefTags = false,
+		onItemsChange,
+		onAdded,
+		onRemoved
 	}: {
 		items?: StagedAttachment[];
 		disabled?: boolean;
 		resetKey?: string;
 		attachButton?: HTMLButtonElement;
+		showRefTags?: boolean;
 		onItemsChange?: (next: StagedAttachment[]) => void;
+		onAdded?: (added: readonly StagedAttachment[], all: readonly StagedAttachment[]) => void;
+		onRemoved?: (
+			removed: StagedAttachment,
+			before: readonly StagedAttachment[],
+			after: readonly StagedAttachment[]
+		) => void;
 	} = $props();
 
 	let inner = $state<ReturnType<typeof AttachmentComposer> | undefined>();
@@ -111,5 +121,8 @@
 	{attachButton}
 	retainPreviewsOnUnmount={true}
 	showVisionNote={true}
+	{showRefTags}
 	{onItemsChange}
+	{onAdded}
+	{onRemoved}
 />

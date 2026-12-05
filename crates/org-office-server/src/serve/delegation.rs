@@ -22,16 +22,22 @@
 //! - **open**: reads and messages any active member may make; still checked against her own
 //!   authority by the method itself, and what a read answers is narrowed to what the caller
 //!   may also see ([`scope`]): a DM is shown only to a participant of it. A call that acts on
-//!   one conversation or message (`dm.open`, sending, asking, marking read, muting, triage) is
-//!   refused when the caller is not in it; only for the owner does a message, ask or answer
-//!   carry staged files (`TASK-240`).
+//!   one conversation or message (`dm.open`, sending, asking, marking read, muting, triage,
+//!   and—when acting for a person—replying, answering or reacting) is refused when the caller
+//!   does not see it; only for the owner does a message, ask or answer carry staged files
+//!   (`TASK-240`).
 //!
 //! A reply, answer or reaction goes only where the partition her run serves received what it
-//! answers (`TASK-333.38`), so no reply carries another caller's private context: her 1:1 DM
-//! with the person she acts for; an answer to an ask addressed to her by the partition's own
-//! sender (a person's `tess:ask:<id>` or an agent's `tess:dm:<id>`); and, from `tess:wake`,
-//! which holds channel posts only, a reply in a channel she is a member of. Anything else is
-//! refused with where she may reply instead.
+//! answers (`TASK-333.38`, `TASK-333.48`), so no reply carries another caller's private context:
+//! - her 1:1 DM with the person she acts for (`msg.reply`, `chat.answer`, `chat.react`);
+//! - an answer (`chat.answer` or `msg.reply`, never `chat.react`) to an ask addressed to her by
+//!   the partition's own sender (a person's `tess:ask:<id>` while that person still sees its
+//!   conversation, or an agent's `tess:dm:<id>`);
+//! - from `tess:wake`, which holds channel posts only (never asks addressed to her), `msg.reply`
+//!   to a non-ask-to-her post in a channel she is a member of (never `chat.answer` or
+//!   `chat.react`).
+//!
+//! Anything else is refused with why and where she may reply instead.
 //!
 //! A file bound to a message, an ask or an answer is inspected, read, listed, edited or
 //! re-attached only for a caller in its conversation (`TASK-240`), even for the owner: she is
@@ -398,7 +404,8 @@ fn enforce_reply_target(
 /// Whether the message a reply targets is one her run's partition received: in her 1:1 DM
 /// with the person she acts for; an ask addressed to her by the partition's sender (answered,
 /// not reacted to); or, acting for nobody from `tess:wake`, a post in a channel she is a
-/// member of (answered). Fails closed on malformed parameters and unknown messages.
+/// member of (replied to with `msg.reply`, never an ask addressed to her, never `chat.answer`
+/// or `chat.react`). Fails closed on malformed parameters and unknown messages.
 fn reply_target_allowed(
     request: &Request,
     port: &dyn ChiefOfStaffPort,
@@ -418,7 +425,18 @@ fn reply_target_allowed(
         .as_deref()
         .or(delegation.dm_sender_id.as_deref());
     let Some(party) = party else {
-        return Ok(answering && in_member_channel(port, tess_id, &conversation_id).map_err(fail)?);
+        // `tess:wake` holds channel posts only: asks addressed to Tess go to their sender's
+        // partition, and reactions are limited to a 1:1 DM with the represented person.
+        if request.method != "msg.reply" {
+            return Ok(false);
+        }
+        let ask_for_tess = port
+            .ask_parties(&message_id)
+            .map_err(fail)?
+            .is_some_and(|(_, target)| target == tess_id);
+        return Ok(
+            !ask_for_tess && in_member_channel(port, tess_id, &conversation_id).map_err(fail)?
+        );
     };
     if let Some(caller_id) = delegation.caller_id.as_deref() {
         let conversations = port.visible_conversations(caller_id).map_err(fail)?;
@@ -481,21 +499,33 @@ fn is_exact_one_to_one_dm(
     has_tess && has_caller
 }
 
-/// The refusal of a reply her partition may not make: why, and where she may reply instead.
+/// The refusal of a reply, answer or reaction her partition may not make: why, and where she may
+/// reply instead.
 fn reply_refused(id: u64, method: &str, delegation: &Delegation) -> Response {
     let instead = if delegation.caller_id.is_some() {
         "in your 1:1 DM with the person you act for, or answer an ask they addressed to you"
     } else if delegation.dm_sender_id.is_some() {
         "only by answering an ask the member who messaged you addressed to you"
     } else {
-        "only to a post in a channel you are a member of"
+        "with `msg.reply` only to a post (not an ask addressed to you) in a channel you are a member of"
+    };
+    let message = if method == "chat.react" {
+        if delegation.caller_id.is_some() {
+            "`chat.react` refused: reactions are allowed only in your 1:1 DM with the person you act for"
+                .to_owned()
+        } else {
+            "`chat.react` refused: reactions are allowed only in a 1:1 DM with the person you act for, not from this session"
+                .to_owned()
+        }
+    } else {
+        format!(
+            "`{method}` refused: it targets a message this session did not receive, and a reply must stay where its ask or mention came from"
+        )
     };
     Response::error(
         id,
         ApiError::policy_violation(
-            format!(
-                "`{method}` refused: it targets a message this session did not receive, and a reply must stay where its ask or mention came from"
-            ),
+            message,
             format!(
                 "From this session reply {instead}. For anything else, propose it with `agent-os suggestion create`."
             ),

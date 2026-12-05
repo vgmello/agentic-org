@@ -33,9 +33,12 @@ export {
 } from './model-sidebar';
 export {
 	SLASH_COMMANDS,
+	applyChannel,
 	applyMention,
 	cannotRunFor,
 	cannotRunWords,
+	channelAt,
+	channelOptions,
 	othersThan,
 	composerState,
 	mentionAt,
@@ -46,10 +49,13 @@ export {
 	slashSuggestions,
 	turnInto,
 	wakesFor,
+	type ChannelOption,
+	type ChannelQuery,
 	type ComposerState,
 	type MentionOption,
 	type MentionQuery,
 	type Slash,
+	type SlashCommandDef,
 	type SlashName
 } from './model-composer';
 export {

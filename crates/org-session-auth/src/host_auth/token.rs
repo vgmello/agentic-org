@@ -147,7 +147,8 @@ pub fn parse_vault_oauth_credential(raw: &[u8]) -> Result<VaultOAuthCredential, 
     })
 }
 
-/// Extracts vault secret values (raw payload plus parsed OAuth tokens) for transcript redaction.
+/// Extracts vault secret values (raw payload plus parsed OAuth tokens and nested JSON secret
+/// fields) for transcript and reply redaction.
 pub fn collect_vault_redaction_secrets(raw: &[u8], out: &mut Vec<Zeroizing<String>>) {
     let Ok(trimmed) = std::str::from_utf8(raw).map(str::trim) else {
         return;
@@ -155,14 +156,69 @@ pub fn collect_vault_redaction_secrets(raw: &[u8], out: &mut Vec<Zeroizing<Strin
     if trimmed.is_empty() {
         return;
     }
-    out.push(Zeroizing::new(trimmed.to_owned()));
+    push_unique_secret(out, trimmed);
     if let Ok(cred) = parse_vault_oauth_credential(raw) {
-        if cred.access_token.as_str() != trimmed {
-            out.push(cred.access_token);
-        }
+        push_unique_secret(out, cred.access_token.as_str());
         if let Some(rt) = cred.refresh_token {
-            out.push(rt);
+            push_unique_secret(out, rt.as_str());
         }
+    }
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        collect_json_secret_fields(&val, 0, out);
+    }
+}
+
+fn push_unique_secret(out: &mut Vec<Zeroizing<String>>, candidate: &str) {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() || out.iter().any(|existing| existing.as_str() == trimmed) {
+        return;
+    }
+    out.push(Zeroizing::new(trimmed.to_owned()));
+}
+
+fn collect_json_secret_fields(
+    value: &serde_json::Value,
+    depth: usize,
+    out: &mut Vec<Zeroizing<String>>,
+) {
+    if depth >= 6 {
+        return;
+    }
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                let lower = k.to_ascii_lowercase();
+                let is_secret_key = matches!(
+                    lower.as_str(),
+                    "access_token"
+                        | "accesstoken"
+                        | "refresh_token"
+                        | "refreshtoken"
+                        | "id_token"
+                        | "idtoken"
+                        | "token"
+                        | "oauth_token"
+                        | "oauthtoken"
+                        | "api_key"
+                        | "apikey"
+                        | "client_secret"
+                        | "clientsecret"
+                );
+                if is_secret_key {
+                    if let Some(s) = v.as_str() {
+                        push_unique_secret(out, s);
+                        continue;
+                    }
+                }
+                collect_json_secret_fields(v, depth + 1, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items.iter().take(16) {
+                collect_json_secret_fields(item, depth + 1, out);
+            }
+        }
+        _ => {}
     }
 }
 

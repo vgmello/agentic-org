@@ -127,23 +127,23 @@ fn apply_event(
     ctx: &PumpContext,
     loop_state: &mut PumpLoopState,
 ) -> Option<Control> {
-    let tokens = ctx.bindings.active_tokens();
-    let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
-    // Evaluate approval requests against the ORIGINAL unredacted structured input
-    // (`TASK-94`) so secret redaction can never mask shell metacharacters or denied
-    // paths before policy checks; redact the event copy used for history and display.
-    let unredacted_approval = match &event {
-        SessionEvent::ApprovalRequested(req) => Some(req.clone()),
-        _ => None,
-    };
-    redact_event_into_history(ctx, &mut event, &refs);
-    // Coarse live activity comes from the redacted event only (`TASK-103`).
-    track_activity(ctx, &event, loop_state.interrupt_sent);
-    if let Some(raw_req) = unredacted_approval {
-        apply_unredacted_approval(ctx, &raw_req, &refs)
-    } else {
-        handle_event(&event, ctx, loop_state)
-    }
+    ctx.with_active_secrets(|refs| {
+        // Evaluate approval requests against the ORIGINAL unredacted structured input
+        // (`TASK-94`) so secret redaction can never mask shell metacharacters or denied
+        // paths before policy checks; redact the event copy used for history and display.
+        let unredacted_approval = match &event {
+            SessionEvent::ApprovalRequested(req) => Some(req.clone()),
+            _ => None,
+        };
+        redact_event_into_history(ctx, &mut event, refs);
+        // Coarse live activity comes from the redacted event only (`TASK-103`).
+        track_activity(ctx, &event, loop_state.interrupt_sent);
+        if let Some(raw_req) = unredacted_approval {
+            apply_unredacted_approval(ctx, &raw_req, refs)
+        } else {
+            handle_event(&event, ctx, loop_state)
+        }
+    })
 }
 
 fn apply_unredacted_approval(
@@ -850,21 +850,21 @@ fn record_post_side_effect_failover_blocked(ctx: &PumpContext, blocked: PostSide
             );
         }
     }
-    let tokens = ctx.bindings.active_tokens();
-    let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
-    let _ = ctx.store.append_history(
-        &ctx.employee_id,
-        &serde_json::json!({
-            "type": "post_side_effect_failover_blocked",
-            "reason": blocked.reason,
-            "failed_connection_id": blocked.connection_id,
-            "rate_limit_resets_at": blocked.rate_limit_resets_at,
-            "accepted_commands_count": blocked.accepted_commands_count,
-            "had_external_effect": blocked.had_external_effect,
-            "at": rfc3339_now(),
-        }),
-        &refs,
-    );
+    ctx.with_active_secrets(|refs| {
+        let _ = ctx.store.append_history(
+            &ctx.employee_id,
+            &serde_json::json!({
+                "type": "post_side_effect_failover_blocked",
+                "reason": blocked.reason,
+                "failed_connection_id": blocked.connection_id,
+                "rate_limit_resets_at": blocked.rate_limit_resets_at,
+                "accepted_commands_count": blocked.accepted_commands_count,
+                "had_external_effect": blocked.had_external_effect,
+                "at": rfc3339_now(),
+            }),
+            refs,
+        );
+    });
 }
 
 /// Prefixed to the relaunched input when a saved conversation could not be resumed.

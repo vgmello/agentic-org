@@ -6,7 +6,12 @@ import {
 	type WireConnection,
 	type WireProfile
 } from './http-wire';
-import type { CliRuntimesResult, DetectedCliRuntime, ListCliRuntimesOptions } from './types';
+import type {
+	CliRuntimesResult,
+	DetectedCliRuntime,
+	ListCliRuntimesOptions,
+	ListConnectionsOptions
+} from './types';
 
 /** The four values Rust `ConnectionReadinessStatus` sends. */
 export type BindingStatus = 'unknown' | 'ready' | 'auth_expired' | 'unavailable';
@@ -102,8 +107,19 @@ function cliRuntimesPath(
 	return params.length > 0 ? `${base}?${params.join('&')}` : base;
 }
 
+function connectionsPath(
+	organizationId: string,
+	options?: Pick<ListConnectionsOptions, 'includeArchived'>
+): string {
+	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/provider-connections`;
+	return options?.includeArchived === true ? `${base}?include_archived=true` : base;
+}
+
 export interface SetupReaders {
-	readConnections(organizationId: string, signal?: AbortSignal): Promise<WireConnection[]>;
+	readConnections(
+		organizationId: string,
+		options?: ListConnectionsOptions
+	): Promise<WireConnection[]>;
 	readProfiles(organizationId: string, signal?: AbortSignal): Promise<WireProfile[]>;
 	readBindings(organizationId: string, signal?: AbortSignal): Promise<WireBinding[]>;
 	readCliRuntimes(
@@ -122,8 +138,8 @@ export function createSetupReaders(http: Pick<GatewayHttpTransport, 'read'>): Se
 		`/api/v1/organizations/${encodeURIComponent(organizationId)}`;
 
 	return {
-		async readConnections(organizationId, signal) {
-			const reply = await http.read(`${base(organizationId)}/provider-connections`, signal);
+		async readConnections(organizationId, options) {
+			const reply = await http.read(connectionsPath(organizationId, options), options?.signal);
 			return decodeConnections(unwrapGatewayResult(reply, 'Provider connections failed.'));
 		},
 		async readProfiles(organizationId, signal) {

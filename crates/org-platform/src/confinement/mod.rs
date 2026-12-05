@@ -297,6 +297,13 @@ mod mcp;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use mcp::exec_confined_mcp;
 
+mod git_path;
+pub use git_path::{
+    fixed_git_path_dirs, fixed_git_path_policy_for_dir, path_overlaps_fixed_git_dirs,
+    validate_fixed_git_executable, validate_fixed_git_path_dir, FixedGitPathPolicy,
+    LINUX_FIXED_GIT_PATH_DIRS, MACOS_FIXED_GIT_PATH_DIRS,
+};
+
 mod runtime_bwrap;
 pub use runtime_bwrap::{
     build_runtime_bwrap_args, outer_sandbox_available, outer_sandbox_supported, wrap_outer_sandbox,

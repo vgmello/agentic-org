@@ -76,12 +76,14 @@ describe('ChatOverlayController', () => {
 		expect(preventDefault).toHaveBeenCalledOnce();
 		expect(ctrl.showMembers).toBe(false);
 
-		// Opening Files closes Members/Pins cleanly, and Escape closes Files.
+		// Opening Files closes Members/Pins cleanly, openFiles keeps it open idempotently, and Escape closes Files.
 		const opener = { isConnected: false } as HTMLElement;
 		ctrl.togglePins(opener);
 		ctrl.toggleFiles(opener);
 		expect(ctrl.showFiles).toBe(true);
 		expect(ctrl.showPins).toBe(false);
+		ctrl.openFiles(opener);
+		expect(ctrl.showFiles).toBe(true);
 
 		const preventFiles = vi.fn();
 		ctrl.handleWindowKeydown({

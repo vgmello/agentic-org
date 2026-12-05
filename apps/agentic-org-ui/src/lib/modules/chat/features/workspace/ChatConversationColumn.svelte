@@ -217,6 +217,7 @@
 	<MessageRow
 		message={m}
 		{ctx}
+		channels={chatState.conversations}
 		rowData={rows.forMessage(m)}
 		{now}
 		readOnly={bridgePreview}
@@ -235,6 +236,7 @@
 		onhandback={chatOps.handBack ? actions.handBack : undefined}
 		onwithdraw={actions.withdraw}
 		onopen={extra.open ? onOpenMessage : undefined}
+		onselectchannel={actions.selectConversation}
 	/>
 {/snippet}
 
@@ -339,10 +341,12 @@
 				<MessageRow
 					{message}
 					{ctx}
+					channels={chatState.conversations}
 					rowData={rows.forMessage(message)}
 					{now}
 					{officeRunning}
 					delivery={{ status: p.status, error: p.error }}
+					onselectchannel={actions.selectConversation}
 					oncheck={() => void actions.checkStatus(p)}
 					onretry={(button) => void actions.deliver(p, true, button)}
 					ondismiss={() => onRemovePending(p.key)}
@@ -404,6 +408,7 @@
 			note={compose?.note}
 			{cannotRun}
 			{conversation}
+			channels={chatState.conversations}
 			{ctx}
 			resetKey={composerResetKey}
 			draft={convDrafts?.reply}

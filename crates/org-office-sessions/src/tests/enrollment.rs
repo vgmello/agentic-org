@@ -213,9 +213,9 @@ fn enrollment_submit_command_cache_hashes_params_without_retaining_plaintext_cod
     let owner_id = office.owner_member_id().to_owned();
     let sock_dir = tempfile::tempdir().unwrap();
     let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
-    cfg.enrollment_driver = Arc::new(FakeEnrollmentDriver {
+    cfg.enrollment_driver = Some(Arc::new(FakeEnrollmentDriver {
         secret: "sk-ant-oat-secret-vault-value".into(),
-    });
+    }));
     let manager = SessionManager::new(Arc::clone(&office), cfg);
 
     let conn_id = "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071c9".to_owned();

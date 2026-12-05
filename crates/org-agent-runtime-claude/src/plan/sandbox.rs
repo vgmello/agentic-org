@@ -482,4 +482,47 @@ mod tests {
         );
         assert_eq!(lnx_write, vec!["/work/t-1/attachments"]);
     }
+
+    #[test]
+    fn task349_seatbelt_retains_fixed_git_path_deny_write_and_bwrap_keeps_overlapping_denies() {
+        let writable = vec!["/work/t-1".to_owned(), "/tmp/t-1".to_owned()];
+
+        // macOS Seatbelt (`is_linux_bwrap = false`): retains every fixed git PATH write-deny
+        // (including `/opt/homebrew/bin`) while never placing them in `denyRead`.
+        let mut mac_read = Vec::new();
+        let mut mac_write: Vec<String> = org_platform::confinement::MACOS_FIXED_GIT_PATH_DIRS
+            .iter()
+            .flat_map(|d| [(*d).to_owned(), format!("{d}/**")])
+            .collect();
+        apply_linux_bwrap_sandbox_rules(&mut mac_read, &mut mac_write, &writable, false, false);
+        assert!(mac_read.is_empty());
+        for &dir in org_platform::confinement::MACOS_FIXED_GIT_PATH_DIRS {
+            assert!(
+                mac_write.iter().any(|p| p == dir),
+                "macOS Seatbelt denyWrite missing exact `{dir}`: {mac_write:?}"
+            );
+            assert!(
+                mac_write.iter().any(|p| p == &format!("{dir}/**")),
+                "macOS Seatbelt denyWrite missing glob `{dir}/**`: {mac_write:?}"
+            );
+        }
+
+        // Linux `bwrap` (`is_linux_bwrap = true`): `/` is read-only so disjoint fixed git dirs are
+        // omitted to avoid 0-byte host stubs, while any overlap with `allowWrite` stays denied.
+        let mut lnx_read = Vec::new();
+        let mut lnx_write: Vec<String> = org_platform::confinement::LINUX_FIXED_GIT_PATH_DIRS
+            .iter()
+            .flat_map(|d| [(*d).to_owned(), format!("{d}/**")])
+            .collect();
+        apply_linux_bwrap_sandbox_rules(
+            &mut lnx_read,
+            &mut lnx_write,
+            &["/usr".to_owned()],
+            true,
+            false,
+        );
+        assert!(lnx_read.is_empty());
+        assert!(lnx_write.iter().any(|p| p == "/usr/local/bin"));
+        assert!(lnx_write.iter().any(|p| p == "/usr/bin"));
+    }
 }

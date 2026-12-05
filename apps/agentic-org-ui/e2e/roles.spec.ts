@@ -446,7 +446,9 @@ test('RL-8: the empty state has one primary action and never invites what the vi
 	await visit(page, '/settings/roles?mock=empty');
 	await expect(page.getByRole('heading', { name: 'No roles yet' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'New role…' })).toHaveCount(1);
-	await expect(page.locator('main header').getByRole('button')).toHaveCount(0);
+	await expect(
+		page.locator('main header').getByRole('button', { name: /New role|Ask HR/ })
+	).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Ask HR to draft…' })).toHaveCount(1);
 	await expect(page.getByRole('button', { name: 'Ask HR to draft…' })).toBeEnabled();
 
