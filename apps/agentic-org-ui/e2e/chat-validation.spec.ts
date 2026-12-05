@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { resolveMembersOpener } from './chat-header-helpers';
 import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
@@ -276,7 +277,7 @@ test('CHAT-11 BUG-58: stopped-office member mute controls are disabled and guard
 	const row = page.getByTestId('message').filter({ hasText: 'Ready for review: create-org' });
 	await row.hover();
 	await row.getByRole('button', { name: 'React OK', exact: true }).dispatchEvent('click');
-	await page.getByRole('button', { name: 'Members', exact: true }).click();
+	await (await resolveMembersOpener(page)).click();
 	const select = page.getByTestId('members-panel').getByLabel('How you hear from Sam Okafor here');
 	await expect(select).toBeDisabled();
 	await select.evaluate((element) => {
@@ -305,7 +306,7 @@ test('CHAT-11 BUG-58: a running office still accepts reactions, pins and mute ch
 	await row.getByTestId('message-menu').click();
 	await page.getByRole('menuitem', { name: 'Pin to the conversation', exact: true }).click();
 	await expect(row).toContainText('Pinned');
-	await page.getByRole('button', { name: 'Members', exact: true }).click();
+	await (await resolveMembersOpener(page)).click();
 	const select = page.getByTestId('members-panel').getByLabel('How you hear from Sam Okafor here');
 	await expect(select).toBeEnabled();
 	await select.selectOption('digest');
@@ -325,7 +326,7 @@ test('CHAT-5/14 BUG-57: an intentional answer focus target stops accepting point
 	await send.focus();
 	await send.press('Enter');
 	await expect(card).toBeFocused();
-	await page.getByRole('searchbox', { name: 'Search chat' }).focus();
+	await page.getByTestId('chat-search-toggle').focus();
 	await expect(card).not.toHaveAttribute('tabindex');
 	await card.locator('p').first().click();
 	await page.mouse.move(350, 30);

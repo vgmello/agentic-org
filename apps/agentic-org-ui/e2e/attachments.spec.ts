@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
 import { enterMockedOrganization } from './mock-organization';
+import { openChatSearch } from './chat-header-helpers';
 import { visit } from './ready';
 
 // Valid 1x1 red PNG (67 bytes, valid IHDR 1x1 so both browser decode & PNG dimension sniffer succeed).
@@ -199,7 +200,7 @@ test(
 		await expect(page.getByTestId('attachment-notice')).toContainText(/not accepted/i);
 
 		// 8. Search with has:image and has:file filters cleanly.
-		const search = page.getByTestId('chat-search');
+		const search = await openChatSearch(page);
 		await search.fill('has:image');
 		await expect(page.getByTestId('attachment-image-trigger')).toHaveCount(1);
 		await search.fill('has:file');

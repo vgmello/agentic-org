@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { openChatSearch } from './chat-header-helpers';
 import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
@@ -337,7 +338,8 @@ export async function headerGeometry(page: Page) {
 	await labelGeometry(page.getByTestId('conversation-title'), header);
 	const toggle = header.getByRole('button', { name: /^Conversations(?:,|$)/ });
 	if (await toggle.count()) await labelGeometry(toggle, header);
-	const search = page.getByRole('searchbox', { name: 'Search chat', exact: true });
+	const wasOpen = await page.getByTestId('chat-search').isVisible();
+	const search = await openChatSearch(page);
 	const searchGeometry = await search.evaluate((e) => {
 		const r = e.getBoundingClientRect(),
 			s = getComputedStyle(e),
@@ -356,6 +358,7 @@ export async function headerGeometry(page: Page) {
 	expect(searchGeometry.width).toBeGreaterThanOrEqual(searchGeometry.min - 0.5);
 	expect(searchGeometry.left).toBeGreaterThanOrEqual(0);
 	expect(searchGeometry.right).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+	if (!wasOpen) await page.getByTestId('chat-search-close').click();
 }
 export async function creationGeometry(nav: Locator) {
 	const navBox = await nav.boundingBox();

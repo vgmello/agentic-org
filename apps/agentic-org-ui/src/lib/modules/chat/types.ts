@@ -41,7 +41,7 @@ export interface PendingMessage {
 	error?: string;
 }
 
-export type ChatPanelKind = 'thread' | 'members' | 'pins';
+export type ChatPanelKind = 'thread' | 'members' | 'pins' | 'files';
 
 export interface ChatLocation {
 	conversation?: string;
