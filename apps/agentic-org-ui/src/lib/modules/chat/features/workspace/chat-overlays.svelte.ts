@@ -249,9 +249,14 @@ export class ChatOverlayController {
 	closeDetails = (restore = true) => {
 		this.showDetails = false;
 		if (restore)
-			void tick().then(() =>
-				this.focusVisible(this.deps.getDetailsToggle?.() ?? this.deps.getHeading())
-			);
+			void tick().then(() => {
+				const toggle = this.deps.getDetailsToggle?.();
+				const target =
+					toggle && toggle.isConnected && toggle.getClientRects().length > 0
+						? toggle
+						: this.deps.getHeading();
+				this.focusVisible(target);
+			});
 	};
 
 	toggleDetails = () => {

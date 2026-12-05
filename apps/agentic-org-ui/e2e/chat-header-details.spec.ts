@@ -71,6 +71,60 @@ test('T-A772: one-line channel header (Title | description), ghost actions, File
 	await expect(page.getByTestId('chat-search-row')).toHaveCount(0);
 });
 
+test('T-A772: switching from a wrapped description to a short inline description clears .is-desc-below', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1080, height: 800 });
+	await enterMockedOrganization(page);
+	await expect(page).toHaveURL(/\/teams\/members$/);
+
+	// Seed a channel with a very long purpose (forces 2-row wrapped reflow) and one with a short purpose.
+	await page.evaluate(async () => {
+		const { chatApi } = await import('/e2e/fakes/modules/messaging.ts');
+		const origSnapshot = chatApi.snapshot.bind(chatApi);
+		chatApi.snapshot = async (...args: Parameters<typeof origSnapshot>) => {
+			const snap = await origSnapshot(...args);
+			snap.state.conversations = snap.state.conversations.map((c) => {
+				if (c.id === 'c-release-v1') {
+					return {
+						...c,
+						purpose:
+							'Shipping v1 release coordination across every single backend, office, web, and platform stream with continuous blocker triage and final launch readiness checkpoints.'
+					};
+				}
+				if (c.id === 'c-general') {
+					return { ...c, purpose: 'Org-wide updates.' };
+				}
+				return c;
+			});
+			return snap;
+		};
+	});
+
+	await page
+		.getByRole('navigation', { name: 'Main', exact: true })
+		.getByRole('link', { name: 'Chat', exact: true })
+		.click();
+	const chatNav = page.getByRole('navigation', { name: 'Chat', exact: true });
+	await chatNav.locator('[data-conversation="c-release-v1"]').click();
+	await expect(page.getByTestId('conversation-title')).toHaveText('#release-v1');
+	const head = page.locator('.chat-conv-head');
+	await expect(head).toHaveClass(/is-desc-below/);
+
+	// Switch in-place to a channel with a short description: .is-desc-below must clear without a window resize.
+	await chatNav.locator('[data-conversation="c-general"]').click();
+	await expect(page.getByTestId('conversation-title')).toHaveText('#general');
+	await expect(page.getByTestId('conversation-description')).toHaveText('Org-wide updates.');
+	await expect(head).not.toHaveClass(/is-desc-below/);
+	const inlineAligned = await page.evaluate(() => {
+		const titleEl = document.querySelector<HTMLElement>('.chat-titleline > h2');
+		const descEl = document.querySelector<HTMLElement>('.chat-titleline > .chat-desc');
+		if (!titleEl || !descEl) return false;
+		return descEl.offsetTop < titleEl.offsetTop + titleEl.offsetHeight - 2;
+	});
+	expect(inlineAligned).toBe(true);
+});
+
 test('T-A772: DM header shows agent sparkle badge, Role · Agent subtitle, and pending requests indicator', async ({
 	page
 }) => {

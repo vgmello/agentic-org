@@ -2,10 +2,23 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatPanelKind } from '../../types';
 import { ChatOverlayController } from './chat-overlays.svelte';
 
-function makeController() {
+function makeController(detailsToggleVisible = true) {
 	const dismissOpenDialogs = vi.fn();
 	const onWritePlace = vi.fn();
-	const detailsToggle = { focus: vi.fn(), isConnected: true } as unknown as HTMLButtonElement;
+	const detailsToggle = {
+		focus: vi.fn(),
+		isConnected: true,
+		getClientRects: () => (detailsToggleVisible ? [{ width: 80, height: 32 }] : [])
+	} as unknown as HTMLButtonElement;
+	const heading = {
+		focus: vi.fn(),
+		isConnected: true,
+		getClientRects: () => [{ width: 120, height: 24 }],
+		closest: () => null,
+		tabIndex: -1,
+		hasAttribute: () => true,
+		getAttribute: () => '-1'
+	} as unknown as HTMLHeadingElement;
 	const ctrl: ChatOverlayController = new ChatOverlayController({
 		getCompactPanels: () => false,
 		getPanelKind: (): ChatPanelKind | undefined =>
@@ -13,7 +26,7 @@ function makeController() {
 		getOfficeRunning: () => true,
 		getConversationEl: () => undefined,
 		getListEl: () => undefined,
-		getHeading: () => undefined,
+		getHeading: () => heading,
 		getSidebarToggle: () => null,
 		getDetailsToggle: () => detailsToggle,
 		getPanel: () => undefined,
@@ -23,7 +36,7 @@ function makeController() {
 		onSelectConversation: vi.fn(),
 		onResetSearchForThread: vi.fn()
 	});
-	return { ctrl, dismissOpenDialogs, onWritePlace, detailsToggle };
+	return { ctrl, dismissOpenDialogs, onWritePlace, detailsToggle, heading };
 }
 
 describe('ChatOverlayController', () => {
@@ -98,5 +111,23 @@ describe('ChatOverlayController', () => {
 		expect(ctrl.showFiles).toBe(false);
 		expect(ctrl.showDetails).toBe(false);
 		ctrl.dispose();
+	});
+
+	it('falls back to heading when Details closes after detailsToggle becomes hidden (>=1000px)', async () => {
+		const hidden = makeController(false);
+		hidden.ctrl.showDetails = true;
+		hidden.ctrl.closeDetails();
+		await Promise.resolve();
+		expect(hidden.detailsToggle.focus).not.toHaveBeenCalled();
+		expect(hidden.heading.focus).toHaveBeenCalledOnce();
+		hidden.ctrl.dispose();
+
+		const visible = makeController(true);
+		visible.ctrl.showDetails = true;
+		visible.ctrl.closeDetails();
+		await Promise.resolve();
+		expect(visible.detailsToggle.focus).toHaveBeenCalledOnce();
+		expect(visible.heading.focus).not.toHaveBeenCalled();
+		visible.ctrl.dispose();
 	});
 });

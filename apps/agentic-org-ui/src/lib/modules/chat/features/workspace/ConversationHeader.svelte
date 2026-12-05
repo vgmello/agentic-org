@@ -121,9 +121,28 @@
 		else void openSearch();
 	}
 
-	const watchTitleWrap = createTitleWrapAttachment((below) => {
-		descBelow = below;
-	});
+	const titleWrapLayoutKey = $derived(
+		meta.description
+			? [
+					conversation?.id ?? '',
+					viewTitle,
+					meta.description,
+					searching ? '1' : '0',
+					sidebarInline ? '1' : '0',
+					meta.projectLink?.href ?? '',
+					meta.memberCount,
+					meta.dmRequests?.hereCount ?? 0,
+					meta.dmRequests?.elsewhereCount ?? 0,
+					inboxCount ?? ''
+				].join('\u001f')
+			: ''
+	);
+	const watchTitleWrap = createTitleWrapAttachment(
+		(below) => {
+			descBelow = below;
+		},
+		() => titleWrapLayoutKey
+	);
 	const attachSlashShortcut = createSlashSearchAttachment({
 		isEnabled: () => shortcutsEnabled,
 		onOpen: () => void openSearch()
