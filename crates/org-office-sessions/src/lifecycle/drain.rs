@@ -421,8 +421,9 @@ pub(super) fn claim_live_drain_batch(
             .unwrap_or_else(|p| p.into_inner())
             .is_some()
     {
-        queue.set_hold(WakeHoldReason::BudgetHold, ts, None);
-        let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+        if queue.set_hold(WakeHoldReason::BudgetHold, ts, None) {
+            let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+        }
         return None;
     }
     let person_triggered = queue.has_person_item();
@@ -434,8 +435,9 @@ pub(super) fn claim_live_drain_batch(
             .flatten()
             .unwrap_or_else(|| WakeQuotaRecord::empty(employee_id));
         if let Err(retry_after) = quota.check_limit(ts, ctx.window_ms, ctx.hourly_limit) {
-            queue.set_hold(WakeHoldReason::HourlyLimit, ts, Some(retry_after));
-            let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+            if queue.set_hold(WakeHoldReason::HourlyLimit, ts, Some(retry_after)) {
+                let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+            }
             return None;
         }
     }
@@ -448,8 +450,9 @@ pub(super) fn claim_live_drain_batch(
         &[],
         queue.restart_note.as_deref(),
     ) else {
-        queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None);
-        let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+        if queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None) {
+            let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+        }
         return None;
     };
     let first = &queue.items[0];
@@ -472,8 +475,9 @@ pub(super) fn claim_live_drain_batch(
         None
     };
     let Ok(turn_override) = crate::wake::extract_wake_model_override(&queue.items) else {
-        queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None);
-        let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+        if queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None) {
+            let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+        }
         return None;
     };
     Some(LiveDrainClaim {
@@ -504,8 +508,9 @@ pub(super) fn commit_live_drain(
     match sent {
         Err(reason) => {
             if let Ok(Some(mut queue)) = ctx.store.read_pending_wakes(employee_id) {
-                queue.set_hold(reason, claim.ts, None);
-                let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+                if queue.set_hold(reason, claim.ts, None) {
+                    let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+                }
             }
         }
         Ok(false) => {}

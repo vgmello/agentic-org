@@ -288,14 +288,11 @@ export interface ConversationView {
 	digests: DigestGroup[];
 }
 
-/** Whether a message shows in `c`'s main timeline. DMs read as one flat conversation (prototype v6),
- * so their thread replies show inline too; a channel shows only replies also sent to it. */
+/** Whether a message shows in `c`'s main timeline: top-level messages and thread replies also sent to the conversation. */
 export const inMainTimeline = (
 	m: Pick<ChatMessage, 'conversation_id' | 'thread_root_id' | 'also_in_channel'>,
 	c: Conversation | undefined
-) =>
-	m.conversation_id === c?.id &&
-	(!m.thread_root_id || !!m.also_in_channel || c.kind === 'dm' || c.kind === 'group_dm');
+) => m.conversation_id === c?.id && (!m.thread_root_id || !!m.also_in_channel);
 
 export function conversationView(
 	s: ChatState,
