@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openChatSearch, resolveMembersOpener } from './chat-header-helpers';
 import { visit } from './ready';
 import { shot } from './shot';
 import { signInAsAdmin } from './web-session';
@@ -21,7 +22,7 @@ for (const panel of ['thread', 'members'] as const) {
 		await open(page);
 		await go(page, 'release-v1');
 		if (panel === 'thread') await page.getByTestId('replies-link').first().click();
-		else await page.getByRole('button', { name: 'Members', exact: true }).click();
+		else await (await resolveMembersOpener(page)).click();
 		await page.setViewportSize({ width: 960, height: 640 });
 		const pane = page.getByTestId(`${panel}-panel`);
 		await expect(pane).toBeVisible();
@@ -36,7 +37,7 @@ for (const panel of ['thread', 'members'] as const) {
 		expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(640);
 		await pane.getByRole('button', { name: `Close ${panel}` }).click();
 		await expect(pane).toBeHidden();
-		const search = page.getByRole('searchbox', { name: 'Search chat' });
+		const search = await openChatSearch(page);
 		const searchBounds = await search.boundingBox();
 		expect(searchBounds!.x + searchBounds!.width).toBeLessThanOrEqual(960);
 		await composer.fill('Still room to write');
@@ -355,14 +356,13 @@ for (const movedOn of [false, true]) {
 			() => (window as typeof window & { __heldChatAnswer: HeldAnswer }).__heldChatAnswer.started
 		);
 		await expect(answer).toBeDisabled();
-		if (movedOn) await page.getByRole('searchbox', { name: 'Search chat' }).focus();
+		const otherControl = page.getByTestId('chat-search-toggle');
+		if (movedOn) await otherControl.focus();
 		await page.evaluate(() =>
 			(window as typeof window & { __heldChatAnswer: HeldAnswer }).__heldChatAnswer.release()
 		);
 		await expect(card.getByRole('alert')).toHaveText('Answer was refused. Try again.');
-		await expect(
-			movedOn ? page.getByRole('searchbox', { name: 'Search chat' }) : answer
-		).toBeFocused();
+		await expect(movedOn ? otherControl : answer).toBeFocused();
 		await shot(page, movedOn ? 'chat-answer-refused-moved-focus' : 'chat-answer-refused-focus');
 		await answer.focus();
 		await answer.press('Enter');
@@ -901,7 +901,7 @@ test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', a
 	await go(page, 'release-v1');
 	await page.getByTestId('replies-link').first().click();
 	await expect(page).toHaveURL(/thread=/);
-	await page.getByRole('searchbox', { name: 'Search chat' }).fill('Delivered');
+	await (await openChatSearch(page)).fill('Delivered');
 	const result = page
 		.getByTestId('message-list')
 		.getByTestId('message')
@@ -913,7 +913,7 @@ test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', a
 	await expect(page).not.toHaveURL(/thread=/);
 	await shot(page, 'chat-search-result-no-stale-thread');
 	// A reply still opens its own thread, rather than losing legitimate message links.
-	await page.getByRole('searchbox', { name: 'Search chat' }).fill('Storage is done');
+	await (await openChatSearch(page)).fill('Storage is done');
 	await page
 		.getByTestId('message-list')
 		.getByRole('button', { name: 'Open in conversation' })
@@ -1017,7 +1017,7 @@ test('CHAT-OFF-WINDOW-MESSAGE-ANCHOR: an older message-only URL waits for author
 	await linkStatus.getByRole('button', { name: 'Retry' }).click();
 	await expect(linkStatus).toContainText('Opening message…');
 	await expect(page.getByTestId('composer')).toHaveCount(0);
-	await page.getByRole('searchbox', { name: 'Search chat' }).fill('history');
+	await (await openChatSearch(page)).fill('history');
 	await expect(page).toHaveURL(/[?&]q=history/);
 	headers.resolve();
 	await expect

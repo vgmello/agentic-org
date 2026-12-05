@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openChatSearch, resolveMembersOpener } from './chat-header-helpers';
 import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
@@ -23,7 +24,7 @@ for (const view of ['mentions', 'threads', 'search'] as const) {
 			await side(page).getByTestId(`${view}-link`).click();
 		if (view === 'search') {
 			await go(page, 'general');
-			await page.getByRole('searchbox', { name: 'Search chat' }).fill('create-org');
+			await (await openChatSearch(page)).fill('create-org');
 			await expect(page.getByTestId('search-count')).toContainText('result');
 			await expect(page.getByTestId('message-list').getByTestId('message').first()).toBeVisible();
 		}
@@ -113,7 +114,7 @@ for (const panel of ['thread', 'members'] as const) {
 		const opener =
 			panel === 'thread'
 				? page.getByTestId('replies-link').first()
-				: conversation.getByRole('button', { name: 'Members', exact: true });
+				: await resolveMembersOpener(page);
 		await opener.focus();
 		await opener.press('Enter');
 		const pane = page.getByTestId(`${panel}-panel`);
@@ -322,7 +323,7 @@ test('CHAT-5/13 BUG-50: answering a search result keeps focus on the answered ca
 }) => {
 	await open(page);
 	await go(page, 'atlas');
-	await page.getByRole('searchbox', { name: 'Search chat' }).fill('Block bug reports');
+	await (await openChatSearch(page)).fill('Block bug reports');
 	const card = page
 		.getByTestId('message-list')
 		.getByTestId('ask-card')

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openChatSearch } from './chat-header-helpers';
 import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
@@ -366,11 +367,12 @@ test(
 		await page.goForward();
 		await expect(page.getByTestId('conversation-title')).toHaveText('#general');
 		expect(await take(page)).toEqual([]);
-		await page.getByTestId('chat-search').fill('review');
+		const search = await openChatSearch(page);
+		await search.fill('review');
 		await expect(page.getByTestId('search-count')).toContainText('results');
 		await expect(page.getByTestId('message-list').getByTestId('message').first()).toBeVisible();
 		expect(await take(page)).toEqual([]);
-		await page.getByTestId('chat-search').fill('');
+		await search.fill('');
 		await expect(page.getByTestId('conversation-title')).toHaveText('#general');
 		expect(await take(page)).toEqual([]);
 		await shot(page, 'chat-live-history-search-silent');
