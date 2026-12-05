@@ -174,18 +174,46 @@ test('Phase 8 (1149b4f1): Cozy Glass keeps Chat and Thread headers translucent a
 });
 
 for (const width of [1440, 320]) {
-	test(`TASK-371: an agent's thread reply shows in the DM without opening the thread at ${width}px`, async ({
+	test(`T-A683: DM thread replies stay inside the thread panel unless also_in_channel is set at ${width}px`, async ({
 		page
 	}) => {
 		await open(page, width);
 		await visit(page, '/chat?c=c-dm-sam');
-		const reply = page
-			.getByTestId('message-list')
-			.getByTestId('message')
-			.filter({ hasText: 'Flag is in. Rolling out to staff first.' });
-		await expect(reply).toBeVisible();
-		await expect(reply).toContainText('replied to a thread');
+		const feed = page.getByTestId('message-list');
+		const parent = feed
+			.locator('[data-testid="message"][data-kind="reply"]')
+			.filter({ hasText: 'Behind a flag' });
+		await expect(parent).toBeVisible();
+		await expect(parent.getByTestId('replies-link')).toHaveText('1 reply');
+		await expect(
+			feed.getByTestId('message').filter({ hasText: 'Flag is in. Rolling out to staff first.' })
+		).toHaveCount(0);
 		await expect(page.getByTestId('thread-panel')).toHaveCount(0);
-		await shot(page, `chat-dm-thread-reply-inline-${width}`);
+
+		await parent.getByTestId('replies-link').click();
+		const thread = page.getByTestId('thread-panel');
+		await expect(thread).toBeVisible();
+		await expect(thread).toContainText('Flag is in. Rolling out to staff first.');
+
+		await thread.getByTestId('composer').fill('DM thread-only follow-up');
+		await thread.getByTestId('composer').press('Control+Enter');
+		await expect(thread).toContainText('DM thread-only follow-up');
+		await expect(feed.getByText('DM thread-only follow-up')).toHaveCount(0);
+
+		await thread.getByTestId('composer').fill('DM mirrored reply');
+		await thread.getByRole('checkbox', { name: 'Also send to Sam Okafor', exact: true }).check();
+		await thread.getByTestId('composer').press('Control+Enter');
+		const threadMirrored = thread.getByTestId('message').filter({ hasText: 'DM mirrored reply' });
+		await expect(threadMirrored).toBeVisible();
+		await expect(threadMirrored).not.toContainText('replied to a thread');
+
+		await thread.getByRole('button', { name: 'Close thread' }).click();
+		await expect(thread).toHaveCount(0);
+		await expect(parent.getByTestId('replies-link')).toHaveText('3 replies');
+		const feedMirrored = feed.getByTestId('message').filter({ hasText: 'DM mirrored reply' });
+		await expect(feedMirrored).toBeVisible();
+		await expect(feedMirrored).toContainText('replied to a thread');
+		await expect(feed.getByText('DM thread-only follow-up')).toHaveCount(0);
+		await shot(page, `chat-dm-thread-replies-${width}`);
 	});
 }
