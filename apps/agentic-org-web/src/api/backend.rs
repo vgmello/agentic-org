@@ -4,11 +4,11 @@
 use super::{
     account_routes, attachment_routes, bad_input, chat_routes, cli_routes, copilot_routes,
     cost_routes, create_outcome, delivery_routes, doc_routes, external_auth_routes, failure,
-    git_routes, github_routes, hiring_routes, instance_routes, instance_routes::CallerAuth,
-    instance_view, invalid, mutation, not_found, note_routes, office_routes, open_routes,
-    org_routes, organization_view, process_routes, provider_routes, result, review_routes,
-    search_routes, session_routes, task_routes, tess_routes, unavailable, view, Call,
-    CliApprovalDecideBody, Credentials, EmptyBody, RegisterBody, Route, SessionApi, SignInBody,
+    git_routes, hiring_routes, instance_routes, instance_routes::CallerAuth, instance_view,
+    invalid, mutation, not_found, note_routes, office_routes, open_routes, org_routes,
+    organization_view, process_routes, provider_routes, result, review_routes, search_routes,
+    session_routes, task_routes, tess_routes, unavailable, view, Call, CliApprovalDecideBody,
+    Credentials, EmptyBody, RegisterBody, Route, SessionApi, SignInBody,
 };
 use crate::body::{stream::StreamedBody, BusinessBody};
 use crate::host::Failure;
@@ -369,7 +369,6 @@ impl ApiBackend for SessionApi {
             Route::Tasks(route) => return task_routes::prepare(route, bytes),
             Route::Notes(route) => return note_routes::prepare(route, bytes),
             Route::Git(route) => return git_routes::prepare(route, bytes),
-            Route::GitHub(route) => return github_routes::prepare(route, bytes),
             Route::Process(route) => return process_routes::prepare(route, bytes),
             Route::Docs(route) => return doc_routes::prepare(route, bytes),
             Route::Delivery(route) => return delivery_routes::prepare(route, bytes),
@@ -439,9 +438,6 @@ impl ApiBackend for SessionApi {
                 dispatch_json(async move { note_routes::execute(&self, call).await })
             }
             Call::Git(call) => dispatch_json(async move { git_routes::execute(&self, call).await }),
-            Call::GitHub(call) => {
-                dispatch_json(async move { github_routes::execute(&self, call).await })
-            }
             Call::Process(call) => {
                 dispatch_json(async move { process_routes::execute(&self, call).await })
             }
@@ -541,7 +537,6 @@ impl ApiBackend for SessionApi {
             | Call::Tasks(_)
             | Call::Notes(_)
             | Call::Git(_)
-            | Call::GitHub(_)
             | Call::Search(_)
             | Call::Copilot(_)
             | Call::Process(_)

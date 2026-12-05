@@ -1,84 +1,10 @@
 //! Deterministic test helpers for `org-github` and downstream integration suites.
-//!
-//! Ephemeral 2048-bit RSA test keys are generated at runtime via `openssl` (cached per process in
-//! a `OnceLock`) so ZERO literal private keys ever appear in source control or trigger secret
-//! scanners.
 
 use std::collections::VecDeque;
-use std::io::Write;
-use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
-
-use ring::hmac;
+use std::sync::Mutex;
 
 use crate::error::GitHubError;
 use crate::http::{GitHubHttpClient, GitHubHttpRequest, GitHubHttpResponse, HttpMethod};
-
-/// Ephemeral 2048-bit RSA test key material in both PKCS#1 and PKCS#8 PEM encodings.
-#[derive(Debug, Clone)]
-pub struct TestRsaKeyPair {
-    pub pkcs1_pem: String,
-    pub pkcs8_pem: String,
-}
-
-static TEST_RSA_KEY: OnceLock<TestRsaKeyPair> = OnceLock::new();
-
-/// Returns a process-cached ephemeral 2048-bit RSA keypair generated at test runtime.
-pub fn test_rsa_keypair_pem() -> &'static TestRsaKeyPair {
-    TEST_RSA_KEY.get_or_init(|| {
-        let pkcs1_out = Command::new("openssl")
-            .args(["genrsa", "2048"])
-            .stderr(Stdio::null())
-            .output()
-            .expect("openssl genrsa 2048 must succeed in test environment");
-        assert!(
-            pkcs1_out.status.success(),
-            "openssl genrsa 2048 exited with {}",
-            pkcs1_out.status
-        );
-        let pkcs1_pem =
-            String::from_utf8(pkcs1_out.stdout).expect("openssl PKCS#1 PEM must be UTF-8");
-
-        let mut child = Command::new("openssl")
-            .args(["pkcs8", "-topk8", "-nocrypt"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("openssl pkcs8 must spawn in test environment");
-        child
-            .stdin
-            .take()
-            .expect("stdin")
-            .write_all(pkcs1_pem.as_bytes())
-            .expect("write PKCS#1 to openssl");
-        let pkcs8_out = child.wait_with_output().expect("wait openssl pkcs8");
-        assert!(
-            pkcs8_out.status.success(),
-            "openssl pkcs8 exited with {}",
-            pkcs8_out.status
-        );
-        let pkcs8_pem =
-            String::from_utf8(pkcs8_out.stdout).expect("openssl PKCS#8 PEM must be UTF-8");
-
-        TestRsaKeyPair {
-            pkcs1_pem,
-            pkcs8_pem,
-        }
-    })
-}
-
-/// Computes a valid `X-Hub-Signature-256` header (`sha256=<64 lower hex>`) for test webhooks.
-pub fn sign_webhook_hmac(secret: &str, payload: &[u8]) -> String {
-    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
-    let tag = hmac::sign(&key, payload);
-    let mut hex = String::with_capacity(7 + 64);
-    hex.push_str("sha256=");
-    for b in tag.as_ref() {
-        hex.push_str(&format!("{b:02x}"));
-    }
-    hex
-}
 
 /// Recorded outbound HTTP call captured by [`FakeGitHubHttpClient`].
 #[derive(Debug, Clone)]

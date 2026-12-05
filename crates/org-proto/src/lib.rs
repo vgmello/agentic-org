@@ -102,7 +102,6 @@ pub mod federation;
 pub mod feed_position;
 pub mod frame;
 pub mod git;
-pub mod github;
 pub mod hiring;
 pub mod inbox;
 pub mod location;

@@ -525,7 +525,7 @@ fn session_proof_cookies_vault_credentials_and_passphrases_are_redacted() {
 }
 
 #[test]
-fn task272_github_app_pems_installation_tokens_and_webhook_secrets_are_redacted() {
+fn github_tokens_pems_and_webhook_secrets_are_redacted() {
     let pkcs8 = format!(
         "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
         "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwTESTSECRET"

@@ -112,7 +112,7 @@ impl fmt::Debug for GitHubHttpResponse {
     }
 }
 
-/// Consumer-owned HTTPS transport port for GitHub App REST API calls.
+/// Consumer-owned HTTPS transport port for GitHub REST API calls.
 pub trait GitHubHttpClient: Send + Sync {
     fn send(&self, req: &GitHubHttpRequest) -> Result<GitHubHttpResponse, GitHubError>;
 }
