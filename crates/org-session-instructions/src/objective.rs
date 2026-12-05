@@ -304,9 +304,13 @@ pub fn compose_turn_objective(trigger: &TurnTrigger) -> String {
                 format!("Objective:\n{}\n\n{}", objective.trim(), document.trim())
             };
             let fenced = fence_capped(
-                "airlock_seed",
-                None,
-                Some(lease_id),
+                FenceAttrs {
+                    kind: "airlock_seed",
+                    from: None,
+                    sender_kind: None,
+                    audience: None,
+                    source_id: Some(lease_id),
+                },
                 &combined,
                 MAX_AIRLOCK_SEED_BYTES,
             );

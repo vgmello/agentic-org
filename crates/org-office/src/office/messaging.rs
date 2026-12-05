@@ -582,6 +582,8 @@ impl Office {
             snooze_note: None,
             read_at: None,
             expired_waiting_person: false,
+            sender_kind: None,
+            audience: None,
         };
         let out = self.mailbox_commit(MailboxCommitInput {
             message: Message {

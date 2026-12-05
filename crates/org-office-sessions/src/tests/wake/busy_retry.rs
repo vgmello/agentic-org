@@ -33,6 +33,7 @@ fn make_wake(sender_id: &str, item_id: &str, summary: &str) -> PendingWakeItem {
         sender_handle: None,
         sender_relation: None,
         sender_is_person: true,
+        audience: None,
         conversation_id: None,
         source_id: item_id.into(),
         summary: summary.into(),
