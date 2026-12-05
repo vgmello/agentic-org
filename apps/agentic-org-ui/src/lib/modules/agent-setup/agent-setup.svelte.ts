@@ -4,6 +4,7 @@ import { presentConnection, type ConnectionDisplay } from './connections-present
 import type { WireConnection, WireProfile } from './http-wire';
 import { presentProfiles, type ProfileDisplay } from './profiles-present';
 import { createSetupReaders, type SetupReaders, type WireBinding } from './setup-readers';
+import type { CliRuntimesResult } from './types';
 
 export type AgentSetupState =
 	| { phase: 'loading'; failure?: { code: ApiErrorCode | string; message: string } }
@@ -17,6 +18,17 @@ interface SetupData {
 }
 
 const EMPTY: SetupData = { connections: [], profiles: [], bindings: [] };
+const EMPTY_CLI_RUNTIMES: CliRuntimesResult = { officeId: '', runtimes: [] };
+
+function carryFailure(
+	prev: AgentSetupState
+): { code: ApiErrorCode | string; message: string } | undefined {
+	return prev.phase === 'error'
+		? { code: prev.code, message: prev.message }
+		: prev.phase === 'loading'
+			? prev.failure
+			: undefined;
+}
 
 /**
  * What Settings › Agent setup's connection and runtimes pages show: provider connections, model profiles and
@@ -35,7 +47,13 @@ export class AgentSetupController {
 	#state = $state.raw<AgentSetupState>({ phase: 'loading' });
 	#data = $state.raw<SetupData>(EMPTY);
 	#request: AbortController | undefined;
+	#epoch = 0;
 	#org: string | null = null;
+	#cliState = $state.raw<AgentSetupState>({ phase: 'loading' });
+	#cliData = $state.raw<CliRuntimesResult>(EMPTY_CLI_RUNTIMES);
+	#cliRequest: AbortController | undefined;
+	#cliEpoch = 0;
+	#cliOrg: string | null = null;
 	#disposed = false;
 	readonly #stopSessionWatch: () => void;
 
@@ -54,39 +72,71 @@ export class AgentSetupController {
 		return this.#state;
 	}
 
+	get cliRuntimesState(): AgentSetupState {
+		return this.#cliState;
+	}
+
+	get cliRuntimes(): CliRuntimesResult {
+		return this.#cliData;
+	}
+
 	/** Loads on first call and again when the organization changed since the last load. */
 	sync(): void {
 		if (this.#disposed) return;
 		if (this.opts.organizationId() !== this.#org) this.reload();
 	}
 
+	/** Loads detected CLI runtimes on first call and again when the organization changed. */
+	syncCliRuntimes(): void {
+		if (this.#disposed) return;
+		if (this.opts.organizationId() !== this.#cliOrg) this.reloadCliRuntimes();
+	}
+
 	reload(): void {
 		if (this.#disposed) return;
 		const org = this.opts.organizationId();
 		this.#abort();
-		if (org !== this.#org) this.#data = EMPTY;
+		if (org !== this.#org) {
+			this.#data = EMPTY;
+			if (this.#cliOrg !== null && org !== this.#cliOrg) {
+				this.#abortCli();
+				this.#cliOrg = null;
+				this.#cliData = EMPTY_CLI_RUNTIMES;
+				this.#cliState = { phase: 'loading' };
+			}
+		}
 		this.#org = org;
+		const epoch = ++this.#epoch;
 		const request = new AbortController();
 		this.#request = request;
 		// A reload that follows a failure keeps it, so the page can leave its error (and Retry) mounted.
-		const prev = this.#state;
-		const failure =
-			prev.phase === 'error'
-				? { code: prev.code, message: prev.message }
-				: prev.phase === 'loading'
-					? prev.failure
-					: undefined;
+		const failure = carryFailure(this.#state);
 		this.#state = failure ? { phase: 'loading', failure } : { phase: 'loading' };
-		void this.#load(org, request);
+		void this.#load(org, epoch, request);
+	}
+
+	reloadCliRuntimes(): void {
+		if (this.#disposed) return;
+		const org = this.opts.organizationId();
+		this.#abortCli();
+		if (org !== this.#cliOrg) this.#cliData = EMPTY_CLI_RUNTIMES;
+		this.#cliOrg = org;
+		const epoch = ++this.#cliEpoch;
+		const request = new AbortController();
+		this.#cliRequest = request;
+		const failure = carryFailure(this.#cliState);
+		this.#cliState = failure ? { phase: 'loading', failure } : { phase: 'loading' };
+		void this.#loadCliRuntimes(org, epoch, request);
 	}
 
 	dispose(): void {
 		this.#disposed = true;
 		this.#stopSessionWatch();
 		this.#abort();
+		this.#abortCli();
 	}
 
-	async #load(org: string, request: AbortController): Promise<void> {
+	async #load(org: string, epoch: number, request: AbortController): Promise<void> {
 		const readers = this.opts.readers ?? defaultReaders();
 		const { signal } = request;
 		let data: SetupData | undefined;
@@ -102,23 +152,60 @@ export class AgentSetupController {
 			const err = toAppError(e);
 			failure = { phase: 'error', code: err.code, message: err.message };
 		}
-		if (this.#request !== request || signal.aborted) return;
+		if (this.#disposed || this.#epoch !== epoch || this.#request !== request || signal.aborted) {
+			return;
+		}
 		this.#request = undefined;
 		if (data) this.#data = data;
 		this.#state = failure ?? { phase: 'ready' };
 	}
 
+	async #loadCliRuntimes(org: string, epoch: number, request: AbortController): Promise<void> {
+		const readers = this.opts.readers ?? defaultReaders();
+		const { signal } = request;
+		let result: CliRuntimesResult | undefined;
+		let failure: AgentSetupState | undefined;
+		try {
+			result = await readers.readCliRuntimes(org, { signal });
+		} catch (e) {
+			const err = toAppError(e);
+			failure = { phase: 'error', code: err.code, message: err.message };
+		}
+		if (
+			this.#disposed ||
+			this.#cliEpoch !== epoch ||
+			this.#cliRequest !== request ||
+			signal.aborted
+		) {
+			return;
+		}
+		this.#cliRequest = undefined;
+		if (result) this.#cliData = result;
+		this.#cliState = failure ?? { phase: 'ready' };
+	}
+
 	/** The session ended: drop the old account's data so the next `sync()` loads again. */
 	#reset(): void {
 		this.#abort();
+		this.#abortCli();
 		this.#org = null;
+		this.#cliOrg = null;
 		this.#data = EMPTY;
+		this.#cliData = EMPTY_CLI_RUNTIMES;
 		this.#state = { phase: 'loading' };
+		this.#cliState = { phase: 'loading' };
 	}
 
 	#abort(): void {
+		this.#epoch++;
 		this.#request?.abort();
 		this.#request = undefined;
+	}
+
+	#abortCli(): void {
+		this.#cliEpoch++;
+		this.#cliRequest?.abort();
+		this.#cliRequest = undefined;
 	}
 }
 

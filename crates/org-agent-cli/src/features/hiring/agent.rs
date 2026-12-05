@@ -27,7 +27,7 @@ pub(super) const CUES: &[CommandCue] = &[
     ("agent", "pause", "temporarily suspending an active agent without offboarding it (requires `--if-match`)."),
     ("agent", "readiness", "diagnosing whether an agent is ready to take a turn and why candidate provider connections are eligible or skipped."),
     ("agent", "resume", "re-activating a paused agent so it can take turns again (requires `--if-match`)."),
-    ("agent", "update", "editing an agent's profile fields, role, reporting manager, or instructions body (requires `--if-match`)."),
+    ("agent", "update", "editing an agent's profile fields, role, reporting manager, or instructions body (requires `--if-match`; use `member rename` to change handles)."),
 ];
 
 /// Runs an `agent` directory or lifecycle command.

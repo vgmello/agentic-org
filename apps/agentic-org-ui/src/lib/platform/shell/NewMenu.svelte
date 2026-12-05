@@ -24,7 +24,7 @@
 	import { areaCapability } from '$lib/platform/workspace/capabilities';
 	import { focusDestinationHeading } from '$lib/platform/workspace/focus-destination';
 	import { maybeShellData } from './shell-data.svelte';
-	import { chatMembers } from '$lib/modules/messaging/model';
+	import type { chatMembers as ChatMembersFn } from '$lib/modules/messaging/model';
 	import { toAppError } from '$lib/proto';
 	import { orgApi } from '$lib/modules/organization/api';
 	import { withoutFormer } from '$lib/modules/organization/model';
@@ -57,6 +57,7 @@
 	let CaptureDialogComp = $state.raw<Component<any> | undefined>();
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- lazily imported Svelte component props vary per dialog
 	let NewMessageDialogComp = $state.raw<Component<any> | undefined>();
+	let chatMembersFn = $state.raw<typeof ChatMembersFn | undefined>();
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- lazily imported Svelte component props vary per dialog
 	let AddPersonSheetComp = $state.raw<Component<any> | undefined>();
 
@@ -120,7 +121,7 @@
 	async function startOrgFlow(name: 'message' | 'person') {
 		loading = true;
 		try {
-			const [view, mod] = await Promise.all([
+			const [view, mod, modelMod] = await Promise.all([
 				orgApi.view(organizationId),
 				name === 'message'
 					? NewMessageDialogComp
@@ -128,11 +129,15 @@
 						: import('$lib/modules/messaging/features/open-dm/NewMessageDialog.svelte')
 					: AddPersonSheetComp
 						? Promise.resolve(undefined)
-						: import('$lib/modules/organization/features/add-person/AddPersonSheet.svelte')
+						: import('$lib/modules/organization/features/add-person/AddPersonSheet.svelte'),
+				name === 'message' && !chatMembersFn
+					? import('$lib/modules/messaging/model')
+					: Promise.resolve(undefined)
 			]);
 			snapshot = view.snapshot;
 			if (name === 'message') {
 				if (mod) NewMessageDialogComp = mod.default;
+				if (modelMod) chatMembersFn = modelMod.chatMembers;
 				messageOpen = true;
 			} else {
 				if (mod) AddPersonSheetComp = mod.default;
@@ -262,10 +267,10 @@
 	{/key}
 {/if}
 
-{#if snapshot && NewMessageDialogComp}
+{#if snapshot && NewMessageDialogComp && chatMembersFn}
 	<NewMessageDialogComp
 		bind:open={messageOpen}
-		members={chatMembers(snapshot)}
+		members={chatMembersFn(snapshot)}
 		viewer={viewerMemberId(appSession.state, organizationId, snapshot)}
 		onsubmit={openDm}
 	/>

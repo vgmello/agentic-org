@@ -95,4 +95,88 @@ describe('setup readers', () => {
 		await expect(readBindings('org-1', ctrl.signal)).rejects.toThrow('aborted');
 		expect(read.mock.calls[0][1]).toBe(ctrl.signal);
 	});
+
+	it('reads detected CLI runtimes, drops malformed/duplicate rows, and preserves optional binaryPath', async () => {
+		const r = readers({
+			result: {
+				office_id: 'off-hq',
+				runtimes: [
+					{
+						runtime_id: 'claude',
+						display_name: 'Claude Code',
+						binary_name: 'claude',
+						protocol: 'stream_json',
+						provider_type: 'anthropic',
+						installed: true,
+						binary_path: '/usr/local/bin/claude'
+					},
+					{
+						runtime_id: 'claude',
+						display_name: 'Duplicate Claude',
+						binary_name: 'claude',
+						protocol: 'stream_json',
+						provider_type: 'anthropic',
+						installed: false
+					},
+					{
+						runtime_id: 'gemini',
+						display_name: 'Gemini CLI',
+						binary_name: 'gemini',
+						protocol: 'acp',
+						provider_type: 'google',
+						installed: false
+					},
+					{ runtime_id: 'bad', display_name: 'Missing installed', binary_name: 'bad' },
+					'junk'
+				]
+			}
+		});
+		const out = await r.readCliRuntimes('org-1');
+		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/cli-runtimes`);
+		expect(out).toEqual({
+			officeId: 'off-hq',
+			runtimes: [
+				{
+					runtimeId: 'claude',
+					displayName: 'Claude Code',
+					binaryName: 'claude',
+					protocol: 'stream_json',
+					providerType: 'anthropic',
+					installed: true,
+					binaryPath: '/usr/local/bin/claude'
+				},
+				{
+					runtimeId: 'gemini',
+					displayName: 'Gemini CLI',
+					binaryName: 'gemini',
+					protocol: 'acp',
+					providerType: 'google',
+					installed: false
+				}
+			]
+		});
+		expect(out.runtimes[1]).not.toHaveProperty('binaryPath');
+	});
+
+	it('encodes optional office_id and installed query params and forwards AbortSignal for CLI runtimes', async () => {
+		const ctrl = new AbortController();
+		const r = readers({ result: { office_id: 'off-2', runtimes: [] } });
+		await r.readCliRuntimes('org-1', {
+			officeId: 'off-2',
+			installed: true,
+			signal: ctrl.signal
+		});
+		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/cli-runtimes?office_id=off-2&installed=true`);
+		expect(r.read.mock.calls[0][1]).toBe(ctrl.signal);
+
+		await r.readCliRuntimes('org-1', { officeId: '   ', installed: false });
+		expect(r.read.mock.calls[1][0]).toBe(`${ORG}/cli-runtimes?installed=false`);
+
+		await expect(
+			readers({ error: { code: 'not_found', message: 'Unknown office.' } }, 404).readCliRuntimes(
+				'org-1',
+				{ officeId: 'off-foreign' }
+			)
+		).rejects.toMatchObject({ source: 'api', code: 'not_found' });
+	});
 });

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openChatSearch } from './chat-header-helpers';
 import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
@@ -204,33 +205,19 @@ for (const width of [320, 600, 639, 640, 1440]) {
 			await open(page, '?c=c-release-v1');
 			await page.setViewportSize({ width, height: 900 });
 			if (width <= 640) await expect(toggle(page)).toBeVisible();
-			const search = page.getByRole('searchbox', { name: 'Search chat', exact: true });
+			const search = await openChatSearch(page);
 			const geometry = await search.evaluate((input) => {
-				const wrapper = input.parentElement!;
-				const row = wrapper.parentElement!;
-				const header = row.parentElement!;
-				const style = getComputedStyle(header);
+				const row = input.closest('[data-testid="chat-search-row"]')!;
+				const style = getComputedStyle(row);
 				return {
 					available:
-						header.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+						row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
 					row: row.getBoundingClientRect().width,
-					wrapper: wrapper.getBoundingClientRect().width,
 					input: input.getBoundingClientRect().width
 				};
 			});
-			if (width < 640) {
-				expect
-					.soft(Math.abs(geometry.row - geometry.available), 'full search row')
-					.toBeLessThanOrEqual(1);
-				expect
-					.soft(Math.abs(geometry.wrapper - geometry.available), 'full search wrapper')
-					.toBeLessThanOrEqual(1);
-				expect
-					.soft(Math.abs(geometry.input - geometry.available), 'full search input')
-					.toBeLessThanOrEqual(1);
-			} else {
-				expect(geometry.input).toBeCloseTo(224, 0);
-			}
+			expect(geometry.input).toBeGreaterThan(140);
+			expect(geometry.input).toBeLessThanOrEqual(geometry.available + 1);
 			await noSidewaysScroll(page, false);
 			await page.keyboard.press('Tab');
 			await search.focus();

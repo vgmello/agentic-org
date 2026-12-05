@@ -81,7 +81,7 @@ pub mod processes;
 /// `index.yaml` under `state/projects/<id>/docs/`.
 pub mod project_docs;
 pub mod projects;
-pub mod providers;
+pub use org_providers as providers;
 pub mod replication;
 /// Universal reviews (`TASK-92.1`, `ADR-0026`, `ADR-0028`): records, durable files, ports, and features.
 pub use org_reviews as reviews;

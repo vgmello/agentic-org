@@ -1,28 +1,30 @@
+<!--
+  @component
+  One-line Chat header (Title | description) matching v6 prototype cfdbffe40:
+  - DM avatar with top-right agent sparkle badge and Role · Agent subtitle
+  - Responsive wrapping (description moves below title without divider when > 2 lines or narrow)
+  - Delegates header actions, <1000px Details <dl> drawer, and toggled search row to focused child components
+-->
 <script lang="ts">
-	import Ellipsis from '@lucide/svelte/icons/ellipsis';
-	import Pin from '@lucide/svelte/icons/pin';
-	import Users from '@lucide/svelte/icons/users';
-	import X from '@lucide/svelte/icons/x';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button, buttonVariants } from '$lib/components/ui/button';
-	import {
-		DropdownMenu,
-		DropdownMenuContent,
-		DropdownMenuItem,
-		DropdownMenuTrigger
-	} from '$lib/components/ui/dropdown-menu';
-	import { ModalTooltip } from '$lib/components/ui/tooltip';
+	import { tick } from 'svelte';
+	import Bell from '@lucide/svelte/icons/bell';
+	import Eye from '@lucide/svelte/icons/eye';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import { resolve } from '$app/paths';
+	import { Button } from '$lib/components/ui/button';
 	import type { Conversation } from '$lib/modules/messaging';
 	import { ChatAvatar } from '$lib/modules/messaging/ui';
-	import type { PresenceId } from '$lib/platform/workspace/presence';
-	import type { LeaseState } from '$lib/proto';
-	import InteriorSearchBar from '$lib/components/shell/InteriorSearchBar.svelte';
+	import { singleKeyShortcutsOn } from '$lib/platform/workspace/shortcuts';
+	import { createTitleWrapAttachment } from './chat-header-dom';
+	import type { ConversationHeaderMeta } from './chat-header-model';
+	import ConversationDetailsDrawer from './ConversationDetailsDrawer.svelte';
+	import ConversationHeaderActions from './ConversationHeaderActions.svelte';
+	import ConversationSearchRow from './ConversationSearchRow.svelte';
 
 	let {
 		viewTitle,
-		subtitle,
+		meta,
 		conversation,
-		dmPeer,
 		searching,
 		sample,
 		sidebarInline,
@@ -30,25 +32,29 @@
 		conversationsId,
 		inboxCount,
 		pinCount,
+		fileCount,
 		showPins,
 		showMembers,
+		showFiles,
+		showDetails,
 		query,
+		resultCount,
 		heading = $bindable<HTMLHeadingElement | undefined>(),
 		sidebarToggle = $bindable<HTMLButtonElement | HTMLAnchorElement | null>(null),
+		detailsToggle = $bindable<HTMLButtonElement | null>(null),
+		searchOpen = $bindable(false),
 		onopensidebar,
 		ontogglepins,
 		ontogglemembers,
+		ontogglefiles,
+		ontoggledetails,
+		onjumptomessage,
 		onquerychange,
 		onclosedm
 	}: {
 		viewTitle: string;
-		subtitle: string;
+		meta: ConversationHeaderMeta;
 		conversation?: Conversation;
-		dmPeer?: {
-			member: { id: string; name: string; kind: 'agent' | 'person' };
-			presence?: PresenceId;
-			remote?: LeaseState;
-		};
 		searching: boolean;
 		sample: boolean;
 		sidebarInline: boolean;
@@ -56,145 +62,402 @@
 		conversationsId: string;
 		inboxCount?: number;
 		pinCount: number;
+		fileCount: number;
 		showPins: boolean;
 		showMembers: boolean;
+		showFiles: boolean;
+		showDetails: boolean;
 		query: string;
+		resultCount: number;
 		heading?: HTMLHeadingElement;
 		sidebarToggle?: HTMLButtonElement | HTMLAnchorElement | null;
+		detailsToggle?: HTMLButtonElement | null;
+		searchOpen?: boolean;
 		onopensidebar: () => void;
 		ontogglepins: (opener: HTMLElement) => void;
 		ontogglemembers: (opener: HTMLElement) => void;
+		ontogglefiles: (opener: HTMLElement) => void;
+		ontoggledetails: () => void;
+		onjumptomessage: (messageId: string) => void;
 		onquerychange: (value: string) => void;
 		onclosedm?: (conversationId: string, source: 'row' | 'header') => void;
 	} = $props();
 
-	let dmMenuOpen = $state(false);
+	const uid = $props.id();
+	const detailsId = `${uid}-details`;
+	const searchRowId = `${uid}-search-row`;
+	const shortcutsEnabled = $derived(singleKeyShortcutsOn());
+
+	let searchInputEl = $state<HTMLInputElement | null>(null);
+	let searchToggleEl = $state<HTMLButtonElement | null>(null);
+	let descBelow = $state(false);
+
+	const searchExpanded = $derived(searchOpen || query.trim() !== '' || searching);
+	const hasRequests = $derived(
+		Boolean(
+			meta.dmRequests && (meta.dmRequests.hereCount > 0 || meta.dmRequests.elsewhereCount > 0)
+		)
+	);
+	const inboxHrefParts = $derived.by(() => {
+		const raw = meta.dmRequests?.elsewhereHref ?? '/inbox';
+		const qIndex = raw.indexOf('?');
+		return qIndex >= 0
+			? { pathname: raw.slice(0, qIndex) as '/inbox', suffix: raw.slice(qIndex) }
+			: { pathname: raw as '/inbox', suffix: '' };
+	});
+
+	async function openSearch() {
+		searchOpen = true;
+		await tick();
+		searchInputEl?.focus();
+	}
+
+	async function closeSearch() {
+		if (query.trim() !== '') onquerychange('');
+		searchOpen = false;
+		await tick();
+		searchToggleEl?.focus();
+	}
+
+	function toggleSearch() {
+		if (searchExpanded) void closeSearch();
+		else void openSearch();
+	}
+
+	const titleWrapLayoutKey = $derived(
+		meta.description
+			? [
+					conversation?.id ?? '',
+					viewTitle,
+					meta.description,
+					searching ? '1' : '0',
+					sidebarInline ? '1' : '0',
+					meta.projectLink?.href ?? '',
+					meta.memberCount,
+					meta.dmRequests?.hereCount ?? 0,
+					meta.dmRequests?.elsewhereCount ?? 0,
+					inboxCount ?? ''
+				].join('\u001f')
+			: ''
+	);
+	const watchTitleWrap = createTitleWrapAttachment(
+		(below) => {
+			descBelow = below;
+		},
+		() => titleWrapLayoutKey
+	);
 </script>
 
-<div
-	class="chat-conv-head flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3 max-[640px]:px-[8px]"
->
-	<div class="min-w-0 max-w-full">
-		<div class="flex min-w-0 flex-wrap items-center gap-2">
-			{#if !sidebarInline}
-				<Button
-					bind:ref={sidebarToggle}
-					variant="outline"
-					size="sm"
-					class="h-auto min-h-8 max-w-full flex-wrap px-[min(.625rem,8px)] py-1.5"
-					aria-haspopup="dialog"
-					aria-expanded={sidebarOpen}
-					aria-controls={conversationsId}
-					aria-label={`Conversations${inboxCount ? `, ${inboxCount} ${inboxCount === 1 ? 'needs' : 'need'} you` : ''}`}
-					onclick={onopensidebar}
-				>
-					Conversations
-					{#if inboxCount}<span
-							class="rounded-full bg-warning px-1.5 text-xs/5 font-semibold text-on-warning"
-							aria-hidden="true">{inboxCount}</span
-						>{/if}
-				</Button>
-			{/if}
-			{#if dmPeer && !searching}
-				{#if dmPeer.remote}
+<div class={['chat-conv-head', descBelow && 'is-desc-below']} {@attach watchTitleWrap}>
+	<div class="chat-head-main">
+		{#if !sidebarInline}
+			<Button
+				bind:ref={sidebarToggle}
+				variant="outline"
+				size="sm"
+				class="h-auto min-h-8 max-w-full shrink-0 flex-wrap px-[min(.625rem,8px)] py-1.5 text-fg motion-reduce:transition-none"
+				aria-haspopup="dialog"
+				aria-expanded={sidebarOpen}
+				aria-controls={conversationsId}
+				aria-label={`Conversations${inboxCount ? `, ${inboxCount} ${inboxCount === 1 ? 'needs' : 'need'} you` : ''}`}
+				onclick={onopensidebar}
+			>
+				Conversations
+				{#if inboxCount}<span
+						class="rounded-full bg-warning px-1.5 text-xs/5 font-semibold text-on-warning"
+						aria-hidden="true">{inboxCount}</span
+					>{/if}
+			</Button>
+		{/if}
+
+		{#if meta.dmPeer && !searching}
+			<span class="chat-head-av">
+				{#if meta.dmPeer.remote}
 					<button
 						type="button"
-						data-remote-tip={dmPeer.member.id}
-						aria-label="External hybrid session details for {dmPeer.member.name}"
+						data-remote-tip={meta.dmPeer.member.id}
+						aria-label="External hybrid session details for {meta.dmPeer.member.name}"
 						class="inline-flex shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 					>
 						<ChatAvatar
-							name={dmPeer.member.name}
-							kind={dmPeer.member.kind}
-							presence={dmPeer.presence}
-							remote={dmPeer.remote}
-							size="sm"
+							name={meta.dmPeer.member.name}
+							kind={meta.dmPeer.member.kind}
+							presence={meta.dmPeer.presence}
+							remote={meta.dmPeer.remote}
+							size="md"
 						/>
 					</button>
 				{:else}
 					<span class="inline-flex shrink-0" aria-hidden="true">
 						<ChatAvatar
-							name={dmPeer.member.name}
-							kind={dmPeer.member.kind}
-							presence={dmPeer.presence}
-							size="sm"
+							name={meta.dmPeer.member.name}
+							kind={meta.dmPeer.member.kind}
+							presence={meta.dmPeer.presence}
+							size="md"
 						/>
 					</span>
 				{/if}
-			{/if}
+				{#if meta.dmPeer.member.kind === 'agent'}
+					<span class="chat-av-star" data-testid="dm-agent-sparkle" aria-hidden="true">
+						<Sparkles class="chat-av-star-ico" strokeWidth={2.2} aria-hidden="true" />
+					</span>
+				{/if}
+			</span>
+		{/if}
+
+		<div class="chat-titleline">
 			<h2
 				bind:this={heading}
 				tabindex="-1"
-				data-remote-tip={dmPeer?.remote && !searching ? dmPeer.member.id : undefined}
-				class="min-w-0 max-w-full whitespace-normal {conversation && !searching
+				data-remote-tip={meta.dmPeer?.remote && !searching ? meta.dmPeer.member.id : undefined}
+				class="chat-title-heading text-base/7 font-semibold text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid {conversation &&
+				!searching
 					? '[overflow-wrap:anywhere]'
-					: ''} text-base/7 font-semibold text-fg focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
+					: ''}"
 				data-testid="conversation-title"
 			>
 				{viewTitle}
 			</h2>
-		</div>
-		{#if conversation && !searching}<p class="text-xs/5 text-fg-muted">
-				{subtitle}{conversation.archived ? ' · Archived' : ''}
-			</p>{/if}
-	</div>
-	<div class="flex max-w-full flex-wrap items-center gap-2 max-[640px]:w-full">
-		{#if sample}<Badge variant="secondary" data-testid="sample-data-note">Sample data</Badge>{/if}
-		{#if conversation && !searching}
-			<Button
-				type="button"
-				variant="outline"
-				size="sm"
-				aria-pressed={showPins}
-				data-testid="pins-button"
-				onclick={(event) => ontogglepins(event.currentTarget)}
-				><Pin aria-hidden="true" /> Pins{#if pinCount}<span
-						class="ml-0.5 text-xs/5 text-fg-muted"
-						data-testid="pins-count">{pinCount}</span
-					>{/if}</Button
-			>
-			<Button
-				type="button"
-				variant="outline"
-				size="sm"
-				aria-pressed={showMembers}
-				onclick={(event) => ontogglemembers(event.currentTarget)}
-				><Users aria-hidden="true" /> Members</Button
-			>
-			{#if conversation.kind === 'dm' && onclosedm}
-				<DropdownMenu bind:open={dmMenuOpen}>
-					<ModalTooltip label="More actions" side="bottom" disabled={dmMenuOpen}>
-						<DropdownMenuTrigger
-							class="{buttonVariants({
-								variant: 'ghost',
-								size: 'icon-sm'
-							})} text-fg-secondary hover:text-fg"
-							aria-label="More actions for the conversation with {viewTitle}"
-							data-testid="dm-header-menu"
-						>
-							<Ellipsis class="size-4" aria-hidden="true" />
-						</DropdownMenuTrigger>
-					</ModalTooltip>
-					<DropdownMenuContent align="end">
-						<DropdownMenuItem
-							data-testid="dm-header-close"
-							onclick={() => onclosedm(conversation.id, 'header')}
-						>
-							<X class="size-4" aria-hidden="true" />
-							Close conversation
-						</DropdownMenuItem>
-					</DropdownMenuContent>
-				</DropdownMenu>
+			{#if meta.description && !searching}
+				<span class="chat-desc-sep" aria-hidden="true"></span>
+				<p class="chat-desc" data-testid="conversation-description">{meta.description}</p>
 			{/if}
+		</div>
+		{#if meta.readingAsOwner && !searching && !showDetails}
+			<span class="chat-readas-tag" data-testid="reading-as-owner-tag">
+				<Eye class="size-3.5 shrink-0" aria-hidden="true" />
+				<span>Reading as the owner</span>
+			</span>
 		{/if}
-		<InteriorSearchBar
-			id="chat-search"
-			inputTestId="chat-search"
-			value={query}
-			onValueChange={onquerychange}
-			label="Search chat"
-			placeholder="Search · from:@ada in:#atlas has:ask"
-			class="w-[clamp(18rem,28vw,25rem)] max-w-full max-[640px]:w-full"
-		/>
+
+		{#if meta.dmPeer && hasRequests && !searching && !showDetails && meta.dmRequests}
+			<span class="chat-req-tag" data-testid="dm-requests-compact">
+				{#if meta.dmRequests.hereLabel && meta.dmRequests.firstHereId}
+					{@const firstAskId = meta.dmRequests.firstHereId}
+					<button
+						type="button"
+						class="chat-req-link chat-req-here"
+						onclick={() => onjumptomessage(firstAskId)}
+					>
+						<Bell class="size-3.5 shrink-0" aria-hidden="true" />
+						<span>{meta.dmRequests.hereLabel}</span>
+					</button>
+				{/if}
+				{#if meta.dmRequests.hereLabel && meta.dmRequests.compactElsewhereLabel}
+					<span class="chat-req-sep" aria-hidden="true">·</span>
+				{/if}
+				{#if meta.dmRequests.compactElsewhereLabel}
+					<a href="{resolve(inboxHrefParts.pathname)}{inboxHrefParts.suffix}" class="chat-req-link">
+						{meta.dmRequests.compactElsewhereLabel}
+					</a>
+				{/if}
+			</span>
+		{/if}
 	</div>
+
+	<ConversationHeaderActions
+		{viewTitle}
+		{meta}
+		{conversation}
+		{searching}
+		{sample}
+		{pinCount}
+		{fileCount}
+		{showPins}
+		{showMembers}
+		{showFiles}
+		{showDetails}
+		{searchExpanded}
+		{shortcutsEnabled}
+		{detailsId}
+		{searchRowId}
+		bind:detailsToggle
+		bind:searchToggle={searchToggleEl}
+		onTogglePins={ontogglepins}
+		onToggleMembers={ontogglemembers}
+		onToggleFiles={ontogglefiles}
+		onToggleDetails={ontoggledetails}
+		onToggleSearch={toggleSearch}
+		onJumpToMessage={onjumptomessage}
+		onCloseDm={onclosedm}
+	/>
+
+	{#if showDetails && conversation && !searching}
+		<ConversationDetailsDrawer
+			id={detailsId}
+			{meta}
+			{showMembers}
+			onToggleMembers={ontogglemembers}
+			onJumpToMessage={onjumptomessage}
+		/>
+	{/if}
 </div>
+
+{#if searchExpanded}
+	<ConversationSearchRow
+		id={searchRowId}
+		conversationTitle={viewTitle}
+		value={query}
+		{resultCount}
+		{searching}
+		bind:inputEl={searchInputEl}
+		onValueChange={onquerychange}
+		onClose={() => void closeSearch()}
+	/>
+{/if}
+
+<style>
+	.chat-conv-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		column-gap: 12px;
+		row-gap: 6px;
+		padding: 10px 20px;
+		border-bottom: 1px solid var(--line);
+		min-width: 0;
+	}
+	.chat-head-main {
+		display: flex;
+		flex: 1 1 12rem;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 10px;
+		min-width: min(100%, 10rem);
+		max-width: 100%;
+	}
+	.chat-head-av {
+		position: relative;
+		display: inline-flex;
+		flex: none;
+	}
+	.chat-av-star {
+		position: absolute;
+		top: -3px;
+		right: -3px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 15px;
+		height: 15px;
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--tone-accent-ink, var(--brand-text));
+		box-shadow: 0 0 0 1.5px var(--line);
+		pointer-events: none;
+	}
+	.chat-av-star :global(.chat-av-star-ico) {
+		width: 10px;
+		height: 10px;
+	}
+	.chat-titleline {
+		display: flex;
+		flex: 1 1 6rem;
+		flex-wrap: wrap;
+		align-items: center;
+		min-width: min(100%, 6rem);
+		max-width: 100%;
+	}
+	.chat-title-heading {
+		flex: 0 1 auto;
+		min-width: 0;
+		max-width: 100%;
+	}
+	.chat-desc-sep {
+		flex: none;
+		align-self: center;
+		width: 1px;
+		height: 15px;
+		margin-inline: 12px;
+		background: var(--line-strong);
+	}
+	.chat-desc {
+		flex: 1 1 8rem;
+		min-width: 0;
+		font-size: 0.875rem;
+		font-weight: 400;
+		line-height: 1.4;
+		color: var(--fg-muted);
+		overflow-wrap: break-word;
+		word-break: normal;
+	}
+	.chat-conv-head.is-desc-below .chat-desc-sep {
+		display: none;
+	}
+	.chat-conv-head.is-desc-below .chat-desc {
+		flex-basis: 100%;
+		padding-block: 2px;
+	}
+	.chat-readas-tag,
+	.chat-req-tag {
+		display: none;
+	}
+	.chat-req-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 4px;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--fg-secondary);
+		font: inherit;
+		font-weight: 500;
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+		text-underline-offset: 3px;
+		cursor: pointer;
+	}
+	.chat-req-link:hover {
+		color: var(--fg);
+		text-decoration-color: currentColor;
+	}
+	.chat-req-link:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
+	}
+	.chat-req-here :global(svg) {
+		color: var(--tone-warn-ink, var(--warning-text));
+	}
+	.chat-req-sep {
+		color: var(--fg-muted);
+	}
+	@media (max-width: 639px) {
+		.chat-conv-head {
+			padding: 8px;
+			row-gap: 6px;
+		}
+		.chat-desc,
+		.chat-desc-sep {
+			display: none;
+		}
+		.chat-readas-tag {
+			display: inline-flex;
+			flex: none;
+			align-items: center;
+			gap: 4px;
+			margin-inline-start: auto;
+			font-size: 0.75rem;
+			font-weight: 600;
+			color: var(--fg-secondary);
+			white-space: nowrap;
+		}
+		.chat-req-tag {
+			display: inline-flex;
+			flex: none;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 4px;
+			margin-inline-start: auto;
+			font-size: 0.8125rem;
+			color: var(--fg-secondary);
+		}
+	}
+	@media (max-width: 639px), (pointer: coarse) {
+		.chat-req-link {
+			min-height: 44px;
+			padding-inline: 6px;
+		}
+	}
+</style>

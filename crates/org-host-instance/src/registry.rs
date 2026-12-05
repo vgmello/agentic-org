@@ -450,7 +450,7 @@ impl Registry {
                 if !root.is_empty()? {
                     return Err(Error::Conflict("unregistered root contains existing state"));
                 }
-                let id = crate::ids::uuid_v7()?;
+                let id = org_host_auth::uuid_v7()?;
                 if locator.entries.iter().any(|e| e.binding.id == id) {
                     return Err(Error::Conflict(
                         "generated instance ID is already reserved; retry",
@@ -739,5 +739,4 @@ impl Registry {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
 mod tests;

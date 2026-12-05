@@ -78,6 +78,12 @@ pub(super) fn write_msg_send<T: OfficeTransport + ?Sized>(
     obj.insert("local_seq".into(), json!(res.local_seq));
     obj.insert("origin_seq".into(), json!(res.origin_seq));
     obj.insert("mentions".into(), json!(res.mentions));
+    if !res.mentions_outside_conversation.is_empty() {
+        obj.insert(
+            "mentions_outside_conversation".into(),
+            json!(res.mentions_outside_conversation),
+        );
+    }
     obj.insert("unmatched_mentions".into(), json!(res.unmatched_mentions));
     insert_delivery(&mut obj, &res.recipient_presence, &res.woke_agents);
     Ok(with_ack(Answer::completed(Value::Object(obj)), request))

@@ -516,3 +516,57 @@ fn rule_and_rate_refusals_reach_the_caller_with_their_fields() {
     drop(control);
     host.join().unwrap();
 }
+
+#[test]
+fn call_raw_async_with_timeout_honors_custom_deadline() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+
+    // Slow host reply (450 ms) with an `invalid_request` refusal: succeeds within a 2 s custom
+    // deadline and preserves the refusal fields + live connection.
+    let (control, host) = scripted(|request| {
+        thread::sleep(Duration::from_millis(450));
+        Some(serde_json::json!({
+            "id": request["id"],
+            "error": {
+                "code": "invalid_request",
+                "message": "state/teams/t1/team.yaml: schema_version: not 1",
+                "field": "state/teams/t1/team.yaml",
+                "rule": "invalid_file"
+            }
+        }))
+    });
+    let transport: &dyn ControlPlaneTransport = control.as_ref();
+    let res = rt.block_on(
+        transport
+            .request_async_with_timeout::<Probe>(&serde_json::json!({}), Duration::from_secs(2)),
+    );
+    match res {
+        Err(Failure::Refused(err)) => {
+            assert_eq!(err.code, org_proto::ErrorCode::InvalidRequest);
+            assert_eq!(err.field.as_deref(), Some("state/teams/t1/team.yaml"));
+            assert_eq!(err.rule.as_deref(), Some("invalid_file"));
+        }
+        other => panic!("expected Refused, got {other:?}"),
+    }
+    assert!(control.live());
+    drop(control);
+    host.join().unwrap();
+
+    // Same 450 ms host delay under a 300 ms custom deadline times out as `Unavailable`.
+    let (control, host) = scripted(|request| {
+        thread::sleep(Duration::from_millis(450));
+        Some(serde_json::json!({"id": request["id"], "result": {}}))
+    });
+    let transport: &dyn ControlPlaneTransport = control.as_ref();
+    let timed_out =
+        rt.block_on(transport.request_async_with_timeout::<Probe>(
+            &serde_json::json!({}),
+            Duration::from_millis(300),
+        ));
+    assert_eq!(timed_out, Err(Failure::Unavailable));
+    drop(control);
+    host.join().unwrap();
+}

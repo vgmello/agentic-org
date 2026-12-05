@@ -1,5 +1,6 @@
 // YAML front-matter serialization/parsing, safe Markdown block parsing, and line-diff helpers
 // for Project Docs (never rendered via @html).
+import { parseFenceLang } from '$lib/platform/markdown';
 import type { DocumentDraft } from './types';
 
 function yamlScalar(value: string): string {
@@ -109,7 +110,7 @@ export type DocMarkdownBlock =
 	| { kind: 'heading'; level: number; text: string; slug: string }
 	| { kind: 'list'; ordered: boolean; items: string[] }
 	| { kind: 'paragraph'; text: string }
-	| { kind: 'code'; text: string };
+	| { kind: 'code'; text: string; lang?: string };
 
 export function headingSlug(text: string): string {
 	return (
@@ -157,19 +158,27 @@ export function markdownBlocks(body: string): DocMarkdownBlock[] {
 		if (paragraph.length) blocks.push({ kind: 'paragraph', text: paragraph.join(' ') });
 		paragraph = [];
 	};
-	let code: string[] | undefined;
+	let code: { lines: string[]; lang?: string } | undefined;
 	for (const raw of body.split(/\r?\n/)) {
 		const line = raw.trim();
 		if (code) {
 			if (/^(```|~~~)/.test(line)) {
-				blocks.push({ kind: 'code', text: code.join('\n') });
+				blocks.push(
+					code.lang
+						? { kind: 'code', text: code.lines.join('\n'), lang: code.lang }
+						: { kind: 'code', text: code.lines.join('\n') }
+				);
 				code = undefined;
-			} else code.push(raw);
+			} else code.lines.push(raw);
 			continue;
 		}
 		if (/^(```|~~~)/.test(line)) {
 			flush();
-			code = [];
+			const fenceChar = line[0];
+			let pos = 3;
+			while (pos < line.length && line[pos] === fenceChar) pos++;
+			const lang = parseFenceLang(line.slice(pos));
+			code = lang ? { lines: [], lang } : { lines: [] };
 			continue;
 		}
 		const heading = /^(#{1,6})\s+(.*?)\s*#*$/.exec(line);
@@ -194,7 +203,13 @@ export function markdownBlocks(body: string): DocMarkdownBlock[] {
 		} else paragraph.push(line);
 	}
 	flush();
-	if (code) blocks.push({ kind: 'code', text: code.join('\n') });
+	if (code) {
+		blocks.push(
+			code.lang
+				? { kind: 'code', text: code.lines.join('\n'), lang: code.lang }
+				: { kind: 'code', text: code.lines.join('\n') }
+		);
+	}
 	return blocks;
 }
 
