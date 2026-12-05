@@ -135,6 +135,7 @@ function onPanelKeydown(e) {
 /* A click on the modal backdrop lands on the dialog itself, outside its box */
 function onPanelClick(e) {
   if (e.target.closest("[data-person-close]")) { closePersonPanel(); return; }
+  if (e.target.closest('[data-act="chat-dm"]')) { closePersonPanel(false); return; }
   if (e.target !== panel || !panel.matches(":modal")) return;
   const r = panel.getBoundingClientRect();
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closePersonPanel();

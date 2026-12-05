@@ -14,7 +14,7 @@ import { reopenFilterMenu, showFilterPanel, toggleFacetValue } from "../pages/wo
 import { addIdeationComment, boardPlace, clearWorkFilterState, changeWorkCriterion, focusRevealedWork, shownWorkIds, closeWorkPanel, createWorkTask, fitTextarea, jumpToBoardLane, normalizeScopedWorkState, openWorkTask, publishDraftTask, refreshScopedWorkResults, refreshWorkResults, scopedWorkQueries, scopedWorkType, scopedWorkView, selectWorkView, setDoneHistory, setWorkPanelExpanded, toggleWorkGroup, workCommentPrefix, workItemHref, workSelection } from "../pages/work.js";
 import { openSmartTaskComposer } from "../pages/task-composer.js";
 import { CMDK, askInCmdk, closeCmdk, closeNarrowSearch, closeSearch, endSearch, goSearch, narrowSearch, openCmdk, renderCmdk, runCmdkItem, setCmdkMode } from "./cmdk.js";
-import { minimizeChatToDock, selectChatDockChannel, toggleChatDock } from "./chat-dock.js";
+import { minimizeChatToDock, openChatDockDm, selectChatDockChannel, toggleChatDock } from "./chat-dock.js";
 import { rememberBoardExit, returnToBoard } from "./board-return.js";
 import { closePopoverMenu, isPopoverMenu, openPopoverMenu, tabOutOfPopoverMenu } from "./popover-menu.js";
 import { closeSheet, openAddTeam, openAssign, openConfirmOffboard, openConfirmRemove, openHealth, openShortcutsHelp, setSheetReturn } from "./dialogs.js";
@@ -490,7 +490,7 @@ const CLICK_ACTIONS = {
   "search-close": () => closeCmdk(true),
   sgo: (_e, _t, _id, v) => goSearch(v),
   "chat-list": (_e, _t, id) => toggleChatList(id),
-  "chat-dm": (_e, _t, id, v) => { location.hash = openDirectMessage(id, v); },
+  "chat-dm": (_e, _t, id, v) => { openChatDockDm(id, v); },
   "search-toggle": (_e, _t, _id, v) => toggleInlineSearch(v),
   "search-open": (_e, t) => openCmdk(pageSearchInput()?.value || "", "cmd", t),
   "cmdk-open": (_e, t) => openCmdk(pageSearchInput()?.value || "", "cmd", t),

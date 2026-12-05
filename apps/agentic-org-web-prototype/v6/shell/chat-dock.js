@@ -2,7 +2,7 @@
 import { CH } from "../data.js";
 import { bindChatDock, chatSurfaceButton, dockComposerHtml, streamHtml } from "../pages/chat.js";
 import { needsCount, unreadDot } from "../pages/chat-list.js";
-import { DEFAULT_CHAT, chatTitle, findConversations, openAsks, shownConversations } from "../pages/chat-model.js";
+import { DEFAULT_CHAT, chatTitle, findConversations, openAsks, openDirectMessage, shownConversations } from "../pages/chat-model.js";
 import { S, saveChatDock } from "../state.js";
 import { esc, ic, toast } from "../ui.js";
 import { route } from "./router.js";
@@ -203,8 +203,26 @@ function selectChatDockChannel(id) {
   renderChatDock(route());
 }
 
+function openChatDockDm(memberId, src) {
+  const hash = openDirectMessage(memberId, src);
+  const r = route();
+  if (r[0] === "chat") {
+    location.hash = hash;
+    return;
+  }
+  const chId = hash.replace(/^#\/?chat\//, "");
+  S.chatDock = true;
+  S.chatDockCh = chId;
+  saveChatDock();
+  renderNav(r);
+  renderChatDock(r);
+  window.dispatchEvent(new Event("resize"));
+  document.getElementById("dock-compose")?.focus({ preventScroll: true });
+}
+
 export {
   minimizeChatToDock,
+  openChatDockDm,
   renderChatDock,
   selectChatDockChannel,
   toggleChatDock,
