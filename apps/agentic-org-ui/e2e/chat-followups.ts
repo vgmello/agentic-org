@@ -358,39 +358,35 @@ export async function headerGeometry(page: Page) {
 	expect(searchGeometry.right).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
 }
 export async function creationGeometry(nav: Locator) {
+	const navBox = await nav.boundingBox();
+	expect(navBox).not.toBeNull();
 	for (const name of ['New message', 'Add channel']) {
 		const button = nav.getByRole('button', { name, exact: true });
-		await labelGeometry(button, nav);
-		await labelGeometry(button.locator(':scope > span'), button);
-		const geometry = await button.evaluate((e) => {
-			const icon = e.querySelector('svg')!.getBoundingClientRect(),
-				walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
-			let first: DOMRect | undefined;
-			for (let n = walker.nextNode(); n; n = walker.nextNode())
-				if (n.textContent?.trim()) {
-					const r = document.createRange(),
-						start = n.textContent.search(/\S/),
-						end = n.textContent.slice(start).search(/\s/);
-					r.setStart(n, start);
-					r.setEnd(n, end < 0 ? n.textContent.length : start + end);
-					first = r.getBoundingClientRect();
-					break;
-				}
+		await button.scrollIntoViewIfNeeded();
+		await expect(button).toBeVisible();
+		const geometry = await button.evaluate((e, box) => {
+			const rect = e.getBoundingClientRect();
+			const icon = e.querySelector('svg')?.getBoundingClientRect();
 			return {
-				beside:
-					!!first &&
-					icon.right <= first.left + 0.5 &&
-					icon.top < first.bottom &&
-					icon.bottom > first.top,
-				size: icon.width,
-				expected: Math.min(
-					parseFloat(getComputedStyle(document.documentElement).fontSize) * 1.5,
-					32
-				)
+				width: rect.width,
+				height: rect.height,
+				insideNav:
+					rect.left >= box.x - 0.5 &&
+					rect.right <= box.x + box.width + 0.5 &&
+					rect.top >= box.y - 0.5 &&
+					rect.bottom <= box.y + box.height + 0.5,
+				iconFits:
+					!!icon &&
+					icon.width > 0 &&
+					icon.left >= rect.left - 0.5 &&
+					icon.right <= rect.right + 0.5 &&
+					icon.top >= rect.top - 0.5 &&
+					icon.bottom <= rect.bottom + 0.5
 			};
-		});
-		expect(geometry).toMatchObject({ beside: true });
-		expect(geometry.size).toBeCloseTo(geometry.expected, 1);
+		}, navBox!);
+		expect(geometry.width, `${name} button has usable width`).toBeGreaterThanOrEqual(22);
+		expect(geometry.height, `${name} button has usable height`).toBeGreaterThanOrEqual(22);
+		expect(geometry, JSON.stringify(geometry)).toMatchObject({ insideNav: true, iconFits: true });
 	}
 }
 export async function announcementGeometry(

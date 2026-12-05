@@ -326,7 +326,6 @@ pub fn decide_request<V: ReviewsRead + ReviewContextRead>(
         p.routing.as_ref(),
         target.project.as_ref(),
         &[&caller.id],
-        p.independent,
         number,
     )?;
     let mode = review.session_mode;

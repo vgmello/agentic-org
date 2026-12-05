@@ -981,7 +981,16 @@ fn independence_and_session_mode_invariants() {
             .unwrap_err();
         assert_eq!(route_self.code, ErrorCode::InvalidRequest);
 
-        let mut non_ind = code_request_params(&fx, next_uuid(), &fx.owning_agent, false);
+        let mut non_ind_self = code_request_params(&fx, next_uuid(), &fx.owning_agent, false);
+        non_ind_self.session_mode = Some(ReviewSessionMode::Warm);
+        let non_ind_self_err = fx
+            .office
+            .review_request(&fx.owning_agent, non_ind_self)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(non_ind_self_err.code, ErrorCode::InvalidRequest);
+
+        let mut non_ind = code_request_params(&fx, next_uuid(), &fx.contributing_agent, false);
         non_ind.session_mode = Some(ReviewSessionMode::Warm);
         let created = fx
             .office
@@ -989,17 +998,37 @@ fn independence_and_session_mode_invariants() {
             .unwrap()
             .unwrap();
         assert_eq!(created.round.session_mode, ReviewSessionMode::Warm);
+        let route_non_ind_self = fx
+            .office
+            .review_route(
+                &fx.owning_agent,
+                ReviewRouteParams {
+                    command_id: next_uuid(),
+                    review: created.review.key.clone(),
+                    expected_revision: 1,
+                    routing: ReviewRoutingSpec {
+                        mode: RoutingMode::Explicit,
+                        reviewer_ids: vec![fx.owning_agent.clone()],
+                        team_id: None,
+                    },
+                    session_mode: None,
+                },
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(route_non_ind_self.code, ErrorCode::InvalidRequest);
+
         let verdict = fx
             .office
             .review_verdict(
-                &fx.owning_agent,
+                &fx.contributing_agent,
                 ReviewVerdictParams {
                     command_id: next_uuid(),
                     review: created.review.key,
                     round_number: 1,
                     head_oid: Some(OID_HEAD1.into()),
                     verdict: ReviewVerdict::Approve,
-                    summary_markdown: "Self check passed.".into(),
+                    summary_markdown: "Peer warm review passed.".into(),
                     findings: vec![],
                     attachment_ids: vec![],
                 },
@@ -3063,8 +3092,9 @@ fn merge_authz_owner_vs_ambiguous_leads_self_approval_blocker_and_non_code() {
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidRequest);
 
-        // 2. Non-independent code review approved only by its own author is refused (`not_approved`).
-        let self_rev = fx
+        // 2. Self-assignment is refused upfront on non-independent reviews, and an unapproved
+        // code review (without a non-author approval) is refused on merge (`not_approved`).
+        let self_assign_err = fx
             .office
             .review_request_with_pin(
                 &fx.owning_agent,
@@ -3075,20 +3105,17 @@ fn merge_authz_owner_vs_ambiguous_leads_self_approval_blocker_and_non_code() {
                 }),
             )
             .unwrap()
-            .unwrap();
-        fx.office
-            .review_verdict(
+            .unwrap_err();
+        assert_eq!(self_assign_err.code, ErrorCode::InvalidRequest);
+        let unapproved_rev = fx
+            .office
+            .review_request_with_pin(
                 &fx.owning_agent,
-                ReviewVerdictParams {
-                    command_id: next_uuid(),
-                    review: self_rev.review.key.clone(),
-                    round_number: 1,
-                    head_oid: Some(OID_HEAD1.into()),
-                    verdict: ReviewVerdict::Approve,
-                    summary_markdown: "Self LGTM".into(),
-                    findings: vec![],
-                    attachment_ids: vec![],
-                },
+                code_request_params(&fx, next_uuid(), &fx.contributing_agent, false),
+                Some(ResolvedCodePin {
+                    base_oid: OID_BASE.into(),
+                    head_oid: OID_HEAD1.into(),
+                }),
             )
             .unwrap()
             .unwrap();
@@ -3098,7 +3125,7 @@ fn merge_authz_owner_vs_ambiguous_leads_self_approval_blocker_and_non_code() {
                 &fx.owner,
                 ReviewMergeParams {
                     command_id: next_uuid(),
-                    review: self_rev.review.key.clone(),
+                    review: unapproved_rev.review.key.clone(),
                 },
                 OID_HEAD1,
                 SHA,
@@ -3253,5 +3280,280 @@ fn merge_authz_owner_vs_ambiguous_leads_self_approval_blocker_and_non_code() {
         assert_eq!(owner_merged.review.status, ReviewStatus::Closed);
         assert_eq!(owner_merged.merge_commit, SHA);
         assert_eq!(owner_merged.integration_branch, "main");
+    }
+}
+
+#[test]
+fn task_333_29_author_never_assigned_and_defaults_to_project_reviewer_or_owner() {
+    for engine in engines() {
+        // Fresh solo-agent office (no peer agents yet — mirrors the RV-A1 bug).
+        let tmp = tempfile::tempdir().unwrap();
+        let (folder, roots) = places(tmp.path());
+        std::fs::create_dir_all(&roots.durable).unwrap();
+        std::fs::create_dir_all(&roots.runtime).unwrap();
+        let custody = Custody {
+            identity: identity(),
+            authority: Arc::new(FakeCustody::new()),
+        };
+        let (new, binding) = request();
+        let office = Office::provision_with(
+            folder,
+            &new,
+            None,
+            &binding,
+            roots,
+            custody,
+            |_| record(CA_SEED),
+            options(engine.clone()),
+        )
+        .unwrap();
+        let owner = office.owner_member_id().to_owned();
+        let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
+        let solo_team = team(&office, &owner, "Solo Team", &root_team);
+        let solo_project = project(&office, &owner, "Solo Project", "solo", &solo_team, &[]);
+        let solo_agent = hire_agent(&office, &owner, &solo_team, "Solo Agent", "solo-agent");
+
+        let doc_req =
+            |project_id: Option<String>, routing: Option<ReviewRoutingSpec>| ReviewRequestParams {
+                command_id: next_uuid(),
+                review_id: next_uuid(),
+                title: "Solo review".into(),
+                body_markdown: String::new(),
+                target_kind: ReviewTargetKind::Doc,
+                project_id,
+                task_id: None,
+                repository_id: None,
+                branch: None,
+                base_oid: None,
+                expected_head_oid: None,
+                target_ref: Some("docs/spec.md".into()),
+                kind_slug: "code-review".into(),
+                category_slug: None,
+                independent: false,
+                session_mode: None,
+                routing,
+                guidance_refs: vec![],
+                criteria: vec![],
+            };
+
+        // 1. Solo agent requesting a review with default routing (`None`) MUST NOT self-assign;
+        //    it defaults to the organization owner, who can approve directly without re-routing.
+        let r1 = office
+            .review_request(&solo_agent, doc_req(Some(solo_project.clone()), None))
+            .unwrap()
+            .unwrap();
+        let r1_inspect = office
+            .review_inspect(
+                &owner,
+                ReviewInspectParams {
+                    review: r1.review.key.clone(),
+                    fields: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(r1_inspect.reviewers.len(), 1);
+        assert_eq!(r1_inspect.reviewers[0].reviewer_id, owner);
+        assert_ne!(r1_inspect.reviewers[0].reviewer_id, solo_agent);
+        let owner_verdict = office
+            .review_verdict(
+                &owner,
+                ReviewVerdictParams {
+                    command_id: next_uuid(),
+                    review: r1.review.key.clone(),
+                    round_number: 1,
+                    head_oid: None,
+                    verdict: ReviewVerdict::Approve,
+                    summary_markdown: "Approved directly by owner.".into(),
+                    findings: vec![],
+                    attachment_ids: vec![],
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(owner_verdict.review.status, ReviewStatus::Approved);
+
+        // 2. Solo agent requesting with `--auto-assign` (`SingleAgent`, empty reviewer_ids)
+        //    also falls back to the owner rather than self-assigning or failing.
+        let r2 = office
+            .review_request(
+                &solo_agent,
+                doc_req(
+                    Some(solo_project.clone()),
+                    Some(ReviewRoutingSpec {
+                        mode: RoutingMode::SingleAgent,
+                        reviewer_ids: vec![],
+                        team_id: None,
+                    }),
+                ),
+            )
+            .unwrap()
+            .unwrap();
+        let r2_inspect = office
+            .review_inspect(
+                &owner,
+                ReviewInspectParams {
+                    review: r2.review.key.clone(),
+                    fields: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(r2_inspect.reviewers.len(), 1);
+        assert_eq!(r2_inspect.reviewers[0].reviewer_id, owner);
+
+        // 3. Explicit, SingleAgent, and Pool self-assignment attempts on non-independent reviews
+        //    are all refused.
+        for bad_spec in [
+            ReviewRoutingSpec {
+                mode: RoutingMode::Explicit,
+                reviewer_ids: vec![solo_agent.clone()],
+                team_id: None,
+            },
+            ReviewRoutingSpec {
+                mode: RoutingMode::SingleAgent,
+                reviewer_ids: vec![solo_agent.clone()],
+                team_id: None,
+            },
+            ReviewRoutingSpec {
+                mode: RoutingMode::Pool,
+                reviewer_ids: vec![],
+                team_id: Some(solo_team.clone()),
+            },
+        ] {
+            let err = office
+                .review_request(
+                    &solo_agent,
+                    doc_req(Some(solo_project.clone()), Some(bad_spec)),
+                )
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidRequest);
+        }
+
+        // 4. Assigned reviewer cannot resubmit a non-independent review (which would turn them
+        //    into the round submitter while remaining assigned).
+        let resubmit_err = office
+            .review_resubmit(
+                &owner,
+                ReviewResubmitParams {
+                    command_id: next_uuid(),
+                    review: r2.review.key.clone(),
+                    expected_revision: r2.review.revision,
+                    expected_head_oid: None,
+                    session_mode: None,
+                    fresh: false,
+                    note_markdown: "Trying to resubmit as assigned reviewer".into(),
+                },
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(resubmit_err.code, ErrorCode::NotAuthorized);
+
+        // 5. When the project's owner team has a human lead (other than the author), default
+        //    routing prefers the project owner-team lead over the org owner when no peer agent exists.
+        let lead_person = office
+            .submit_org(
+                &owner,
+                OrgCommand::MemberAddPerson(MemberAddPersonParams {
+                    command_id: next_uuid(),
+                    name: "Project Lead".into(),
+                    handle: Some("proj-lead".into()),
+                    home_team_id: Some(solo_team.clone()),
+                    contact: Some("lead@example.com".into()),
+                }),
+            )
+            .unwrap()
+            .unwrap()
+            .id
+            .unwrap();
+        office
+            .submit_org(
+                &owner,
+                OrgCommand::TeamSetLead(TeamSetLeadParams {
+                    command_id: next_uuid(),
+                    team_id: solo_team.clone(),
+                    lead_member_id: Some(lead_person.clone()),
+                    expected_version: 1,
+                }),
+            )
+            .unwrap()
+            .unwrap();
+        let r3 = office
+            .review_request(&solo_agent, doc_req(Some(solo_project.clone()), None))
+            .unwrap()
+            .unwrap();
+        let r3_inspect = office
+            .review_inspect(
+                &owner,
+                ReviewInspectParams {
+                    review: r3.review.key.clone(),
+                    fields: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(r3_inspect.reviewers.len(), 1);
+        assert_eq!(r3_inspect.reviewers[0].reviewer_id, lead_person);
+
+        // 6. When another eligible peer agent exists in the project, default routing picks
+        //    that project reviewer agent (never the author).
+        let peer_agent = hire_agent(&office, &owner, &solo_team, "Peer Reviewer", "peer-rev");
+        let r4 = office
+            .review_request(&solo_agent, doc_req(Some(solo_project.clone()), None))
+            .unwrap()
+            .unwrap();
+        let r4_inspect = office
+            .review_inspect(
+                &owner,
+                ReviewInspectParams {
+                    review: r4.review.key.clone(),
+                    fields: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(r4_inspect.reviewers.len(), 1);
+        assert_eq!(r4_inspect.reviewers[0].reviewer_id, peer_agent);
+        assert_ne!(r4_inspect.reviewers[0].reviewer_id, solo_agent);
+
+        // 7. When the owner opens a review in a project with no eligible agents or other leads,
+        //    default routing leaves reviewers empty (never self-assigns the owner).
+        let empty_team = team(&office, &owner, "Empty Team", &root_team);
+        let empty_project = project(&office, &owner, "Empty Project", "empty", &empty_team, &[]);
+        let r5 = office
+            .review_request(&owner, doc_req(Some(empty_project.clone()), None))
+            .unwrap()
+            .unwrap();
+        let r5_inspect = office
+            .review_inspect(
+                &owner,
+                ReviewInspectParams {
+                    review: r5.review.key.clone(),
+                    fields: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert!(
+            r5_inspect.reviewers.is_empty(),
+            "owner must never be self-assigned: {:?}",
+            r5_inspect.reviewers
+        );
+        let auto_err = office
+            .review_request(
+                &owner,
+                doc_req(
+                    Some(empty_project),
+                    Some(ReviewRoutingSpec {
+                        mode: RoutingMode::SingleAgent,
+                        reviewer_ids: vec![],
+                        team_id: None,
+                    }),
+                ),
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(auto_err.code, ErrorCode::InvalidRequest);
     }
 }
