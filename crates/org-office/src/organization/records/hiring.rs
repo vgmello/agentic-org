@@ -455,14 +455,32 @@ pub fn decode_provider_connection(bytes: &[u8]) -> Result<ProviderConnection, Re
     let auth_text = reader.text("auth_mode")?;
     let auth_mode = ProviderAuthMode::parse(&auth_text)
         .ok_or_else(|| reader.error("auth_mode", "not a known auth mode"))?;
+    let key = line(&mut reader, "key")?;
+    if let Err(err) = org_providers::validate_connection_slug(&key) {
+        return Err(reader.error("key", err.message()));
+    }
+    let name = line(&mut reader, "name")?;
+    if org_providers::looks_like_secret(&name) {
+        return Err(reader.error("name", org_providers::CREDENTIAL_IN_FIELD_MESSAGE));
+    }
+    let subscription_identity = optional_line(&mut reader, "subscription_identity")?;
+    if subscription_identity
+        .as_deref()
+        .is_some_and(org_providers::looks_like_secret)
+    {
+        return Err(reader.error(
+            "subscription_identity",
+            org_providers::CREDENTIAL_IN_FIELD_MESSAGE,
+        ));
+    }
     let record = ProviderConnection {
         meta: Meta::read(&mut reader)?,
         id: id(&mut reader, "id")?,
-        key: line(&mut reader, "key")?,
-        name: line(&mut reader, "name")?,
+        key,
+        name,
         provider_type: line(&mut reader, "provider_type")?,
         auth_mode,
-        subscription_identity: optional_line(&mut reader, "subscription_identity")?,
+        subscription_identity,
         runtime_driver: line(&mut reader, "runtime_driver")?,
         endpoint_url: optional_line(&mut reader, "endpoint_url")?,
         enabled: reader.flag("enabled")?,

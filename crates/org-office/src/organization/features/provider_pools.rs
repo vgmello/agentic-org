@@ -4,7 +4,7 @@
 use org_store::{Actor, Change, Engine, Id, OfficeIdentity, Refusal, UnitOfWork};
 use serde::Serialize;
 
-use super::shared::{admit, id_in_use, reject};
+use super::shared::{admit, id_in_use, reject, reject_field};
 use super::{changed, invalid, stable, Feature, Op, RejectCode};
 use crate::organization::ports::OrganizationRead;
 use crate::organization::ports::TeamDependents;
@@ -177,8 +177,23 @@ fn validate_connection_update(
             "endpoint_url and clear_endpoint_url cannot both be set",
         );
     }
+    if cmd
+        .name
+        .as_deref()
+        .is_some_and(org_providers::looks_like_secret)
+    {
+        return reject_field(
+            RejectCode::InvalidName,
+            "name",
+            org_providers::CREDENTIAL_IN_FIELD_MESSAGE,
+        );
+    }
     if cmd.name.as_deref().is_some_and(|n| !records::is_line(n)) {
-        return reject(RejectCode::InvalidName, "name must be a single line");
+        return reject_field(
+            RejectCode::InvalidName,
+            "name",
+            "name must be a single line",
+        );
     }
     if cmd
         .endpoint_url

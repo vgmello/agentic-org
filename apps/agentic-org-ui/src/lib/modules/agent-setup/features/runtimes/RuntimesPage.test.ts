@@ -1,6 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { AgentSetupController, AgentSetupState } from '../../agent-setup.svelte';
+import type { WireConnection } from '../../http-wire';
 import type { WireBinding } from '../../setup-readers';
 import type { CliRuntimesResult } from '../../types';
 import { presentProfiles } from '../../profiles-present';
@@ -14,9 +15,27 @@ import {
 	readyCountText
 } from './status';
 
-const connections = [
-	{ id: 'a', name: 'Alpha', runtimeDriver: 'claude', enabled: true },
-	{ id: 'b', name: 'Beta', runtimeDriver: 'codex', enabled: false }
+const wireConn = (
+	id: string,
+	name: string,
+	runtimeDriver: string,
+	enabled: boolean
+): WireConnection => ({
+	id,
+	revision: 1,
+	key: id,
+	name,
+	providerType: '',
+	authMode: 'subscription_cli',
+	runtimeDriver,
+	enabled,
+	archived: false,
+	maxConcurrentTurns: 1
+});
+
+const connections: WireConnection[] = [
+	wireConn('a', 'Alpha', 'claude', true),
+	wireConn('b', 'Beta', 'codex', false)
 ];
 const bindings: WireBinding[] = [
 	{ officeId: 'o', connectionId: 'a', status: 'ready', stale: false, modelIds: [] }
@@ -152,7 +171,7 @@ describe('status', () => {
 	it('says why a connection is not ready', () => {
 		const rows = presentProfiles(
 			[{ id: 'p', name: 'D', connectionIds: ['a', 'b', 'c', 'd'], archived: false }],
-			['a', 'b', 'c', 'd'].map((id) => ({ id, name: id, runtimeDriver: 'x', enabled: true })),
+			['a', 'b', 'c', 'd'].map((id) => wireConn(id, id, 'x', true)),
 			[
 				{ officeId: 'o', connectionId: 'a', status: 'auth_expired', stale: false, modelIds: [] },
 				{ officeId: 'o', connectionId: 'b', status: 'unavailable', stale: false, modelIds: [] },

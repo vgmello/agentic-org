@@ -239,12 +239,13 @@ fn create_team(hq: &Office, owner: &str, name: &str, parent: &str) -> String {
 
 fn create_provider_and_profile(hq: &Office, owner: &str, auth_mode: &str) -> (String, String) {
     let sub = (auth_mode == "subscription_cli").then(|| format!("sub-{}", hq.mint_id()));
+    let slug_mode = auth_mode.replace('_', "-");
     let created = call_hiring::<ProviderConnectionCreate>(
         hq,
         owner,
         &ProviderConnectionCreateParams {
             command_id: hq.mint_id().to_string(),
-            key: format!("prov-{auth_mode}"),
+            key: format!("prov-{slug_mode}"),
             name: format!("Provider {auth_mode}"),
             provider_type: "anthropic".into(),
             auth_mode: auth_mode.into(),

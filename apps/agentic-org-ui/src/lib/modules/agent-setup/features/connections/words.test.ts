@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionDisplay } from '../../connections-present';
 import {
+	authModeLabel,
 	officesText,
 	overallStatus,
 	providerLabel,
@@ -53,12 +54,25 @@ describe('offices and provider words', () => {
 		expect(providerLabel('future-cli')).toBe('future-cli');
 	});
 
+	it('names known auth modes and passes unknown values through', () => {
+		expect(authModeLabel('subscription_cli')).toBe('Subscription CLI');
+		expect(authModeLabel('api_key')).toBe('API key');
+		expect(authModeLabel('')).toBe('Not reported');
+		expect(authModeLabel('custom_sso')).toBe('custom_sso');
+	});
+
 	it('sorts A–Z by name without changing the input', () => {
 		const c = (id: string, displayName: string): ConnectionDisplay => ({
 			id,
+			revision: 1,
+			slug: id,
 			displayName,
 			provider: 'claude',
+			providerType: 'anthropic',
+			authMode: 'subscription_cli',
 			enabled: true,
+			archived: false,
+			maxConcurrentTurns: 1,
 			offices: [],
 			discoveredModelCount: 0
 		});
