@@ -15,8 +15,8 @@ const OP_2 = '01a1c554-5200-7000-8000-000000000008';
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 1 },
 	teams: [
-		{ id: ROOT_TEAM, name: 'Acme', version: 1 },
-		{ id: CONTRIB_TEAM, name: 'Design', owner_team_id: ROOT_TEAM, version: 1 }
+		{ id: ROOT_TEAM, name: 'Acme', slug: 'acme', version: 1 },
+		{ id: CONTRIB_TEAM, name: 'Design', slug: 'design', owner_team_id: ROOT_TEAM, version: 1 }
 	],
 	members: []
 };
@@ -52,7 +52,7 @@ describe('createHttpProjectsApi', () => {
 			});
 			const snapshot: OrgSnapshot = {
 				...SNAPSHOT,
-				teams: [...SNAPSHOT.teams, { id: NEW_TEAM, name: 'Other', version: 1 }],
+				teams: [...SNAPSHOT.teams, { id: NEW_TEAM, name: 'Other', slug: 'other', version: 1 }],
 				members:
 					role === 'missing'
 						? []

@@ -10,14 +10,15 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     authority::{
-        admit_active_employee, check_team_capacity, is_owner, may_hire_into, AdmittedActor,
-        CapacityOp, HIRE_DENIED,
+        admit_active_employee, check_team_capacity, is_owner, may_hire_anywhere, may_hire_into,
+        AdmittedActor, CapacityOp, HIRE_DENIED,
     },
     invalid, reply,
     shared::{check_revision, default_agent_manager, id_in_use, profile_file, reject, TOO_DEEP},
     stable, Feature, Op, RejectCode,
 };
 use crate::organization::{
+    ops::{employee_ref, office_ref, profile_ref, team_ref},
     ports::{OrganizationRead, TeamDependents},
     records::{
         self, AgentExecutionConfig, Employee, EmployeeKind, EmployeeStatus, HireProposal,
@@ -48,6 +49,25 @@ fn hire_reply(req: &HireRequest, generation: u64) -> Vec<u8> {
     })
 }
 
+// Persist IDs, not mutable handles, so a confirmed draft targets the same records.
+fn resolve_proposal(
+    view: &impl OrganizationRead,
+    actor: &Id,
+    owner: &Id,
+    p: &mut HireProposal,
+) -> Result<(), Refusal> {
+    if let Some(raw) = &p.reports_to_employee_id {
+        p.reports_to_employee_id = Some(employee_ref(view, raw, actor, owner)?.id.to_string());
+    }
+    if let Some(raw) = &p.office_id {
+        p.office_id = Some(office_ref(view, raw)?.id.to_string());
+    }
+    if let Some(raw) = &p.model_profile_id {
+        p.model_profile_id = Some(profile_ref(view, raw)?.id.to_string());
+    }
+    Ok(())
+}
+
 /// Validates a `HireProposal`'s textual fields, handle, reporting line, and optional execution
 /// profile before any request is drafted or provisioned.
 fn validate_proposal(
@@ -55,6 +75,9 @@ fn validate_proposal(
     proposal: &HireProposal,
     reason: &str,
 ) -> Result<(), Refusal> {
+    let parse_id = |raw: &str, f: &str| {
+        Id::parse(raw).map_err(|_| Refusal::invalid(format!("{f} is not a valid ID")))
+    };
     if !records::is_line(&proposal.name) {
         return reject(
             RejectCode::InvalidName,
@@ -87,9 +110,7 @@ fn validate_proposal(
         }
     }
     if let Some(reports_to) = &proposal.reports_to_employee_id {
-        let mgr_id = Id::parse(reports_to)
-            .map_err(|_| Refusal::invalid("reports_to_employee_id is not a valid ID"))?;
-        let Some(mgr) = view.employee(&mgr_id)? else {
+        let Some(mgr) = view.employee(&parse_id(reports_to, "reports_to_employee_id")?)? else {
             return reject(
                 RejectCode::NotFound,
                 "reports_to_employee_id names no employee",
@@ -100,16 +121,16 @@ fn validate_proposal(
         }
     }
     if let Some(office_id_str) = &proposal.office_id {
-        let office_id = Id::parse(office_id_str)
-            .map_err(|_| Refusal::invalid("office_id is not a valid ID"))?;
-        if view.office(&office_id)?.is_none() {
+        if view
+            .office(&parse_id(office_id_str, "office_id")?)?
+            .is_none()
+        {
             return reject(RejectCode::NotFound, "no such office");
         }
     }
     if let Some(profile_id_str) = &proposal.model_profile_id {
-        let profile_id = Id::parse(profile_id_str)
-            .map_err(|_| Refusal::invalid("model_profile_id is not a valid ID"))?;
-        let Some(profile) = view.model_profile(&profile_id)? else {
+        let Some(profile) = view.model_profile(&parse_id(profile_id_str, "model_profile_id")?)?
+        else {
             return reject(RejectCode::NotFound, "no such model profile");
         };
         if profile.archived {
@@ -129,12 +150,113 @@ fn validate_proposal(
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared DraftHire and HireAgent entry point"
+)]
+fn start_hire<E: Engine>(
+    uow: &mut UnitOfWork<'_, E>,
+    here: &OfficeIdentity,
+    owner: &Id,
+    by: &Actor,
+    request_id: &Id,
+    employee_id: Option<&Id>,
+    home_team: &str,
+    role: Option<&Id>,
+    proposal: &HireProposal,
+    reason: &str,
+) -> Result<Change, Refusal>
+where
+    E::Tx: TeamDependents,
+{
+    stable(request_id, "the hire request's ID")?;
+    if let Some(emp) = employee_id {
+        stable(emp, "the new agent's ID")?;
+        if request_id == emp {
+            return invalid("request_id and employee_id must be distinct");
+        }
+    }
+    if let Some(role) = role {
+        stable(role, "the role's ID")?;
+    }
+    let admitted = admit_active_employee(uow, here, by)?;
+    let view = uow.view();
+    // Fail closed before resolving or revealing team existence/ambiguity to unauthorized callers.
+    if !may_hire_anywhere(view, owner, &admitted.actor)? {
+        return invalid(HIRE_DENIED);
+    }
+    let team = match team_ref(view, home_team) {
+        Ok(team) if may_hire_into(view, owner, &admitted.actor, &team.id)? => team,
+        Ok(_) => return invalid(HIRE_DENIED),
+        Err(Refusal::Rejected(_)) if !is_owner(owner, &admitted.actor) => {
+            return invalid(HIRE_DENIED);
+        }
+        Err(err) => return Err(err),
+    };
+    if !team.is_active() {
+        return reject(RejectCode::InvalidRequest, "the team is archived");
+    }
+    check_team_capacity(view, owner, &admitted.actor, &team, CapacityOp::Hire)?;
+    if let Some(role) = role {
+        if view.role(role)?.is_none() {
+            return reject(RejectCode::NotFound, "no such role");
+        }
+    }
+    if !proposal.tools_config.is_empty() && !is_owner(owner, &admitted.actor) {
+        return invalid(super::NOT_AUTHORIZED);
+    }
+    let mut resolved = proposal.clone();
+    resolve_proposal(view, &admitted.actor.id, owner, &mut resolved)?;
+    validate_proposal(view, &resolved, reason)?;
+    if id_in_use(view, &admitted.organization, request_id)? {
+        return reject(RejectCode::AlreadyExists, "the hire request ID is in use");
+    }
+    if let Some(emp) = employee_id {
+        if id_in_use(view, &admitted.organization, emp)? {
+            return reject(RejectCode::AlreadyExists, "the agent's ID is in use");
+        }
+    }
+    let Some(chain) = view.team_chain(&team.id)? else {
+        return invalid("the team has no chain of parents to a top-level team");
+    };
+    let now_text = records::time_text(admitted.now);
+    let req = HireRequest {
+        id: request_id.clone(),
+        revision: 1,
+        state: if employee_id.is_some() {
+            HireState::Hired
+        } else {
+            HireState::Drafting
+        },
+        requested_by_employee_id: admitted.actor.id.clone(),
+        home_team_id: team.id,
+        role_id: role.cloned(),
+        proposal: resolved,
+        reason: reason.to_owned(),
+        confirmed_at: employee_id.map(|_| now_text.clone()),
+        closed_reason: None,
+        employee_id: employee_id.cloned(),
+        failed_step: None,
+        created_at: now_text.clone(),
+        updated_at: now_text,
+    };
+    if let Some(emp) = employee_id {
+        return build_provisioned_change(view, Op::HireAgent.ack(), &chain, req, emp, &admitted);
+    }
+    let path = records::hire_request_path(&chain, &req.id)
+        .or_else(|_| reject(RejectCode::InvalidRequest, TOO_DEEP))?;
+    let reply = hire_reply(&req, admitted.generation);
+    Ok(Change::new(Op::DraftHire.ack())
+        .put(path, records::encode_hire_request(&req))
+        .reply(reply))
+}
+
 /// Step 1 of the two-step hire flow: drafts a proposal in `drafting` state.
 /// Creates NO employee record, NO execution config, and NO private home (`HIRE-8`, AC #2).
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct DraftHire {
     pub id: Id,
-    pub home_team: Id,
+    pub home_team: String,
     pub role: Option<Id>,
     pub proposal: HireProposal,
     pub reason: String,
@@ -153,61 +275,18 @@ impl Feature for DraftHire {
     where
         E::Tx: TeamDependents,
     {
-        stable(&self.id, "the hire request's ID")?;
-        stable(&self.home_team, "the home team's ID")?;
-        if let Some(role) = &self.role {
-            stable(role, "the role's ID")?;
-        }
-        let admitted = admit_active_employee(uow, here, by)?;
-        let view = uow.view();
-        if !may_hire_into(view, owner, &admitted.actor, &self.home_team)? {
-            return invalid(HIRE_DENIED);
-        }
-        let Some(team) = view.team(&self.home_team)? else {
-            return reject(RejectCode::NotFound, "no such team");
-        };
-        if !team.is_active() {
-            return reject(RejectCode::InvalidRequest, "the team is archived");
-        }
-        check_team_capacity(view, owner, &admitted.actor, &team, CapacityOp::Hire)?;
-        if let Some(role) = &self.role {
-            if view.role(role)?.is_none() {
-                return reject(RejectCode::NotFound, "no such role");
-            }
-        }
-        if !self.proposal.tools_config.is_empty() && !is_owner(owner, &admitted.actor) {
-            return invalid(super::NOT_AUTHORIZED);
-        }
-        validate_proposal(view, &self.proposal, &self.reason)?;
-        if id_in_use(view, &admitted.organization, &self.id)? {
-            return reject(RejectCode::AlreadyExists, "the hire request ID is in use");
-        }
-        let Some(chain) = view.team_chain(&team.id)? else {
-            return invalid("the team has no chain of parents to a top-level team");
-        };
-        let now_text = records::time_text(admitted.now);
-        let request = HireRequest {
-            id: self.id.clone(),
-            revision: 1,
-            state: HireState::Drafting,
-            requested_by_employee_id: admitted.actor.id.clone(),
-            home_team_id: team.id,
-            role_id: self.role.clone(),
-            proposal: self.proposal.clone(),
-            reason: self.reason.clone(),
-            confirmed_at: None,
-            closed_reason: None,
-            employee_id: None,
-            failed_step: None,
-            created_at: now_text.clone(),
-            updated_at: now_text,
-        };
-        let path = records::hire_request_path(&chain, &request.id)
-            .or_else(|_| reject(RejectCode::InvalidRequest, TOO_DEEP))?;
-        let reply = hire_reply(&request, admitted.generation);
-        Ok(Change::new(Op::DraftHire.ack())
-            .put(path, records::encode_hire_request(&request))
-            .reply(reply))
+        start_hire(
+            uow,
+            here,
+            owner,
+            by,
+            &self.id,
+            None,
+            &self.home_team,
+            self.role.as_ref(),
+            &self.proposal,
+            &self.reason,
+        )
     }
 }
 
@@ -329,7 +408,7 @@ impl Feature for ConfirmHire {
 pub struct HireAgent {
     pub request_id: Id,
     pub employee_id: Id,
-    pub home_team: Id,
+    pub home_team: String,
     pub role: Option<Id>,
     pub proposal: HireProposal,
     pub reason: String,
@@ -348,69 +427,17 @@ impl Feature for HireAgent {
     where
         E::Tx: TeamDependents,
     {
-        stable(&self.request_id, "the hire request's ID")?;
-        stable(&self.employee_id, "the new agent's ID")?;
-        stable(&self.home_team, "the home team's ID")?;
-        if self.request_id == self.employee_id {
-            return invalid("request_id and employee_id must be distinct");
-        }
-        if let Some(role) = &self.role {
-            stable(role, "the role's ID")?;
-        }
-        let admitted = admit_active_employee(uow, here, by)?;
-        let view = uow.view();
-        if !may_hire_into(view, owner, &admitted.actor, &self.home_team)? {
-            return invalid(HIRE_DENIED);
-        }
-        let Some(team) = view.team(&self.home_team)? else {
-            return reject(RejectCode::NotFound, "no such team");
-        };
-        if !team.is_active() {
-            return reject(RejectCode::InvalidRequest, "the team is archived");
-        }
-        check_team_capacity(view, owner, &admitted.actor, &team, CapacityOp::Hire)?;
-        if let Some(role) = &self.role {
-            if view.role(role)?.is_none() {
-                return reject(RejectCode::NotFound, "no such role");
-            }
-        }
-        if !self.proposal.tools_config.is_empty() && !is_owner(owner, &admitted.actor) {
-            return invalid(super::NOT_AUTHORIZED);
-        }
-        validate_proposal(view, &self.proposal, &self.reason)?;
-        if id_in_use(view, &admitted.organization, &self.request_id)? {
-            return reject(RejectCode::AlreadyExists, "the hire request ID is in use");
-        }
-        if id_in_use(view, &admitted.organization, &self.employee_id)? {
-            return reject(RejectCode::AlreadyExists, "the agent's ID is in use");
-        }
-        let Some(chain) = view.team_chain(&team.id)? else {
-            return invalid("the team has no chain of parents to a top-level team");
-        };
-        let now_text = records::time_text(admitted.now);
-        let hired_req = HireRequest {
-            id: self.request_id.clone(),
-            revision: 1,
-            state: HireState::Hired,
-            requested_by_employee_id: admitted.actor.id.clone(),
-            home_team_id: team.id,
-            role_id: self.role.clone(),
-            proposal: self.proposal.clone(),
-            reason: self.reason.clone(),
-            confirmed_at: Some(now_text.clone()),
-            closed_reason: None,
-            employee_id: Some(self.employee_id.clone()),
-            failed_step: None,
-            created_at: now_text.clone(),
-            updated_at: now_text,
-        };
-        build_provisioned_change(
-            view,
-            Op::HireAgent.ack(),
-            &chain,
-            hired_req,
-            &self.employee_id,
-            &admitted,
+        start_hire(
+            uow,
+            here,
+            owner,
+            by,
+            &self.request_id,
+            Some(&self.employee_id),
+            &self.home_team,
+            self.role.as_ref(),
+            &self.proposal,
+            &self.reason,
         )
     }
 }
@@ -467,21 +494,14 @@ impl Feature for WithdrawHire {
             HireState::Hiring => HireState::Failed,
             _ => unreachable!(),
         };
+        let keep = next_state == HireState::Failed;
         let closed = HireRequest {
             revision: req.revision + 1,
             state: next_state,
-            confirmed_at: if next_state == HireState::Failed {
-                req.confirmed_at.clone()
-            } else {
-                None
-            },
+            confirmed_at: req.confirmed_at.clone().filter(|_| keep),
             closed_reason: Some(self.closed_reason.clone()),
             employee_id: None,
-            failed_step: if next_state == HireState::Failed {
-                req.failed_step.clone()
-            } else {
-                None
-            },
+            failed_step: req.failed_step.clone().filter(|_| keep),
             updated_at: records::time_text(admitted.now),
             ..req
         };

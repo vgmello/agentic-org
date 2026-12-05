@@ -34,8 +34,8 @@ const minsAhead = (m: number) => new Date(NOW + m * 60_000).toISOString();
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 10 },
 	teams: [
-		{ id: 'platform', name: 'Platform', version: 1 },
-		{ id: 'app', name: 'App', version: 1 }
+		{ id: 'platform', name: 'Platform', slug: 'platform', version: 1 },
+		{ id: 'app', name: 'App', slug: 'app', version: 1 }
 	],
 	members: [
 		{ id: 'owner', name: 'You', kind: 'person', owner: true, version: 1 },

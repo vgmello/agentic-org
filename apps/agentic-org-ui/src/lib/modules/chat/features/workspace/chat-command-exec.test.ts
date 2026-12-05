@@ -5,7 +5,7 @@ import { createLiveCommandExecutor, executeLiveChatCommand } from './chat-comman
 
 const snapshot: OrgSnapshot = {
 	position: { epoch: 1, seq: 1 },
-	teams: [{ id: 'team-ui', name: 'UI', version: 1 }],
+	teams: [{ id: 'team-ui', slug: 'ui', name: 'UI', version: 1 }],
 	members: [],
 	projects: [{ id: 'proj-atlas', key: 'P-1', name: 'Atlas', archived: false }],
 	project_teams: [{ id: 'pt-1', project_id: 'proj-atlas', team_id: 'team-ui', version: 1 }]

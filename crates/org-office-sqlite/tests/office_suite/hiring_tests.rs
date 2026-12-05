@@ -581,6 +581,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(30),
+                slug: None,
                 name: "Platform".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
@@ -591,6 +592,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(31),
+                slug: None,
                 name: "Data".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
@@ -806,6 +808,7 @@ fn setup_three_teams(office: &Office) -> [String; 3] {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(n),
+                slug: None,
                 name: name.into(),
                 owner_team_id: Some(parent.into()),
             }),
@@ -1451,6 +1454,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: cmd_id(n),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(parent.into()),
                 }),
@@ -1867,6 +1871,7 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: cmd_id(n),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(parent.into()),
                 }),
@@ -2058,6 +2063,7 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: cmd_id(n),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -3087,5 +3093,217 @@ fn task333_57_hires_without_manager_default_to_tess_explicit_wins_and_clear_fall
             .reports_to_member_id
             .clone();
         assert_eq!(tess_mgr, None, "Tess always reports to the owner (None)");
+    }
+}
+
+#[test]
+fn owner_ref_fail_closed_hire_auth_and_person_deactivate_by_handle() {
+    for engine in engines() {
+        let site = Site::new();
+        let office = site.provision(engine.clone()).unwrap();
+        let team_a = org_write(
+            &office,
+            CREATOR,
+            OrgCommand::TeamCreate(TeamCreateParams {
+                command_id: cmd_id(701),
+                name: "Platform".into(),
+                slug: None,
+                owner_team_id: None,
+            }),
+        )
+        .unwrap();
+        let person_ada = org_write(
+            &office,
+            CREATOR,
+            OrgCommand::MemberAddPerson(MemberAddPersonParams {
+                command_id: cmd_id(702),
+                name: "Ada".into(),
+                handle: Some("ada".into()),
+                home_team_id: Some(team_a.as_str().into()),
+                contact: None,
+            }),
+        )
+        .unwrap();
+        org_write(
+            &office,
+            CREATOR,
+            OrgCommand::TeamSetLead(TeamSetLeadParams {
+                command_id: cmd_id(703),
+                team_id: team_a.as_str().into(),
+                expected_version: 1,
+                lead_member_id: Some(person_ada.as_str().into()),
+            }),
+        );
+
+        // 1. `--reports-to @owner`, `owner`, and trimmed case-insensitive ` Me ` all resolve
+        // against real org-office (even though `"owner"` is a reserved handle).
+        call_c2::<HrHire>(
+            &office,
+            CREATOR,
+            &HrHireParams {
+                command_id: cmd_id(704),
+                request_id: REQ_1.into(),
+                employee_id: AGENT_1.into(),
+                home_team_id: "platform".into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Owner Report Bot".into(),
+                    handle: "ownerbot".into(),
+                    reports_to_employee_id: Some(" @Owner ".into()),
+                    ..HireProposalWire::default()
+                },
+                reason: "Reports directly to @owner".into(),
+            },
+        )
+        .unwrap();
+        let hired = office.load_employee(AGENT_1).unwrap().unwrap();
+        assert_eq!(
+            hired.reports_to_employee_id.as_ref().map(|id| id.as_str()),
+            Some(CREATOR),
+            "{engine:?}"
+        );
+
+        call_c2::<HrHireDraft>(
+            &office,
+            person_ada.as_str(),
+            &HrHireDraftParams {
+                command_id: cmd_id(705),
+                request_id: REQ_2.into(),
+                home_team_id: "platform".into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Draft Bot".into(),
+                    handle: "draftbot".into(),
+                    reports_to_employee_id: Some(" Me ".into()),
+                    ..HireProposalWire::default()
+                },
+                reason: "Reports to me".into(),
+            },
+        )
+        .unwrap();
+        let drafted = call_c2::<HrHireInspect>(
+            &office,
+            CREATOR,
+            &HrHireInspectParams {
+                request_id: REQ_2.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            drafted.proposal.reports_to_employee_id.as_deref(),
+            Some(person_ada.as_str()),
+            "{engine:?}"
+        );
+
+        // 2. Fail-closed authorization order: an unauthorized caller (AGENT_1, may_hire=false)
+        // and a non-owner lead (Ada) probing a nonexistent team slug both get unrecorded
+        // NotAuthorized (HIRE_DENIED), never NotFound and never a recorded receipt.
+        let unauth_cmd = cmd_id(706);
+        let unauth_err = call_c2::<HrHire>(
+            &office,
+            AGENT_1,
+            &HrHireParams {
+                command_id: unauth_cmd.clone(),
+                request_id: REQ_3.into(),
+                employee_id: AGENT_2.into(),
+                home_team_id: "no-such-secret-team".into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Blocked".into(),
+                    handle: "blocked".into(),
+                    ..HireProposalWire::default()
+                },
+                reason: "unauthorized probe".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(unauth_err.code, ErrorCode::NotAuthorized, "{engine:?}");
+        assert_eq!(unauth_err.message, HIRE_DENIED, "{engine:?}");
+        assert_eq!(
+            office
+                .operation(AGENT_1, &unauth_cmd)
+                .unwrap()
+                .unwrap_err()
+                .code,
+            ErrorCode::NotFound,
+            "unauthorized hire probe must not leave a recorded receipt ({engine:?})"
+        );
+
+        let lead_probe_cmd = cmd_id(707);
+        let lead_probe_err = call_c2::<HrHireDraft>(
+            &office,
+            person_ada.as_str(),
+            &HrHireDraftParams {
+                command_id: lead_probe_cmd.clone(),
+                request_id: REQ_3.into(),
+                home_team_id: "no-such-secret-team".into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Blocked".into(),
+                    handle: "blocked2".into(),
+                    ..HireProposalWire::default()
+                },
+                reason: "lead probe".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(lead_probe_err.code, ErrorCode::NotAuthorized, "{engine:?}");
+        assert_eq!(lead_probe_err.message, HIRE_DENIED, "{engine:?}");
+        assert_eq!(
+            office
+                .operation(person_ada.as_str(), &lead_probe_cmd)
+                .unwrap()
+                .unwrap_err()
+                .code,
+            ErrorCode::NotFound,
+            "non-owner missing-team probe must not leave a recorded receipt ({engine:?})"
+        );
+
+        // 3. `person deactivate` (`member.remove`) accepts `@handle` and `me`.
+        let person_bob = org_write(
+            &office,
+            CREATOR,
+            OrgCommand::MemberAddPerson(MemberAddPersonParams {
+                command_id: cmd_id(708),
+                name: "Bob".into(),
+                handle: Some("bob".into()),
+                home_team_id: Some(team_a.as_str().into()),
+                contact: None,
+            }),
+        )
+        .unwrap();
+        let owner_remove_err = office
+            .submit_org(
+                CREATOR,
+                OrgCommand::MemberRemove(org_proto::org::MemberRemoveParams {
+                    command_id: cmd_id(709),
+                    member_id: "me".into(),
+                    expected_version: 1,
+                }),
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            owner_remove_err.code,
+            ErrorCode::OwnerProtected,
+            "deactivating owner via `me` must hit OwnerProtected, not parse error ({engine:?})"
+        );
+        office
+            .submit_org(
+                CREATOR,
+                OrgCommand::MemberRemove(org_proto::org::MemberRemoveParams {
+                    command_id: cmd_id(710),
+                    member_id: "@bob".into(),
+                    expected_version: 1,
+                }),
+            )
+            .unwrap()
+            .unwrap();
+        let bob = office.load_employee(&person_bob).unwrap().unwrap();
+        assert_eq!(
+            bob.status,
+            org_office::organization_family::records::EmployeeStatus::Inactive,
+            "{engine:?}"
+        );
     }
 }

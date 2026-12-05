@@ -9,7 +9,7 @@ const SAM = '0193a5c0-0000-7000-8000-000000000004';
 
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 1 },
-	teams: [{ id: TEAM, name: 'Acme', lead_member_id: OWNER, version: 1 }],
+	teams: [{ id: TEAM, name: 'Acme', slug: 'acme', lead_member_id: OWNER, version: 1 }],
 	members: [
 		{
 			id: OWNER,

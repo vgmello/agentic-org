@@ -9,8 +9,8 @@ const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 const SAMPLE_SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 1 },
 	teams: [
-		{ id: 'team-1', name: 'Platform', version: 1 },
-		{ id: 'team-2', name: 'Design', owner_team_id: 'team-1', version: 1 }
+		{ id: 'team-1', name: 'Platform', slug: 'platform', version: 1 },
+		{ id: 'team-2', name: 'Design', slug: 'design', owner_team_id: 'team-1', version: 1 }
 	],
 	members: [
 		{

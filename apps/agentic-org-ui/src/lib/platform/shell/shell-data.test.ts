@@ -210,7 +210,7 @@ describe('ShellData inboxLoadedOrganizationId', () => {
 		orgView.mockResolvedValue({
 			snapshot: {
 				members: [],
-				teams: [{ id: 'team-1', name: 'Platform', version: 1 }],
+				teams: [{ id: 'team-1', slug: 'platform', name: 'Platform', version: 1 }],
 				projects: [{ id: 'p-1', name: 'Federation' }],
 				project_teams: [
 					{ id: 'pt-valid', project_id: 'p-1', team_id: 'team-1', version: 1 },
@@ -275,7 +275,7 @@ describe('ShellData inboxLoadedOrganizationId', () => {
 		orgView.mockResolvedValue({
 			snapshot: {
 				members: [],
-				teams: [{ id: 'team-1', name: 'Platform', version: 1 }],
+				teams: [{ id: 'team-1', slug: 'platform', name: 'Platform', version: 1 }],
 				projects: [{ id: 'p-1', name: 'Federation' }],
 				project_teams: []
 			}
@@ -387,7 +387,7 @@ describe('ShellData inboxLoadedOrganizationId', () => {
 		orgView.mockResolvedValue({
 			snapshot: {
 				members: [],
-				teams: [{ id: 'team-1', name: 'Platform', version: 1 }],
+				teams: [{ id: 'team-1', slug: 'platform', name: 'Platform', version: 1 }],
 				projects: [
 					{ id: 'p-bug', name: 'Office federation' },
 					{ id: 'p-stale-team', name: 'Unassigned project' }

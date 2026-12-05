@@ -6,6 +6,7 @@ use org_proto::chat::{
     ChatChannelsParams, ChatChannelsResult, ChatConversationsParams, ChatConversationsResult,
     ConversationKind, ConversationMembershipView, ConversationPinView, ConversationSummary,
 };
+use org_proto::{ApiError, ErrorCode};
 use org_store::{EngineError, Id};
 
 use crate::messaging::{
@@ -237,21 +238,27 @@ pub fn list_conversations(
 pub(super) fn find_channel(
     all: &[ConversationRecord],
     reference: &str,
-) -> Option<ConversationRecord> {
+) -> Result<Option<ConversationRecord>, ApiError> {
     let trimmed = reference.trim();
     if let Ok(id) = Id::parse(trimmed) {
         if let Some(found) = all
             .iter()
             .find(|c| c.kind == ConversationKind::Channel && c.id == id)
         {
-            return Some(found.clone());
+            return Ok(Some(found.clone()));
         }
     }
     let clean = trimmed.trim_start_matches('#').to_lowercase();
-    all.iter()
-        .find(|c| {
-            c.kind == ConversationKind::Channel
-                && c.name.as_deref().is_some_and(|n| n.to_lowercase() == clean)
-        })
-        .cloned()
+    let mut matches = all.iter().filter(|c| {
+        c.kind == ConversationKind::Channel
+            && c.name.as_deref().is_some_and(|n| n.to_lowercase() == clean)
+    });
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(ApiError::new(
+            ErrorCode::InvalidRequest,
+            "ambiguous channel reference; use the exact UUIDv7",
+        ));
+    }
+    Ok(first.cloned())
 }

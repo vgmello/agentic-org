@@ -10,7 +10,7 @@ import { createHttpActivityApi } from './http-api';
 
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 5 },
-	teams: [{ id: 'team-1', name: 'Core', version: 1 }],
+	teams: [{ id: 'team-1', name: 'Core', slug: 'core', version: 1 }],
 	members: [
 		{ id: 'm-1', name: 'Alex Kim', kind: 'person', owner: true, version: 1 },
 		{ id: 'm-2', name: 'Worker EU', kind: 'agent', version: 1 }

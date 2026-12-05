@@ -5,7 +5,7 @@ use org_proto::hiring::{HireRequestRecord, HrHireInspect, HrHireInspectParams};
 use org_proto::{ApiError, ErrorCode, Outcome, Request};
 use serde_json::{Map, Value};
 
-use super::{PreflightContext, PreflightOutcome, HIRE_NOT_VISIBLE};
+use super::{resolve_active_team, PreflightContext, PreflightOutcome, HIRE_NOT_VISIBLE};
 use crate::{unavailable, TessService};
 
 pub(super) fn preflight_hire(
@@ -50,7 +50,6 @@ pub(super) fn preflight_hire(
             }
             let team = input
                 .get("team")
-                .or_else(|| input.get("home_team_id"))
                 .and_then(Value::as_str)
                 .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "missing target team"))?;
             check_caller_hire_team(svc, ctx, team)?;
@@ -156,27 +155,27 @@ fn inspect_hire_request(
 fn check_caller_hire_team(
     svc: &TessService,
     ctx: &PreflightContext<'_>,
-    team_id: &str,
+    team_ref: &str,
 ) -> Result<(), ApiError> {
-    let snap = svc.office().org_snapshot().map_err(|e| {
-        unavailable(
-            "tess_calls.org_snapshot",
-            &e,
-            "unable to inspect organization",
-        )
-    })?;
-    if !snap.teams.iter().any(|t| t.id == team_id) {
-        return Err(ApiError::new(
-            ErrorCode::NotFound,
-            format!("target team `{team_id}` not found"),
-        ));
-    }
     if ctx.authority.is_owner {
+        let snap = svc.office().org_snapshot().map_err(|e| {
+            unavailable(
+                "tess_calls.org_snapshot",
+                &e,
+                "unable to inspect organization",
+            )
+        })?;
+        if resolve_active_team(svc, &snap, team_ref)?.is_none() {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                format!("target team `{team_ref}` not found"),
+            ));
+        }
         return Ok(());
     }
     let ok = svc
         .office()
-        .caller_may_hire_into(ctx.caller_id, team_id)
+        .caller_may_hire_into(ctx.caller_id, team_ref)
         .map_err(|e| {
             unavailable(
                 "tess_calls.may_hire_into",

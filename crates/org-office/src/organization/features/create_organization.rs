@@ -198,6 +198,7 @@ where
     let team = Team {
         id: command.team_id.clone(),
         name: command.name.clone(),
+        slug: super::super::ops::allocate_team_slug(uow.view(), None, &command.name)?,
         number: 1,
         parent_team_id: None,
         lead_employee_id: Some(command.creator.employee_id.clone()),

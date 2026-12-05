@@ -135,6 +135,7 @@ fn review_merge_bare_repo_e2e_checks_gates_merges_cleans_up_and_replays() {
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(10),
                 name: "Platform".into(),
+                slug: None,
                 owner_team_id: Some(root_team.clone()),
             }),
         )
@@ -148,6 +149,7 @@ fn review_merge_bare_repo_e2e_checks_gates_merges_cleans_up_and_replays() {
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(11),
                 name: "Leads".into(),
+                slug: None,
                 owner_team_id: Some(root_team.clone()),
             }),
         )

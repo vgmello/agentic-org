@@ -506,6 +506,7 @@ fn bystander(fx: &WakeFixture) -> String {
             &fx.owner_id,
             org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                 command_id: next_id(),
+                slug: None,
                 name: "Elsewhere".into(),
                 owner_team_id: Some(root),
             }),

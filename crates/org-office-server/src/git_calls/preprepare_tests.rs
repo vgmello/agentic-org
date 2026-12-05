@@ -455,6 +455,7 @@ fn build_harness(fake_claude: Option<PathBuf>, wire_sessions_on_tasks: bool) -> 
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: test_uuid(12),
+                slug: None,
                 name: "Backend".into(),
                 owner_team_id: Some(root_team),
             }),

@@ -133,6 +133,7 @@ fn seed(engine: EngineChoice) -> Fx {
                 &owner,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: next_uuid(),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(root.clone()),
                 }),

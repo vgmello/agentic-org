@@ -75,7 +75,7 @@ const keys = {
 		'status',
 		'offboarded_at'
 	]),
-	team: exact<Team>()(['id', 'name', 'owner_team_id', 'lead_member_id', 'version']),
+	team: exact<Team>()(['id', 'name', 'slug', 'owner_team_id', 'lead_member_id', 'version']),
 	project: exact<ProjectSummary>()([
 		'id',
 		'key',

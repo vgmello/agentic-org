@@ -59,6 +59,7 @@ fn senders() -> Senders {
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
+                slug: None,
                 name: "Core".into(),
                 owner_team_id: Some(root.clone()),
             }),

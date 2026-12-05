@@ -14,6 +14,11 @@ import type {
 const team = (id: string, name: string, owner?: string, lead?: string): Team => ({
 	id,
 	name,
+	slug:
+		name
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, '-')
+			.replace(/^-|-$/g, '') || 'team',
 	version: 1,
 	...(owner ? { owner_team_id: owner } : {}),
 	...(lead ? { lead_member_id: lead } : {})

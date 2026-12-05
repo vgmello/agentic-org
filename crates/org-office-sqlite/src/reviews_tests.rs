@@ -41,8 +41,8 @@ fn open_seeded() -> (SqliteEngine, tempfile::TempDir) {
            VALUES ('{ORG}', 'repo', 1, 1, 'remote', 'https://example.test/o.git');
          INSERT INTO offices (organization_id, id, slug, schema_version, revision, name, role)
            VALUES ('{ORG}', '{OFFICE}', 'hq', 1, 1, 'HQ', 'hq');
-         INSERT INTO teams (organization_id, id, number, schema_version, revision, name, status)
-           VALUES ('{ORG}', '{TEAM}', 1, 1, 1, 'Eng', 'active');
+         INSERT INTO teams (organization_id, id, number, schema_version, revision, name, slug, status)
+           VALUES ('{ORG}', '{TEAM}', 1, 1, 1, 'Eng', 'eng', 'active');
          INSERT INTO employees (organization_id, id, handle, schema_version, revision, kind, name, status, home_team_id)
            VALUES ('{ORG}', '{AUTHOR}', 'author', 1, 1, 'agent', 'Author', 'active', '{TEAM}'),
                   ('{ORG}', '{SUBMITTER}', 'submitter', 1, 1, 'agent', 'Submitter', 'active', '{TEAM}'),

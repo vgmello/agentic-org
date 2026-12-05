@@ -12,10 +12,11 @@ const PROJ = '0193a5c0-0000-7000-8000-000000000006';
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 3 },
 	teams: [
-		{ id: ROOT, name: 'Acme', version: 1 },
+		{ id: ROOT, name: 'Acme', slug: 'acme', version: 1 },
 		{
 			id: ENG,
 			name: 'Engineering',
+			slug: 'engineering',
 			owner_team_id: ROOT,
 			lead_member_id: OWNER,
 			version: 2

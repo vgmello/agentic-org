@@ -31,6 +31,7 @@ fn meta() -> Meta {
 fn team(n: u64, number: u64, parent: Option<u64>, lead: Option<u64>) -> Team {
     Team {
         id: id(n),
+        slug: format!("sample-team-{n}"),
         name: format!("Team {n}"),
         number,
         parent_team_id: parent.map(id),
@@ -433,6 +434,24 @@ fn validation_refuses_a_missing_organization_record() {
             "the organization record is missing".into()
         )
     );
+}
+
+#[test]
+fn projection_refuses_reserved_team_slugs() {
+    let path = records::team_path(&[id(TOP), id(CHILD)]).unwrap();
+    for slug in ["team-1".to_owned(), id(TOP).to_string()] {
+        let mut tx = seeded();
+        let mut child = team(CHILD, 2, Some(TOP), None);
+        child.slug = slug;
+        let error = put(&mut tx, &path, &records::encode_team(&child)).unwrap_err();
+        assert_eq!(error.path.as_ref(), Some(&path));
+        assert!(error.refuses_rebuild);
+        assert!(
+            error.reason.contains("invalid or reserved team slug"),
+            "{}",
+            error.reason
+        );
+    }
 }
 
 #[test]

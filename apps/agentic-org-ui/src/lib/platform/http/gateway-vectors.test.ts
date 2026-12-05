@@ -488,7 +488,7 @@ it('never echoes mistyped credentials or turns decoder failure into dispatch cer
 
 const populatedSnapshot = () => ({
 	position: { epoch: 1, seq: 4 },
-	teams: [{ id: 'team', name: 'Platform', version: 1 }],
+	teams: [{ id: 'team', name: 'Platform', slug: 'platform', version: 1 }],
 	members: [
 		{
 			id: 'member',

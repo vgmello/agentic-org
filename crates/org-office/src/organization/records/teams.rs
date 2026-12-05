@@ -14,6 +14,7 @@ use super::{id, line, optional_id, path, time, yaml, Meta};
 pub struct Team {
     pub id: Id,
     pub name: String,
+    pub slug: String,
     /// The organization-wide `TEAM-<number>`.
     pub number: u64,
     pub parent_team_id: Option<Id>,
@@ -63,6 +64,7 @@ pub fn encode_team(record: &Team) -> Vec<u8> {
     record.meta.write(&mut fields);
     fields.insert("id".into(), json!(record.id.as_str()));
     fields.insert("name".into(), json!(record.name));
+    fields.insert("slug".into(), json!(record.slug));
     fields.insert("number".into(), json!(record.number));
     fields.insert("parent_team_id".into(), id(&record.parent_team_id));
     fields.insert("lead_employee_id".into(), id(&record.lead_employee_id));
@@ -77,6 +79,12 @@ pub fn decode_team(bytes: &[u8]) -> Result<Team, RecordError> {
         meta: Meta::read(&mut reader)?,
         id: id(&mut reader, "id")?,
         name: line(&mut reader, "name")?,
+        slug: super::checked(
+            &mut reader,
+            "slug",
+            super::is_team_slug,
+            "invalid or reserved team slug",
+        )?,
         number: reader.number("number")?,
         parent_team_id: optional_id(&mut reader, "parent_team_id")?,
         lead_employee_id: optional_id(&mut reader, "lead_employee_id")?,

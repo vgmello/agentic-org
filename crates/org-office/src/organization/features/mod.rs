@@ -117,6 +117,7 @@ mod tests {
         let id = |n: u64| Id::parse(&format!("01900000-0000-7000-8000-{n:012x}")).unwrap();
         let command = CreateTeam {
             id: id(1),
+            slug: None,
             name: "Core".into(),
             parent: Some(id(2)),
         };
@@ -143,11 +144,11 @@ mod tests {
         assert_ne!(command.operation(id(9), &Actor::System).actor, first.actor);
 
         // Keeping, setting and clearing a field are three different commands.
-        let edit = |manager: Edit<Id>| UpdatePerson {
+        let edit = |manager: Edit<String>| UpdatePerson {
             manager,
             ..UpdatePerson::new(id(5), 1)
         };
-        let prints: Vec<_> = [Edit::Keep, Edit::Set(id(6)), Edit::Clear]
+        let prints: Vec<_> = [Edit::Keep, Edit::Set(id(6).to_string()), Edit::Clear]
             .into_iter()
             .map(|manager| edit(manager).operation(id(9), &by).fingerprint)
             .collect();

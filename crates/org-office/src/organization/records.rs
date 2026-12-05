@@ -274,15 +274,15 @@ pub fn is_line(text: &str) -> bool {
             .any(|c| c.is_control() || org_docs::is_invisible_or_break(c))
 }
 
-/// Lowercase letters, digits and single inner hyphens, at most 64 bytes.
-pub fn is_slug(text: &str) -> bool {
-    let parts_ok = text.split('-').all(|part| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-    });
-    text.len() <= 64 && parts_ok
+pub use org_proto::{derive_slug, is_slug};
+
+/// Team slugs cannot occupy the stable UUID or numbered TEAM-key namespaces.
+pub(crate) fn is_team_slug(text: &str) -> bool {
+    is_slug(text)
+        && !is_stable_id(text)
+        && !text
+            .strip_prefix("team-")
+            .is_some_and(|n| n.parse::<u64>().is_ok())
 }
 
 /// The characters and length every handle has, whoever checks it: 1 to

@@ -61,6 +61,7 @@ fn put_delivery_counter_persists_allocated_at_and_prunes_stale_allocations() {
     .expect("repo");
     tx.put_team(&Team {
         id: team.clone(),
+        slug: "top".into(),
         name: "Top".into(),
         number: 1,
         parent_team_id: None,

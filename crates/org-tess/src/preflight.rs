@@ -188,7 +188,7 @@ pub(super) fn preflight_target(
             | "member.agent_set_status"
             | "member.agent_offboard"
     ) {
-        return preflight_agent_target(svc, call, input, expected_revision);
+        return preflight_agent_target(svc, ctx.caller_id, call, input, expected_revision);
     }
     if call == "team.set_max_members" {
         return preflight_team_target(svc, call, input, expected_revision);
@@ -338,19 +338,57 @@ fn preflight_attachments(
     Ok(())
 }
 
+pub(crate) fn resolve_active_team<'a>(
+    svc: &TessService,
+    snap: &'a org_proto::org::OrgSnapshot,
+    team_ref: &str,
+) -> Result<Option<&'a org_proto::org::Team>, ApiError> {
+    let resolved = svc.office().resolve_team_id(team_ref).map_err(|e| {
+        unavailable(
+            "tess_calls.resolve_team_id",
+            &e,
+            "unable to resolve target team",
+        )
+    })?;
+    Ok(resolved.and_then(|id| snap.teams.iter().find(|t| t.id == id)))
+}
+
+pub(crate) fn resolve_member_id(
+    snap: &org_proto::org::OrgSnapshot,
+    caller_id: &str,
+    member_ref: &str,
+) -> Option<String> {
+    let trimmed = member_ref.trim();
+    if trimmed.eq_ignore_ascii_case("me") {
+        return snap
+            .members
+            .iter()
+            .find(|m| m.id == caller_id)
+            .map(|m| m.id.clone());
+    }
+    let handle = trimmed.strip_prefix('@').unwrap_or(trimmed);
+    snap.members
+        .iter()
+        .find(|m| {
+            m.id == trimmed
+                || m.handle
+                    .as_deref()
+                    .is_some_and(|h| h.eq_ignore_ascii_case(handle))
+                || (handle.eq_ignore_ascii_case("owner") && m.owner)
+        })
+        .map(|m| m.id.clone())
+}
+
 fn preflight_agent_target(
     svc: &TessService,
+    caller_id: &str,
     call: &str,
     input: &Map<String, Value>,
     expected_revision: Option<u64>,
 ) -> Result<PreflightOutcome, ApiError> {
-    let member_ref = input
-        .get("member")
-        .or_else(|| input.get("member_id"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            ApiError::new(ErrorCode::InvalidRequest, "missing target agent member ID")
-        })?;
+    let member_ref = input.get("member").and_then(Value::as_str).ok_or_else(|| {
+        ApiError::new(ErrorCode::InvalidRequest, "missing target agent member ID")
+    })?;
     let snap = svc.office().org_snapshot().map_err(|e| {
         unavailable(
             "tess_calls.org_snapshot",
@@ -358,19 +396,11 @@ fn preflight_agent_target(
             "unable to inspect organization",
         )
     })?;
-    let resolved_id = snap
-        .members
-        .iter()
-        .find(|m| {
-            m.id == member_ref
-                || m.handle.as_deref() == Some(member_ref)
-                || (member_ref.eq_ignore_ascii_case("owner") && m.owner)
-        })
-        .map(|m| m.id.as_str())
-        .unwrap_or(member_ref);
+    let resolved_id = resolve_member_id(&snap, caller_id, member_ref);
+    let lookup_id = resolved_id.as_deref().unwrap_or(member_ref.trim());
     let employee = svc
         .office()
-        .load_employee(resolved_id)
+        .load_employee(lookup_id)
         .map_err(|e| {
             unavailable(
                 "tess_calls.load_employee",
@@ -417,7 +447,7 @@ fn preflight_agent_target(
     }
     if call == "member.agent_move" {
         if let Some(to_team) = input.get("to_team_id").and_then(Value::as_str) {
-            if !snap.teams.iter().any(|t| t.id == to_team) {
+            if resolve_active_team(svc, &snap, to_team)?.is_none() {
                 return Err(ApiError::new(
                     ErrorCode::NotFound,
                     format!("destination team `{to_team}` not found"),
@@ -436,7 +466,6 @@ fn preflight_team_target(
 ) -> Result<PreflightOutcome, ApiError> {
     let team_id = input
         .get("team")
-        .or_else(|| input.get("team_id"))
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "missing target team ID"))?;
     let snap = svc.office().org_snapshot().map_err(|e| {
@@ -446,7 +475,7 @@ fn preflight_team_target(
             "unable to inspect organization",
         )
     })?;
-    let team = snap.teams.iter().find(|t| t.id == team_id).ok_or_else(|| {
+    let team = resolve_active_team(svc, &snap, team_id)?.ok_or_else(|| {
         ApiError::new(
             ErrorCode::NotFound,
             format!("target team `{team_id}` not found"),
@@ -506,7 +535,9 @@ fn preflight_task(
                     "unable to inspect target team",
                 )
             })?;
-            if !snap.teams.iter().any(|t| t.id == team || t.name == team) {
+            if resolve_active_team(svc, &snap, team)?.is_none()
+                && !snap.teams.iter().any(|t| t.name == team)
+            {
                 return Err(ApiError::new(
                     ErrorCode::NotFound,
                     format!("target team `{team}` not found"),

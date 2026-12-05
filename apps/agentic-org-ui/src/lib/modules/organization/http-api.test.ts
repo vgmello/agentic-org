@@ -20,7 +20,7 @@ describe('createHttpOrgApi', () => {
 					result: {
 						snapshot: {
 							position: { epoch: 1, seq: 2 },
-							teams: [{ id: PARENT, name: 'Example', version: 1 }],
+							teams: [{ id: PARENT, name: 'Example', slug: 'example', version: 1 }],
 							members: [
 								{
 									id: 'm1',
@@ -51,7 +51,7 @@ describe('createHttpOrgApi', () => {
 		const ROLE_ID = '0193a5c0-0000-7000-8000-000000000040';
 		const validSnap = {
 			position: { epoch: 1, seq: 3 },
-			teams: [{ id: PARENT, name: 'Example', version: 1 }],
+			teams: [{ id: PARENT, name: 'Example', slug: 'example', version: 1 }],
 			members: [
 				{
 					id: MEMBER,

@@ -87,8 +87,8 @@ fn office_code() -> String {
 fn team(id: &str, number: u64, parent: Option<&str>, lead: Option<&str>) -> String {
     let text = |value: Option<&str>| value.map_or("NULL".to_owned(), |v| format!("'{v}'"));
     format!(
-        "INSERT INTO teams (organization_id, id, number, schema_version, revision, name, \
-         parent_team_id, lead_employee_id) VALUES ('{ORG}', '{id}', {number}, 1, 1, 'Team', \
+        "INSERT INTO teams (organization_id, id, number, schema_version, revision, name, slug, \
+         parent_team_id, lead_employee_id) VALUES ('{ORG}', '{id}', {number}, 1, 1, 'Team', 'team-{number}', \
          {}, {})",
         text(parent),
         text(lead)

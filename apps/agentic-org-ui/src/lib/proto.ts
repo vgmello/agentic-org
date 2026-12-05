@@ -180,6 +180,7 @@ export type OrgFeedNotice =
 export interface Team {
 	id: string;
 	name: string;
+	slug: string;
 	owner_team_id?: string;
 	lead_member_id?: string;
 	version: number;

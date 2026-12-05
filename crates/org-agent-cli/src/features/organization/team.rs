@@ -118,10 +118,15 @@ fn read_team_inspect<T: OfficeTransport + ?Sized>(
 }
 
 fn find_team<'a>(snapshot: &'a OrgSnapshot, target: &str) -> Result<&'a Team, Refusal> {
-    if let Some(team) = snapshot.teams.iter().find(|t| t.id == target) {
+    let trimmed = target.trim();
+    if let Some(team) = snapshot
+        .teams
+        .iter()
+        .find(|t| t.id == trimmed || t.slug.eq_ignore_ascii_case(trimmed))
+    {
         return Ok(team);
     }
-    let needle = target.trim().to_lowercase();
+    let needle = trimmed.to_lowercase();
     let matches: Vec<&Team> = snapshot
         .teams
         .iter()
@@ -149,6 +154,9 @@ fn write_team_create<T: OfficeTransport + ?Sized>(
     let name = require_str(request, "name")?;
     let mut params = Map::new();
     params.insert("name".into(), json!(name));
+    if let Some(slug) = opt_str(request, "slug") {
+        params.insert("slug".into(), json!(slug));
+    }
     if let Some(parent) = opt_str(request, "parent_team_id") {
         params.insert("owner_team_id".into(), json!(parent));
     }

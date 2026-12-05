@@ -150,6 +150,7 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
                             position: Position { epoch: 1, seq: 3 },
                             teams: vec![Team {
                                 id: "0193a5c0-0000-7000-8000-000000000001".into(),
+                                slug: "core".into(),
                                 name: "Core".into(),
                                 owner_team_id: None,
                                 lead_member_id: None,
@@ -359,6 +360,7 @@ fn selected_office_uuid_addressing_and_unknown_office_or_agent_refusals() {
                             position: Position { epoch: 1, seq: 1 },
                             teams: vec![Team {
                                 id: "0193a5c0-0000-7000-8000-000000000001".into(),
+                                slug: "selected".into(),
                                 name: "Selected".into(),
                                 owner_team_id: None,
                                 lead_member_id: None,
@@ -503,6 +505,9 @@ fn c2_cli14_roles_and_hr_hire_authorized_and_unauthorized() {
                     .unwrap()
                 } else if req.is::<HrHire>() {
                     if bound.as_deref() == Some(authorized_agent) {
+                        assert_eq!(req.params["home_team_id"], "core");
+                        assert_eq!(req.params["proposal"]["reports_to_employee_id"], "@owner");
+                        assert_eq!(req.params["proposal"]["office_id"], "hq");
                         Response::ok::<HrHire>(
                             req.id,
                             &HireOpResult {
@@ -565,7 +570,11 @@ fn c2_cli14_roles_and_hr_hire_authorized_and_unauthorized() {
             "hr",
             "hire",
             "--team",
-            "0193a5c0-0000-7000-8000-000000000001",
+            "core",
+            "--reports-to",
+            "@owner",
+            "--office",
+            "hq",
             "--name",
             "Turing",
             "--handle",

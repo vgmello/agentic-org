@@ -50,6 +50,7 @@ pub(in crate::messaging) fn resolve_send_target(
     // 2. Channel by `#name`
     if trimmed.starts_with('#') {
         let conv = find_channel(&all, trimmed)
+            .map_err(|e| refusal(e.code, e.message))?
             .ok_or_else(|| refusal(ErrorCode::NotFound, format!("channel {trimmed} not found")))?;
         let persisted = read
             .conversation(&conv.id)
@@ -107,7 +108,7 @@ pub(in crate::messaging) fn resolve_send_target(
         return Ok((conv, false));
     }
     // 4. Bare channel name fallback (e.g., "general")
-    if let Some(conv) = find_channel(&all, trimmed) {
+    if let Some(conv) = find_channel(&all, trimmed).map_err(|e| refusal(e.code, e.message))? {
         let persisted = read
             .conversation(&conv.id)
             .map_err(|_| refusal(ErrorCode::StorageError, "failed to read channel"))?

@@ -44,9 +44,11 @@ pub(super) fn resolve_conversation_ref(
     let catalog = conversation_catalog_including_auto(read, now_utc, false)
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to load conversations"))?;
     let by_id = parsed_id.and_then(|cid| catalog.iter().find(|c| c.id == cid).cloned());
-    let conv = by_id
-        .or_else(|| find_channel(&catalog, trimmed))
-        .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "conversation not found"))?;
+    let conv = match by_id {
+        Some(conv) => Some(conv),
+        None => find_channel(&catalog, trimmed)?,
+    }
+    .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "conversation not found"))?;
     let mut conv = require_read_access(read, owner, caller, conv)?;
     read.load_conversation_children(std::slice::from_mut(&mut conv))
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to load conversations"))?;

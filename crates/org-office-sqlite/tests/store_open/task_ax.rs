@@ -93,7 +93,7 @@ fn seed(engine: EngineChoice) -> AxSeed {
                 owner: owner.clone(),
                 by: Actor::Employee(owner.clone()),
                 command: DeactivatePerson {
-                    id: inactive.clone(),
+                    id: inactive.to_string(),
                     expected_revision: 1,
                 },
             })

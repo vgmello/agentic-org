@@ -126,20 +126,13 @@ fn hire_help_and_normal_operator_errors_distinguish_instance_from_display_name()
             "--name",
             "Agent",
         ],
-        &[
-            "--json",
-            "hr",
-            "hire",
-            "--bind-workspace",
-            ".",
-            "--office-id=",
-        ],
+        &["--json", "hr", "hire", "--bind-workspace", ".", "--office="],
         &[
             "--json",
             "hr",
             "hire",
             "--bind-workspace=.",
-            "--office-id",
+            "--office",
             "--instance",
             "dogfood-hq",
             "--name=Agent",
@@ -150,9 +143,9 @@ fn hire_help_and_normal_operator_errors_distinguish_instance_from_display_name()
             "hire",
             "--bind-workspace",
             ".",
-            "--office-id",
+            "--office",
             "first",
-            "--office-id",
+            "--office",
             "second",
         ],
     ] {
@@ -225,10 +218,7 @@ fn invalid_hire_bind_format_keeps_format_help_and_instance_retry_hint() {
 fn invalid_inline_operator_hire_keeps_specific_help_and_instance_retry() {
     let sandbox = Sandbox::new();
     let cases: &[(&[&str], Option<&str>)] = &[
-        (
-            &["--office", "first", "--office-id", "second"],
-            Some("then bind on that office"),
-        ),
+        (&["--office", "second"], Some("then bind on that office")),
         (
             &["--draft"],
             Some("Omit --draft to hire and bind in one step"),
@@ -536,7 +526,7 @@ fn hr_hire_bind_workspace_rejects_invalid_combinations_before_contacting_host() 
             "ada",
             "--reason",
             "r",
-            "--office-id",
+            "--office",
             "sat-1",
             "--bind-workspace",
             repo_str,

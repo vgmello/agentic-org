@@ -36,12 +36,14 @@ export function pocOrgSnapshot(hqOfficeId = POC_HQ_OFFICE_ID): OrgSnapshot {
 		teams: [
 			{
 				id: 'leadership',
+				slug: 'leadership',
 				name: 'Leadership',
 				lead_member_id: 'maya',
 				version: 1
 			},
 			{
 				id: 'product',
+				slug: 'product',
 				name: 'Product & Design',
 				owner_team_id: 'leadership',
 				lead_member_id: 'eden',
@@ -49,6 +51,7 @@ export function pocOrgSnapshot(hqOfficeId = POC_HQ_OFFICE_ID): OrgSnapshot {
 			},
 			{
 				id: 'platform',
+				slug: 'platform',
 				name: 'Platform (Rust)',
 				owner_team_id: 'leadership',
 				lead_member_id: 'rowan',
@@ -56,6 +59,7 @@ export function pocOrgSnapshot(hqOfficeId = POC_HQ_OFFICE_ID): OrgSnapshot {
 			},
 			{
 				id: 'app',
+				slug: 'app',
 				name: 'App (Svelte)',
 				owner_team_id: 'leadership',
 				lead_member_id: 'jules',
@@ -63,6 +67,7 @@ export function pocOrgSnapshot(hqOfficeId = POC_HQ_OFFICE_ID): OrgSnapshot {
 			},
 			{
 				id: 'quality',
+				slug: 'quality',
 				name: 'Quality',
 				owner_team_id: 'leadership',
 				lead_member_id: 'tomas',

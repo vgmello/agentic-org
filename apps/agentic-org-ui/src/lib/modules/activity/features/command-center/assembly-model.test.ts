@@ -57,7 +57,7 @@ function makeInbox(overrides: Partial<InboxItem> & Pick<InboxItem, 'id' | 'title
 function makeSnapshot(): OrgSnapshot {
 	return {
 		position: { epoch: 1, seq: 10 },
-		teams: [{ id: 'platform', name: 'Platform', version: 1 }],
+		teams: [{ id: 'platform', name: 'Platform', slug: 'platform', version: 1 }],
 		members: [
 			{ id: 'you', name: 'You', kind: 'person', owner: true, version: 1 },
 			{

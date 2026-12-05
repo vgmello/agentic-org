@@ -122,6 +122,7 @@ impl ReviewInboxFixture {
                     &owner_id,
                     OrgCommand::TeamCreate(TeamCreateParams {
                         command_id: new_uuid_v7(),
+                        slug: None,
                         name: name.into(),
                         owner_team_id: Some(root_team.clone()),
                     }),
@@ -1551,6 +1552,7 @@ fn non_owner_parent_team_lead_receives_subordinate_round_5_escalation_while_unre
                 &fx.owner_id,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: new_uuid_v7(),
+                    slug: None,
                     name: name.into(),
                     owner_team_id: Some(owner_tid),
                 }),

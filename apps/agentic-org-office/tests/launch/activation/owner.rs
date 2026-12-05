@@ -117,6 +117,7 @@ fn team(
 ) -> Result<org_proto::org::CommandAccepted, ApiError> {
     caller.call::<org_proto::org::TeamCreate>(&org_proto::org::TeamCreateParams {
         command_id: command.into(),
+        slug: None,
         name: name.into(),
         owner_team_id: Some(TOP_TEAM.into()),
     })
@@ -255,6 +256,7 @@ fn only_the_grant_bound_owner_changes_the_organization_and_what_it_changed_survi
     let garbled = client
         .call::<org_proto::org::TeamCreate>(&org_proto::org::TeamCreateParams {
             command_id: "not a ulid".into(),
+            slug: None,
             name: String::new(),
             owner_team_id: None,
         })
@@ -289,6 +291,7 @@ fn only_the_grant_bound_owner_changes_the_organization_and_what_it_changed_survi
     let top_level = owner
         .call::<org_proto::org::TeamCreate>(&org_proto::org::TeamCreateParams {
             command_id: command_id(3),
+            slug: None,
             name: "Elsewhere".into(),
             owner_team_id: None,
         })

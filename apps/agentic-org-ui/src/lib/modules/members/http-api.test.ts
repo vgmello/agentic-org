@@ -12,8 +12,8 @@ const NEW_MEM = '0193a5c0-0000-7000-8000-000000000006';
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 2 },
 	teams: [
-		{ id: TEAM_A, name: 'Engineering', lead_member_id: OWNER, version: 1 },
-		{ id: TEAM_B, name: 'Design', owner_team_id: TEAM_A, version: 1 }
+		{ id: TEAM_A, name: 'Engineering', slug: 'engineering', lead_member_id: OWNER, version: 1 },
+		{ id: TEAM_B, name: 'Design', slug: 'design', owner_team_id: TEAM_A, version: 1 }
 	],
 	members: [
 		{

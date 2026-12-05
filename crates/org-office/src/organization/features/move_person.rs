@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::{
     changed, invalid,
     shared::{admit, check_revision, led_by, named, profile_file, reject, touched},
-    stable, Feature, Op, RejectCode,
+    Feature, Op, RejectCode,
 };
 use crate::organization::{
     ports::{OrganizationRead, TeamDependents},
@@ -18,9 +18,9 @@ use crate::organization::{
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct MovePerson {
-    pub id: Id,
+    pub id: String,
     pub expected_revision: u64,
-    pub home_team: Id,
+    pub home_team: String,
 }
 
 impl Feature for MovePerson {
@@ -50,16 +50,10 @@ pub fn decide<E: Engine>(
 where
     E::Tx: OrganizationRead,
 {
-    stable(&command.id, "the person's ID")?;
-    stable(&command.home_team, "the home team's ID")?;
     let admitted = admit(uow, here, owner, by)?;
     let view = uow.view();
-    let Some(person) = view.employee(&command.id)? else {
-        return reject(RejectCode::NotFound, "no such person");
-    };
-    let Some(team) = view.team(&command.home_team)? else {
-        return reject(RejectCode::NotFound, "no such team");
-    };
+    let person = super::super::ops::employee_ref(view, &command.id, owner, owner)?;
+    let team = super::super::ops::team_ref(view, &command.home_team)?;
     if person.kind != EmployeeKind::Person {
         return reject(RejectCode::InvalidRequest, "agents change through HR");
     }

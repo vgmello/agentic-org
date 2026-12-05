@@ -503,6 +503,7 @@ fn seed_project_task_wake_fixture(
             owner_id,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
+                slug: None,
                 name: "Payments".into(),
                 owner_team_id: Some(root_team_id.to_owned()),
             }),
@@ -517,6 +518,7 @@ fn seed_project_task_wake_fixture(
             owner_id,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
+                slug: None,
                 name: "QA Guild".into(),
                 owner_team_id: Some(root_team_id.to_owned()),
             }),

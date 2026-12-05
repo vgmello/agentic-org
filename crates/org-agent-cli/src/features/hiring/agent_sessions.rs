@@ -49,7 +49,7 @@ pub(crate) fn rewrite_positional(table: &CommandTable, args: &[String]) -> Optio
     };
     let names: &[&str] = match (resource.as_str(), verb.as_str()) {
         ("agent", "approve") => &["--code"],
-        ("agent", "sessions") => &["--member"],
+        ("agent", "sessions" | "inspect") => &["--member"],
         ("agent", "revoke") => &["--member", "--session"],
         _ => return None,
     };

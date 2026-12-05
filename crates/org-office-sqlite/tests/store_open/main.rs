@@ -197,6 +197,7 @@ pub(crate) const TOP_TEAM: u64 = 0x11;
 pub(crate) fn team_command(team: u64, parent: u64) -> CreateTeam {
     CreateTeam {
         id: id(team),
+        slug: None,
         name: format!("Team {team:x}"),
         parent: Some(id(parent)),
     }
@@ -478,6 +479,7 @@ fn projects_suite_passes_on_memory_and_sqlite_and_survives_rebuild() {
                 by: by.clone(),
                 command: CreateTeam {
                     id: design_team.clone(),
+                    slug: None,
                     name: "Design".into(),
                     parent: Some(team1.clone()),
                 },
@@ -673,6 +675,7 @@ fn projects_suite_passes_on_memory_and_sqlite_and_survives_rebuild() {
                 by: by.clone(),
                 command: CreateTeam {
                     id: proj1_id.clone(),
+                    slug: None,
                     name: "Colliding Team".into(),
                     parent: Some(team1.clone()),
                 },
@@ -733,6 +736,7 @@ fn projects_suite_passes_on_memory_and_sqlite_and_survives_rebuild() {
                     by: by.clone(),
                     command: CreateTeam {
                         id: tid.clone(),
+                        slug: None,
                         name: tname.into(),
                         parent: Some(team1.clone()),
                     },

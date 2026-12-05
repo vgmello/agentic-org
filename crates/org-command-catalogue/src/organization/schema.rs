@@ -6,6 +6,7 @@ use org_proto::ErrorCode;
 pub(super) const TEAM_FIELDS: &[Field] = &[
     Field::required("id", Type::String, "Team ID"),
     Field::required("name", Type::String, "Team name"),
+    Field::required("slug", Type::String, "Team slug"),
     Field::optional("owner_team_id", Type::String, "Parent team ID"),
     Field::optional("lead_member_id", Type::String, "Lead employee ID"),
     Field::required("version", Type::Integer, "Record revision"),

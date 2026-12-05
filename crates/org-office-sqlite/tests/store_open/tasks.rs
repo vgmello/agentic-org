@@ -94,6 +94,7 @@ fn seed_store(engine: EngineChoice) -> Seed {
                 by: Actor::Employee(owner.clone()),
                 command: CreateTeam {
                     id: team_b.clone(),
+                    slug: None,
                     name: "Platform".into(),
                     parent: Some(team_a.clone()),
                 },
@@ -145,7 +146,7 @@ fn seed_store(engine: EngineChoice) -> Seed {
                 owner: owner.clone(),
                 by: Actor::Employee(owner.clone()),
                 command: DeactivatePerson {
-                    id: inactive_person.clone(),
+                    id: inactive_person.to_string(),
                     expected_revision: 1,
                 },
             })

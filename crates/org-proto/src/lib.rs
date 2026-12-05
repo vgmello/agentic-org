@@ -153,10 +153,10 @@ pub use events::{EventKind, OfficeStatusChanged, OfficeStatusChangedData, Organi
 pub use name::{NameError, OrganizationName};
 pub use operation::{OperationGet, OperationGetParams, OperationKind, OperationOutcome};
 pub use org::{
-    has_reserved_branch_prefix, is_shaped_like_an_address, is_valid_id, is_valid_member_id,
-    AgentProfile, AgentProfileInput, AgentRuntime, AgentStatus, Area, CommandAccepted,
-    CommandStatus, GithubRepo, Member, MemberKind, OrgChange, OrgChanged, OrgChangedData,
-    OrgRejected, OrgRejectedData, OrgSnapshot, OrgSnapshotCall, Position, Project,
+    derive_slug, has_reserved_branch_prefix, is_shaped_like_an_address, is_slug, is_valid_id,
+    is_valid_member_id, AgentProfile, AgentProfileInput, AgentRuntime, AgentStatus, Area,
+    CommandAccepted, CommandStatus, GithubRepo, Member, MemberKind, OrgChange, OrgChanged,
+    OrgChangedData, OrgRejected, OrgRejectedData, OrgSnapshot, OrgSnapshotCall, Position, Project,
     ProjectCreateTeam, ProjectRepo, ProjectSummary, ProjectTeam, RepoHost, RepoSpec, RunMode, Team,
     AGENT_HOME_MAX_BYTES, AGENT_MESSAGING_NAME_MAX_CHARS, AGENT_TEXT_MAX_CHARS,
     AREA_NAME_MAX_CHARS, ID_MAX_CHARS, MEMBER_ID_CHARS, OFFICE_HANDLE, OWNER_HANDLE,

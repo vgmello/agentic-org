@@ -227,6 +227,7 @@ fn create_team(hq: &Office, owner: &str, name: &str, parent: &str) -> String {
         owner,
         OrgCommand::TeamCreate(TeamCreateParams {
             command_id: hq.mint_id().to_string(),
+            slug: None,
             name: name.into(),
             owner_team_id: Some(parent.into()),
         }),

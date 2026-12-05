@@ -3,7 +3,7 @@
 //! server intersects with hers on every call she makes while acting for them (`caller ∩ tess`).
 
 use org_proto::chat::ConversationKind;
-use org_store::{Actor, Id, Outcome, StoreError};
+use org_store::{Actor, Id, Outcome, Refusal, StoreError};
 
 use super::{storage, Office};
 use crate::error::OfficeError;
@@ -55,23 +55,44 @@ impl ReadOp for ReadCallerAuthority {
     }
 }
 
+fn resolve_team_in_read<S: TasksRead>(read: &S, raw: &str) -> Result<Option<Id>, StoreError> {
+    match crate::organization::ops::team_ref(read, raw) {
+        Ok(team) => Ok(Some(team.id)),
+        Err(Refusal::Invalid(StoreError::Invalid(_)) | Refusal::Rejected(_)) => Ok(None),
+        Err(Refusal::Invalid(err)) => Err(err),
+    }
+}
+
 /// Reads whether `caller` may hire into `team` (`ADR-0029` decision 2), for the hire calls the
-/// Chief of Staff makes while acting for `caller`.
+/// Chief of Staff makes while acting for `caller`. Accepts a team UUIDv7, slug, or `TEAM-N` key.
 struct ReadCallerMayHireInto {
     owner: Id,
     caller: Id,
-    team: Id,
+    team: String,
 }
 
 impl ReadOp for ReadCallerMayHireInto {
     type Out = bool;
 
     fn read<S: TasksRead>(self, read: &S) -> Result<bool, StoreError> {
-        let Some(caller) = read.employee(&self.caller)? else {
+        let (Some(caller), Some(team_id)) = (
+            read.employee(&self.caller)?,
+            resolve_team_in_read(read, &self.team)?,
+        ) else {
             return Ok(false);
         };
-        let owner = self.owner.clone();
-        authority::may_hire_into(read, &owner, &caller, &self.team)
+        authority::may_hire_into(read, &self.owner, &caller, &team_id)
+    }
+}
+
+/// Resolves a team reference (UUIDv7, slug, or `TEAM-N` key) to its canonical team ID.
+struct ReadTeamReference(String);
+
+impl ReadOp for ReadTeamReference {
+    type Out = Option<String>;
+
+    fn read<S: TasksRead>(self, read: &S) -> Result<Self::Out, StoreError> {
+        Ok(resolve_team_in_read(read, &self.0)?.map(|id| id.as_str().to_owned()))
     }
 }
 
@@ -223,19 +244,19 @@ impl Office {
 
     /// Whether `caller_id`, the member the Chief of Staff acts for, may hire into `team_id`
     /// right now (`ADR-0029` decision 2): her organization-wide reach never widens theirs. An
-    /// unknown or malformed ID may hire nowhere.
+    /// unknown or malformed reference may hire nowhere.
     pub fn caller_may_hire_into(
         &self,
         caller_id: &str,
         team_id: &str,
     ) -> Result<bool, OfficeError> {
-        let (Ok(caller), Ok(team)) = (Id::parse(caller_id), Id::parse(team_id)) else {
+        let Ok(caller) = Id::parse(caller_id) else {
             return Ok(false);
         };
         let op = ReadCallerMayHireInto {
             owner: self.effective_owner_for_ops(),
             caller,
-            team,
+            team: team_id.to_owned(),
         };
         Ok(self.store.read(op).map_err(storage)?.0)
     }
@@ -297,6 +318,15 @@ impl Office {
             reference: reference.to_owned(),
         };
         Ok(self.store.read(op).map_err(storage)?.0)
+    }
+
+    /// Resolves a team reference (UUIDv7, slug, or `TEAM-N` key) to its canonical team ID.
+    pub fn resolve_team_id(&self, reference: &str) -> Result<Option<String>, OfficeError> {
+        Ok(self
+            .store
+            .read(ReadTeamReference(reference.to_owned()))
+            .map_err(storage)?
+            .0)
     }
 
     /// The live authority of `caller_id`, the member the Chief of Staff acts for. An unknown

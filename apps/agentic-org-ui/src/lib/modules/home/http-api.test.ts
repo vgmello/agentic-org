@@ -8,8 +8,8 @@ const ORG = '0193a5c0-0000-7000-8000-000000000001';
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 5 },
 	teams: [
-		{ id: 't-plat', name: 'Platform', version: 1 },
-		{ id: 't-web', name: 'Web', version: 1 }
+		{ id: 't-plat', name: 'Platform', slug: 'platform', version: 1 },
+		{ id: 't-web', name: 'Web', slug: 'web', version: 1 }
 	],
 	members: [
 		{ id: 'm-owner', kind: 'person', name: 'Owner', owner: true, version: 1 },

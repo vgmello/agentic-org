@@ -43,31 +43,7 @@ fn read_time(reader: &mut Reader, key: &str) -> Result<String, RecordError> {
 /// Derives a canonical lowercase project slug from `name` (ASCII alphanumeric runs separated by
 /// single hyphens, falling back to `"project"` if `name` has no ASCII alphanumeric characters).
 pub fn derive_slug(name: &str) -> String {
-    let mut out = String::new();
-    let mut prev_hyphen = false;
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-            prev_hyphen = false;
-        } else if !out.is_empty() && !prev_hyphen {
-            out.push('-');
-            prev_hyphen = true;
-        }
-    }
-    while out.ends_with('-') {
-        out.pop();
-    }
-    if out.len() > 56 {
-        out.truncate(56);
-        while out.ends_with('-') {
-            out.pop();
-        }
-    }
-    if out.is_empty() {
-        "project".to_owned()
-    } else {
-        out
-    }
+    crate::organization::records::derive_slug(name, "project")
 }
 
 /// One project-to-repository link (`project_repositories`, `doc-35`).

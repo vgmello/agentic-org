@@ -153,6 +153,9 @@ fn build_real_apply_executor(
         if let Some(resp) = tasks.dispatch(Some(caller_id), req) {
             return resp;
         }
+        if let Some(resp) = office.dispatch_hiring_rpc(Some(caller_id), req) {
+            return resp;
+        }
         if req.method == "org.snapshot" {
             let snap = office.org_snapshot().unwrap();
             return Response {
@@ -978,4 +981,209 @@ fn suggestion_create_blocks_local_attach_and_validates_task_project_and_team_ids
         )
         .unwrap_err();
     assert_eq!(bad_team, ErrorCode::NotFound);
+}
+
+#[test]
+fn suggestion_apply_resolves_team_slugs_keys_and_at_handles_end_to_end() {
+    use org_proto::hiring::{HireProposalWire, HrHire, HrHireParams};
+    use org_proto::org::TeamCreateParams;
+
+    let h = harness();
+    h.set_acting(Some(&h.owner));
+    let alpha_team = h
+        .office
+        .submit_org(
+            &h.owner,
+            OrgCommand::TeamCreate(TeamCreateParams {
+                command_id: next_id(),
+                slug: Some("alpha-ops".into()),
+                name: "Alpha Ops".into(),
+                owner_team_id: None,
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    let beta_team = h
+        .office
+        .submit_org(
+            &h.owner,
+            OrgCommand::TeamCreate(TeamCreateParams {
+                command_id: next_id(),
+                slug: Some("beta-ops".into()),
+                name: "Beta Ops".into(),
+                owner_team_id: None,
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+
+    // Seed an agent in alpha-ops so we can move, pause, update, and offboard it via @handle + slug.
+    let worker_id = next_id();
+    let hire_req = Request::new::<HrHire>(
+        1,
+        &HrHireParams {
+            command_id: next_id(),
+            request_id: next_id(),
+            employee_id: worker_id.clone(),
+            home_team_id: alpha_team.clone(),
+            role_id: None,
+            proposal: HireProposalWire {
+                name: "Worker".into(),
+                handle: "worker".into(),
+                ..HireProposalWire::default()
+            },
+            reason: "seed worker".into(),
+        },
+    )
+    .unwrap();
+    let hire_resp = h
+        .office
+        .dispatch_hiring_rpc(Some(&h.owner), &hire_req)
+        .unwrap();
+    assert!(
+        matches!(hire_resp.outcome, Outcome::Result(_)),
+        "seed hire failed: {hire_resp:?}"
+    );
+
+    let exec_calls = Arc::new(AtomicUsize::new(0));
+    let exec = build_real_apply_executor(Arc::clone(&h.office), Arc::clone(&exec_calls));
+    let exec_ref: &ApplyExecFn<'_> = &exec;
+
+    let create_and_apply =
+        |command: &str, input: serde_json::Value, expected_revision: Option<u64>| {
+            let created = h
+                .call::<SuggestionCreate>(
+                    &h.tess,
+                    &SuggestionCreateParams {
+                        command: command.into(),
+                        input: map(input),
+                        summary: format!("Apply {command}"),
+                        rationale: None,
+                        expected_revision,
+                        ttl_seconds: Some(300),
+                        dry_run: false,
+                    },
+                )
+                .unwrap();
+            call_ctx::<SuggestionApply>(
+                &h.svc,
+                &h.owner,
+                true,
+                Some(exec_ref),
+                &apply_params(&created.suggestion.id, expected_revision),
+            )
+            .unwrap()
+        };
+
+    // 1. `team set-limit` via slug and TEAM-3 applies cleanly against UUIDv7-only hiring dispatcher.
+    let beta_ver = h
+        .office
+        .org_snapshot()
+        .unwrap()
+        .teams
+        .into_iter()
+        .find(|t| t.id == beta_team)
+        .unwrap()
+        .version;
+    let res = create_and_apply(
+        "team set-limit",
+        json!({"team": "beta-ops", "max_members": 12}),
+        Some(beta_ver),
+    );
+    assert_eq!(res.suggestion.status, SuggestionStatus::Applied);
+    let beta_ver2 = h
+        .office
+        .org_snapshot()
+        .unwrap()
+        .teams
+        .into_iter()
+        .find(|t| t.id == beta_team)
+        .unwrap()
+        .version;
+    assert_eq!(beta_ver2, beta_ver + 1);
+
+    let res = create_and_apply(
+        "team set-limit",
+        json!({"team": "TEAM-3", "max_members": 15}),
+        Some(beta_ver2),
+    );
+    assert_eq!(res.suggestion.status, SuggestionStatus::Applied);
+    let beta_ver3 = h
+        .office
+        .org_snapshot()
+        .unwrap()
+        .teams
+        .into_iter()
+        .find(|t| t.id == beta_team)
+        .unwrap()
+        .version;
+    assert_eq!(beta_ver3, beta_ver2 + 1);
+
+    // 2. `task create` via team slug and TEAM-3 applies cleanly against UUIDv7-only tasks dispatcher.
+    for team_ref in ["beta-ops", "TEAM-3"] {
+        let res = create_and_apply(
+            "task create",
+            json!({"team_id": team_ref, "title": format!("Task on {team_ref}"), "body": "Body"}),
+            None,
+        );
+        assert_eq!(res.suggestion.status, SuggestionStatus::Applied);
+        let task_key = res.applied_result["key"].as_str().unwrap().to_owned();
+        let inspected = h.office.task_inspect(&task_key).unwrap().unwrap();
+        assert_eq!(inspected.task.team_id, beta_team);
+    }
+
+    // 3. `agent move` via `@Worker` + `beta-ops` applies cleanly.
+    let worker_rev = h
+        .office
+        .load_employee(&worker_id)
+        .unwrap()
+        .unwrap()
+        .meta
+        .revision;
+    let res = create_and_apply(
+        "agent move",
+        json!({"member": " @Worker ", "to_team_id": "beta-ops"}),
+        Some(worker_rev),
+    );
+    assert_eq!(res.suggestion.status, SuggestionStatus::Applied);
+    let moved = h.office.load_employee(&worker_id).unwrap().unwrap();
+    assert_eq!(moved.home_team_id.as_str(), beta_team);
+
+    // 4. `agent update` via `@worker` + `@owner` applies cleanly.
+    let res = create_and_apply(
+        "agent update",
+        json!({"member": "@worker", "title": "Ops Specialist", "reports_to_member_id": "@owner"}),
+        Some(moved.meta.revision),
+    );
+    assert_eq!(res.suggestion.status, SuggestionStatus::Applied);
+    let updated = h.office.load_employee(&worker_id).unwrap().unwrap();
+    assert_eq!(updated.title.as_deref(), Some("Ops Specialist"));
+    assert_eq!(
+        updated.reports_to_employee_id.as_ref().map(|i| i.as_str()),
+        Some(h.owner.as_str())
+    );
+
+    // 5. `agent pause` via `@worker` applies cleanly.
+    let res = create_and_apply(
+        "agent pause",
+        json!({"member": "@worker"}),
+        Some(updated.meta.revision),
+    );
+    assert_eq!(res.suggestion.status, SuggestionStatus::Applied);
+    let paused = h.office.load_employee(&worker_id).unwrap().unwrap();
+    assert_eq!(paused.status.as_str(), "paused");
+
+    // 6. `agent offboard` via `@worker` applies cleanly.
+    let res = create_and_apply(
+        "agent offboard",
+        json!({"member": "@worker"}),
+        Some(paused.meta.revision),
+    );
+    assert_eq!(res.suggestion.status, SuggestionStatus::Applied);
+    let offboarded = h.office.load_employee(&worker_id).unwrap().unwrap();
+    assert_eq!(offboarded.status.as_str(), "inactive");
 }

@@ -222,6 +222,7 @@ fn recovery_required_surfaces_problem_card_in_inbox_and_clears_after_clear_stall
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
+                slug: None,
                 name: "Core".into(),
                 owner_team_id: Some(root.clone()),
             }),

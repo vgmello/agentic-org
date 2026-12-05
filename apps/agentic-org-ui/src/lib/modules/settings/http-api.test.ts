@@ -4,7 +4,7 @@ import { createHttpSettingsApi } from './http-api';
 
 const snapshot: OrgSnapshot = {
 	position: { epoch: 1, seq: 3 },
-	teams: [{ id: 't1', name: 'Core', version: 1 }],
+	teams: [{ id: 't1', name: 'Core', slug: 'core', version: 1 }],
 	members: [
 		{ id: 'm-owner', kind: 'person', name: 'Vinicius', owner: true, version: 1 },
 		{ id: 'm-bob', kind: 'person', name: 'Bob', version: 1 },
