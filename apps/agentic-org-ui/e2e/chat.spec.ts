@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openChatSearch, resolveMembersOpener } from './chat-header-helpers';
 import { openOrgNav, visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
@@ -65,7 +66,7 @@ test('CHAT-2: #general, project and team channels exist, and people add a channe
 	await dialog.getByRole('button', { name: 'Add channel' }).click();
 	await expect(dialog).toBeHidden();
 	await expect(title(page)).toHaveText('#release-v2');
-	await page.getByRole('button', { name: 'Members' }).click();
+	await (await resolveMembersOpener(page)).click();
 	await expect(page.getByTestId('member-row')).toHaveCount(2);
 	await page.getByRole('button', { name: 'Add people…' }).click();
 	await page.getByRole('dialog', { name: 'Add people' }).getByLabel('Kai Lindqvist').check();
@@ -74,7 +75,7 @@ test('CHAT-2: #general, project and team channels exist, and people add a channe
 	await shot(page, 'chat-channel-members');
 	// An automatic channel follows the organization and cannot be edited by hand.
 	await go(page, 'atlas');
-	await page.getByRole('button', { name: 'Members' }).click();
+	await (await resolveMembersOpener(page)).click();
 	await expect(page.getByTestId('members-panel')).toContainText('follows the Atlas project');
 	await expect(page.getByRole('button', { name: 'Add people…' })).toHaveCount(0);
 });
@@ -106,8 +107,8 @@ test("CHAT-3: DMs show each agent's status and no speculative presence for peopl
 	await shot(page, 'chat-new-group-limit', { context: dialog });
 	await dialog.getByRole('button', { name: 'Start group' }).click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByRole('button', { name: 'Members' })).toBeVisible();
-	await page.getByRole('button', { name: 'Members' }).click();
+	await expect(page.getByTestId('members-button')).toBeVisible();
+	await (await resolveMembersOpener(page)).click();
 	await expect(page.getByTestId('member-row')).toHaveCount(8);
 });
 
@@ -293,7 +294,7 @@ test('CHAT-11: the owner mutes an agent in a channel or sets a digest', async ({
 	await muted.getByRole('button').click();
 	await expect(muted).toContainText('Ready for review: create-org');
 	// Back to everything, then a digest from the Members panel.
-	await page.getByRole('button', { name: 'Members' }).click();
+	await (await resolveMembersOpener(page)).click();
 	await page
 		.getByTestId('member-row')
 		.filter({ hasText: 'Sam Okafor' })
@@ -322,7 +323,7 @@ test('CHAT-12: a conversation between agents is omitted from the main rail and r
 
 test('CHAT-13: search filters by text, member, channel, kind and date', async ({ page }) => {
 	await open(page);
-	const search = page.getByTestId('chat-search');
+	const search = await openChatSearch(page);
 	const count = page.getByTestId('search-count');
 	await search.fill('release notes');
 	await expect(count).toContainText('1 result');
@@ -659,7 +660,7 @@ test('CHAT Wave 4B: inline find + quick DM, Members quick-DM, Back closes Member
 	// Return to #general, open Members, confirm browser Back closes Members without leaving Chat.
 	await go(page, 'general');
 	await expect(title(page)).toHaveText('#general');
-	await page.getByRole('button', { name: 'Members', exact: true }).click();
+	await (await resolveMembersOpener(page)).click();
 	const membersPanel = page.getByTestId('members-panel');
 	await expect(membersPanel).toBeVisible();
 	await page.goBack();
@@ -667,7 +668,7 @@ test('CHAT Wave 4B: inline find + quick DM, Members quick-DM, Back closes Member
 	await expect(page).toHaveURL(/\/chat/);
 
 	// Open Members again and use its Message quick-DM button.
-	await page.getByRole('button', { name: 'Members', exact: true }).click();
+	await (await resolveMembersOpener(page)).click();
 	await expect(membersPanel).toBeVisible();
 	const dmBtn = membersPanel.getByTestId('member-dm-btn').first();
 	await expect(dmBtn).toBeVisible();

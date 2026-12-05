@@ -29,7 +29,7 @@
 	import { ChatSidebar } from '$lib/modules/messaging/ui';
 	import type { OrgSnapshot } from '$lib/proto';
 	import { chatApi, sender } from '../../api';
-	import { conversationSubtitle, copyFreshness, linkedThreadIn } from '../../helpers';
+	import { copyFreshness, linkedThreadIn } from '../../helpers';
 	import type { PendingMessage } from '../../types';
 	import { ChatLocationController } from './chat-location.svelte';
 	import ChatWorkspaceLoadState from './ChatWorkspaceLoadState.svelte';
@@ -95,6 +95,7 @@
 	let chatEl = $state<HTMLElement | undefined>();
 	let heading = $state<HTMLHeadingElement | undefined>();
 	let sidebarToggle = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
+	let detailsToggle = $state<HTMLButtonElement | null>(null);
 	let conversationNavigation = $state<ReturnType<typeof ChatSidebar>>();
 	let pending = $state<PendingMessage[]>([]);
 	let closedDms = $state.raw<ClosedDmMap>({});
@@ -109,6 +110,7 @@
 		getListEl: () => listEl,
 		getHeading: () => heading,
 		getSidebarToggle: () => sidebarToggle,
+		getDetailsToggle: () => detailsToggle,
 		getPanel: () => panel,
 		getDialogs: () => dialogs,
 		getNavigation: () => conversationNavigation,
@@ -165,7 +167,7 @@
 	const channelRowLive = (message: ChatMessage): 'off' | undefined =>
 		root && message.thread_root_id === root.id ? 'off' : undefined;
 	const panelKind = $derived(
-		resolveChatPanelKind(conversation, shownRoot, ui.showMembers, ui.showPins)
+		resolveChatPanelKind(conversation, shownRoot, ui.showMembers, ui.showPins, ui.showFiles)
 	);
 	$effect(() => {
 		const target = panel;
@@ -182,7 +184,6 @@
 	const results = $derived(
 		chatState && searching ? searchMessages(chatState, ctx, parseSearch(query)) : []
 	);
-	const subtitle = $derived(conversation ? conversationSubtitle(conversation, snapshot) : '');
 	const viewTitle = $derived(chatViewTitle(searching, view, conversation, ctx));
 	const pendingHere = $derived(pending.filter((p) => inMainTimeline(p, conversation)));
 	const env = $derived(chatCommandEnv(snapshot, ctx, conversation, chatState));
@@ -268,7 +269,7 @@
 		const changed = chatViewChanged(view, next);
 		if (next.type === 'conversation' && closedDms[next.id]) actions.reopenDm(next.id);
 		if (navigate) location.cancel();
-		ui.resetForViewChange();
+		if (changed || navigate) ui.resetForViewChange();
 		query = '';
 		view = next;
 		showMuted = false;
@@ -280,13 +281,20 @@
 		}
 	}
 	function showPinnedMessage(m: ChatMessage) {
-		if (compactPanels) ui.showPins = false;
-		if (view.type === 'conversation' && view.id === m.conversation_id) {
+		if (compactPanels) {
+			ui.showPins = false;
+			ui.showFiles = false;
+		}
+		if (view.type === 'conversation' && view.id === m.conversation_id && !m.thread_root_id) {
 			ui.highlight = m.id;
 			return scrollMessageIntoView(m.id, () => listEl);
 		}
 		openMessage(m);
 	}
+	const showMessageById = (id: string) => {
+		const target = chatState?.messages.find((m) => m.id === id);
+		if (target) showPinnedMessage(target);
+	};
 	const openMessage = (m: ChatMessage) => {
 		const prev = view;
 		location.open({ conversation: m.conversation_id, message: m.id }, false);
@@ -394,21 +402,19 @@
 			bind:listEl
 			bind:heading
 			bind:sidebarToggle
+			bind:detailsToggle
 			bind:showMuted
 			bind:openDigest
 			inert={(compactPanels && !!panelKind) || ui.sidebarOpen}
+			{ui}
 			{viewTitle}
-			{subtitle}
+			{snapshot}
 			{conversation}
 			{searching}
 			sample={!!chat?.sample}
-			sidebarInline={ui.sidebarInline}
-			sidebarOpen={ui.sidebarOpen}
 			{conversationsId}
 			{inboxCount}
 			pinCount={pins.length}
-			showPins={ui.showPins}
-			showMembers={ui.showMembers}
 			{query}
 			{bridgePreview}
 			{officeRunning}
@@ -422,7 +428,6 @@
 			{rows}
 			{now}
 			newAt={findNewMarkerMessageId(readMarker, convView?.shown, ctx.actor)}
-			highlight={ui.highlight}
 			{typing}
 			{compose}
 			leaveMissingThread={ui.threadRoot && !shownRoot ? ui.closeThread : undefined}
@@ -435,14 +440,9 @@
 			{cannotRun}
 			{pendingHere}
 			{actions}
-			rowIsActive={ui.rowIsActive}
-			onmenu={ui.menuChanged}
 			{channelRowLive}
-			onOpenSidebar={ui.openSidebar}
-			onTogglePins={ui.togglePins}
-			onToggleMembers={ui.toggleMembers}
+			onJumpToMessage={showMessageById}
 			onQueryChange={handleQueryChange}
-			onOpenThread={ui.openThread}
 			{dialogs}
 			onOpenMessage={openMessage}
 			onRemovePending={removePending}
@@ -453,11 +453,9 @@
 			bind:this={panel}
 			root={shownRoot}
 			threadConversation={shownRoot ? conversation : undefined}
-			showMembers={ui.showMembers}
-			showPins={ui.showPins}
+			{ui}
 			{conversation}
 			{rows}
-			sidebarInline={ui.sidebarInline}
 			{ctx}
 			{chatState}
 			{snapshot}
@@ -467,15 +465,9 @@
 			{cannotRun}
 			{bridgePreview}
 			{pending}
-			rowIsActive={ui.rowIsActive}
 			{actions}
-			onmenu={ui.menuChanged}
-			onCloseThread={ui.closeThread}
-			onCloseMembers={ui.closeMembers}
-			onClosePins={ui.closePins}
-			onRenameChannel={() => ui.openChannelDialog('rename')}
-			onAddPeople={() => ui.openChannelDialog('members')}
 			onShowPinned={showPinnedMessage}
+			onShowFileMessage={showMessageById}
 			onRemovePending={removePending}
 			onMessageMember={actions.openDm}
 		/>

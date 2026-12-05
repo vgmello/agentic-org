@@ -36,12 +36,6 @@ export function followsWords(c: Conversation, snapshot: OrgSnapshot): string | u
 	return undefined;
 }
 
-export function conversationSubtitle(c: Conversation, snapshot: OrgSnapshot): string {
-	const count = `${c.members.length} ${c.members.length === 1 ? 'member' : 'members'}`;
-	if (!c.auto) return count;
-	return `${count} · follows ${followsWords(c, snapshot)}`;
-}
-
 export function copyFreshness(copyAt: string | undefined, now: string): string | undefined {
 	if (!copyAt) return undefined;
 	const diff = Date.parse(now) - Date.parse(copyAt);

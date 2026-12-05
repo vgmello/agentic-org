@@ -43,12 +43,22 @@ pub struct PolicyOverride {
     pub policy: MutationPolicy,
 }
 
+/// Explicit read command(s) returning the revision required by a command's `--if-match` when
+/// it differs from the default `<resource> inspect` / `<resource> show` on the same resource.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RevisionSource {
+    pub resource: &'static str,
+    pub verb: &'static str,
+    pub reads: &'static [(&'static str, &'static str)],
+}
+
 /// The commands that exist. A command that is not in the table does not exist.
 #[derive(Debug, Clone)]
 pub struct CommandTable {
     rows: Vec<&'static Command>,
     aliases: &'static [Alias],
     policies: &'static [PolicyOverride],
+    revision_sources: &'static [RevisionSource],
 }
 
 impl CommandTable {
@@ -73,6 +83,7 @@ impl CommandTable {
             rows,
             aliases: &[],
             policies: &[],
+            revision_sources: &[],
         })
     }
 
@@ -87,6 +98,7 @@ impl CommandTable {
             rows,
             aliases: &[],
             policies: &[],
+            revision_sources: &[],
         }
     }
 
@@ -102,6 +114,58 @@ impl CommandTable {
     pub fn with_policies(mut self, policies: &'static [PolicyOverride]) -> Self {
         self.policies = policies;
         self
+    }
+
+    /// The same table with explicit [`RevisionSource`] overrides for `--if-match` commands whose
+    /// revision is read from a command other than `<resource> inspect` or `<resource> show`.
+    pub fn with_revision_sources(mut self, sources: &'static [RevisionSource]) -> Self {
+        self.revision_sources = sources;
+        self
+    }
+
+    /// The read command `(resource, verb)` pairs that return the revision required by `command`'s
+    /// `--if-match`: explicit [`RevisionSource`] override if present, else `<resource> inspect`,
+    /// else `<resource> show`.
+    pub fn revision_reads(&self, command: &Command) -> Vec<(&'static str, &'static str)> {
+        if let Some(source) = self
+            .revision_sources
+            .iter()
+            .find(|s| s.resource == command.resource && s.verb == command.verb)
+        {
+            return source
+                .reads
+                .iter()
+                .copied()
+                .filter(|(r, v)| self.find(r, v).is_some())
+                .collect();
+        }
+        for verb in ["inspect", "show"] {
+            if self.find(command.resource, verb).is_some() {
+                return vec![(command.resource, verb)];
+            }
+        }
+        Vec::new()
+    }
+
+    /// Actionable hint naming where to read the revision for `command`'s `--if-match`, when a
+    /// read command exists in this table. Pass `Some(program)` when the binary name is known,
+    /// or `None` to omit the binary prefix.
+    pub fn if_match_read_hint(&self, program: Option<&str>, command: &Command) -> Option<String> {
+        let reads = self.revision_reads(command);
+        if reads.is_empty() {
+            return None;
+        }
+        let commands: Vec<String> = reads
+            .iter()
+            .map(|(resource, verb)| match program {
+                Some(program) if !program.is_empty() => format!("`{program} {resource} {verb}`"),
+                _ => format!("`{resource} {verb}`"),
+            })
+            .collect();
+        Some(format!(
+            "Read the current revision with {} and pass it with `--if-match <revision>`.",
+            commands.join(" or ")
+        ))
     }
 
     /// The explicit mutation policy overrides registered on this table.
