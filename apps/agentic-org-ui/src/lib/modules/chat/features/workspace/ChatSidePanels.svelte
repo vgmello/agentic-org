@@ -103,6 +103,7 @@
 		onaccept={actions.accept}
 		onhandback={chatOps.handBack ? actions.handBack : undefined}
 		onwithdraw={actions.withdraw}
+		onselectchannel={actions.selectConversation}
 	>
 		{#snippet undelivered()}
 			{#each pending.filter((p) => p.thread_root_id === root.id) as p (p.key)}
@@ -110,11 +111,13 @@
 				<MessageRow
 					{message}
 					{ctx}
+					channels={chatState.conversations}
 					rowData={rows.forMessage(message)}
 					{now}
 					inThread={true}
 					{officeRunning}
 					delivery={{ status: p.status, error: p.error }}
+					onselectchannel={actions.selectConversation}
 					oncheck={() => void actions.checkStatus(p)}
 					onretry={(button) => void actions.deliver(p, true, button)}
 					ondismiss={() => onRemovePending(p.key)}

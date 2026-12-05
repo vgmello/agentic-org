@@ -12,10 +12,14 @@
 	} from '$lib/modules/messaging';
 	import { ChannelDialog, CommandDialog, NewMessageDialog } from '$lib/modules/messaging/ui';
 	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import type { OrgSnapshot } from '$lib/proto';
 	import { chatApi, type sender } from '../../api';
 	import BrowseChannelsDialog from '../browse-channels/BrowseChannelsDialog.svelte';
+	import { createLiveCommandExecutor } from './chat-command-exec';
 
 	let {
+		organizationId,
+		snapshot,
 		ctx,
 		conversation,
 		officeRunning,
@@ -36,6 +40,8 @@
 		onReturnCommandFocus,
 		onSelectConversation
 	}: {
+		organizationId: string;
+		snapshot: OrgSnapshot;
 		ctx: ChatContext;
 		conversation: Conversation | undefined;
 		officeRunning: boolean;
@@ -60,12 +66,14 @@
 	let channelDialog = $state<{ dismiss: () => void } | undefined>();
 	let dmDialog = $state<{ dismiss: () => void } | undefined>();
 	let browseDialog = $state<{ dismiss: () => void } | undefined>();
+	let commandDialog = $state<{ dismiss: () => void } | undefined>();
+	const executeCommand = createLiveCommandExecutor();
 
 	export function dismissOpenDialogs() {
 		if (browseOpen) browseDialog?.dismiss();
 		if (channelOpen) channelDialog?.dismiss();
 		if (dmOpen) dmDialog?.dismiss();
-		commandOpen = false;
+		if (commandOpen) commandDialog?.dismiss();
 	}
 
 	function requireRunningOffice() {
@@ -151,8 +159,21 @@
 	onrequest={channelOps(chatApi).requestInvitation ? browseRequest : undefined}
 />
 <CommandDialog
+	bind:this={commandDialog}
 	returnFocus={hasCommandOpener ? onReturnCommandFocus : undefined}
 	bind:open={commandOpen}
 	form={command}
+	onexecute={(activeForm, values) =>
+		executeCommand({
+			form: activeForm,
+			values,
+			organizationId,
+			officeRunning,
+			conversation,
+			snapshot,
+			ctx,
+			send,
+			load
+		})}
 	ondone={(message) => toast.success(message)}
 />

@@ -15,7 +15,9 @@ export type Inline =
 			ref: string;
 			/** Set when `ref` is an office task key (`CHIP` group 1): it opens a work page. */ work?: true;
 	  }
-	| { t: 'mention'; handle: string };
+	| { t: 'mention'; handle: string }
+	| { t: 'channel'; name: string }
+	| { t: 'att_ref'; kind: 'image' | 'file'; index: number; label: string };
 
 export type Block =
 	| { t: 'p'; inline: Inline[] }
@@ -85,6 +87,8 @@ const MAX_MENTION = 64;
 const CHIP =
 	/(?:[a-z]{2,4}-[TB]-\d{1,6}|(?:REQ|AREA)-\d{1,6}|(?:ADR|FEAT|DEBT)-\d{4}|(T-[A-HJ-NP-Z]{1,2}[1-9]\d{0,5})|[TB]-\d{1,6})(?![\w-])/y;
 const MENTION = /[a-zA-Z0-9][\w-]{0,63}/y;
+const CHANNEL = /[a-z0-9][a-z0-9-]{0,63}(?![\w-])/y;
+const ATT_REF = /\[(Image|File) ([1-9]\d{0,3})\]/y;
 const isWord = (ch: string | undefined) => ch !== undefined && /\w/.test(ch);
 const isWordOrDash = (ch: string | undefined) => ch !== undefined && /[\w-]/.test(ch);
 
@@ -170,6 +174,19 @@ function scan(text: string, depth: number): Inline[] {
 					continue;
 				}
 			}
+			ATT_REF.lastIndex = i;
+			const ref = ATT_REF.exec(text);
+			if (ref) {
+				const kind = ref[1] === 'Image' ? 'image' : 'file';
+				const index = Number(ref[2]);
+				emit(i + ref[0].length, {
+					t: 'att_ref',
+					kind,
+					index,
+					label: `${ref[1]} ${index}`
+				});
+				continue;
+			}
 		} else if (ch === 'h' && (text.startsWith('http://', i) || text.startsWith('https://', i))) {
 			const start = i + (text[i + 4] === 's' ? 8 : 7);
 			let k = start;
@@ -192,6 +209,15 @@ function scan(text: string, depth: number): Inline[] {
 				const m = MENTION.exec(text);
 				if (m && m[0].length <= MAX_MENTION) {
 					emit(i + 1 + m[0].length, { t: 'mention', handle: m[0] });
+					continue;
+				}
+			}
+		} else if (ch === '#') {
+			if (prev === undefined || /[\s(]/.test(prev)) {
+				CHANNEL.lastIndex = i + 1;
+				const m = CHANNEL.exec(text);
+				if (m) {
+					emit(i + 1 + m[0].length, { t: 'channel', name: m[0] });
 					continue;
 				}
 			}
@@ -366,7 +392,11 @@ export function plain(source: string): string {
 						? x.ref
 						: x.t === 'mention'
 							? `@${x.handle}`
-							: x.text
+							: x.t === 'channel'
+								? `#${x.name}`
+								: x.t === 'att_ref'
+									? `[${x.label}]`
+									: x.text
 			)
 			.join('');
 	const result = markdown(source)

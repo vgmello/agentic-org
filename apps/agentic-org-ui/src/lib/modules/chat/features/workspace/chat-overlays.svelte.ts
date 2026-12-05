@@ -298,11 +298,43 @@ export class ChatOverlayController {
 
 	toggleFiles = (opener: HTMLElement) => {
 		if (this.showFiles) return this.closeFiles();
-		this.filesOpener = opener;
+		this.openFiles(opener);
+	};
+
+	openFiles = (opener?: HTMLElement) => {
+		if (opener) this.filesOpener = opener;
 		this.showFiles = true;
 		this.showMembers = false;
 		this.showPins = false;
 		this.closeThread(false);
+	};
+
+	closeCompactPanels = () => {
+		this.showPins = false;
+		this.showFiles = false;
+	};
+
+	openFilesFromCommand = (): boolean => {
+		const composer =
+			this.deps.getConversationEl()?.querySelector<HTMLElement>('[data-testid="composer"]') ??
+			undefined;
+		const active =
+			typeof document !== 'undefined' &&
+			document.activeElement instanceof HTMLElement &&
+			document.activeElement !== document.body
+				? document.activeElement
+				: composer;
+		this.openFiles(active);
+		return true;
+	};
+
+	openCommand = (form: CommandForm): boolean => {
+		this.commandOpener =
+			this.deps.getConversationEl()?.querySelector<HTMLElement>('[data-testid="composer"]') ??
+			undefined;
+		this.command = form;
+		this.commandOpen = true;
+		return true;
 	};
 
 	openThread = (m: ChatMessage, opener: HTMLElement) => {
