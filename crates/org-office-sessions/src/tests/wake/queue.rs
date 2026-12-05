@@ -830,3 +830,407 @@ fn unanswered_required_ask_times_out_and_resumes_asker() {
         .is_none());
     mgr.stop_all("done");
 }
+
+/// `TASK-333.45` (item 2): a `SandboxRefresh` wake breaking a required-ask suspension passes
+/// `allow_sandbox_spec_change = true` so the agent resumes its suspended session across a
+/// sandbox `spec_hash` update instead of falling back to a fresh session.
+#[test]
+fn deadlock_breaker_sandbox_refresh_resumes_across_spec_change() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+
+    // Seed a real affinity snapshot for `agent_b` so runtime_id and workspace match, then
+    // perturb `spec_hash` to simulate a sandbox writable-roots refresh.
+    mgr.start_session(
+        &fx.owner_id,
+        &MemberSessionStartParams {
+            command_id: next_id(),
+            employee_id: fx.agent_b.clone(),
+            instruction: Some("Initial work".into()),
+            workspace: None,
+            resume_runtime_session_id: None,
+            fresh: false,
+            model: None,
+            effort: None,
+        },
+    )
+    .unwrap();
+    assert!(wait_until(
+        || mgr
+            .inspect_session(&fx.owner_id, Some(&fx.agent_b))
+            .ok()
+            .is_some_and(|r| r.session.state == SessionState::Idle),
+        Duration::from_secs(3)
+    ));
+    let initial_rsid = mgr
+        .current_runtime_session_id(&fx.agent_b)
+        .expect("initial session must record runtime_session_id");
+    let mut entry = mgr
+        .store()
+        .lookup_session_affinity(&fx.agent_b, &initial_rsid)
+        .unwrap()
+        .expect("initial session must record affinity entry");
+    mgr.stop_all("suspend");
+    entry.spec_hash = "pre-worktree-sandbox-spec-hash".into();
+    mgr.store()
+        .record_session_affinity(&fx.agent_b, entry)
+        .unwrap();
+
+    let mut susp = suspended_on_ask(&fx, "ask-b-sandbox", now_ms());
+    susp.runtime_session_id = Some(initial_rsid.clone());
+    mgr.store().write_suspended_state(&susp).unwrap();
+
+    let turns_before = fx.recorded.turns.lock().unwrap().len();
+    let outcome = mgr.enqueue_wake(
+        &fx.agent_b,
+        PendingWakeItem {
+            item_id: "sandbox-refresh-breaker".into(),
+            kind: WakeKind::SandboxRefresh,
+            sender_id: fx.owner_id.clone(),
+            sender_name: "Office Supervisor".into(),
+            sender_handle: None,
+            sender_relation: Some("office_supervisor".into()),
+            sender_is_person: true,
+            conversation_id: None,
+            source_id: "T-A163".into(),
+            summary: "Sandbox grants refreshed for task T-A163.".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    assert_eq!(outcome, WakeOutcome::Started);
+    assert!(wait_until(
+        || fx.recorded.turns.lock().unwrap().len() > turns_before,
+        Duration::from_secs(3)
+    ));
+    assert_eq!(
+        fx.recorded
+            .resumes
+            .lock()
+            .unwrap()
+            .last()
+            .and_then(|r| r.as_deref()),
+        Some(initial_rsid.as_str()),
+        "SandboxRefresh breaker must resume suspended session despite spec_hash change"
+    );
+    let last_turn = fx.recorded.turns.lock().unwrap().last().cloned().unwrap();
+    assert!(
+        !last_turn.contains("started a fresh session"),
+        "unexpected fresh-session fallback: {last_turn}"
+    );
+    mgr.stop_all("done");
+}
+
+/// `TASK-333.45` (item 2): a breaker wake carrying explicit `session_affinity` (`fresh: true` or
+/// `resume_runtime_session_id`) is honored instead of blindly resuming the suspended session ID.
+#[test]
+fn deadlock_breaker_respects_wake_session_affinity() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+
+    // Obtain the agent's real workspace + spec_hash from an initial turn so we can register a
+    // verified target session ID distinct from the suspended session.
+    mgr.start_session(
+        &fx.owner_id,
+        &MemberSessionStartParams {
+            command_id: next_id(),
+            employee_id: fx.agent_b.clone(),
+            instruction: Some("Seed affinity".into()),
+            workspace: None,
+            resume_runtime_session_id: None,
+            fresh: false,
+            model: None,
+            effort: None,
+        },
+    )
+    .unwrap();
+    assert!(wait_until(
+        || mgr
+            .inspect_session(&fx.owner_id, Some(&fx.agent_b))
+            .ok()
+            .is_some_and(|r| r.session.state == SessionState::Idle),
+        Duration::from_secs(3)
+    ));
+    let seed_rsid = mgr
+        .current_runtime_session_id(&fx.agent_b)
+        .expect("initial session must record runtime_session_id");
+    let mut explicit_entry = mgr
+        .store()
+        .lookup_session_affinity(&fx.agent_b, &seed_rsid)
+        .unwrap()
+        .expect("initial session must record affinity entry");
+    mgr.stop_all("prep");
+    explicit_entry.runtime_session_id = "rsid-explicit-2".into();
+    mgr.store()
+        .record_session_affinity(&fx.agent_b, explicit_entry)
+        .unwrap();
+
+    // 1. `fresh: true` on a breaker wake forces a clean fresh session instead of resuming `rsid-b-1`.
+    mgr.store()
+        .write_suspended_state(&suspended_on_ask(&fx, "ask-b-fresh", now_ms()))
+        .unwrap();
+    let turns_before = fx.recorded.turns.lock().unwrap().len();
+    let fresh_outcome = mgr.enqueue_wake(
+        &fx.agent_b,
+        PendingWakeItem {
+            item_id: "breaker-fresh".into(),
+            kind: WakeKind::DirectMessage,
+            sender_id: fx.owner_id.clone(),
+            sender_name: "Owner".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: true,
+            conversation_id: Some("dm-ob".into()),
+            source_id: "msg-fresh".into(),
+            summary: "Start fresh for urgent review".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: Some(crate::wake::WakeSessionAffinity {
+                resume_runtime_session_id: None,
+                fresh: true,
+            }),
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    assert_eq!(fresh_outcome, WakeOutcome::Started);
+    assert!(wait_until(
+        || fx.recorded.turns.lock().unwrap().len() > turns_before,
+        Duration::from_secs(3)
+    ));
+    assert_eq!(
+        fx.recorded
+            .resumes
+            .lock()
+            .unwrap()
+            .last()
+            .and_then(|r| r.as_deref()),
+        None,
+        "breaker wake with fresh=true must start a fresh session"
+    );
+    mgr.stop_all("step1");
+
+    // 2. Explicit verified `resume_runtime_session_id` resumes that target session instead of `rsid-b-1`.
+    mgr.store()
+        .write_suspended_state(&suspended_on_ask(&fx, "ask-b-target", now_ms()))
+        .unwrap();
+    let turns_before = fx.recorded.turns.lock().unwrap().len();
+    let target_outcome = mgr.enqueue_wake(
+        &fx.agent_b,
+        PendingWakeItem {
+            item_id: "breaker-target".into(),
+            kind: WakeKind::DirectMessage,
+            sender_id: fx.owner_id.clone(),
+            sender_name: "Owner".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: true,
+            conversation_id: Some("dm-ob".into()),
+            source_id: "msg-target".into(),
+            summary: "Resume explicit review session".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: Some(crate::wake::WakeSessionAffinity {
+                resume_runtime_session_id: Some("rsid-explicit-2".into()),
+                fresh: false,
+            }),
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    assert_eq!(target_outcome, WakeOutcome::Started);
+    assert!(wait_until(
+        || fx.recorded.turns.lock().unwrap().len() > turns_before,
+        Duration::from_secs(3)
+    ));
+    assert_eq!(
+        fx.recorded
+            .resumes
+            .lock()
+            .unwrap()
+            .last()
+            .and_then(|r| r.as_deref()),
+        Some("rsid-explicit-2"),
+        "breaker wake must honor explicit session_affinity.resume_runtime_session_id"
+    );
+    mgr.stop_all("step2");
+
+    // 3. Unverified explicit `resume_runtime_session_id` enforces the affinity guard and falls
+    //    back to fresh with a notice instead of silently passing an unverified session ID.
+    mgr.store()
+        .write_suspended_state(&suspended_on_ask(&fx, "ask-b-unverified", now_ms()))
+        .unwrap();
+    let turns_before = fx.recorded.turns.lock().unwrap().len();
+    let unverified_outcome = mgr.enqueue_wake(
+        &fx.agent_b,
+        PendingWakeItem {
+            item_id: "breaker-unverified".into(),
+            kind: WakeKind::DirectMessage,
+            sender_id: fx.owner_id.clone(),
+            sender_name: "Owner".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: true,
+            conversation_id: Some("dm-ob".into()),
+            source_id: "msg-unverified".into(),
+            summary: "Resume unverified session".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: Some(crate::wake::WakeSessionAffinity {
+                resume_runtime_session_id: Some("rsid-unverified-3".into()),
+                fresh: false,
+            }),
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    assert_eq!(unverified_outcome, WakeOutcome::Started);
+    assert!(wait_until(
+        || fx.recorded.turns.lock().unwrap().len() > turns_before,
+        Duration::from_secs(3)
+    ));
+    assert_eq!(
+        fx.recorded
+            .resumes
+            .lock()
+            .unwrap()
+            .last()
+            .and_then(|r| r.as_deref()),
+        None,
+        "unverified explicit session_affinity must enforce affinity guard and fall back to fresh"
+    );
+    let fallback_turn = fx.recorded.turns.lock().unwrap().last().cloned().unwrap();
+    assert!(
+        fallback_turn.contains("no recorded workspace/instruction snapshot matched"),
+        "expected unverified affinity fallback notice, got: {fallback_turn}"
+    );
+    mgr.stop_all("done");
+}
+
+/// `TASK-333.45` (item 3): if a required ask times out (or suspension clears) after the caller's
+/// lock-free `read_suspended_state` snapshot, `try_dispatch_deadlock_breaker` must re-read under
+/// `employee_locks` so the timed-out ask is never re-added to `open_required_asks` and never
+/// triggers a duplicate `timed_out` resume.
+#[test]
+fn deadlock_breaker_snapshot_race_with_ask_timeout_resumes_once() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    let emp_b = fx.office.load_employee(&fx.agent_b).unwrap().unwrap();
+    let timeout_ms = crate::wake::REQUIRED_ASK_TIMEOUT.as_millis() as u64;
+
+    // 1. Agent B is suspended on an ask that just reached the 30-minute timeout.
+    let stale_susp = suspended_on_ask(&fx, "ask-b-race", now_ms() - timeout_ms - 1);
+    mgr.store().write_suspended_state(&stale_susp).unwrap();
+
+    // Queue an owner DM directly in the store (simulating an enqueue before the race).
+    let mut queue = crate::wake::PendingWakeQueueRecord::empty(&fx.agent_b);
+    queue.push_dedup(PendingWakeItem {
+        item_id: "race-owner-dm-1".into(),
+        kind: WakeKind::DirectMessage,
+        sender_id: fx.owner_id.clone(),
+        sender_name: "Owner".into(),
+        sender_handle: None,
+        sender_relation: Some("owner".into()),
+        sender_is_person: true,
+        conversation_id: Some("dm-ob".into()),
+        source_id: "msg-race-1".into(),
+        summary: "Owner check-in during timeout".into(),
+        attachment_ids: Vec::new(),
+        enqueued_at_ms: now_ms(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
+    });
+    mgr.store().write_pending_wakes(&queue).unwrap();
+
+    // 2. Simultaneous timeout runs after `stale_susp` was captured and before the breaker locks.
+    mgr.time_out_required_asks(&fx.agent_b, now_ms());
+
+    // 3. Breaker runs with the stale snapshot; it must delegate to the timed-out resume instead
+    //    of re-adding `ask-b-race` to `open_required_asks`.
+    assert_eq!(
+        mgr.try_dispatch_deadlock_breaker(&emp_b, stale_susp.clone()),
+        WakeOutcome::Started
+    );
+    assert!(wait_until(
+        || mgr
+            .inspect_session(&fx.owner_id, Some(&fx.agent_b))
+            .ok()
+            .is_some_and(|r| r.session.state == SessionState::Idle)
+            && fx.recorded.turns.lock().unwrap().len() >= 2,
+        Duration::from_secs(3)
+    ));
+    assert!(
+        mgr.store()
+            .read_suspended_state(&fx.agent_b)
+            .unwrap()
+            .is_none(),
+        "timed-out ask must not be re-persisted into suspended state"
+    );
+    assert!(
+        !mgr.open_required_asks
+            .lock()
+            .unwrap()
+            .contains_key(&fx.agent_b),
+        "timed-out ask must not be resurrected in open_required_asks"
+    );
+    mgr.stop_all("after-first-race");
+
+    // 4. Even if another stale breaker call arrives after suspension already cleared (`None`),
+    //    it must dispatch the pending queue cleanly without resurrecting `ask-b-race`.
+    let mut queue2 = crate::wake::PendingWakeQueueRecord::empty(&fx.agent_b);
+    queue2.push_dedup(PendingWakeItem {
+        item_id: "race-owner-dm-2".into(),
+        kind: WakeKind::DirectMessage,
+        sender_id: fx.owner_id.clone(),
+        sender_name: "Owner".into(),
+        sender_handle: None,
+        sender_relation: Some("owner".into()),
+        sender_is_person: true,
+        conversation_id: Some("dm-ob".into()),
+        source_id: "msg-race-2".into(),
+        summary: "Second owner check-in".into(),
+        attachment_ids: Vec::new(),
+        enqueued_at_ms: now_ms(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
+    });
+    mgr.store().write_pending_wakes(&queue2).unwrap();
+    let turns_before = fx.recorded.turns.lock().unwrap().len();
+    assert_eq!(
+        mgr.try_dispatch_deadlock_breaker(&emp_b, stale_susp),
+        WakeOutcome::Started
+    );
+    assert!(wait_until(
+        || fx.recorded.turns.lock().unwrap().len() > turns_before
+            && mgr
+                .inspect_session(&fx.owner_id, Some(&fx.agent_b))
+                .ok()
+                .is_some_and(|r| r.session.state == SessionState::Idle),
+        Duration::from_secs(3)
+    ));
+    mgr.stop_all("after-second-race");
+    assert_eq!(mgr.process_due_wakes_for(&fx.agent_b), WakeOutcome::Ignored);
+    assert!(mgr
+        .store()
+        .read_suspended_state(&fx.agent_b)
+        .unwrap()
+        .is_none());
+
+    let timed_out_turns = fx
+        .recorded
+        .turns
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|t| t.contains("timed_out"))
+        .count();
+    assert_eq!(
+        timed_out_turns, 1,
+        "simultaneous timeout + breaker snapshot race must produce exactly one timed_out resume"
+    );
+}

@@ -306,9 +306,11 @@ impl SessionManager {
     }
 
     /// Records a `timed_out` result for each of a suspended agent's required asks open longer
-    /// than [`REQUIRED_ASK_TIMEOUT`], so the next resume wakes it with that result
-    /// (`TASK-333.39`). The record is durable, so a restart keeps it; the ask stays open.
-    pub(super) fn time_out_required_asks(&self, employee_id: &str, now: u64) {
+    /// than [`REQUIRED_ASK_TIMEOUT`] (30 minutes; `ADR-0020`, `TASK-333.39`), so the next resume
+    /// wakes the suspended session with that result instead of leaving it suspended indefinitely.
+    /// The timeout record is durable across restarts; the ask record itself stays open so a late
+    /// answer still arrives as a new message.
+    pub(crate) fn time_out_required_asks(&self, employee_id: &str, now: u64) {
         let timeout_ms = REQUIRED_ASK_TIMEOUT.as_millis() as u64;
         let expired = |susp: &SuspendedStateRecord| -> Vec<SuspendedAskEntry> {
             susp.asks

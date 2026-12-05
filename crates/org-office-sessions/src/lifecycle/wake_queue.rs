@@ -21,6 +21,29 @@ use super::DispatchWakeGuard;
 /// Why a partition's wakes stay queued: the hold, when to retry, and its first wake.
 type PartitionHold = (WakeHoldReason, Option<u64>, PendingWakeItem);
 
+/// Outcome of one deadlock-breaker dispatch attempt under [`DispatchWakeGuard`].
+enum BreakerStep {
+    Done(WakeOutcome),
+    ResumeSuspended,
+    DispatchPendingQueue,
+}
+
+/// Claimed deadlock-breaker batch read consistently under `employee_locks`.
+struct ClaimedBreakerBatch {
+    susp: SuspendedStateRecord,
+    matching: Vec<PendingWakeItem>,
+    held_since: Option<u64>,
+    restart_note: Option<String>,
+}
+
+/// Session-affinity and resume controls derived from a claimed wake batch.
+struct WakeLaunchAffinity {
+    resume_rsid: Option<String>,
+    force_fresh: bool,
+    enforce_affinity_guard: bool,
+    allow_sandbox_spec_change: bool,
+}
+
 impl SessionManager {
     pub(super) fn queue_hold_reason(
         &self,
@@ -119,10 +142,130 @@ impl SessionManager {
         }
     }
 
-    pub(super) fn try_dispatch_deadlock_breaker(
+    fn resolve_wake_affinity(
+        &self,
+        emp_id: &str,
+        items: &[PendingWakeItem],
+        default_resume_rsid: Option<&str>,
+    ) -> WakeLaunchAffinity {
+        let force_fresh = items
+            .iter()
+            .any(|i| i.session_affinity.as_ref().is_some_and(|a| a.fresh));
+        let affinity_resume = (!force_fresh)
+            .then(|| {
+                items.iter().rev().find_map(|i| {
+                    i.session_affinity
+                        .as_ref()
+                        .and_then(|a| a.resume_runtime_session_id.clone())
+                })
+            })
+            .flatten();
+        let enforce_affinity_guard = affinity_resume.is_some();
+        let allow_sandbox_spec_change = !force_fresh
+            && !enforce_affinity_guard
+            && items.iter().any(|i| i.kind == WakeKind::SandboxRefresh);
+        let wants_resume = !force_fresh
+            && affinity_resume.is_none()
+            && items.iter().any(|i| {
+                matches!(
+                    i.kind,
+                    WakeKind::AskAnswer | WakeKind::WatcherAnswer | WakeKind::SandboxRefresh
+                )
+            });
+        let resume_rsid = if force_fresh {
+            None
+        } else {
+            affinity_resume
+                .or_else(|| default_resume_rsid.map(str::to_owned))
+                .or_else(|| {
+                    wants_resume
+                        .then(|| {
+                            self.store
+                                .read_active_turn(emp_id)
+                                .ok()
+                                .flatten()
+                                .and_then(|r| r.runtime_session_id)
+                        })
+                        .flatten()
+                })
+        };
+        WakeLaunchAffinity {
+            resume_rsid,
+            force_fresh,
+            enforce_affinity_guard,
+            allow_sandbox_spec_change,
+        }
+    }
+
+    fn claim_deadlock_breaker_locked(
         &self,
         employee: &Employee,
-        susp: SuspendedStateRecord,
+        ts: u64,
+    ) -> Result<ClaimedBreakerBatch, BreakerStep> {
+        let emp_id = employee.id.as_str();
+        // Re-read under `employee_locks` so a timeout, answer, or withdrawal after the caller's
+        // lock-free snapshot never runs a stale breaker or resurrects closed asks (`TASK-333.45`).
+        let susp = match self.store.read_suspended_state(emp_id) {
+            Ok(Some(latest)) if !latest.pending_resume_answers.is_empty() => {
+                return Err(BreakerStep::ResumeSuspended);
+            }
+            Ok(Some(latest)) => latest,
+            Ok(None) => return Err(BreakerStep::DispatchPendingQueue),
+            Err(_) => {
+                return Err(BreakerStep::Done(WakeOutcome::Queued {
+                    reason: WakeHoldReason::Suspended,
+                }));
+            }
+        };
+        let Ok(Some(mut queue)) = self.store.read_pending_wakes(emp_id) else {
+            return Err(BreakerStep::Done(WakeOutcome::Ignored));
+        };
+        if queue.items.is_empty() {
+            if queue.seen_item_ids.is_empty() {
+                let _ = self.store.clear_pending_wakes(emp_id);
+            }
+            return Err(BreakerStep::Done(WakeOutcome::Ignored));
+        }
+        let matching: Vec<PendingWakeItem> = queue
+            .items
+            .iter()
+            .filter(|item| susp.allows_deadlock_breaker(item))
+            .cloned()
+            .collect();
+        if matching.is_empty() {
+            if queue.set_hold(WakeHoldReason::Suspended, ts, None) {
+                let _ = self.write_wakes_redacted(&queue);
+            }
+            return Err(BreakerStep::Done(WakeOutcome::Queued {
+                reason: WakeHoldReason::Suspended,
+            }));
+        }
+        let matching = match self.first_unheld_partition(employee, matching, ts) {
+            Ok(claimed) => claimed,
+            Err(hold) => {
+                let (reason, retry_after, first) = *hold;
+                let changed = queue.hold_reason != Some(reason);
+                if queue.set_hold(reason, ts, retry_after) {
+                    let _ = self.write_wakes_redacted(&queue);
+                }
+                if changed {
+                    self.record_wake_held(emp_id, &first, reason, retry_after, None);
+                }
+                return Err(BreakerStep::Done(WakeOutcome::Queued { reason }));
+            }
+        };
+        Ok(ClaimedBreakerBatch {
+            susp,
+            matching,
+            held_since: queue.held_since_ms,
+            restart_note: queue.restart_note,
+        })
+    }
+
+    pub(crate) fn try_dispatch_deadlock_breaker(
+        &self,
+        employee: &Employee,
+        _susp: SuspendedStateRecord,
     ) -> WakeOutcome {
         let emp_id = employee.id.as_str();
         if self
@@ -134,74 +277,46 @@ impl SessionManager {
         {
             return WakeOutcome::Ignored;
         }
-        let Some(_dispatch_guard) = DispatchWakeGuard::try_acquire(&self.dispatching_wakes, emp_id)
-        else {
-            return WakeOutcome::Queued {
-                reason: WakeHoldReason::Busy,
-            };
-        };
-        let ts = now_ms();
-        let (matching, held_since) = {
-            let _lock = self.employee_locks.lock(emp_id);
-            let Ok(Some(mut queue)) = self.store.read_pending_wakes(emp_id) else {
-                return WakeOutcome::Ignored;
-            };
-            if queue.items.is_empty() {
-                if queue.seen_item_ids.is_empty() {
-                    let _ = self.store.clear_pending_wakes(emp_id);
-                }
-                return WakeOutcome::Ignored;
-            }
-            let matching: Vec<PendingWakeItem> = queue
-                .items
-                .iter()
-                .filter(|item| susp.allows_deadlock_breaker(item))
-                .cloned()
-                .collect();
-            if matching.is_empty() {
-                if queue.set_hold(WakeHoldReason::Suspended, ts, None) {
-                    let _ = self.write_wakes_redacted(&queue);
-                }
+        let step = {
+            let Some(_dispatch_guard) =
+                DispatchWakeGuard::try_acquire(&self.dispatching_wakes, emp_id)
+            else {
                 return WakeOutcome::Queued {
-                    reason: WakeHoldReason::Suspended,
+                    reason: WakeHoldReason::Busy,
                 };
-            }
-            let matching = match self.first_unheld_partition(employee, matching, ts) {
-                Ok(claimed) => claimed,
-                Err(hold) => {
-                    let (reason, retry_after, first) = *hold;
-                    let changed = queue.hold_reason != Some(reason);
-                    if queue.set_hold(reason, ts, retry_after) {
-                        let _ = self.write_wakes_redacted(&queue);
-                    }
-                    if changed {
-                        self.record_wake_held(emp_id, &first, reason, retry_after, None);
-                    }
-                    return WakeOutcome::Queued { reason };
-                }
             };
-            (matching, queue.held_since_ms)
+            let ts = now_ms();
+            let claimed = {
+                let _lock = self.employee_locks.lock(emp_id);
+                self.claim_deadlock_breaker_locked(employee, ts)
+            };
+            match claimed {
+                Ok(batch) => self.run_deadlock_breaker_launch(employee, batch, ts),
+                Err(step) => step,
+            }
         };
-        self.run_deadlock_breaker_launch(employee, susp, matching, held_since, ts)
+        match step {
+            BreakerStep::Done(outcome) => outcome,
+            BreakerStep::ResumeSuspended => self.try_resume_suspended(emp_id),
+            BreakerStep::DispatchPendingQueue => self.try_dispatch_pending_queue(employee),
+        }
     }
 
-    pub(super) fn run_deadlock_breaker_launch(
+    fn run_deadlock_breaker_launch(
         &self,
         employee: &Employee,
-        susp: SuspendedStateRecord,
-        matching: Vec<PendingWakeItem>,
-        held_since: Option<u64>,
+        batch: ClaimedBreakerBatch,
         ts: u64,
-    ) -> WakeOutcome {
+    ) -> BreakerStep {
+        let ClaimedBreakerBatch {
+            susp,
+            matching,
+            held_since,
+            restart_note,
+        } = batch;
         let emp_id = employee.id.as_str();
         let (matching, partition) = self.claim_one_partition(employee, matching);
         let person_triggered = matching.iter().any(|i| i.sender_is_person);
-        let restart_note = self
-            .store
-            .read_pending_wakes(emp_id)
-            .ok()
-            .flatten()
-            .and_then(|q| q.restart_note);
         let Ok(objective) = compose_wake_turn(
             &self.office,
             emp_id,
@@ -209,14 +324,39 @@ impl SessionManager {
             &susp.asks,
             restart_note.as_deref(),
         ) else {
-            return self.hold_refused_batch(emp_id, &matching[0], ts, None);
+            return BreakerStep::Done(self.hold_refused_batch(emp_id, &matching[0], ts, None));
         };
-        {
+        let task_refs = assigned_task_refs(&matching);
+        self.preprepare_task_worktrees(emp_id, &task_refs);
+        let task_ref = task_refs.first().copied();
+        let attachment_ids = crate::wake::collect_wake_attachment_ids(&matching);
+        let Ok(turn_override) = crate::wake::extract_wake_model_override(&matching) else {
+            return BreakerStep::Done(self.hold_refused_batch(emp_id, &matching[0], ts, None));
+        };
+        // Re-validate suspended state under `employee_locks` right before inserting
+        // `open_required_asks`, so a concurrent ask timeout, answer, or withdrawal during wake
+        // composition or worktree prep never re-adds closed asks (`TASK-333.45`).
+        let susp_rsid = {
             let _lock = self.employee_locks.lock(emp_id);
-            for open in &susp.asks {
-                insert_open_required_ask(&self.open_required_asks, emp_id, open.clone());
+            match self.store.read_suspended_state(emp_id) {
+                Ok(Some(latest)) if !latest.pending_resume_answers.is_empty() => {
+                    return BreakerStep::ResumeSuspended;
+                }
+                Ok(None) => return BreakerStep::DispatchPendingQueue,
+                Err(_) => {
+                    return BreakerStep::Done(WakeOutcome::Queued {
+                        reason: WakeHoldReason::Suspended,
+                    });
+                }
+                Ok(Some(latest)) => {
+                    for open in &latest.asks {
+                        insert_open_required_ask(&self.open_required_asks, emp_id, open.clone());
+                    }
+                    latest.runtime_session_id
+                }
             }
-        }
+        };
+        let affinity = self.resolve_wake_affinity(emp_id, &matching, susp_rsid.as_deref());
         let first = &matching[0];
         let trigger = serde_json::json!({
             "type": "turn_trigger",
@@ -225,23 +365,17 @@ impl SessionManager {
             "source_id": first.source_id,
             "deadlock_breaker": true,
             "waited_ms": held_since.map(|s| ts.saturating_sub(s)),
+            "fresh_session": affinity.force_fresh,
             "at": rfc3339_now(),
         });
-        let task_refs = assigned_task_refs(&matching);
-        self.preprepare_task_worktrees(emp_id, &task_refs);
-        let task_ref = task_refs.first().copied();
-        let attachment_ids = crate::wake::collect_wake_attachment_ids(&matching);
-        let Ok(turn_override) = crate::wake::extract_wake_model_override(&matching) else {
-            return self.hold_refused_batch(emp_id, &matching[0], ts, None);
-        };
         match self.spawn_or_send_autonomous_with_affinity(
             employee,
             objective,
             attachment_ids,
-            susp.runtime_session_id.as_deref(),
-            false,
-            false,
-            false,
+            affinity.resume_rsid.as_deref(),
+            affinity.force_fresh,
+            affinity.enforce_affinity_guard,
+            affinity.allow_sandbox_spec_change,
             task_ref,
             trigger,
             partition,
@@ -260,9 +394,14 @@ impl SessionManager {
                 if notify_remaining {
                     self.notify_live_pump_pending_wakes(emp_id);
                 }
-                WakeOutcome::Started
+                BreakerStep::Done(WakeOutcome::Started)
             }
-            Err(e) => self.hold_refused_batch(emp_id, &matching[0], ts, Some(&e.message)),
+            Err(e) => BreakerStep::Done(self.hold_refused_batch(
+                emp_id,
+                &matching[0],
+                ts,
+                Some(&e.message),
+            )),
         }
     }
 
@@ -375,45 +514,7 @@ impl SessionManager {
         };
         let waited_ms = queue.held_since_ms.map(|since| ts.saturating_sub(since));
         let first = &queue.items[0];
-        let force_fresh = queue
-            .items
-            .iter()
-            .any(|i| i.session_affinity.as_ref().is_some_and(|a| a.fresh));
-        let affinity_resume = (!force_fresh)
-            .then(|| {
-                queue.items.iter().rev().find_map(|i| {
-                    i.session_affinity
-                        .as_ref()
-                        .and_then(|a| a.resume_runtime_session_id.clone())
-                })
-            })
-            .flatten();
-        let enforce_affinity_guard = affinity_resume.is_some();
-        let allow_sandbox_spec_change = !force_fresh
-            && !enforce_affinity_guard
-            && queue
-                .items
-                .iter()
-                .any(|i| i.kind == WakeKind::SandboxRefresh);
-        let wants_resume = !force_fresh
-            && affinity_resume.is_none()
-            && queue.items.iter().any(|i| {
-                matches!(
-                    i.kind,
-                    WakeKind::AskAnswer | WakeKind::WatcherAnswer | WakeKind::SandboxRefresh
-                )
-            });
-        let resume_rsid = affinity_resume.or_else(|| {
-            wants_resume
-                .then(|| {
-                    self.store
-                        .read_active_turn(emp_id)
-                        .ok()
-                        .flatten()
-                        .and_then(|r| r.runtime_session_id)
-                })
-                .flatten()
-        });
+        let affinity = self.resolve_wake_affinity(emp_id, &queue.items, None);
         let trigger = serde_json::json!({
             "type": "turn_trigger",
             "kind": first.kind.as_str(),
@@ -422,7 +523,7 @@ impl SessionManager {
             "coalesced_count": queue.items.len(),
             "held_reason": queue.hold_reason.map(|r| r.as_str()),
             "waited_ms": waited_ms,
-            "fresh_session": force_fresh,
+            "fresh_session": affinity.force_fresh,
             "at": rfc3339_now(),
         });
         let task_refs = assigned_task_refs(&queue.items);
@@ -436,10 +537,10 @@ impl SessionManager {
             employee,
             objective,
             attachment_ids,
-            resume_rsid.as_deref(),
-            force_fresh,
-            enforce_affinity_guard,
-            allow_sandbox_spec_change,
+            affinity.resume_rsid.as_deref(),
+            affinity.force_fresh,
+            affinity.enforce_affinity_guard,
+            affinity.allow_sandbox_spec_change,
             task_ref,
             trigger,
             partition,
