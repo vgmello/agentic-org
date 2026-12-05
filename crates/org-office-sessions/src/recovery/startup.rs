@@ -282,6 +282,7 @@ impl SessionStore {
                     Some(turn),
                     None,
                     ACTIVE_NOT_PROVEN_EXITED,
+                    newly_recovery,
                 );
             }
             return Ok(RecoveryAction::Clean);
