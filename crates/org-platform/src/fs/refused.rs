@@ -117,6 +117,10 @@ pub(super) fn write_regular_beneath(
     refused()
 }
 
+pub(super) fn remove_regular_beneath(_root: &Path, _relative: &Path) -> io::Result<bool> {
+    refused()
+}
+
 pub(super) fn create_symlink(_original: &Path, _link: &Path) -> io::Result<()> {
     refused()
 }
@@ -355,6 +359,7 @@ mod tests {
             Path::new("f"),
             b"x",
         ));
+        assert_refused(super::remove_regular_beneath(dir.path(), Path::new("f")));
         assert_refused(super::create_symlink(dir.path(), &dir.path().join("l")));
         assert_refused(super::effective_uid());
         assert_refused(super::verify_owner_only_dir(dir.path(), 0));

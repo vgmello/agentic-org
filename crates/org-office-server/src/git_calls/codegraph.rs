@@ -27,6 +27,9 @@ const DEFAULT_CODEGRAPH_CANDIDATES: &[&str] =
 const CODEGRAPH_DIR_NAME: &str = ".codegraph";
 const CODEGRAPH_DB_NAME: &str = "codegraph.db";
 const CODEGRAPH_DB_REL: &str = ".codegraph/codegraph.db";
+const CODEGRAPH_WAL_REL: &str = ".codegraph/codegraph.db-wal";
+const CODEGRAPH_SHM_REL: &str = ".codegraph/codegraph.db-shm";
+const CODEGRAPH_JOURNAL_REL: &str = ".codegraph/codegraph.db-journal";
 const CODEGRAPH_GITIGNORE_REL: &str = ".codegraph/.gitignore";
 const CODEGRAPH_WAL_NAME: &str = "codegraph.db-wal";
 const CODEGRAPH_JOURNAL_NAME: &str = "codegraph.db-journal";
@@ -153,6 +156,12 @@ enum ExistingDb {
     Unsafe,
 }
 
+enum SyncOutcome {
+    Ok,
+    Failed,
+    Aborted,
+}
+
 /// Returns the office-private per-repository CodeGraph seed directory under
 /// `<runtime_root>/<office_id>/protected/codegraph-seeds/<repository_id>`.
 pub(super) fn seed_dir_for_repo(
@@ -222,18 +231,25 @@ pub(super) fn seed_or_refresh_with_binary(
 
     let seed_db = seed_dir.join(CODEGRAPH_DB_NAME);
     match inspect_worktree_db(worktree_path) {
-        ExistingDb::Valid => {
-            if run_codegraph_sync(
-                codegraph_bin,
-                worktree_path,
-                sync_timeout,
-                &tracker.shutdown,
-            ) && seed_needs_refresh(&seed_db)
-            {
-                publish_seed_from_worktree(worktree_path, seed_dir);
+        ExistingDb::Valid => match run_codegraph_sync(
+            codegraph_bin,
+            worktree_path,
+            sync_timeout,
+            &tracker.shutdown,
+        ) {
+            SyncOutcome::Ok => {
+                if seed_needs_refresh(&seed_db) {
+                    publish_seed_from_worktree(worktree_path, seed_dir);
+                }
+                return;
             }
-            return;
-        }
+            SyncOutcome::Aborted => return,
+            SyncOutcome::Failed => {
+                if tracker.is_shutdown() || !remove_worktree_db_artifacts(worktree_path) {
+                    return;
+                }
+            }
+        },
         ExistingDb::Unsafe => return,
         ExistingDb::Missing => {}
     }
@@ -248,23 +264,44 @@ pub(super) fn seed_or_refresh_with_binary(
         )
         .is_ok()
         {
-            if run_codegraph_sync(
+            match run_codegraph_sync(
                 codegraph_bin,
                 worktree_path,
                 sync_timeout,
                 &tracker.shutdown,
             ) {
-                if seed_needs_refresh(&seed_db) {
-                    publish_seed_from_worktree(worktree_path, seed_dir);
+                SyncOutcome::Ok => {
+                    if seed_needs_refresh(&seed_db) {
+                        publish_seed_from_worktree(worktree_path, seed_dir);
+                    }
+                    return;
                 }
-            } else if from_sibling && seed_needs_refresh(&seed_db) {
-                let _ = publish_seed_bytes(&bytes, seed_dir);
+                SyncOutcome::Aborted => {
+                    if from_sibling {
+                        let _ = remove_worktree_db_artifacts(worktree_path);
+                    }
+                    return;
+                }
+                SyncOutcome::Failed => {
+                    // Never publish an unverified sibling DB into the shared seed cache. When a
+                    // cached office seed itself fails sync, invalidate it and recover via a clean
+                    // cold `codegraph init`.
+                    if !from_sibling {
+                        let _ = org_platform::fs::remove_regular_beneath(
+                            seed_dir,
+                            Path::new(CODEGRAPH_DB_NAME),
+                        );
+                    }
+                    if tracker.is_shutdown() || !remove_worktree_db_artifacts(worktree_path) {
+                        return;
+                    }
+                }
             }
+        } else {
+            // Destination `.codegraph/codegraph.db` could not be safely written (e.g. symlink/FIFO);
+            // fail closed instead of falling back to `codegraph init`.
             return;
         }
-        // Destination `.codegraph/codegraph.db` could not be safely written (e.g. symlink/FIFO);
-        // fail closed instead of falling back to `codegraph init`.
-        return;
     }
 
     run_cold_codegraph_init(
@@ -275,6 +312,17 @@ pub(super) fn seed_or_refresh_with_binary(
         tracker,
         init_sync_wait,
     );
+}
+
+fn remove_worktree_db_artifacts(worktree_path: &Path) -> bool {
+    [
+        CODEGRAPH_DB_REL,
+        CODEGRAPH_WAL_REL,
+        CODEGRAPH_SHM_REL,
+        CODEGRAPH_JOURNAL_REL,
+    ]
+    .iter()
+    .all(|rel| org_platform::fs::remove_regular_beneath(worktree_path, Path::new(rel)).is_ok())
 }
 
 fn resolve_pinned_codegraph(candidates: &[&str]) -> Option<PathBuf> {
@@ -494,9 +542,13 @@ fn spawn_codegraph(
     args: &[&str],
     worktree_path: &Path,
 ) -> std::io::Result<Child> {
+    let safe_path = org_platform::confinement::fixed_git_path_dirs().join(":");
     Command::new(codegraph_bin)
+        .env_clear()
         .args(args)
         .arg(worktree_path)
+        .env("PATH", safe_path)
+        .env("TMPDIR", std::env::temp_dir())
         .env("CODEGRAPH_NO_DAEMON", "1")
         .env("CODEGRAPH_TELEMETRY", "0")
         .env("DO_NOT_TRACK", "1")
@@ -517,7 +569,7 @@ fn run_codegraph_sync(
     worktree_path: &Path,
     timeout: Duration,
     shutdown: &AtomicBool,
-) -> bool {
+) -> SyncOutcome {
     let mut child = match spawn_codegraph(codegraph_bin, &["sync", "--quiet"], worktree_path) {
         Ok(c) => c,
         Err(err) => {
@@ -525,14 +577,14 @@ fn run_codegraph_sync(
                 "agentic-org-office: codegraph sync spawn failed: {}",
                 scrub_git_log_text(&err.to_string())
             );
-            return false;
+            return SyncOutcome::Aborted;
         }
     };
     let stderr = BoundedStderr::start(&mut child);
     match wait_child_bounded(&mut child, timeout, shutdown) {
         Ok(WaitOutcome::Exited(status)) if status.success() => {
             let _ = stderr.finish();
-            true
+            SyncOutcome::Ok
         }
         Ok(WaitOutcome::Exited(status)) => {
             let detail = stderr.finish();
@@ -540,16 +592,16 @@ fn run_codegraph_sync(
                 "agentic-org-office: codegraph sync exited with {status}: {}",
                 scrub_git_log_text(&detail)
             );
-            false
+            SyncOutcome::Failed
         }
         Ok(WaitOutcome::TimedOut) => {
             kill_and_reap(&mut child, stderr);
             eprintln!("agentic-org-office: codegraph sync timed out");
-            false
+            SyncOutcome::Aborted
         }
         Ok(WaitOutcome::Shutdown) => {
             kill_and_reap(&mut child, stderr);
-            false
+            SyncOutcome::Aborted
         }
         Err(err) => {
             kill_and_reap(&mut child, stderr);
@@ -557,7 +609,7 @@ fn run_codegraph_sync(
                 "agentic-org-office: codegraph sync wait failed: {}",
                 scrub_git_log_text(&err.to_string())
             );
-            false
+            SyncOutcome::Aborted
         }
     }
 }

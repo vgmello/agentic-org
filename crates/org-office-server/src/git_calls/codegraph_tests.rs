@@ -535,3 +535,171 @@ exec sleep 60
         "background codegraph init child {child_pid} survived tracker drop"
     );
 }
+
+#[test]
+fn sync_failed_corrupt_sibling_or_seed_never_poisons_cache_and_recovers_via_cold_init() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let log_file = root.join("invocations.log");
+    let stub = root.join("codegraph-corrupt-reject.sh");
+    let body = format!(
+        r#"#!/bin/sh
+set -eu
+sub="$1"
+shift
+while [ "$#" -gt 1 ]; do shift; done
+wt="$1"
+echo "SUB=$sub" >> "{log}"
+mkdir -p "$wt/.codegraph"
+if [ "$sub" = "sync" ]; then
+  if grep -a -q "CORRUPT_BODY" "$wt/.codegraph/codegraph.db" 2>/dev/null; then
+    echo "sqlite database disk image is malformed" >&2
+    exit 1
+  fi
+  printf 'SYNCED' >> "$wt/.codegraph/codegraph.db"
+elif [ "$sub" = "init" ]; then
+  printf 'SQLite format 3\0CLEAN_COLD_INIT' > "$wt/.codegraph/codegraph.db"
+fi
+"#,
+        log = log_file.display()
+    );
+    fs::write(&stub, body).unwrap();
+    make_executable(&stub);
+
+    let seed_dir = seed_dir_for_repo(&root.join("runtime"), "off-1", "repo-poison-sync");
+    let sib_corrupt = root.join("sib-corrupt");
+    fs::create_dir_all(sib_corrupt.join(".codegraph")).unwrap();
+    // Valid 16-byte SQLite header with corrupt body that causes `codegraph sync` to fail.
+    fs::write(
+        sib_corrupt.join(".codegraph/codegraph.db"),
+        sqlite_bytes(b"CORRUPT_BODY"),
+    )
+    .unwrap();
+
+    let wt_new = root.join("wt-new");
+    fs::create_dir_all(&wt_new).unwrap();
+    let tracker = CodegraphTracker::new();
+    seed_or_refresh_with_binary(
+        &stub,
+        &seed_dir,
+        &wt_new,
+        &[sib_corrupt],
+        &tracker,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    // Sibling DB must NOT poison seed_dir; corrupt copy is removed and clean cold init succeeds.
+    assert_eq!(
+        fs::read(wt_new.join(".codegraph/codegraph.db")).unwrap(),
+        sqlite_bytes(b"CLEAN_COLD_INIT")
+    );
+    assert_eq!(
+        fs::read(seed_dir.join("codegraph.db")).unwrap(),
+        sqlite_bytes(b"CLEAN_COLD_INIT")
+    );
+
+    // A pre-existing corrupt cached seed DB is also invalidated on sync failure and recovered.
+    fs::write(seed_dir.join("codegraph.db"), sqlite_bytes(b"CORRUPT_BODY")).unwrap();
+    let wt_from_bad_seed = root.join("wt-bad-seed");
+    fs::create_dir_all(&wt_from_bad_seed).unwrap();
+    seed_or_refresh_with_binary(
+        &stub,
+        &seed_dir,
+        &wt_from_bad_seed,
+        &[],
+        &tracker,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    assert_eq!(
+        fs::read(wt_from_bad_seed.join(".codegraph/codegraph.db")).unwrap(),
+        sqlite_bytes(b"CLEAN_COLD_INIT")
+    );
+    assert_eq!(
+        fs::read(seed_dir.join("codegraph.db")).unwrap(),
+        sqlite_bytes(b"CLEAN_COLD_INIT")
+    );
+}
+
+#[test]
+fn spawn_codegraph_clears_host_environment_to_minimal_allowlist() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let env_dump = root.join("child.env");
+    let stub = root.join("codegraph-env.sh");
+    let body = format!(
+        r#"#!/bin/sh
+set -eu
+env > "{dump}"
+while [ "$#" -gt 1 ]; do shift; done
+wt="$1"
+mkdir -p "$wt/.codegraph"
+printf 'SQLite format 3\0ENV_OK' > "$wt/.codegraph/codegraph.db"
+"#,
+        dump = env_dump.display()
+    );
+    fs::write(&stub, body).unwrap();
+    make_executable(&stub);
+
+    let seed_dir = seed_dir_for_repo(&root.join("runtime"), "off-1", "repo-env");
+    let wt = root.join("wt-env");
+    fs::create_dir_all(&wt).unwrap();
+    let tracker = CodegraphTracker::new();
+    seed_or_refresh_with_binary(
+        &stub,
+        &seed_dir,
+        &wt,
+        &[],
+        &tracker,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+
+    let dumped = fs::read_to_string(&env_dump).expect("stub dumped child env");
+    let expected_path = org_platform::confinement::fixed_git_path_dirs().join(":");
+    let mut vars = std::collections::BTreeMap::new();
+    for line in dumped.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            vars.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    assert_eq!(
+        vars.get("PATH").map(String::as_str),
+        Some(expected_path.as_str())
+    );
+    assert_eq!(
+        vars.get("CODEGRAPH_NO_DAEMON").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        vars.get("CODEGRAPH_TELEMETRY").map(String::as_str),
+        Some("0")
+    );
+    assert_eq!(vars.get("DO_NOT_TRACK").map(String::as_str), Some("1"));
+    assert!(vars.get("TMPDIR").is_some_and(|v| !v.is_empty()));
+    assert!(!vars.contains_key("HOME"), "host HOME leaked: {vars:?}");
+    assert!(
+        !vars.contains_key("CARGO_MANIFEST_DIR"),
+        "host CARGO_MANIFEST_DIR leaked: {vars:?}"
+    );
+    assert!(
+        !vars.contains_key("ORG_OFFICE_HOME"),
+        "host ORG_OFFICE_HOME leaked: {vars:?}"
+    );
+    let allowed = [
+        "CODEGRAPH_NO_DAEMON",
+        "CODEGRAPH_TELEMETRY",
+        "DO_NOT_TRACK",
+        "PATH",
+        "TMPDIR",
+        "PWD",
+        "SHLVL",
+        "_",
+    ];
+    for key in vars.keys() {
+        assert!(
+            allowed.contains(&key.as_str()),
+            "unexpected ambient env var leaked into codegraph child: {key} (all={vars:?})"
+        );
+    }
+}
