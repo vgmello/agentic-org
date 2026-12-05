@@ -282,9 +282,16 @@ pub(super) fn dispatch_next_turn(
         st.serving_task = queued.task_id.clone();
     }
     let next_seq = loop_state.turns_dispatched.saturating_add(1);
+    let attachment_ids_for_disk = queued.attachment_ids.clone();
+    // Mark the turn active on disk before dispatching so a crash during attachment staging or
+    // `Control::Send` never leaves a warm session's `active-turn.v1.json` idle (`TASK-333.27`).
+    persist_turn_update(ctx, |rec| {
+        rec.objective = objective_for_disk.clone();
+        rec.attachment_ids = attachment_ids_for_disk.clone();
+        rec.active = true;
+    });
     let (send_res, mut prepared, retried_text_only) =
         send_turn_with_fallback(ctx, session, &queued, next_seq);
-    let attachment_ids_for_disk = queued.attachment_ids.clone();
     loop_state.current_objective = objective_for_disk.clone();
     loop_state.current_attachment_ids = queued.attachment_ids;
     loop_state.current_turn_staged_id = prepared.staged_turn_id.take();
@@ -318,11 +325,6 @@ pub(super) fn dispatch_next_turn(
             loop_state.mid_turn_agent_this_turn = 0;
             loop_state.mid_turn_dirty = true;
             loop_state.mid_turn_next_check = None;
-            persist_turn_update(ctx, |rec| {
-                rec.objective = objective_for_disk;
-                rec.attachment_ids = attachment_ids_for_disk;
-                rec.active = true;
-            });
             loop_state.in_flight_carryover = carryover;
             apply_outputs(outs, stdin, ctx, loop_state, session);
         }
@@ -336,6 +338,9 @@ pub(super) fn dispatch_next_turn(
             loop_state.current_turn_remaining_attachment_slots = MAX_ATTACHMENTS_PER_TURN;
             release_active_permit(ctx);
             loop_state.permit_lease_deadline = None;
+            persist_turn_update(ctx, |rec| {
+                rec.active = false;
+            });
             let err_msg = format!("turn dispatch failed: {err:?}");
             {
                 // The turn never started: record the error clearly and settle back to idle

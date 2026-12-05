@@ -178,7 +178,7 @@ fn bound_office_refreshes_workspace_connector_on_not_bound_and_fails_closed_on_r
         let n = CONNECTS.fetch_add(1, Ordering::SeqCst);
         if n < 2 {
             let sock = binding.socket.as_deref().expect("socket set");
-            Client::connect(sock).map_err(|e| map_connect_error(e, None))
+            Client::connect(sock).map_err(|e| map_connect_error(e, None, Some(sock)))
         } else {
             Err(Refusal::new(
                 ErrorCode::NotAuthorized,

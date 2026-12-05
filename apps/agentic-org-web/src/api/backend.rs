@@ -581,6 +581,15 @@ impl ApiBackend for SessionApi {
                 }),
                 streaming: false,
             },
+            Call::OpenOrg(call) => {
+                let timeout = call.timeout();
+                AsyncDispatch::AsyncBounded {
+                    future: Box::pin(async move {
+                        WebReply::Json(open_routes::execute(&self, call).await)
+                    }),
+                    timeout,
+                }
+            }
             Call::Reviews(call) => AsyncDispatch::Async {
                 future: Box::pin(async move {
                     WebReply::Json(review_routes::execute(&self, call).await)
@@ -626,8 +635,8 @@ impl ApiBackend for SessionApi {
                 instance_routes::execute_local_domain_disable(self, caller)
             }
             Call::Account(call) => account_routes::execute(self, call),
-            Call::OpenOrg(call) => open_routes::execute(self, call),
-            Call::Hiring(_)
+            Call::OpenOrg(_)
+            | Call::Hiring(_)
             | Call::Sessions(_)
             | Call::Chat(_)
             | Call::Tasks(_)

@@ -129,6 +129,11 @@ pub(super) const MSG_SEND_OUTPUT: &[Field] = &[
         Type::List(&MENTION_TYPE),
         "Resolved employee mentions recorded by the office",
     ),
+    Field::optional(
+        "mentions_outside_conversation",
+        Type::List(&STRING_TYPE),
+        "Active employee @handles mentioned who are not participants in this conversation (not notified)",
+    ),
     Field::required(
         "unmatched_mentions",
         Type::List(&STRING_TYPE),

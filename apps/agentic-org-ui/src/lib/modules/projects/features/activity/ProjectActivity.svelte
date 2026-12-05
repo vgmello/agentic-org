@@ -9,7 +9,7 @@
 <script lang="ts">
 	import { provideAttachmentOrgId } from '$lib/components/attachments/context';
 	import { Resource } from '$lib/components/resource.svelte';
-	import { ActivityCommandCenter } from '$lib/modules/activity/ui';
+	import { ActivityCommandCenter, ActivityItemPanelHost } from '$lib/modules/activity/ui';
 	import { releasesApi } from '$lib/modules/releases/api';
 	import type { ReleaseDetail, ReleaseRow } from '$lib/modules/releases/types';
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
@@ -88,13 +88,15 @@
 	const effectiveSnapshot = $derived(shellData.snapshot ?? fallbackSnapshot);
 </script>
 
-<ActivityCommandCenter
-	organizationId={frame.organizationId}
-	organizationName={frame.project.name}
-	snapshot={effectiveSnapshot}
-	lockedProjectId={frame.project.id}
-	{scopedTeamIds}
-	releaseMilestones={releaseDetail?.milestones ?? []}
-	extraProjectActivity={activityRead.data ?? []}
-	onRegisterToolbar={frame.setToolbarControls}
-/>
+<ActivityItemPanelHost organizationId={frame.organizationId}>
+	<ActivityCommandCenter
+		organizationId={frame.organizationId}
+		organizationName={frame.project.name}
+		snapshot={effectiveSnapshot}
+		lockedProjectId={frame.project.id}
+		{scopedTeamIds}
+		releaseMilestones={releaseDetail?.milestones ?? []}
+		extraProjectActivity={activityRead.data ?? []}
+		onRegisterToolbar={frame.setToolbarControls}
+	/>
+</ActivityItemPanelHost>

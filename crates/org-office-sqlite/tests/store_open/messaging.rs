@@ -672,7 +672,8 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
                     kind: "msg".into(),
                     priority: None,
                     subject: None,
-                    body: "Hello @adam and ``@ada`` (not mentions), real @ada!".into(),
+                    body: "Hello @adam, @bob (outside DM), and ``@ada`` (not mentions), real @ada!"
+                        .into(),
                     meta: Meta::new(),
                     reply_to: None,
                     also_in_channel: false,
@@ -685,10 +686,54 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
             })
             .unwrap()
             .unwrap();
-        // Finding #4: @adam is unmatched (no prefix match to ada), ``@ada`` ignored in code span.
+        // Finding #4 + TASK-393: @adam is unmatched (no prefix match to ada), ``@ada`` ignored in
+        // code span, and active non-participant @bob is reported in mentions_outside_conversation
+        // (never unmatched_mentions, and never delivered to bob).
         assert_eq!(sent_dm.result.mentions.len(), 1, "{engine:?}");
         assert_eq!(sent_dm.result.mentions[0].handle, "ada");
+        assert_eq!(
+            sent_dm.result.mentions_outside_conversation,
+            vec!["bob"],
+            "{engine:?}"
+        );
         assert_eq!(sent_dm.result.unmatched_mentions, vec!["adam"]);
+        assert!(
+            sent_dm.recipients.iter().all(|(emp_id, _)| *emp_id != bob),
+            "non-participant @bob must never receive DM delivery ({engine:?})"
+        );
+        // Idempotent replay preserves mentions_outside_conversation and unmatched_mentions.
+        let replayed_dm = store
+            .run(ChatSendOp {
+                here: here.clone(),
+                owner: owner.clone(),
+                caller: owner.clone(),
+                params: ChatSendParams {
+                    id: dm_msg_id.clone(),
+                    to: dm.conversation.id.clone(),
+                    kind: "msg".into(),
+                    priority: None,
+                    subject: None,
+                    body: "Hello @adam, @bob (outside DM), and ``@ada`` (not mentions), real @ada!"
+                        .into(),
+                    meta: Meta::new(),
+                    reply_to: None,
+                    also_in_channel: false,
+                    reason: None,
+                    attachment_ids: Vec::new(),
+                },
+                org_seq: 3,
+                now_utc: now.clone(),
+                files: org_office::messaging::files::MessageFiles::none(),
+            })
+            .unwrap()
+            .unwrap();
+        assert!(!replayed_dm.inserted, "{engine:?}");
+        assert_eq!(
+            replayed_dm.result.mentions_outside_conversation,
+            vec!["bob"],
+            "{engine:?}"
+        );
+        assert_eq!(replayed_dm.result.unmatched_mentions, vec!["adam"]);
 
         assert_eq!(
             store

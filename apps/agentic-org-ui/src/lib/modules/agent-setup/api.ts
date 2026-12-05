@@ -2,7 +2,14 @@ import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { orgApi } from '$lib/modules/organization/api';
 import { createHttpAgentSetupApi } from './http-api';
-import type { AgentSetupDetail, AgentSetupList, ExecutionEdit, RoleEdit } from './types';
+import type {
+	AgentSetupDetail,
+	AgentSetupList,
+	CliRuntimesResult,
+	ExecutionEdit,
+	ListCliRuntimesOptions,
+	RoleEdit
+} from './types';
 
 /**
  * What Organization settings › Agent setup reads and changes. Errors are `AppError`s: `not_found` from `agent` when
@@ -14,6 +21,11 @@ export interface AgentSetupApi {
 	/** Every current agent (active and paused), with its configuration, placement and readiness. */
 	list(organizationId: string): Promise<AgentSetupList>;
 	agent(organizationId: string, memberId: string): Promise<AgentSetupDetail>;
+	/** Detected local CLI runtimes on an office host (`GET /cli-runtimes`, TASK-418). */
+	listCliRuntimes(
+		organizationId: string,
+		options?: ListCliRuntimesOptions
+	): Promise<CliRuntimesResult>;
 	/** Writes `execution.md` (profile and model) only; the employee record is untouched. */
 	saveExecution(
 		organizationId: string,
@@ -47,6 +59,10 @@ export const agentSetupApi: AgentSetupApi = Object.freeze<AgentSetupApi>({
 		signedInSession() ? gatewayAgentSetupApi.list(organizationId) : unavailableCall(),
 	agent: (organizationId, memberId) =>
 		signedInSession() ? gatewayAgentSetupApi.agent(organizationId, memberId) : unavailableCall(),
+	listCliRuntimes: (organizationId, options) =>
+		signedInSession()
+			? gatewayAgentSetupApi.listCliRuntimes(organizationId, options)
+			: unavailableCall(),
 	saveExecution: (organizationId, memberId, edit) =>
 		signedInSession()
 			? gatewayAgentSetupApi.saveExecution(organizationId, memberId, edit)

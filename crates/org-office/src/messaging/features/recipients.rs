@@ -274,19 +274,22 @@ pub(crate) fn build_mention_candidates(
 ) -> Vec<MentionCandidate> {
     let mut out = Vec::new();
     for e in employees {
-        if !is_addressable_employee(e) || !active_members.contains(&e.id) {
+        if !is_addressable_employee(e) {
             continue;
         }
+        let in_conversation = active_members.contains(&e.id);
         out.push(MentionCandidate {
             employee_id: e.id.clone(),
             handle: e.handle.clone(),
             display_name: e.name.clone(),
+            in_conversation,
         });
         if e.id == *owner && !e.handle.eq_ignore_ascii_case("owner") {
             out.push(MentionCandidate {
                 employee_id: e.id.clone(),
                 handle: "owner".into(),
                 display_name: e.name.clone(),
+                in_conversation,
             });
         }
     }

@@ -100,7 +100,7 @@ fn progress_moves_forward_in_order_and_never_replaces_identity() {
     let r = journal
         .freeze(input(base.join("instance")), true, pin())
         .unwrap();
-    let id = crate::ids::uuid_v7().unwrap();
+    let id = org_host_auth::uuid_v7().unwrap();
     // Out of order: each step needs the one before it.
     for broken in [
         Record {
@@ -123,7 +123,7 @@ fn progress_moves_forward_in_order_and_never_replaces_identity() {
             ..r.clone()
         },
         Record {
-            setup_operation: crate::ids::generate().unwrap(),
+            setup_operation: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
             ..r.clone()
         },
     ] {
@@ -145,11 +145,11 @@ fn progress_moves_forward_in_order_and_never_replaces_identity() {
             ..step.clone()
         },
         Record {
-            instance_id: Some(crate::ids::uuid_v7().unwrap()),
+            instance_id: Some(org_host_auth::uuid_v7().unwrap()),
             ..step.clone()
         },
         Record {
-            setup_operation: crate::ids::uuid_v7().unwrap(),
+            setup_operation: org_host_auth::uuid_v7().unwrap(),
             ..step.clone()
         },
         r.clone(),
@@ -305,7 +305,7 @@ fn the_credential_directory_is_validated_strictly_and_frozen_with_the_record() {
         .freeze(input(base.join("instance")), true, pin())
         .unwrap();
     assert_eq!(r.credentials, None);
-    let id = crate::ids::uuid_v7().unwrap();
+    let id = org_host_auth::uuid_v7().unwrap();
     let directory = base.join("state/agentic-org/credentials").join(&id);
     let named = Record {
         instance_id: Some(id.clone()),
@@ -526,7 +526,7 @@ fn a_configuration_names_a_supplied_pair_only_for_https() {
     // pair's files are refused.
     let (_temp, base) = base();
     let journal = Journal::open(&base, None).unwrap();
-    let pin = crate::release::ReleasePin {
+    let pin = org_host_release::ReleasePin {
         release_id: "development".into(),
         sequence: 1,
         manifest_sha256: "a".repeat(64),

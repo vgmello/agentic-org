@@ -135,20 +135,128 @@ pub fn env_requests_binding() -> bool {
         .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
-/// The refusal of a failed connection to `office_id` (or the bound office).
-pub(crate) fn map_connect_error(error: ClientError, office_id: Option<&str>) -> Refusal {
-    let target = office_id.unwrap_or("bound office");
+const ENV_CONNECT_HINT: &str =
+    "Check that the office is active and AGENT_OS_OFFICE / AGENT_OS_SOCKET is correct.";
+const TARGET_CONNECT_HINT: &str =
+    "Check that the office is active and --socket / --office is correct.";
+
+/// Replaces a leading `home` directory prefix with `~` so local usernames stay out of errors.
+pub(crate) fn redact_home_path(path: &Path, home: Option<&Path>) -> String {
+    if let Some(rest) = home
+        .filter(|h| h.is_absolute() && h.components().count() > 1)
+        .and_then(|h| path.strip_prefix(h).ok())
+    {
+        if rest.as_os_str().is_empty() {
+            return "~".into();
+        }
+        return format!("~/{}", rest.display());
+    }
+    path.display().to_string()
+}
+
+fn env_home_dir() -> Option<PathBuf> {
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+fn describe_connect_target(
+    office_id: Option<&str>,
+    socket: Option<&Path>,
+    home: Option<&Path>,
+) -> String {
+    let redacted = socket.map(|p| redact_home_path(p, home));
+    match (office_id, redacted) {
+        (Some(office), Some(sock)) => format!("Office `{office}` at socket `{sock}`"),
+        (Some(office), None) => format!("Office `{office}`"),
+        (None, Some(sock)) => format!("The office at socket `{sock}`"),
+        (None, None) => "The bound office".to_owned(),
+    }
+}
+
+/// The refusal of a failed connection to `office_id` / `socket` from an `AGENT_OS_*` binding.
+pub(crate) fn map_connect_error(
+    error: ClientError,
+    office_id: Option<&str>,
+    socket: Option<&Path>,
+) -> Refusal {
+    let home = env_home_dir();
+    map_connect_error_in(error, office_id, socket, home.as_deref(), ENV_CONNECT_HINT)
+}
+
+/// The refusal of a failed connection to `office_id` / `socket` from CLI flags or workspace state.
+pub(crate) fn map_target_connect_error(
+    error: ClientError,
+    office_id: Option<&str>,
+    socket: Option<&Path>,
+) -> Refusal {
+    let home = env_home_dir();
+    map_connect_error_in(
+        error,
+        office_id,
+        socket,
+        home.as_deref(),
+        TARGET_CONNECT_HINT,
+    )
+}
+
+pub(crate) fn map_connect_error_in(
+    error: ClientError,
+    office_id: Option<&str>,
+    socket: Option<&Path>,
+    home: Option<&Path>,
+    check_hint: &str,
+) -> Refusal {
+    let subject = describe_connect_target(office_id, socket, home);
     match error {
-        ClientError::NotRunning(_) | ClientError::OfficeNotReachable => Refusal::new(
+        ClientError::NotRunning(io_err) if io_err.kind() == ErrorKind::ConnectionRefused => {
+            Refusal::new(
+                ErrorCode::NotFound,
+                format!(
+                    "{subject} refused the connection (socket exists, but no office is accepting connections; the office may be stopped, stopping, or starting)."
+                ),
+                check_hint,
+            )
+        }
+        ClientError::NotRunning(io_err) if io_err.kind() == ErrorKind::NotFound => Refusal::new(
             ErrorCode::NotFound,
-            format!("Office `{target}` is not running or its socket was not found."),
-            "Check that the office is active and AGENT_OS_OFFICE / AGENT_OS_SOCKET is correct.",
+            format!("{subject} is not running (socket file not found)."),
+            check_hint,
         ),
-        ClientError::Io(error) if error.kind() == ErrorKind::PermissionDenied => Refusal::new(
-            ErrorCode::Unavailable,
-            "Permission denied while opening the bound office connection.",
-            "Ask the office operator to check the session sandbox and the permissions on the bound office socket.",
+        ClientError::NotRunning(_) => Refusal::new(
+            ErrorCode::NotFound,
+            format!("{subject} is not running or its socket was not found."),
+            check_hint,
         ),
+        ClientError::OfficeNotReachable => Refusal::new(
+            ErrorCode::NotFound,
+            format!(
+                "{subject} is not reachable (socket failed local verification or answered for a different office)."
+            ),
+            check_hint,
+        ),
+        ClientError::Io(error) if error.kind() == ErrorKind::PermissionDenied => {
+            let message = match (office_id, socket.map(|p| redact_home_path(p, home))) {
+                (Some(office), Some(sock)) => {
+                    format!("Permission denied while opening office `{office}` at socket `{sock}`.")
+                }
+                (Some(office), None) => {
+                    format!("Permission denied while opening office `{office}`.")
+                }
+                (None, Some(sock)) => {
+                    format!("Permission denied while opening office socket `{sock}`.")
+                }
+                (None, None) => {
+                    "Permission denied while opening the bound office connection.".to_owned()
+                }
+            };
+            Refusal::new(
+                ErrorCode::Unavailable,
+                message,
+                "Ask the office operator to check the session sandbox and the permissions on the bound office socket.",
+            )
+        }
         other => map_client_error(other),
     }
 }
