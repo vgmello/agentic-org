@@ -588,6 +588,18 @@ fn regular_beneath_reads_and_writes_regular_files_and_refuses_symlinks_fifos_and
     std::os::unix::fs::symlink(&root, &root_link).unwrap();
     assert!(super::open_regular_beneath(&root_link, Path::new("sub/ok.txt")).is_err());
     assert!(super::write_regular_beneath(&root_link, Path::new("sub/new.txt"), b"x").is_err());
+    assert!(super::remove_regular_beneath(&root_link, Path::new("sub/ok.txt")).is_err());
+
+    // `remove_regular_beneath` refuses symlinks, FIFOs, dirs, and traversal, and removes regular files.
+    assert!(super::remove_regular_beneath(&root, Path::new("dir_link/secret.txt")).is_err());
+    assert!(super::remove_regular_beneath(&root, Path::new("leaf_link")).is_err());
+    assert!(super::remove_regular_beneath(&root, Path::new("pipe")).is_err());
+    assert!(super::remove_regular_beneath(&root, Path::new("sub")).is_err());
+    assert!(super::remove_regular_beneath(&root, Path::new("../outside/secret.txt")).is_err());
+    assert_eq!(fs::read(outside.join("secret.txt")).unwrap(), b"secret");
+    assert!(super::remove_regular_beneath(&root, Path::new("sub/ok.txt")).unwrap());
+    assert!(!super::remove_regular_beneath(&root, Path::new("sub/ok.txt")).unwrap());
+    assert!(!super::remove_regular_beneath(&root, Path::new("missing/none.txt")).unwrap());
 }
 
 fn temp_entries_in(dir: &Path) -> Vec<String> {

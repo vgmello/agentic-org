@@ -300,3 +300,11 @@ fn closing_a_task_asks_for_a_final_summary() {
         .body_markdown
         .contains("--status done --final-summary \""));
 }
+
+#[test]
+fn standing_prompts_forbid_ack_only_wake_ping_pong() {
+    assert!(CORE_RULES.contains("ack-only or copy-that replies"));
+    assert!(CORE_RULES.contains("every message wakes them and costs a turn"));
+    assert!(MANAGED_SESSION.contains("Never send pure ack, fyi or copy-that messages"));
+    assert!(MANAGED_SESSION.contains("end your turn without replying"));
+}
