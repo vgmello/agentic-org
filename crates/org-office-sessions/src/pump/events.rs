@@ -382,29 +382,7 @@ pub(super) fn handle_event(
                 handle_turn_ended(&mut state, loop_state, ctx, outcome, errors);
             drop(state);
             if let Some(blocked) = post_side_effect_blocked {
-                if matches!(blocked.reason, "rate_limited" | "quota_exhausted") {
-                    if let Some(cb) = ctx.hooks.on_rate_limit.as_ref() {
-                        cb(
-                            &blocked.connection_id,
-                            blocked.rate_limit_resets_at.as_deref(),
-                        );
-                    }
-                }
-                let tokens = ctx.bindings.active_tokens();
-                let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
-                let _ = ctx.store.append_history(
-                    &ctx.employee_id,
-                    &serde_json::json!({
-                        "type": "post_side_effect_failover_blocked",
-                        "reason": blocked.reason,
-                        "failed_connection_id": blocked.connection_id,
-                        "rate_limit_resets_at": blocked.rate_limit_resets_at,
-                        "accepted_commands_count": blocked.accepted_commands_count,
-                        "had_external_effect": blocked.had_external_effect,
-                        "at": rfc3339_now(),
-                    }),
-                    &refs,
-                );
+                record_post_side_effect_failover_blocked(ctx, blocked);
             }
             if cleared {
                 notify_approval_changed(ctx);
@@ -849,6 +827,34 @@ fn maybe_retry_image_rejection_text_only(
     });
     let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
     true
+}
+
+/// Runs unlocked post-turn rate-limit cooldown and structured audit logging when mid-turn
+/// failover was blocked because the turn had already produced side effects.
+fn record_post_side_effect_failover_blocked(ctx: &PumpContext, blocked: PostSideEffectBlocked) {
+    if matches!(blocked.reason, "rate_limited" | "quota_exhausted") {
+        if let Some(cb) = ctx.hooks.on_rate_limit.as_ref() {
+            cb(
+                &blocked.connection_id,
+                blocked.rate_limit_resets_at.as_deref(),
+            );
+        }
+    }
+    let tokens = ctx.bindings.active_tokens();
+    let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let _ = ctx.store.append_history(
+        &ctx.employee_id,
+        &serde_json::json!({
+            "type": "post_side_effect_failover_blocked",
+            "reason": blocked.reason,
+            "failed_connection_id": blocked.connection_id,
+            "rate_limit_resets_at": blocked.rate_limit_resets_at,
+            "accepted_commands_count": blocked.accepted_commands_count,
+            "had_external_effect": blocked.had_external_effect,
+            "at": rfc3339_now(),
+        }),
+        &refs,
+    );
 }
 
 /// Prefixed to the relaunched input when a saved conversation could not be resumed.
