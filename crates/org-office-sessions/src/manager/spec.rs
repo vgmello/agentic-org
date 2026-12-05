@@ -23,7 +23,7 @@ use crate::subagents::{
     build_general_subagent_definition, write_subagent_definition, BackgroundRegistry,
 };
 
-use super::affinity::next_uuid_v4;
+use super::affinity::{next_uuid_v4, LaunchResumeInput};
 use super::environment::{
     apply_build_concurrency_env, assemble_launch_env, office_env_names, resolve_workspace,
     sanitize_agent_name,
@@ -46,9 +46,9 @@ pub(crate) struct ModelChoice {
 /// The resume-affinity hash: this session's own instructions, tools, permissions, mounts, and MCP
 /// working directories, plus its connection (`TASK-333.75`, `TASK-433.2`). Model and reasoning
 /// effort are excluded so same-subscription model/effort switches retain native resume (`doc-88`,
-/// `TASK-433.2` AC #3/#4); `:conn=` sits last so [`spec_hash_without_conn`] strips it cleanly for
-/// `SameHarnessApiKey` connection swaps. Deny masks (sandbox and policy) stay out so peer changes
-/// never invalidate resume.
+/// `TASK-433.2` AC #3/#4); `:conn=` sits last so `affinity::spec_hash_without_conn` strips it
+/// cleanly for `SameHarnessApiKey` connection swaps. Deny masks (sandbox and policy) stay out so
+/// peer changes never invalidate resume.
 pub(super) fn compute_launch_spec_hash(
     spec: &SessionSpec,
     connection_id: Option<&str>,
@@ -73,13 +73,6 @@ pub(super) fn compute_launch_spec_hash(
         hash.push_str(conn);
     }
     Ok(hash)
-}
-
-/// Strips the trailing `:conn=<id>` suffix from a launch `spec_hash` so same-harness API-key swaps
-/// can verify identical instructions, tools, permissions, mounts, and MCP directories without
-/// falsely triggering projection rewrite (`TASK-433.2`).
-pub(super) fn spec_hash_without_conn(hash: &str) -> &str {
-    hash.split(":conn=").next().unwrap_or(hash)
 }
 
 pub(super) fn build_launch_context(
@@ -438,11 +431,19 @@ impl super::SessionManager {
         let resume_plan = self.resolve_effective_resume_for_launch(
             emp_id,
             admitted.adapter.as_ref(),
-            admitted.connection_id.as_deref(),
-            admitted.auth_mode,
-            &workspace_spec_str,
-            &spec_hash,
-            opts,
+            &LaunchResumeInput {
+                connection_id: admitted.connection_id.as_deref(),
+                auth_mode: admitted.auth_mode,
+                workspace_spec_str: &workspace_spec_str,
+                spec_hash: &spec_hash,
+                resume_runtime_session_id: opts.resume_runtime_session_id,
+                force_fresh: opts.force_fresh,
+                enforce_affinity_guard: opts.enforce_affinity_guard,
+                allow_sandbox_spec_change: opts.allow_sandbox_spec_change,
+                is_failover_switch: opts.is_failover_switch,
+                failover_source: opts.failover_source.as_ref(),
+                partition: opts.partition.as_ref(),
+            },
         );
         let ctx = build_launch_context(
             binary,

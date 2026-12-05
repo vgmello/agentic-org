@@ -337,7 +337,7 @@ impl SessionManager {
             stop_reason,
             Some("model_or_effort_changed" | "oauth_token_expiring" | "warm_route_stale")
         )
-        .then(|| super::hibernation::SavedResume::of(handle, &state, &reg, emp_id))
+        .then(|| super::reap::SavedResume::of(handle, &state, &reg, emp_id))
         .flatten();
         drop(state);
         let finished = reg.live.remove(emp_id).map(Box::new);

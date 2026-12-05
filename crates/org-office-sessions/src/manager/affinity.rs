@@ -13,10 +13,16 @@ use org_proto::{ApiError, ErrorCode};
 
 use crate::binding::RunBindingRegistry;
 use crate::credentials::rfc3339_now;
+use crate::partition::PartitionKey;
 use crate::recovery::{SessionAffinityEntry, SessionStore};
 use crate::transcript::is_safe_session_id;
 
-use super::spec::spec_hash_without_conn;
+/// Strips the trailing `:conn=<id>` suffix from a launch `spec_hash` so same-harness API-key swaps
+/// can verify identical instructions, tools, permissions, mounts, and MCP directories without
+/// falsely triggering projection rewrite (`TASK-433.2`).
+pub(super) fn spec_hash_without_conn(hash: &str) -> &str {
+    hash.split(":conn=").next().unwrap_or(hash)
+}
 
 /// How a session launch continues prior conversation state (`TASK-433.2`, ADR-0048).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +49,21 @@ pub(crate) struct TransitionSource {
 pub(crate) struct AutoProjectionRequest {
     pub source_session_id: Option<String>,
     pub mode: ProjectionMode,
+}
+
+/// Launch parameters needed to decide native resume vs automatic context projection (`TASK-433.2`).
+pub(super) struct LaunchResumeInput<'a> {
+    pub(super) connection_id: Option<&'a str>,
+    pub(super) auth_mode: Option<ProviderAuthMode>,
+    pub(super) workspace_spec_str: &'a str,
+    pub(super) spec_hash: &'a str,
+    pub(super) resume_runtime_session_id: Option<&'a str>,
+    pub(super) force_fresh: bool,
+    pub(super) enforce_affinity_guard: bool,
+    pub(super) allow_sandbox_spec_change: bool,
+    pub(super) is_failover_switch: bool,
+    pub(super) failover_source: Option<&'a TransitionSource>,
+    pub(super) partition: Option<&'a PartitionKey>,
 }
 
 /// Outcome of deciding resume vs automatic context projection at session launch (`TASK-433.2`).
@@ -422,19 +443,11 @@ fn affinity_workspace_matches(
 }
 
 impl super::SessionManager {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "launch resume planning combines employee, adapter, connection/auth identity, workspace, spec hash, and route options"
-    )]
     pub(super) fn resolve_effective_resume_for_launch(
         &self,
         emp_id: &str,
         adapter: &dyn org_agent_runtime::AgentRuntime,
-        connection_id: Option<&str>,
-        auth_mode: Option<ProviderAuthMode>,
-        workspace_spec_str: &str,
-        spec_hash: &str,
-        opts: &super::warm::LaunchRouteOpts<'_>,
+        input: &LaunchResumeInput<'_>,
     ) -> LaunchResumePlan {
         let runtime_id = adapter.id().as_str().to_owned();
         let capabilities = adapter.capabilities();
@@ -443,23 +456,23 @@ impl super::SessionManager {
             &self.bindings,
             &ResumeAffinityCheck {
                 employee_id: emp_id,
-                requested_resume: opts.resume_runtime_session_id,
-                force_fresh: opts.force_fresh,
-                enforce_affinity_guard: opts.enforce_affinity_guard,
-                allow_sandbox_spec_change: opts.allow_sandbox_spec_change,
+                requested_resume: input.resume_runtime_session_id,
+                force_fresh: input.force_fresh,
+                enforce_affinity_guard: input.enforce_affinity_guard,
+                allow_sandbox_spec_change: input.allow_sandbox_spec_change,
                 runtime_id: &runtime_id,
-                connection_id,
-                auth_mode,
-                workspace: workspace_spec_str,
-                spec_hash,
+                connection_id: input.connection_id,
+                auth_mode: input.auth_mode,
+                workspace: input.workspace_spec_str,
+                spec_hash: input.spec_hash,
                 capabilities: capabilities.clone(),
             },
         );
         // A cold start always consumes its partition's saved conversation, so a stale one can
         // never outlive a fresh start; a failover switch leaves it for the next start.
-        let saved = (!opts.is_failover_switch)
+        let saved = (!input.is_failover_switch)
             .then(|| {
-                let partition = opts.partition.as_ref().map_or("", |k| k.as_str());
+                let partition = input.partition.map_or("", PartitionKey::as_str);
                 self.store
                     .take_resumable_session(emp_id, partition)
                     .ok()
@@ -474,16 +487,17 @@ impl super::SessionManager {
                 auto_projection: None,
             };
         }
-        if opts.force_fresh {
+        if input.force_fresh {
             return LaunchResumePlan {
                 effective_resume: None,
                 fallback_notice: resume_res.fallback_notice,
                 auto_projection: None,
             };
         }
-        if resume_res.fallback_notice.is_some() || opts.resume_runtime_session_id.is_some() {
+        if resume_res.fallback_notice.is_some() || input.resume_runtime_session_id.is_some() {
             let auto_projection = resume_res.auto_projection_mode.and_then(|mode| {
-                opts.resume_runtime_session_id
+                input
+                    .resume_runtime_session_id
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(|rsid| AutoProjectionRequest {
@@ -497,13 +511,18 @@ impl super::SessionManager {
                 auto_projection,
             };
         }
-        if let Some(src) = opts.failover_source.as_ref() {
+        if let Some(src) = input.failover_source {
             if src.reason == "resume_failed" {
                 let auto_projection = src
                     .runtime_session_id
                     .as_ref()
                     .filter(|rsid| {
-                        affinity_workspace_matches(&self.store, emp_id, rsid, workspace_spec_str)
+                        affinity_workspace_matches(
+                            &self.store,
+                            emp_id,
+                            rsid,
+                            input.workspace_spec_str,
+                        )
                     })
                     .map(|rsid| AutoProjectionRequest {
                         source_session_id: Some(rsid.clone()),
@@ -520,8 +539,8 @@ impl super::SessionManager {
                 src.connection_id.as_deref(),
                 src.auth_mode,
                 &runtime_id,
-                connection_id,
-                auth_mode,
+                input.connection_id,
+                input.auth_mode,
                 capabilities.native_resume_scope,
             );
             return match strategy {
@@ -529,9 +548,9 @@ impl super::SessionManager {
                     let effective_resume = src.runtime_session_id.as_deref().and_then(|rsid| {
                         let entry = self.store.lookup_session_affinity(emp_id, rsid).ok()??;
                         let matches = entry.runtime_id == runtime_id
-                            && entry.workspace == workspace_spec_str
+                            && entry.workspace == input.workspace_spec_str
                             && spec_hash_without_conn(&entry.spec_hash)
-                                == spec_hash_without_conn(spec_hash);
+                                == spec_hash_without_conn(input.spec_hash);
                         matches.then(|| rsid.to_owned())
                     });
                     LaunchResumePlan {
@@ -549,7 +568,7 @@ impl super::SessionManager {
                                 &self.store,
                                 emp_id,
                                 rsid,
-                                workspace_spec_str,
+                                input.workspace_spec_str,
                             )
                         })
                         .map(|rsid| AutoProjectionRequest {
@@ -571,7 +590,7 @@ impl super::SessionManager {
                 auto_projection: None,
             };
         };
-        if saved.workspace != workspace_spec_str {
+        if saved.workspace != input.workspace_spec_str {
             return LaunchResumePlan {
                 effective_resume: None,
                 fallback_notice: None,
@@ -583,8 +602,8 @@ impl super::SessionManager {
             saved.connection_id.as_deref(),
             saved.auth_mode,
             &runtime_id,
-            connection_id,
-            auth_mode,
+            input.connection_id,
+            input.auth_mode,
             capabilities.native_resume_scope,
         );
         match strategy {
@@ -593,7 +612,7 @@ impl super::SessionManager {
                 // tools, permissions, mounts; excluding model/effort and `:conn=` for eligible
                 // `SameHarnessApiKey` swaps) resumes natively (`TASK-333.75`, `TASK-433.2`).
                 let effective_resume = (spec_hash_without_conn(&saved.spec_hash)
-                    == spec_hash_without_conn(spec_hash))
+                    == spec_hash_without_conn(input.spec_hash))
                 .then_some(saved.runtime_session_id);
                 LaunchResumePlan {
                     effective_resume,

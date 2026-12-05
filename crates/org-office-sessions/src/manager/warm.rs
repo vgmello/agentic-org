@@ -414,7 +414,7 @@ pub(super) fn acquire_or_reroute_warm_permit(
                 let old = reg.live.remove(emp_id);
                 let saved = old.as_ref().and_then(|handle| {
                     let st = handle.state.lock().unwrap_or_else(|p| p.into_inner());
-                    super::hibernation::SavedResume::of(handle, &st, &reg, emp_id)
+                    super::reap::SavedResume::of(handle, &st, &reg, emp_id)
                 });
                 (old, saved)
             };

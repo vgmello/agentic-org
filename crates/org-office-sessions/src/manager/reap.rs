@@ -7,9 +7,97 @@ use std::sync::{Arc, Mutex};
 use org_proto::sessions::SessionState;
 use org_proto::{ApiError, ErrorCode};
 
-use crate::pump::PumpCommand;
+use crate::credentials::rfc3339_now;
+use crate::pump::{PumpCommand, SessionRuntimeState};
 
 use super::{spawn_bg_worker_reserved, LiveSessionHandle, SessionManager, StartSlotGuard};
+
+/// The conversation a reaped idle session leaves for its partition's next cold start.
+pub(crate) struct SavedResume {
+    partition: String,
+    entry: crate::recovery::SessionAffinityEntry,
+    stop_epoch: u64,
+    reset_epoch: u64,
+}
+
+impl SavedResume {
+    fn from_snapshot(
+        reg: &super::SessionRegistry,
+        emp: &str,
+        partition: String,
+        entry: crate::recovery::SessionAffinityEntry,
+    ) -> Self {
+        Self {
+            stop_epoch: reg.stop_epoch(emp),
+            reset_epoch: reg.partition_reset_epoch(emp, &partition),
+            partition,
+            entry,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_for_test(
+        reg: &super::SessionRegistry,
+        emp: &str,
+        partition: &str,
+        entry: crate::recovery::SessionAffinityEntry,
+    ) -> Self {
+        Self::from_snapshot(reg, emp, partition.to_owned(), entry)
+    }
+
+    /// What an idle `handle` leaves to resume; `None` when its runtime is unknown.
+    pub(super) fn of(
+        handle: &LiveSessionHandle,
+        st: &SessionRuntimeState,
+        reg: &super::SessionRegistry,
+        emp: &str,
+    ) -> Option<Self> {
+        let partition = handle
+            .partition
+            .as_ref()
+            .map(|k| k.as_str().to_owned())
+            .unwrap_or_default();
+        Some(Self::from_snapshot(
+            reg,
+            emp,
+            partition,
+            crate::recovery::SessionAffinityEntry {
+                runtime_session_id: st.runtime_session_id.clone().unwrap_or_default(),
+                runtime_id: st.runtime_id.clone()?,
+                connection_id: handle.connection_id.clone(),
+                auth_mode: handle.auth_mode,
+                workspace: st.workspace_spec.clone(),
+                spec_hash: st.spec_hash.clone(),
+                recorded_at: rfc3339_now(),
+            },
+        ))
+    }
+
+    /// Persists the conversation of `emp` unless it has no ID or an explicit stop came after
+    /// the reap began. Returns whether it was saved.
+    pub(crate) fn save(
+        mut self,
+        mgr: &SessionManager,
+        emp: &str,
+        reaped_rsid: Option<String>,
+    ) -> bool {
+        if self.entry.runtime_session_id.is_empty() {
+            self.entry.runtime_session_id = reaped_rsid.unwrap_or_default();
+        }
+        if self.entry.runtime_session_id.is_empty() {
+            return false;
+        }
+        // Check and write under the registry lock: a stop or partition reset takes it to bump
+        // its epoch before clearing the store, so it cannot land between the two.
+        let reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
+        reg.stop_epoch(emp) == self.stop_epoch
+            && reg.partition_reset_epoch(emp, &self.partition) == self.reset_epoch
+            && mgr
+                .store
+                .save_resumable_session(emp, &self.partition, self.entry)
+                .is_ok()
+    }
+}
 
 pub(crate) struct ReapedHandle {
     pub(crate) view: org_proto::sessions::SessionView,
@@ -150,7 +238,7 @@ fn take_recyclable_idle_handle(
     expected_run_id: &str,
     reason: &str,
     reserve_bg_spawn: bool,
-) -> Option<(LiveSessionHandle, Option<super::hibernation::SavedResume>)> {
+) -> Option<(LiveSessionHandle, Option<SavedResume>)> {
     let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
     if reg.draining || reg.shutting_down || reg.starting.contains(employee_id) {
         return None;
@@ -177,7 +265,7 @@ fn take_recyclable_idle_handle(
     )
     .then(|| {
         let st = handle.state.lock().unwrap_or_else(|p| p.into_inner());
-        super::hibernation::SavedResume::of(&handle, &st, &reg, employee_id)
+        SavedResume::of(&handle, &st, &reg, employee_id)
     })
     .flatten();
     reg.starting.insert(employee_id.to_owned());

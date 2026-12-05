@@ -1788,7 +1788,7 @@ done
             permission_preset: Some(PermissionPreset::SafeAsk.as_str().into()),
             effort: None,
             enabled: true,
-            system_prompt_markdown: String::new(),
+            system_prompt_markdown: "Chief of Staff test prompt".into(),
         },
     )
     .unwrap();
