@@ -19,9 +19,15 @@ beforeEach(() => sessionEnded.clear());
 
 const conn: WireConnection = {
 	id: 'c1',
+	revision: 1,
+	key: 'claude-team',
 	name: 'Claude Code',
+	providerType: 'anthropic',
+	authMode: 'subscription_cli',
 	runtimeDriver: 'claude',
-	enabled: true
+	enabled: true,
+	archived: false,
+	maxConcurrentTurns: 2
 };
 const profile: WireProfile = {
 	id: 'p1',
@@ -61,6 +67,7 @@ const cliResult: CliRuntimesResult = {
 
 interface Call {
 	org: string;
+	includeArchived?: boolean;
 	signal: AbortSignal | undefined;
 	resolve(): void;
 	reject(e: unknown): void;
@@ -72,9 +79,15 @@ function setup(org = 'org-1') {
 	const calls: Call[] = [];
 	const cliCalls: Call[] = [];
 	const readers: SetupReaders = {
-		readConnections: (o, signal) =>
+		readConnections: (o, options) =>
 			new Promise((resolve, reject) => {
-				calls.push({ org: o, signal, resolve: () => resolve([conn]), reject });
+				calls.push({
+					org: o,
+					includeArchived: options?.includeArchived,
+					signal: options?.signal,
+					resolve: () => resolve([conn]),
+					reject
+				});
 			}),
 		readProfiles: () => Promise.resolve([profile]),
 		readBindings: () => Promise.resolve([binding]),
@@ -104,9 +117,15 @@ describe('AgentSetupController', () => {
 		expect(controller.connections).toEqual([
 			{
 				id: 'c1',
+				revision: 1,
+				slug: 'claude-team',
 				provider: 'claude',
+				providerType: 'anthropic',
+				authMode: 'subscription_cli',
 				displayName: 'Claude Code',
 				enabled: true,
+				archived: false,
+				maxConcurrentTurns: 2,
 				offices: [{ officeId: 'o1', status: 'ready', stale: false, modelCount: 2 }],
 				discoveredModelCount: 2
 			}
@@ -298,5 +317,28 @@ describe('AgentSetupController', () => {
 		cliCalls[3]!.resolve();
 		await flush();
 		expect(controller.cliRuntimes.runtimes).toEqual([]);
+	});
+
+	it('toggles includeArchived, reloads with includeArchived option, aborts in-flight read, and resets on session end', async () => {
+		const { controller, calls } = setup();
+		expect(controller.includeArchived).toBe(false);
+		controller.sync();
+		expect(calls[0]!.includeArchived).toBe(false);
+
+		controller.setIncludeArchived(true);
+		expect(controller.includeArchived).toBe(true);
+		expect(calls[0]!.signal?.aborted).toBe(true);
+		expect(calls[1]!.includeArchived).toBe(true);
+		calls[1]!.resolve();
+		await flush();
+		expect(controller.state).toEqual({ phase: 'ready' });
+
+		// No-op when set to same value.
+		controller.setIncludeArchived(true);
+		expect(calls).toHaveLength(2);
+
+		// Session end resets includeArchived back to false.
+		for (const listener of sessionEnded) listener();
+		expect(controller.includeArchived).toBe(false);
 	});
 });

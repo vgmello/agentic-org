@@ -46,6 +46,7 @@ function carryFailure(
 export class AgentSetupController {
 	#state = $state.raw<AgentSetupState>({ phase: 'loading' });
 	#data = $state.raw<SetupData>(EMPTY);
+	#includeArchived = $state(false);
 	#request: AbortController | undefined;
 	#epoch = 0;
 	#org: string | null = null;
@@ -70,6 +71,16 @@ export class AgentSetupController {
 
 	get state(): AgentSetupState {
 		return this.#state;
+	}
+
+	get includeArchived(): boolean {
+		return this.#includeArchived;
+	}
+
+	setIncludeArchived(next: boolean): void {
+		if (this.#disposed || this.#includeArchived === next) return;
+		this.#includeArchived = next;
+		this.reload();
 	}
 
 	get cliRuntimesState(): AgentSetupState {
@@ -143,7 +154,7 @@ export class AgentSetupController {
 		let failure: AgentSetupState | undefined;
 		try {
 			const [connections, profiles, bindings] = await Promise.all([
-				readers.readConnections(org, signal),
+				readers.readConnections(org, { includeArchived: this.#includeArchived, signal }),
 				readers.readProfiles(org, signal),
 				readers.readBindings(org, signal)
 			]);
@@ -190,6 +201,7 @@ export class AgentSetupController {
 		this.#abortCli();
 		this.#org = null;
 		this.#cliOrg = null;
+		this.#includeArchived = false;
 		this.#data = EMPTY;
 		this.#cliData = EMPTY_CLI_RUNTIMES;
 		this.#state = { phase: 'loading' };
