@@ -68,6 +68,29 @@ describe('TaskEffortTimeRows', () => {
 		expect(body).toContain('data-testid="panel-total-time"');
 	});
 
+	it('emits a complete Total time title tooltip for open tasks under 60 seconds', () => {
+		const { body } = render(TaskEffortTimeRows, {
+			props: {
+				task: makeTask({
+					time: {
+						createdAt: new Date(Date.now() - 15_000).toISOString(),
+						startedAt: null,
+						startUnavailable: false,
+						open: true,
+						leadSeconds: 15,
+						cycleSeconds: null,
+						waitingOnYouSeconds: 0,
+						blockedSeconds: 0
+					}
+				}),
+				variant: 'side'
+			}
+		});
+		expect(body).toContain('Total time');
+		expect(body).toContain('title="0 minutes so far"');
+		expect(body).not.toContain('title=" so far"');
+	});
+
 	it('gracefully omits Effort, Estimate, and Total time when all are unavailable', () => {
 		const { body } = render(TaskEffortTimeRows, {
 			props: {

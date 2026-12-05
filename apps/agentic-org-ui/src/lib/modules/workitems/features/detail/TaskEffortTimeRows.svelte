@@ -30,11 +30,11 @@
 		liveTaskTotalSeconds(task.time, task.time.open ? liveClock.nowMs : 0)
 	);
 	const totalText = $derived(totalSeconds !== null ? formatCompactDuration(totalSeconds) : null);
-	const totalTitle = $derived(
-		totalSeconds !== null
-			? `${preciseDuration(totalSeconds)}${task.time.open ? ' so far' : ''}`
-			: undefined
-	);
+	const totalTitle = $derived.by(() => {
+		if (totalSeconds === null) return undefined;
+		const precise = preciseDuration(totalSeconds);
+		return precise ? `${precise}${task.time.open ? ' so far' : ''}` : undefined;
+	});
 </script>
 
 {#if variant === 'side'}
