@@ -541,15 +541,26 @@ impl SafeDirHandle {
         native::stage_all_entries_at(&self.dir, &dest.dir)
     }
 
-    /// Moves every real non-symlink subdirectory named `subdir_name` up to `max_depth` levels
-    /// beneath `self` into `dest` via descriptor-anchored `openat` + `renameat`.
-    pub fn stage_named_subdirs_into(
+    /// Discovers relative paths of real non-symlink subdirectories named `subdir_name` up to
+    /// `max_depth` levels beneath `self` without following symlinks or `readdir`-scanning leaf
+    /// sibling directories.
+    pub fn find_named_subdir_paths(
         &self,
         subdir_name: &OsStr,
         max_depth: usize,
+        stop: Option<&AtomicBool>,
+    ) -> io::Result<Vec<Vec<OsString>>> {
+        native::find_named_subdir_paths_at(&self.dir, subdir_name, max_depth, stop)
+    }
+
+    /// Moves each pre-discovered relative subdirectory path beneath `self` into `dest` via O(1)
+    /// descriptor-anchored `openat` + `fstatat(AT_SYMLINK_NOFOLLOW)` + `renameat` (zero `readdir`).
+    pub fn stage_relative_subdirs_into(
+        &self,
+        rel_paths: &[Vec<OsString>],
         dest: &SafeDirHandle,
     ) -> io::Result<usize> {
-        native::stage_named_subdirs_at(&self.dir, subdir_name, max_depth, &dest.dir)
+        native::stage_relative_subdirs_at(&self.dir, rel_paths, &dest.dir)
     }
 
     /// Recursively unlinks every entry beneath `self` (regular files, symlinks, FIFOs, sockets,

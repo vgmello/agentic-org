@@ -968,12 +968,16 @@ fn safe_dir_handle_stages_and_removes_trees_without_following_symlinks_or_blocki
     let stats = target_dir.measure_tree(None).unwrap();
     assert_eq!(stats.total_bytes, 4096 + 8192);
 
-    // Stage only real `incremental` dirs; symlinked `fake-profile/incremental` MUST NOT be touched.
+    // Discover & stage only real `incremental` dirs; symlinked `fake-profile/incremental` MUST NOT be touched.
+    let inc_paths = target_dir
+        .find_named_subdir_paths(std::ffi::OsStr::new("incremental"), 2, None)
+        .unwrap();
+    assert_eq!(inc_paths.len(), 1);
     let inc_stage = cache_dir
         .create_private_child(std::ffi::OsStr::new(".stage-inc"), uid)
         .unwrap();
     let staged_inc = target_dir
-        .stage_named_subdirs_into(std::ffi::OsStr::new("incremental"), 2, &inc_stage)
+        .stage_relative_subdirs_into(&inc_paths, &inc_stage)
         .unwrap();
     assert_eq!(staged_inc, 1);
     let freed_inc = inc_stage.remove_all_entries(None).unwrap();
@@ -1003,5 +1007,33 @@ fn safe_dir_handle_stages_and_removes_trees_without_following_symlinks_or_blocki
         fs::read(&sentinel).unwrap(),
         b"must survive",
         "intermediate symlink target must remain completely untouched"
+    );
+}
+
+#[test]
+fn safe_dir_handle_handles_wide_sibling_trees_with_bounded_open_fds() {
+    let uid = super::effective_uid().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let fp_dir = temp.path().join("debug/.fingerprint");
+    fs::create_dir_all(&fp_dir).unwrap();
+
+    // 350 sibling subdirectories exceeds macOS default `RLIMIT_NOFILE` (256), proving `measure_tree`
+    // and `remove_all_entries` hold only O(depth) FDs rather than O(breadth).
+    let count = 350usize;
+    for i in 0..count {
+        let sub = fp_dir.join(format!("crate-{i:04}"));
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("dep-lib"), vec![7u8; 128]).unwrap();
+    }
+
+    let root = super::SafeDirHandle::open(temp.path(), uid).unwrap();
+    let stats = root.measure_tree(None).unwrap();
+    assert_eq!(stats.total_bytes, (count * 128) as u64);
+
+    let freed = root.remove_all_entries(None).unwrap();
+    assert_eq!(freed, (count * 128) as u64);
+    assert!(
+        root.list_entry_names().unwrap().is_empty(),
+        "all 350 sibling subdirectories must be removed without EMFILE"
     );
 }

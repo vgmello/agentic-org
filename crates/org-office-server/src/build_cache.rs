@@ -116,6 +116,7 @@ struct AgentCacheEntry {
     employee_id: String,
     cache_dir: SafeDirHandle,
     target_dir: SafeDirHandle,
+    incremental_paths: Vec<Vec<OsString>>,
     size_bytes: u64,
     last_modified: SystemTime,
 }
@@ -214,17 +215,26 @@ impl BuildCacheGuard {
             .fold(0u64, |acc, e| acc.saturating_add(e.size_bytes));
         let mut total_bytes = report.total_bytes_before;
 
-        // Phase 1: prune leftover `*/incremental` directories on strictly idle agents via O(1)
-        // staging under `try_with_build_cache_idle`, then unlink unlocked.
+        // Phase 1: prune leftover `*/incremental` directories discovered unlocked during scan.
+        // Agents with no `incremental/` dirs skip `try_with_build_cache_idle` completely; agents
+        // with matches run only O(1) `openat` + `renameat` on those known paths (zero `readdir`).
         for entry in &mut entries {
             if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
                 report.total_bytes_after = total_bytes;
                 return report;
             }
+            if entry.incremental_paths.is_empty() {
+                continue;
+            }
             let staged = self
                 .sessions
                 .try_with_build_cache_idle(&entry.employee_id, || {
-                    stage_subdir_for_eviction(&entry.cache_dir, &entry.target_dir, uid)
+                    stage_subdirs_for_eviction(
+                        &entry.cache_dir,
+                        &entry.target_dir,
+                        &entry.incremental_paths,
+                        uid,
+                    )
                 });
             if let Some(Some((stage_name, stage_dir))) = staged {
                 let freed = drain_staging_dir(&entry.cache_dir, &stage_name, &stage_dir, stop);
@@ -476,10 +486,14 @@ fn scan_agent_caches(
         let Ok(stats) = target_dir.measure_tree(stop) else {
             continue;
         };
+        let incremental_paths = target_dir
+            .find_named_subdir_paths(OsStr::new("incremental"), 2, stop)
+            .unwrap_or_default();
         out.push(AgentCacheEntry {
             employee_id: employee_id.to_owned(),
             cache_dir,
             target_dir,
+            incremental_paths,
             size_bytes: stats.total_bytes,
             last_modified: stats.newest_mtime,
         });
@@ -507,15 +521,16 @@ fn sweep_stale_staging_dirs(cache_dir: &SafeDirHandle, uid: u32, stop: Option<&A
     }
 }
 
-fn stage_subdir_for_eviction(
+fn stage_subdirs_for_eviction(
     cache_dir: &SafeDirHandle,
     target_dir: &SafeDirHandle,
+    rel_paths: &[Vec<OsString>],
     uid: u32,
 ) -> Option<(OsString, SafeDirHandle)> {
     let stage_name = next_staging_name();
     let stage_dir = cache_dir.create_private_child(&stage_name, uid).ok()?;
     let moved = target_dir
-        .stage_named_subdirs_into(OsStr::new("incremental"), 2, &stage_dir)
+        .stage_relative_subdirs_into(rel_paths, &stage_dir)
         .unwrap_or(0);
     if moved == 0 {
         let _ = cache_dir.remove_empty_child_dir(&stage_name);

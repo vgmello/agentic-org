@@ -219,10 +219,10 @@ fn resolve_reply_thread_root(
             "cannot reply across different conversations",
         ));
     }
-    if parent.kind == KIND_DELIVERY_FAILED {
+    if matches!(parent.kind.as_str(), KIND_DELIVERY_FAILED | KIND_DISK_ALERT) {
         return Err(refusal(
             ErrorCode::InvalidRequest,
-            "cannot reply to a delivery_failed notice",
+            "cannot reply to an office system notice",
         ));
     }
     Ok(Some(parent.thread_root_id.unwrap_or(parent.id)))

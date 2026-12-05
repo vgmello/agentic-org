@@ -108,9 +108,9 @@ pub(super) use super::shared::{
     write_owner_only_file, write_owner_read_only_file, write_owner_read_only_file_at,
 };
 pub(super) use super::tree::{
-    create_private_child_dir, list_entry_names_at, measure_tree_at, open_safe_child_dir,
-    open_safe_dir, remove_all_entries_at, remove_empty_child_dir_at, stage_all_entries_at,
-    stage_named_subdirs_at,
+    create_private_child_dir, find_named_subdir_paths_at, list_entry_names_at, measure_tree_at,
+    open_safe_child_dir, open_safe_dir, remove_all_entries_at, remove_empty_child_dir_at,
+    stage_all_entries_at, stage_relative_subdirs_at,
 };
 
 pub(super) fn paths_case_insensitive_by_default() -> bool {

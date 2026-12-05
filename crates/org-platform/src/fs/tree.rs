@@ -2,9 +2,9 @@
 //!
 //! Every traversal, measurement, staging rename, and recursive removal descends strictly through
 //! already-open directory descriptors using `openat(O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-//! | O_NONBLOCK)`, `fstatat(AT_SYMLINK_NOFOLLOW)`, `renameat`, and `unlinkat`, so an attacker who
-//! can write inside the target tree can never redirect operations outside via symlink swaps or
-//! stall the office on a FIFO.
+//! | O_NONBLOCK)`, `fstatat(AT_SYMLINK_NOFOLLOW)`, `renameat`, and `unlinkat`, maintaining strictly
+//! `O(depth)` simultaneous open file descriptors (capped at [`MAX_TREE_DEPTH`]) so wide Cargo
+//! `.fingerprint/` directories never exhaust `RLIMIT_NOFILE` (`EMFILE`).
 
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::File;
@@ -21,6 +21,10 @@ use super::DirTreeStats;
 
 const DIR_OPEN_FLAGS: libc::c_int =
     libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+
+/// Hard depth cap for descriptor-anchored tree walks so simultaneous open FDs stay strictly
+/// bounded well below macOS (`256`) and Linux (`1024`) `RLIMIT_NOFILE` defaults.
+const MAX_TREE_DEPTH: usize = 128;
 
 struct DirStream(*mut libc::DIR);
 
@@ -207,6 +211,49 @@ pub(super) fn list_entry_names_at(dir: &File) -> io::Result<Vec<OsString>> {
         .collect())
 }
 
+struct MeasureFrame {
+    dir: File,
+    pending_subdirs: Vec<CString>,
+}
+
+fn scan_measure_dir(
+    dir: &File,
+    total_bytes: &mut u64,
+    newest_mtime: &mut SystemTime,
+    stop: Option<&AtomicBool>,
+) -> Vec<CString> {
+    let mut subdirs = Vec::new();
+    let Ok(names) = list_c_names(dir) else {
+        return subdirs;
+    };
+    for cname in names {
+        if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            break;
+        }
+        let Ok(stat) = lstat_at(dir, &cname) else {
+            continue;
+        };
+        let kind = stat.st_mode & libc::S_IFMT;
+        if kind == libc::S_IFLNK {
+            continue;
+        }
+        let mtime = stat_mtime(&stat);
+        if mtime > *newest_mtime {
+            *newest_mtime = mtime;
+        }
+        if kind == libc::S_IFDIR {
+            subdirs.push(cname);
+        } else if kind == libc::S_IFREG {
+            if let Ok(size) = u64::try_from(stat.st_size) {
+                *total_bytes = total_bytes.saturating_add(size);
+            }
+        }
+    }
+    subdirs
+}
+
+/// Strictly `O(depth)` open-FD iterative measurement (one open `File` per ancestor level, capped
+/// at [`MAX_TREE_DEPTH`]), never following symlinks.
 pub(super) fn measure_tree_at(dir: &File, stop: Option<&AtomicBool>) -> io::Result<DirTreeStats> {
     let mut newest_mtime = dir
         .metadata()
@@ -214,41 +261,31 @@ pub(super) fn measure_tree_at(dir: &File, stop: Option<&AtomicBool>) -> io::Resu
         .and_then(|m| m.modified().ok())
         .unwrap_or(SystemTime::UNIX_EPOCH);
     let mut total_bytes = 0u64;
-    let mut stack = vec![clone_dir_fd(dir)?];
-    while let Some(cur) = stack.pop() {
+    let root_fd = clone_dir_fd(dir)?;
+    let root_subdirs = scan_measure_dir(&root_fd, &mut total_bytes, &mut newest_mtime, stop);
+    let mut stack = vec![MeasureFrame {
+        dir: root_fd,
+        pending_subdirs: root_subdirs,
+    }];
+    while !stack.is_empty() {
         if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             break;
         }
-        let Ok(names) = list_c_names(&cur) else {
+        let depth = stack.len();
+        let top = stack.last_mut().expect("non-empty stack");
+        let Some(child_name) = top.pending_subdirs.pop() else {
+            stack.pop();
             continue;
         };
-        for cname in names {
-            if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
-                return Ok(DirTreeStats {
-                    total_bytes,
-                    newest_mtime,
-                });
-            }
-            let Ok(stat) = lstat_at(&cur, &cname) else {
-                continue;
-            };
-            let kind = stat.st_mode & libc::S_IFMT;
-            if kind == libc::S_IFLNK {
-                continue;
-            }
-            let mtime = stat_mtime(&stat);
-            if mtime > newest_mtime {
-                newest_mtime = mtime;
-            }
-            if kind == libc::S_IFDIR {
-                if let Ok(child) = open_dir_fd_at(&cur, &cname) {
-                    stack.push(child);
-                }
-            } else if kind == libc::S_IFREG {
-                if let Ok(size) = u64::try_from(stat.st_size) {
-                    total_bytes = total_bytes.saturating_add(size);
-                }
-            }
+        if depth >= MAX_TREE_DEPTH {
+            continue;
+        }
+        if let Ok(child_fd) = open_dir_fd_at(&top.dir, &child_name) {
+            let subdirs = scan_measure_dir(&child_fd, &mut total_bytes, &mut newest_mtime, stop);
+            stack.push(MeasureFrame {
+                dir: child_fd,
+                pending_subdirs: subdirs,
+            });
         }
     }
     Ok(DirTreeStats {
@@ -277,105 +314,209 @@ pub(super) fn stage_all_entries_at(src: &File, dest: &File) -> io::Result<usize>
     Ok(moved)
 }
 
-pub(super) fn stage_named_subdirs_at(
-    src: &File,
+/// Discovers relative paths (each component a single verified entry name) of real non-symlink
+/// subdirectories named `subdir_name` up to `max_depth` levels beneath `dir`, using strictly
+/// `O(depth)` open FDs and probing `fstatat(dir, subdir_name)` at `depth == max_depth` so leaf
+/// directories like `debug/deps/` or `.fingerprint/` are never `readdir`-scanned.
+pub(super) fn find_named_subdir_paths_at(
+    dir: &File,
     subdir_name: &OsStr,
     max_depth: usize,
-    dest: &File,
-) -> io::Result<usize> {
+    stop: Option<&AtomicBool>,
+) -> io::Result<Vec<Vec<OsString>>> {
     let target = entry_name(subdir_name)?;
-    let mut moved = 0usize;
-    let mut seq = 0u64;
-    let mut stack = vec![(clone_dir_fd(src)?, 0usize)];
-    while let Some((cur, depth)) = stack.pop() {
-        let Ok(names) = list_c_names(&cur) else {
+    let target_os = subdir_name.to_os_string();
+    let effective_max = max_depth.min(MAX_TREE_DEPTH);
+    let mut found = Vec::new();
+    let mut stack: Vec<(File, Vec<OsString>, Vec<CString>)> =
+        vec![(clone_dir_fd(dir)?, Vec::new(), list_dir_child_names(dir))];
+    while let Some(top) = stack.last_mut() {
+        if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            break;
+        }
+        let depth = top.1.len();
+        let Some(cname) = top.2.pop() else {
+            stack.pop();
             continue;
         };
-        for cname in names {
-            let Ok(stat) = lstat_at(&cur, &cname) else {
-                continue;
+        let Ok(stat) = lstat_at(&top.0, &cname) else {
+            continue;
+        };
+        if (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+            continue;
+        }
+        let mut child_path = top.1.clone();
+        child_path.push(OsString::from_vec(cname.as_bytes().to_vec()));
+        if cname.as_c_str() == target.as_c_str() {
+            found.push(child_path);
+            continue;
+        }
+        let next_depth = depth + 1;
+        if next_depth > effective_max {
+            continue;
+        }
+        let Ok(child_fd) = open_dir_fd_at(&top.0, &cname) else {
+            continue;
+        };
+        if next_depth == effective_max {
+            // At the deepest allowed parent level, check only `fstatat(child, target)` — zero
+            // `readdir` on huge sibling directories like `debug/deps/` or `.fingerprint/`.
+            if lstat_at(&child_fd, &target)
+                .is_ok_and(|s| (s.st_mode & libc::S_IFMT) == libc::S_IFDIR)
+            {
+                child_path.push(target_os.clone());
+                found.push(child_path);
+            }
+        } else {
+            let subdirs = list_dir_child_names(&child_fd);
+            stack.push((child_fd, child_path, subdirs));
+        }
+    }
+    Ok(found)
+}
+
+fn list_dir_child_names(dir: &File) -> Vec<CString> {
+    list_c_names(dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|cname| {
+            lstat_at(dir, cname).is_ok_and(|s| (s.st_mode & libc::S_IFMT) == libc::S_IFDIR)
+        })
+        .collect()
+}
+
+/// Stages each pre-discovered relative subdirectory path (e.g. `["debug", "incremental"]`) from
+/// `src` into `dest` via O(1) descriptor-anchored `openat(O_NOFOLLOW | O_DIRECTORY)` +
+/// `fstatat(AT_SYMLINK_NOFOLLOW)` + `renameat` — performing zero `readdir` calls so it is safe to
+/// invoke under a brief session-registry lock.
+pub(super) fn stage_relative_subdirs_at(
+    src: &File,
+    rel_paths: &[Vec<OsString>],
+    dest: &File,
+) -> io::Result<usize> {
+    let mut moved = 0usize;
+    let mut seq = 0u64;
+    for rel in rel_paths {
+        let Some((leaf, parents)) = rel.split_last() else {
+            continue;
+        };
+        let Ok(leaf_c) = entry_name(leaf) else {
+            continue;
+        };
+        let mut cur = clone_dir_fd(src)?;
+        let mut ok = true;
+        for parent in parents {
+            let Ok(parent_c) = entry_name(parent) else {
+                ok = false;
+                break;
             };
-            if (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR {
-                continue;
-            }
-            if cname.as_c_str() == target.as_c_str() {
-                seq += 1;
-                let dest_name = CString::new(format!("staged-{seq}")).expect("static ASCII name");
-                // SAFETY: `cur` and `dest` are open directory descriptors; names are NUL-terminated.
-                let rc = unsafe {
-                    libc::renameat(
-                        cur.as_raw_fd(),
-                        cname.as_ptr(),
-                        dest.as_raw_fd(),
-                        dest_name.as_ptr(),
-                    )
-                };
-                if rc == 0 {
-                    moved += 1;
-                }
-            } else if depth < max_depth {
-                if let Ok(child) = open_dir_fd_at(&cur, &cname) {
-                    stack.push((child, depth + 1));
+            match open_dir_fd_at(&cur, &parent_c) {
+                Ok(next) => cur = next,
+                Err(_) => {
+                    ok = false;
+                    break;
                 }
             }
+        }
+        if !ok {
+            continue;
+        }
+        if !lstat_at(&cur, &leaf_c).is_ok_and(|s| (s.st_mode & libc::S_IFMT) == libc::S_IFDIR) {
+            continue;
+        }
+        seq += 1;
+        let dest_name = CString::new(format!("staged-{seq}")).expect("static ASCII name");
+        // SAFETY: `cur` and `dest` are open directory descriptors; both names are NUL-terminated.
+        let rc = unsafe {
+            libc::renameat(
+                cur.as_raw_fd(),
+                leaf_c.as_ptr(),
+                dest.as_raw_fd(),
+                dest_name.as_ptr(),
+            )
+        };
+        if rc == 0 {
+            moved += 1;
         }
     }
     Ok(moved)
 }
 
-pub(super) fn remove_all_entries_at(dir: &File, stop: Option<&AtomicBool>) -> io::Result<u64> {
-    let mut freed = 0u64;
-    // Post-order iterative stack: `(dir_fd, pending_child_dir_to_rmdir_in_parent)`.
-    let mut stack: Vec<(File, Option<(usize, CString)>)> = vec![(clone_dir_fd(dir)?, None)];
-    let mut visited: Vec<bool> = vec![false];
-    while let Some(idx) = stack.len().checked_sub(1) {
+struct RemoveFrame {
+    dir: File,
+    name_in_parent: Option<CString>,
+    pending_subdirs: Vec<CString>,
+}
+
+fn unlink_non_dirs_and_collect_subdirs(
+    dir: &File,
+    freed: &mut u64,
+    stop: Option<&AtomicBool>,
+) -> Vec<CString> {
+    let mut subdirs = Vec::new();
+    for cname in list_c_names(dir).unwrap_or_default() {
         if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             break;
         }
-        if !visited[idx] {
-            visited[idx] = true;
-            let names = list_c_names(&stack[idx].0).unwrap_or_default();
-            let mut subdirs = Vec::new();
-            for cname in names {
-                if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
-                    return Ok(freed);
-                }
-                let Ok(stat) = lstat_at(&stack[idx].0, &cname) else {
-                    continue;
-                };
-                let kind = stat.st_mode & libc::S_IFMT;
-                if kind == libc::S_IFDIR {
-                    if let Ok(child) = open_dir_fd_at(&stack[idx].0, &cname) {
-                        subdirs.push((child, cname));
-                    }
-                } else {
-                    // Unlink regular files, symlinks, FIFOs, sockets, and other non-directories
-                    // without ever following symlinks.
-                    // SAFETY: `stack[idx].0` is an open directory fd; `cname` is NUL-terminated.
-                    let rc = unsafe { libc::unlinkat(stack[idx].0.as_raw_fd(), cname.as_ptr(), 0) };
-                    if rc == 0 && kind == libc::S_IFREG {
-                        if let Ok(size) = u64::try_from(stat.st_size) {
-                            freed = freed.saturating_add(size);
-                        }
-                    }
+        let Ok(stat) = lstat_at(dir, &cname) else {
+            continue;
+        };
+        let kind = stat.st_mode & libc::S_IFMT;
+        if kind == libc::S_IFDIR {
+            subdirs.push(cname);
+        } else {
+            // Unlink regular files, symlinks, FIFOs, sockets, and other non-directories without
+            // ever following symlinks.
+            // SAFETY: `dir` is an open directory descriptor; `cname` is NUL-terminated.
+            let rc = unsafe { libc::unlinkat(dir.as_raw_fd(), cname.as_ptr(), 0) };
+            if rc == 0 && kind == libc::S_IFREG {
+                if let Ok(size) = u64::try_from(stat.st_size) {
+                    *freed = freed.saturating_add(size);
                 }
             }
-            for (child, cname) in subdirs {
-                stack.push((child, Some((idx, cname))));
-                visited.push(false);
+        }
+    }
+    subdirs
+}
+
+/// Strictly `O(depth)` open-FD post-order removal (one open `File` per ancestor level, capped at
+/// [`MAX_TREE_DEPTH`]), never following symlinks and unlinking non-directory special files.
+pub(super) fn remove_all_entries_at(dir: &File, stop: Option<&AtomicBool>) -> io::Result<u64> {
+    let mut freed = 0u64;
+    let root_fd = clone_dir_fd(dir)?;
+    let root_subdirs = unlink_non_dirs_and_collect_subdirs(&root_fd, &mut freed, stop);
+    let mut stack = vec![RemoveFrame {
+        dir: root_fd,
+        name_in_parent: None,
+        pending_subdirs: root_subdirs,
+    }];
+    while !stack.is_empty() {
+        if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            break;
+        }
+        let depth = stack.len();
+        let next_child = stack.last_mut().and_then(|top| top.pending_subdirs.pop());
+        if let Some(child_name) = next_child {
+            if depth >= MAX_TREE_DEPTH {
+                continue;
+            }
+            let parent_dir = &stack.last().expect("non-empty stack").dir;
+            if let Ok(child_fd) = open_dir_fd_at(parent_dir, &child_name) {
+                let subdirs = unlink_non_dirs_and_collect_subdirs(&child_fd, &mut freed, stop);
+                stack.push(RemoveFrame {
+                    dir: child_fd,
+                    name_in_parent: Some(child_name),
+                    pending_subdirs: subdirs,
+                });
             }
         } else {
-            let (_, parent_link) = stack.pop().expect("non-empty stack");
-            visited.pop();
-            if let Some((parent_idx, cname)) = parent_link {
-                // SAFETY: `stack[parent_idx].0` is an open directory fd; `AT_REMOVEDIR` removes
+            let finished = stack.pop().expect("non-empty stack");
+            drop(finished.dir);
+            if let (Some(name), Some(parent)) = (finished.name_in_parent, stack.last()) {
+                // SAFETY: `parent.dir` is an open directory descriptor; `AT_REMOVEDIR` removes
                 // only an empty directory without following symlinks.
                 unsafe {
-                    libc::unlinkat(
-                        stack[parent_idx].0.as_raw_fd(),
-                        cname.as_ptr(),
-                        libc::AT_REMOVEDIR,
-                    );
+                    libc::unlinkat(parent.dir.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR);
                 }
             }
         }

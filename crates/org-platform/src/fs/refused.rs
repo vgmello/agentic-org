@@ -239,10 +239,18 @@ pub(super) fn stage_all_entries_at(_src: &File, _dest: &File) -> io::Result<usiz
     refused()
 }
 
-pub(super) fn stage_named_subdirs_at(
-    _src: &File,
+pub(super) fn find_named_subdir_paths_at(
+    _dir: &File,
     _subdir_name: &std::ffi::OsStr,
     _max_depth: usize,
+    _stop: Option<&std::sync::atomic::AtomicBool>,
+) -> io::Result<Vec<Vec<std::ffi::OsString>>> {
+    refused()
+}
+
+pub(super) fn stage_relative_subdirs_at(
+    _src: &File,
+    _rel_paths: &[Vec<std::ffi::OsString>],
     _dest: &File,
 ) -> io::Result<usize> {
     refused()
@@ -377,12 +385,13 @@ mod tests {
         assert_refused(super::list_entry_names_at(&held));
         assert_refused(super::measure_tree_at(&held, None));
         assert_refused(super::stage_all_entries_at(&held, &held));
-        assert_refused(super::stage_named_subdirs_at(
+        assert_refused(super::find_named_subdir_paths_at(
             &held,
             std::ffi::OsStr::new("incremental"),
             2,
-            &held,
+            None,
         ));
+        assert_refused(super::stage_relative_subdirs_at(&held, &[], &held));
         assert_refused(super::remove_all_entries_at(&held, None));
         assert_refused(super::remove_empty_child_dir_at(
             &held,
