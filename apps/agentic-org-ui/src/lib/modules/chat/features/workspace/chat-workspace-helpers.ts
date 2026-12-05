@@ -71,10 +71,21 @@ export function chatCommandEnv(
 	chatState: ChatState | undefined
 ): CommandEnv {
 	return {
-		projects: (snapshot.projects ?? []).map((p) => ({ id: p.id, name: p.name })),
+		projects: (snapshot.projects ?? [])
+			.filter((p) => !p.archived)
+			.map((p) => ({
+				id: p.id,
+				name: p.name,
+				ownerTeamId: snapshot.project_teams?.find((pt) => pt.project_id === p.id)?.team_id
+			})),
+		teams: snapshot.teams.map((t) => ({ id: t.id, name: t.name })),
 		members: ctx.members,
 		conversationTitle:
-			conversation && chatState ? titleOf(conversation, ctx, ctx.actor) : 'this conversation'
+			conversation && chatState ? titleOf(conversation, ctx, ctx.actor) : 'this conversation',
+		defaultProjectId:
+			conversation?.auto?.type === 'project' ? conversation.auto.project_id : undefined,
+		conversationId: conversation?.id,
+		conversationKind: conversation?.kind
 	};
 }
 

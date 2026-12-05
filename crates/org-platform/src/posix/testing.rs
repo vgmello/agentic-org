@@ -3,11 +3,12 @@
 //! image left at a number, and a pseudo-terminal (`test-support`).
 
 use std::io;
-use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 use super::check;
+pub use super::terminal::{open_pseudo_terminal, with_controlling_terminal};
 
 /// What a child of [`fork_child`] does. Each is only async-signal-safe calls ending in
 /// `_exit`, so the child is sound whatever other threads the parent has.
@@ -93,54 +94,6 @@ fn run_child(child: ForkedChild) -> ! {
 /// is never closed by this process, so nothing that may own it loses it.
 pub fn adopt_inherited(fd: RawFd) -> io::Result<OwnedFd> {
     super::descriptor::duplicate_raw_above(fd, 3)
-}
-
-/// A new pseudo-terminal (`openpty`): its controlling side and its terminal side, both
-/// close-on-exec, so only a child given one of them explicitly inherits it.
-pub fn open_pseudo_terminal() -> io::Result<(OwnedFd, OwnedFd)> {
-    let (mut controller, mut terminal) = (-1, -1);
-    // SAFETY: openpty writes the two live, exclusively borrowed ints; no name, settings or
-    // window size is asked for or given.
-    let opened = unsafe {
-        libc::openpty(
-            &mut controller,
-            &mut terminal,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    if opened != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: a successful openpty returns two new descriptors that nothing else owns.
-    let (controller, terminal) = unsafe {
-        (
-            OwnedFd::from_raw_fd(controller),
-            OwnedFd::from_raw_fd(terminal),
-        )
-    };
-    for side in [&controller, &terminal] {
-        super::set_close_on_exec(side, true)?;
-    }
-    Ok((controller, terminal))
-}
-
-/// Start `command` in a new session whose controlling terminal is the terminal on its
-/// standard input (`setsid`, then `TIOCSCTTY`), as a person's shell would. Give it a
-/// terminal side of [`open_pseudo_terminal`] as its standard input.
-pub fn with_controlling_terminal(command: &mut Command) -> &mut Command {
-    // SAFETY: the closure runs in the child between fork and exec and calls only setsid
-    // and ioctl, which are async-signal-safe, and reads errno; it touches no state of the
-    // parent.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        })
-    }
 }
 
 /// Hand `fd` to the program `command` starts at the descriptor number `target`, not

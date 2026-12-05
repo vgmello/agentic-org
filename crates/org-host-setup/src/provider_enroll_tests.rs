@@ -154,7 +154,7 @@ fn resolves_connection_by_key_submits_stdin_secret_and_never_echoes_secret() {
         "conn-1",
         "google",
         EnrollmentState::AwaitingCode,
-        Some("https://antigravity.google/auth"),
+        Some("https://accounts.google.com/o/oauth2/auth?client_id=test&state=abc"),
         None,
         Some("Authenticate with Antigravity (agy) and paste the returned code."),
     )));
@@ -192,7 +192,9 @@ fn resolves_connection_by_key_submits_stdin_secret_and_never_echoes_secret() {
 
     let prompt_text = String::from_utf8(stderr).unwrap();
     let json_text = serde_json::to_string(&enrolled).unwrap();
-    assert!(prompt_text.contains("https://antigravity.google/auth"));
+    assert!(
+        prompt_text.contains("https://accounts.google.com/o/oauth2/auth?client_id=test&state=abc")
+    );
     assert!(!prompt_text.contains(secret));
     assert!(!json_text.contains(secret));
 }

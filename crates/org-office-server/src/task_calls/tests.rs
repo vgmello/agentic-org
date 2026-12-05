@@ -1823,6 +1823,7 @@ fn legacy_task_with_malformed_routing_label_still_wakes_assignee_with_default_ov
         svc.dispatch(Some(&owner), &assign_req).unwrap().outcome,
         Outcome::Result(_)
     ));
+    svc.flush_post_commit();
 
     let wakes = sessions
         .store()
@@ -2294,4 +2295,56 @@ fn transition_checks_omitted_and_stale_revisions_for_each_caller() {
             answer::<TasksTransition>(&svc, caller, &transition).unwrap();
         }
     }
+}
+
+/// `TASK-333.26`: a panicking post-commit notification hook (live event wake or sync wake)
+/// must never turn an already-committed `tasks.create` into `StorageError` (HTTP 503).
+#[test]
+fn post_commit_hook_panic_never_fails_committed_task_create() {
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let team_id = office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let live = Arc::new(LiveEvents::new(Box::new(|| {
+        panic!("simulated live wake panic after commit");
+    })));
+    let svc = TaskService::new(Arc::clone(&office), live, None).with_sync_wake(Arc::new(|| {
+        panic!("simulated sync wake panic after commit");
+    }));
+
+    let command_id = uuid(901);
+    let task_id = uuid(902);
+    let params = TasksCreateParams {
+        command_id: command_id.clone(),
+        task_id: task_id.clone(),
+        team_id: Some(team_id),
+        project_id: None,
+        assigned_team_id: None,
+        assignee_id: None,
+        task_type: Some("task".into()),
+        work_type: None,
+        title: "Committed despite post-commit panic".into(),
+        body_markdown: String::new(),
+        priority: None,
+        effort: None,
+        severity: None,
+        rank_order: None,
+        labels: vec![],
+        reference_files: vec![],
+        modified_files: vec![],
+        depends_on: vec![],
+        attachment_ids: vec![],
+        details: None,
+        dod: None,
+    };
+
+    let created = answer::<TasksCreate>(&svc, &owner, &params)
+        .expect("committed tasks.create must return Ok even when post-commit hooks panic");
+    assert_eq!(created.task.id, task_id);
+
+    // The task is durably committed and replaying the same command_id returns the same task.
+    let replayed = answer::<TasksCreate>(&svc, &owner, &params)
+        .expect("idempotent retry with same command_id must return original task");
+    assert_eq!(replayed.task.id, created.task.id);
+    assert_eq!(replayed.task.key, created.task.key);
 }

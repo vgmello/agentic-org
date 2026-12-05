@@ -506,3 +506,76 @@ fn provider_connection_create_route_rejects_client_ids_and_preserves_error_field
         assert_eq!(dup.body["error"]["field"], "key");
     });
 }
+
+#[test]
+fn provider_connection_create_and_update_preserve_field_on_secret_refusal() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let secret_key = "sk-ant-http-secret-key-999";
+        let secret_name = "Bearer http-secret-name-999";
+
+        let mut create_refusal = ApiError::new(
+            ErrorCode::InvalidName,
+            "connection slug looks like a credential or API token; store credentials in the encrypted host vault, not the connection slug",
+        );
+        create_refusal.field = Some("key".into());
+
+        let mut update_refusal = ApiError::new(
+            ErrorCode::InvalidName,
+            "value looks like a credential or API token; store credentials in the encrypted host vault, not in connection metadata",
+        );
+        update_refusal.field = Some("name".into());
+
+        let office = Arc::new(FakeOffice::new(vec![
+            Err(OfficeFailure::Refused(create_refusal)),
+            Err(OfficeFailure::Refused(update_refusal)),
+        ]));
+        let svc = build_service(Arc::clone(&office));
+        let (cookie, proof) = sign_in(&svc).await;
+        let auth = Some((cookie.as_str(), proof.as_str()));
+
+        let create_path = format!("/api/v1/organizations/{ORG_ID}/provider-connections");
+        let create_body = json!({
+            "command_id": "0193a5c0-0000-7000-8000-000000000301",
+            "key": secret_key,
+            "name": "Claude Team",
+            "provider_type": "anthropic",
+            "auth_mode": "api_key",
+            "runtime_driver": "claude",
+            "max_concurrent_turns": 1
+        })
+        .to_string();
+        let create_resp = send(&svc, Method::POST, &create_path, &create_body, auth).await;
+        assert_eq!(
+            create_resp.status,
+            StatusCode::BAD_REQUEST,
+            "{}",
+            create_resp.body
+        );
+        assert_eq!(create_resp.body["error"]["code"], "invalid_name");
+        assert_eq!(create_resp.body["error"]["field"], "key");
+        assert!(!create_resp.body.to_string().contains(secret_key));
+
+        let update_path = format!("/api/v1/organizations/{ORG_ID}/provider-connections/update");
+        let update_body = json!({
+            "command_id": "0193a5c0-0000-7000-8000-000000000302",
+            "connection_id": "0193a5c0-0000-7000-8000-000000000101",
+            "expected_version": 1,
+            "name": secret_name
+        })
+        .to_string();
+        let update_resp = send(&svc, Method::POST, &update_path, &update_body, auth).await;
+        assert_eq!(
+            update_resp.status,
+            StatusCode::BAD_REQUEST,
+            "{}",
+            update_resp.body
+        );
+        assert_eq!(update_resp.body["error"]["code"], "invalid_name");
+        assert_eq!(update_resp.body["error"]["field"], "name");
+        assert!(!update_resp.body.to_string().contains(secret_name));
+    });
+}

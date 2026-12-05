@@ -3,11 +3,18 @@ import type { WireConnection, WireProfile } from './http-wire';
 import { presentProfiles } from './profiles-present';
 import type { WireBinding } from './setup-readers';
 
-const conn = (id: string, name: string): WireConnection => ({
+const conn = (id: string, name: string, over: Partial<WireConnection> = {}): WireConnection => ({
 	id,
+	revision: 1,
+	key: id,
 	name,
+	providerType: 'anthropic',
+	authMode: 'subscription_cli',
 	runtimeDriver: 'claude',
-	enabled: true
+	enabled: true,
+	archived: false,
+	maxConcurrentTurns: 1,
+	...over
 });
 const connections = [conn('c-a', 'Alpha'), conn('c-b', 'Bravo'), conn('c-z', 'Zulu')];
 const ready = (connectionId: string): WireBinding => ({
@@ -63,5 +70,12 @@ describe('presentProfiles', () => {
 		const [p] = presentProfiles([profile([])], connections, [], { p1: models });
 		expect(p!.models).toEqual(models);
 		expect(presentProfiles([profile([])], connections, [])[0]!.models).toBeNull();
+	});
+
+	it('never counts an archived connection as ready', () => {
+		const archived = conn('c-old', 'Old', { archived: true, enabled: false });
+		const [p] = presentProfiles([profile(['c-old'])], [archived], [ready('c-old')]);
+		expect(p!.readyCount).toBe(0);
+		expect(p!.connections[0]!.ready).toBe(false);
 	});
 });

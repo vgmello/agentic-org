@@ -43,7 +43,8 @@
 		onanswer,
 		onaccept,
 		onhandback,
-		onwithdraw
+		onwithdraw,
+		onselectchannel
 	}: {
 		root: ChatMessage;
 		conversation: Conversation;
@@ -81,6 +82,7 @@
 		onaccept: (m: ChatMessage) => Promise<void> | void;
 		onhandback?: (m: ChatMessage, reason: string) => Promise<void> | void;
 		onwithdraw?: (m: ChatMessage, reason: string) => Promise<void> | void;
+		onselectchannel?: (id: string) => void;
 	} = $props();
 
 	const draftStore = useDraftStore();
@@ -184,6 +186,7 @@
 					{onmenu}
 					message={root}
 					{ctx}
+					channels={chatState.conversations}
 					rowData={rows.forMessage(root)}
 					{now}
 					{readOnly}
@@ -198,6 +201,7 @@
 					{onaccept}
 					{onhandback}
 					{onwithdraw}
+					{onselectchannel}
 				/>
 				<p
 					class="flex items-center gap-2 px-2 pt-2 text-xs/5 font-medium text-fg-muted tabular-nums"
@@ -213,6 +217,7 @@
 						{onmenu}
 						message={r}
 						{ctx}
+						channels={chatState.conversations}
 						rowData={rows.forMessage(r)}
 						{now}
 						{readOnly}
@@ -227,6 +232,7 @@
 						{onaccept}
 						{onhandback}
 						{onwithdraw}
+						{onselectchannel}
 					/>
 				{/each}
 			</div>
@@ -239,10 +245,12 @@
 		note={compose.note}
 		{cannotRun}
 		{conversation}
+		channels={chatState.conversations}
 		{ctx}
 		resetKey="thread:{root.id}"
 		draft={drafts.reply}
 		alsoIn={title || undefined}
+		allowCommands={false}
 		{onsend}
 	/>
 </aside>

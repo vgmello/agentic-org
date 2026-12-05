@@ -4,8 +4,37 @@ import type { Page } from '@playwright/test';
 const READS: Record<string, unknown> = {
 	'provider-connections': {
 		connections: [
-			{ id: 'conn-claude', name: 'Claude (team)', runtime_driver: 'claude_code' },
-			{ id: 'conn-codex', name: 'Codex', runtime_driver: 'codex' }
+			{
+				id: 'conn-claude',
+				revision: 1,
+				key: 'claude-team',
+				name: 'Claude (team)',
+				provider_type: 'anthropic',
+				auth_mode: 'subscription_cli',
+				subscription_identity: 'team@lumen.dev',
+				runtime_driver: 'claude_code',
+				enabled: true,
+				archived: false,
+				max_concurrent_turns: 4,
+				created_at: '2026-11-19T00:00:00Z',
+				updated_at: '2026-11-19T00:00:00Z'
+			},
+			{
+				id: 'conn-codex',
+				revision: 1,
+				key: 'codex-main',
+				name: 'Codex',
+				provider_type: 'openai',
+				auth_mode: 'subscription_cli',
+				subscription_identity: 'codex@lumen.dev',
+				runtime_driver: 'codex',
+				endpoint_url: 'https://api.openai.com/v1',
+				enabled: true,
+				archived: false,
+				max_concurrent_turns: 2,
+				created_at: '2026-11-19T00:00:00Z',
+				updated_at: '2026-11-19T00:00:00Z'
+			}
 		]
 	},
 	'provider-connections/bindings': {
@@ -82,14 +111,31 @@ const READS: Record<string, unknown> = {
 
 export interface ServeAgentSetupReadsOptions {
 	cliRuntimes?: () => { status: number; json: unknown };
+	providerConnections?: (includeArchived: boolean) => { status: number; json: unknown };
 }
 
 export async function serveAgentSetupReads(page: Page, options?: ServeAgentSetupReadsOptions) {
 	await page.route(
 		/\/api\/v1\/organizations\/[^/]+\/(provider-connections(?:\/bindings)?|model-profiles|cli-runtimes)(\?.*)?$/,
 		(route) => {
+			if (route.request().method() !== 'GET') return route.fallback();
 			const url = new URL(route.request().url());
 			const key = url.pathname.split('/').slice(5).join('/');
+			if (key === 'provider-connections' && options?.providerConnections) {
+				const includeArchived = url.searchParams.get('include_archived') === 'true';
+				const reply = options.providerConnections(includeArchived);
+				return route.fulfill({ status: reply.status, json: reply.json });
+			}
+			if (key === 'provider-connections') {
+				const includeArchived = url.searchParams.get('include_archived') === 'true';
+				const base = READS['provider-connections'] as {
+					connections: { archived?: boolean }[];
+				};
+				const connections = includeArchived
+					? base.connections
+					: base.connections.filter((c) => c.archived !== true);
+				return route.fulfill({ status: 200, json: { result: { connections } } });
+			}
 			if (key === 'cli-runtimes' && options?.cliRuntimes) {
 				const reply = options.cliRuntimes();
 				return route.fulfill({ status: reply.status, json: reply.json });
