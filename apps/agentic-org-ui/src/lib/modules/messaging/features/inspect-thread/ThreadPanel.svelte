@@ -19,7 +19,7 @@
 	import type { MessageRows } from '../../row-data';
 	import { useDraftStore } from '../../drafts/context';
 
-	/** A thread on the right (CHAT-8): the message, its replies, and a box that can also send to the channel. */
+	/** A thread on the right (CHAT-8): the message, its replies, and a box that can also send to the conversation. */
 	let {
 		root,
 		conversation,
@@ -43,7 +43,8 @@
 		onanswer,
 		onaccept,
 		onhandback,
-		onwithdraw
+		onwithdraw,
+		onselectchannel
 	}: {
 		root: ChatMessage;
 		conversation: Conversation;
@@ -81,6 +82,7 @@
 		onaccept: (m: ChatMessage) => Promise<void> | void;
 		onhandback?: (m: ChatMessage, reason: string) => Promise<void> | void;
 		onwithdraw?: (m: ChatMessage, reason: string) => Promise<void> | void;
+		onselectchannel?: (id: string) => void;
 	} = $props();
 
 	const draftStore = useDraftStore();
@@ -184,6 +186,7 @@
 					{onmenu}
 					message={root}
 					{ctx}
+					channels={chatState.conversations}
 					rowData={rows.forMessage(root)}
 					{now}
 					{readOnly}
@@ -198,6 +201,7 @@
 					{onaccept}
 					{onhandback}
 					{onwithdraw}
+					{onselectchannel}
 				/>
 				<p
 					class="flex items-center gap-2 px-2 pt-2 text-xs/5 font-medium text-fg-muted tabular-nums"
@@ -213,6 +217,7 @@
 						{onmenu}
 						message={r}
 						{ctx}
+						channels={chatState.conversations}
 						rowData={rows.forMessage(r)}
 						{now}
 						{readOnly}
@@ -227,6 +232,7 @@
 						{onaccept}
 						{onhandback}
 						{onwithdraw}
+						{onselectchannel}
 					/>
 				{/each}
 			</div>
@@ -239,10 +245,12 @@
 		note={compose.note}
 		{cannotRun}
 		{conversation}
+		channels={chatState.conversations}
 		{ctx}
 		resetKey="thread:{root.id}"
 		draft={drafts.reply}
-		alsoIn={conversation.kind === 'channel' ? title : undefined}
+		alsoIn={title || undefined}
+		allowCommands={false}
 		{onsend}
 	/>
 </aside>

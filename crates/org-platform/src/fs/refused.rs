@@ -177,6 +177,10 @@ pub(super) fn remove_symlink_at(_dir: &File, _name: &std::ffi::OsStr) -> io::Res
     refused()
 }
 
+pub(super) fn remove_regular_file_at(_dir: &File, _name: &std::ffi::OsStr) -> io::Result<bool> {
+    refused()
+}
+
 pub(super) fn paths_case_insensitive_by_default() -> bool {
     false
 }
@@ -198,6 +202,73 @@ pub(super) fn find_safe_setuid_root_executable_in_dirs(
     _name: &str,
 ) -> Option<std::path::PathBuf> {
     None
+}
+
+pub(super) fn filesystem_usage(_path: &Path) -> io::Result<super::FilesystemUsage> {
+    refused()
+}
+
+pub(super) fn open_safe_dir(_path: &Path, _expected_uid: u32) -> io::Result<File> {
+    refused()
+}
+
+pub(super) fn open_safe_child_dir(
+    _parent: &File,
+    _name: &std::ffi::OsStr,
+    _expected_uid: u32,
+) -> io::Result<File> {
+    refused()
+}
+
+pub(super) fn create_private_child_dir(
+    _parent: &File,
+    _name: &std::ffi::OsStr,
+    _expected_uid: u32,
+) -> io::Result<File> {
+    refused()
+}
+
+pub(super) fn list_entry_names_at(_dir: &File) -> io::Result<Vec<std::ffi::OsString>> {
+    refused()
+}
+
+pub(super) fn measure_tree_at(
+    _dir: &File,
+    _stop: Option<&std::sync::atomic::AtomicBool>,
+) -> io::Result<super::DirTreeStats> {
+    refused()
+}
+
+pub(super) fn stage_all_entries_at(_src: &File, _dest: &File) -> io::Result<usize> {
+    refused()
+}
+
+pub(super) fn find_named_subdir_paths_at(
+    _dir: &File,
+    _subdir_name: &std::ffi::OsStr,
+    _max_depth: usize,
+    _stop: Option<&std::sync::atomic::AtomicBool>,
+) -> io::Result<Vec<Vec<std::ffi::OsString>>> {
+    refused()
+}
+
+pub(super) fn stage_relative_subdirs_at(
+    _src: &File,
+    _rel_paths: &[Vec<std::ffi::OsString>],
+    _dest: &File,
+) -> io::Result<usize> {
+    refused()
+}
+
+pub(super) fn remove_all_entries_at(
+    _dir: &File,
+    _stop: Option<&std::sync::atomic::AtomicBool>,
+) -> io::Result<u64> {
+    refused()
+}
+
+pub(super) fn remove_empty_child_dir_at(_dir: &File, _name: &std::ffi::OsStr) -> io::Result<()> {
+    refused()
 }
 
 #[cfg(test)]
@@ -302,6 +373,34 @@ mod tests {
         assert!(!super::is_safe_executable_file(&dir.path().join("bin")));
         assert!(super::resolve_safe_executable_file(&dir.path().join("bin")).is_none());
         assert!(super::find_safe_setuid_root_executable_in_dirs(&["/usr/bin"], "pkexec").is_none());
+        assert_refused(super::filesystem_usage(dir.path()));
+        let held = File::open(dir.path()).unwrap();
+        assert_refused(super::open_safe_dir(dir.path(), 0));
+        assert_refused(super::open_safe_child_dir(
+            &held,
+            std::ffi::OsStr::new("child"),
+            0,
+        ));
+        assert_refused(super::create_private_child_dir(
+            &held,
+            std::ffi::OsStr::new("child"),
+            0,
+        ));
+        assert_refused(super::list_entry_names_at(&held));
+        assert_refused(super::measure_tree_at(&held, None));
+        assert_refused(super::stage_all_entries_at(&held, &held));
+        assert_refused(super::find_named_subdir_paths_at(
+            &held,
+            std::ffi::OsStr::new("incremental"),
+            2,
+            None,
+        ));
+        assert_refused(super::stage_relative_subdirs_at(&held, &[], &held));
+        assert_refused(super::remove_all_entries_at(&held, None));
+        assert_refused(super::remove_empty_child_dir_at(
+            &held,
+            std::ffi::OsStr::new("child"),
+        ));
     }
 
     #[test]
@@ -334,6 +433,15 @@ mod tests {
         assert!(
             fs::symlink_metadata(dir.path().join("kept")).is_ok(),
             "an existing symlink is never removed"
+        );
+        fs::write(dir.path().join("regular"), b"data").unwrap();
+        assert_refused(super::remove_regular_file_at(
+            &held,
+            std::ffi::OsStr::new("regular"),
+        ));
+        assert!(
+            dir.path().join("regular").exists(),
+            "an existing regular file is never removed"
         );
     }
 }

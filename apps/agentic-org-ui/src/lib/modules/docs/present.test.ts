@@ -181,8 +181,21 @@ describe('docs grouping, expected sections, markdown & diff', () => {
 		expect(sections.find((s) => s.heading === 'Consequences')?.empty).toBe(true);
 		expect(sections.find((s) => s.heading === 'Decision')?.present).toBe(false);
 
-		const blocks = markdownBlocks('## Goal\nShip fast.\n- Step one\n```ts\nconst x = 1;\n```');
-		expect(blocks.map((b) => b.kind)).toEqual(['heading', 'paragraph', 'list', 'code']);
+		const blocks = markdownBlocks(
+			'## Goal\nShip fast.\n- Step one\n```TS title="demo"\nconst x = 1;\n```\n~~~Mermaid\ngraph LR\n~~~\n```\nplain\n```'
+		);
+		expect(blocks.map((b) => b.kind)).toEqual([
+			'heading',
+			'paragraph',
+			'list',
+			'code',
+			'code',
+			'code'
+		]);
+		expect(blocks[3]).toEqual({ kind: 'code', text: 'const x = 1;', lang: 'ts' });
+		expect(blocks[4]).toEqual({ kind: 'code', text: 'graph LR', lang: 'mermaid' });
+		expect(blocks[5]).toEqual({ kind: 'code', text: 'plain' });
+		expect(markdownBlocks('```<script>\nunsafe\n```')).toEqual([{ kind: 'code', text: 'unsafe' }]);
 	});
 
 	it('computes line diffs and readable summaries', () => {

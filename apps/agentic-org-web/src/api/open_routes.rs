@@ -2,6 +2,8 @@
 //! - `POST /api/v1/organizations/open/preview`
 //! - `POST /api/v1/organizations/open`
 
+use std::time::Duration;
+
 use hyper::StatusCode;
 use org_host_control::organization::{
     OpenExisting, OpenExistingParams, OpenPreview, OpenPreviewParams,
@@ -10,10 +12,19 @@ use org_proto::selected_bootstrap::CreatorV1;
 use org_proto::web::{organizations, WebError, WebErrorCode};
 use serde::Deserialize;
 
-use super::account_routes::handle_denied;
+use super::account_routes::handle_denied_async;
 use super::{bad_input, failure, invalid, result, Call, CallerAuth, SessionApi};
 use crate::host::Failure;
 use crate::service::{ApiReply, PreparedCall};
+
+/// Host-side `supervisor::inspect_import` enforces a 60 s wall-clock bound around Git clone +
+/// SQLite projection validation; give the control-plane RPC matching headroom (`TASK-345`).
+const OPEN_PREVIEW_RPC_TIMEOUT: Duration = Duration::from_secs(75);
+/// `organization.open` validates the repository (`INSPECT_TIMEOUT = 60 s`) and starts the new HQ
+/// office synchronously; bound the control-plane RPC accordingly (`TASK-345`).
+const OPEN_EXISTING_RPC_TIMEOUT: Duration = Duration::from_secs(120);
+/// Outer HTTP handler margin covering `validate_async` + optional `handle_denied_async`.
+const OPEN_HANDLER_SLACK: Duration = Duration::from_secs(10);
 
 pub enum OpenRoute {
     Preview(CallerAuth),
@@ -23,6 +34,16 @@ pub enum OpenRoute {
 pub enum OpenCall {
     Preview(CallerAuth, String, String),
     Open(CallerAuth, OpenRequestBody),
+}
+
+impl OpenCall {
+    pub(super) fn timeout(&self) -> Duration {
+        let rpc = match self {
+            Self::Preview(_, _, _) => OPEN_PREVIEW_RPC_TIMEOUT,
+            Self::Open(_, _) => OPEN_EXISTING_RPC_TIMEOUT,
+        };
+        rpc + OPEN_HANDLER_SLACK
+    }
 }
 
 #[derive(Deserialize)]
@@ -68,48 +89,63 @@ pub(super) fn prepare(route: OpenRoute, bytes: &[u8]) -> Result<PreparedCall<Cal
     }
 }
 
-pub(super) fn execute(api: &SessionApi, call: OpenCall) -> ApiReply {
+pub(super) async fn execute(api: &SessionApi, call: OpenCall) -> ApiReply {
     match call {
         OpenCall::Preview(caller, repository_remote_url, state_branch) => {
-            if let Err(error) = api.validate(caller) {
+            if let Err(error) = api.validate_async(caller).await {
                 return failure(error);
             }
-            match api.host.request::<OpenPreview>(&OpenPreviewParams {
-                auth: api.auth(&caller),
-                repository_remote_url,
-                state_branch,
-            }) {
+            match api
+                .host
+                .request_async_with_timeout::<OpenPreview>(
+                    &OpenPreviewParams {
+                        auth: api.auth(&caller),
+                        repository_remote_url,
+                        state_branch,
+                    },
+                    OPEN_PREVIEW_RPC_TIMEOUT,
+                )
+                .await
+            {
                 Ok(res) => result(res),
-                Err(Failure::Denied) => map_denied(api, caller),
+                Err(Failure::Denied) => map_denied(api, caller).await,
                 Err(error) => map_open_failure(error),
             }
         }
         OpenCall::Open(caller, body) => {
-            if let Err(error) = api.validate(caller) {
+            if let Err(error) = api.validate_async(caller).await {
                 return failure(error);
             }
-            match api.host.request::<OpenExisting>(&OpenExistingParams {
-                auth: api.auth(&caller),
-                operation_id: body.operation_id,
-                repository_remote_url: body.repository_remote_url,
-                state_branch: body.state_branch,
-                owner_member_id: body.owner_member_id,
-                new_owner_person: body.new_owner_person,
-            }) {
+            match api
+                .host
+                .request_async_with_timeout::<OpenExisting>(
+                    &OpenExistingParams {
+                        auth: api.auth(&caller),
+                        operation_id: body.operation_id,
+                        repository_remote_url: body.repository_remote_url,
+                        state_branch: body.state_branch,
+                        owner_member_id: body.owner_member_id,
+                        new_owner_person: body.new_owner_person,
+                    },
+                    OPEN_EXISTING_RPC_TIMEOUT,
+                )
+                .await
+            {
                 Ok(res) => result(res),
-                Err(Failure::Denied) => map_denied(api, caller),
+                Err(Failure::Denied) => map_denied(api, caller).await,
                 Err(error) => map_open_failure(error),
             }
         }
     }
 }
 
-fn map_denied(api: &SessionApi, caller: CallerAuth) -> ApiReply {
-    handle_denied(
+async fn map_denied(api: &SessionApi, caller: CallerAuth) -> ApiReply {
+    handle_denied_async(
         api,
         caller,
         "Only an instance administrator can open an existing organization.",
     )
+    .await
 }
 
 fn map_open_failure(error: Failure) -> ApiReply {
@@ -166,5 +202,21 @@ fn map_open_failure(error: Failure) -> ApiReply {
             ApiReply::json(status, serde_json::json!({ "error": body }))
         }
         other => failure(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_routes_deadlines_exceed_inspector_timeout_with_handler_slack() {
+        assert!(OPEN_PREVIEW_RPC_TIMEOUT > Duration::from_secs(60));
+        assert!(OPEN_EXISTING_RPC_TIMEOUT >= OPEN_PREVIEW_RPC_TIMEOUT);
+        let preview = OpenCall::Preview(CallerAuth::LocalAuthless, "u".into(), "b".into());
+        assert_eq!(
+            preview.timeout(),
+            OPEN_PREVIEW_RPC_TIMEOUT + OPEN_HANDLER_SLACK
+        );
     }
 }

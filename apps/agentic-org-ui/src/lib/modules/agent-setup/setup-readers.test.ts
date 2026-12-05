@@ -15,15 +15,56 @@ const bindingRow = {
 };
 
 describe('setup readers', () => {
-	it('reads connections and drops rows without an id', async () => {
+	it('reads connections with full ProviderConnectionView fields, deduplicates ids, and supports include_archived', async () => {
+		const ctrl = new AbortController();
 		const r = readers({
 			result: {
-				connections: [{ id: 'conn-1', name: 'Claude', runtime_driver: 'claude' }, { name: 'x' }]
+				connections: [
+					{
+						id: 'conn-1',
+						revision: 3,
+						key: 'claude-team',
+						name: 'Claude',
+						provider_type: 'anthropic',
+						auth_mode: 'subscription_cli',
+						subscription_identity: 'team@acme.test',
+						runtime_driver: 'claude',
+						endpoint_url: 'https://api.anthropic.com',
+						enabled: true,
+						archived: false,
+						max_concurrent_turns: 8,
+						created_at: '2026-12-01T00:00:00Z',
+						updated_at: '2026-12-02T00:00:00Z'
+					},
+					{ id: 'conn-1', name: 'Duplicate', runtime_driver: 'claude' },
+					{ name: 'x' }
+				]
 			}
 		});
 		const out = await r.readConnections('org-1');
-		expect(out).toEqual([{ id: 'conn-1', name: 'Claude', runtimeDriver: 'claude', enabled: true }]);
+		expect(out).toEqual([
+			{
+				id: 'conn-1',
+				revision: 3,
+				key: 'claude-team',
+				name: 'Claude',
+				providerType: 'anthropic',
+				authMode: 'subscription_cli',
+				subscriptionIdentity: 'team@acme.test',
+				runtimeDriver: 'claude',
+				endpointUrl: 'https://api.anthropic.com',
+				enabled: true,
+				archived: false,
+				maxConcurrentTurns: 8,
+				createdAt: '2026-12-01T00:00:00Z',
+				updatedAt: '2026-12-02T00:00:00Z'
+			}
+		]);
 		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/provider-connections`);
+
+		await r.readConnections('org-1', { includeArchived: true, signal: ctrl.signal });
+		expect(r.read.mock.calls[1][0]).toBe(`${ORG}/provider-connections?include_archived=true`);
+		expect(r.read.mock.calls[1][1]).toBe(ctrl.signal);
 	});
 
 	it('reads profiles and rejects with the structured code on a refusal', async () => {
@@ -94,5 +135,89 @@ describe('setup readers', () => {
 		ctrl.abort();
 		await expect(readBindings('org-1', ctrl.signal)).rejects.toThrow('aborted');
 		expect(read.mock.calls[0][1]).toBe(ctrl.signal);
+	});
+
+	it('reads detected CLI runtimes, drops malformed/duplicate rows, and preserves optional binaryPath', async () => {
+		const r = readers({
+			result: {
+				office_id: 'off-hq',
+				runtimes: [
+					{
+						runtime_id: 'claude',
+						display_name: 'Claude Code',
+						binary_name: 'claude',
+						protocol: 'stream_json',
+						provider_type: 'anthropic',
+						installed: true,
+						binary_path: '/usr/local/bin/claude'
+					},
+					{
+						runtime_id: 'claude',
+						display_name: 'Duplicate Claude',
+						binary_name: 'claude',
+						protocol: 'stream_json',
+						provider_type: 'anthropic',
+						installed: false
+					},
+					{
+						runtime_id: 'gemini',
+						display_name: 'Gemini CLI',
+						binary_name: 'gemini',
+						protocol: 'acp',
+						provider_type: 'google',
+						installed: false
+					},
+					{ runtime_id: 'bad', display_name: 'Missing installed', binary_name: 'bad' },
+					'junk'
+				]
+			}
+		});
+		const out = await r.readCliRuntimes('org-1');
+		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/cli-runtimes`);
+		expect(out).toEqual({
+			officeId: 'off-hq',
+			runtimes: [
+				{
+					runtimeId: 'claude',
+					displayName: 'Claude Code',
+					binaryName: 'claude',
+					protocol: 'stream_json',
+					providerType: 'anthropic',
+					installed: true,
+					binaryPath: '/usr/local/bin/claude'
+				},
+				{
+					runtimeId: 'gemini',
+					displayName: 'Gemini CLI',
+					binaryName: 'gemini',
+					protocol: 'acp',
+					providerType: 'google',
+					installed: false
+				}
+			]
+		});
+		expect(out.runtimes[1]).not.toHaveProperty('binaryPath');
+	});
+
+	it('encodes optional office_id and installed query params and forwards AbortSignal for CLI runtimes', async () => {
+		const ctrl = new AbortController();
+		const r = readers({ result: { office_id: 'off-2', runtimes: [] } });
+		await r.readCliRuntimes('org-1', {
+			officeId: 'off-2',
+			installed: true,
+			signal: ctrl.signal
+		});
+		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/cli-runtimes?office_id=off-2&installed=true`);
+		expect(r.read.mock.calls[0][1]).toBe(ctrl.signal);
+
+		await r.readCliRuntimes('org-1', { officeId: '   ', installed: false });
+		expect(r.read.mock.calls[1][0]).toBe(`${ORG}/cli-runtimes?installed=false`);
+
+		await expect(
+			readers({ error: { code: 'not_found', message: 'Unknown office.' } }, 404).readCliRuntimes(
+				'org-1',
+				{ officeId: 'off-foreign' }
+			)
+		).rejects.toMatchObject({ source: 'api', code: 'not_found' });
 	});
 });

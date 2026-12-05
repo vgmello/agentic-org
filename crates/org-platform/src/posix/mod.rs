@@ -53,15 +53,18 @@ pub use directory::{
     status_of_number, Entries,
 };
 pub use process::{
-    effective_gid, effective_uid, exit_immediately, kill, kill_group, open_max, page_size,
-    process_exists, process_group, real_gid, real_uid, reap, resource_limit, session_id,
-    set_resource_limit, set_umask, wait_pid, Limit, Resource,
+    effective_gid, effective_uid, exit_immediately, force_kill_group, kill, kill_group, open_max,
+    page_size, process_exists, process_group, real_gid, real_uid, reap, resource_limit, session_id,
+    set_resource_limit, set_umask, terminate_group, wait_pid, Limit, Resource,
 };
 pub use signal::{
     block_signals, default_disposition, ignore_signal, is_ignored, pending_signals,
     request_stop_on, set_signal_mask, stop_on_signal, stop_requested, wait_for_signal, SignalSet,
 };
-pub use terminal::{local_time, set_terminal_attributes, terminal_attributes};
+pub use terminal::{
+    disable_terminal_echo, local_time, open_pseudo_terminal, set_terminal_attributes,
+    terminal_attributes, with_controlling_terminal,
+};
 
 /// Wait up to `tick` (at least a millisecond) for bytes, end of stream or a socket error
 /// on a descriptor owned by the caller. A number that is not open is `EBADF`; an

@@ -57,7 +57,7 @@ const LOGIN_HOOKS: auth::LoginHooks = auth::LoginHooks { briefing };
 
 /// The bound `agent-os context` briefing (with `catalogue` inside it), for `agent-os login`.
 fn briefing(transport: &mut dyn OfficeTransport) -> Result<Value, Refusal> {
-    session::bound_briefing(transport, &runtime_table().catalogue())
+    session::bound_briefing(transport, runtime_table())
 }
 
 /// `args` with a leading shorthand replaced by the command it stands for; anything else as it is.

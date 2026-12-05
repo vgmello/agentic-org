@@ -73,11 +73,16 @@ impl SessionManager {
         self.external.cached(employee_id).flatten()
     }
 
+    /// Whether `employee_id` holds an active (unrevoked, unexpired) external lease at `at_ms`.
+    pub(crate) fn has_active_external_lease_at(&self, employee_id: &str, at_ms: u64) -> bool {
+        self.external_lease(employee_id)
+            .is_some_and(|lease| lease.is_active(at_ms))
+    }
+
     /// Whether `employee_id` holds an active (unrevoked, unexpired) external lease: while it
     /// does, autonomous wakes stay queued and no managed session starts (`TASK-137`).
     pub fn has_active_external_lease(&self, employee_id: &str) -> bool {
-        self.external_lease(employee_id)
-            .is_some_and(|lease| lease.is_active(now_ms()))
+        self.has_active_external_lease_at(employee_id, now_ms())
     }
 
     /// The lease session `token` belongs to, when it is `employee_id`'s live external fast

@@ -5,21 +5,46 @@ use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use org_pki::wrap::WrapError;
+use org_proto::sessions::EnrollmentState;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+mod agy_pty;
 mod enrollment;
 mod vault;
 
-pub use enrollment::{
-    CliEnrollmentDriver, EnrollmentDriver, EnrollmentManager, EnrollmentOutcome, EnrollmentPrompt,
-};
+pub use agy_pty::AGY_OAUTH_TOKEN_REL;
+pub use enrollment::{CliEnrollmentDriver, EnrollmentDriver, EnrollmentManager};
 pub use vault::CredentialVault;
+
+/// Initial prompt returned by an [`EnrollmentDriver`] when a login starts.
+#[derive(Debug, Clone)]
+pub struct EnrollmentPrompt {
+    pub state: EnrollmentState,
+    pub auth_url: Option<String>,
+    pub device_code: Option<String>,
+    pub message: Option<String>,
+}
+
+/// Completion outcome returned by an [`EnrollmentDriver`] after submitting a code or polling.
+#[derive(Clone)]
+pub enum EnrollmentOutcome {
+    Pending {
+        state: EnrollmentState,
+        message: Option<String>,
+    },
+    Completed {
+        secret: Zeroizing<Vec<u8>>,
+        expires_at: Option<String>,
+        account_hint: Option<String>,
+    },
+    Failed(String),
+}
 
 /// Default enrollment timeout: 15 minutes (`ADR-0032` / `ENROLL-4`).
 pub const DEFAULT_ENROLLMENT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-const MAX_CODE_BYTES: usize = 1024;
+const MAX_CODE_BYTES: usize = 4096;
 const CREDENTIAL_VERSION: u32 = 1;
 
 /// Errors returned by the credential vault and enrollment manager.
@@ -99,9 +124,9 @@ pub fn redact_secrets(text: &str, active_secrets: &[&str]) -> String {
 pub fn validate_pasted_code(code: &str) -> Result<&str, EnrollmentVaultError> {
     let trimmed = code.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_CODE_BYTES {
-        return Err(EnrollmentVaultError::InvalidInput(
-            "enrollment code must be 1..=1024 ASCII bytes".to_owned(),
-        ));
+        return Err(EnrollmentVaultError::InvalidInput(format!(
+            "enrollment code must be 1..={MAX_CODE_BYTES} ASCII bytes"
+        )));
     }
     if !trimmed
         .bytes()

@@ -283,7 +283,10 @@ fn offboard_during_a_failover_relaunch_leaves_no_live_session_and_no_recovery_wa
                 crate::pump::FailoverRequest {
                     employee_id: agent,
                     failed_run_id: "run-failed".into(),
+                    failed_runtime_id: "claude".into(),
+                    failed_runtime_session_id: None,
                     failed_connection_id: "conn-failed".into(),
+                    failed_auth_mode: None,
                     objective: "keep-this-turn".into(),
                     attachment_ids: Vec::new(),
                     workspace: None,

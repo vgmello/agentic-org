@@ -1433,3 +1433,73 @@ fn msg_inbox_and_read_surface_sender_kind_and_audience_and_omit_unknown_variants
         );
     }
 }
+
+#[test]
+fn msg_send_surfaces_mentions_outside_conversation_only_when_non_empty() {
+    struct OutsideMentionMock {
+        outside: Vec<&'static str>,
+    }
+    impl OfficeTransport for OutsideMentionMock {
+        fn call_method(
+            &mut self,
+            method: &str,
+            _params: Value,
+        ) -> Result<Value, org_command::Refusal> {
+            assert_eq!(method, "chat.send");
+            Ok(json!({
+                "id": M0,
+                "conversation_id": M2,
+                "thread_id": M0,
+                "local_seq": 1,
+                "origin_seq": 1,
+                "mentions": [],
+                "mentions_outside_conversation": self.outside,
+                "unmatched_mentions": []
+            }))
+        }
+    }
+
+    let mut with_outside = TransportOffice(OutsideMentionMock {
+        outside: vec!["ui-eng", "ui-eng2"],
+    });
+    let out = crate::execute_with_office(
+        "agent-os",
+        &[
+            "msg".into(),
+            "send".into(),
+            "--to".into(),
+            "owner".into(),
+            "--body".into(),
+            "Synced with @ui-eng and @ui-eng2".into(),
+        ],
+        &mut with_outside,
+    );
+    assert_eq!(out.exit_code, 0, "{}", out.stdout);
+    let env: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(
+        env["data"]["mentions_outside_conversation"],
+        json!(["ui-eng", "ui-eng2"])
+    );
+    assert_eq!(env["data"]["unmatched_mentions"], json!([]));
+
+    let mut empty_outside = TransportOffice(OutsideMentionMock { outside: vec![] });
+    let out_empty = crate::execute_with_office(
+        "agent-os",
+        &[
+            "msg".into(),
+            "send".into(),
+            "--to".into(),
+            "owner".into(),
+            "--body".into(),
+            "Plain DM".into(),
+        ],
+        &mut empty_outside,
+    );
+    assert_eq!(out_empty.exit_code, 0, "{}", out_empty.stdout);
+    let env_empty: Value = serde_json::from_str(&out_empty.stdout).unwrap();
+    assert!(env_empty["data"]
+        .as_object()
+        .unwrap()
+        .get("mentions_outside_conversation")
+        .is_none());
+}

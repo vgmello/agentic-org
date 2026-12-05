@@ -977,6 +977,7 @@ fn turn_end_drain_reuses_warm_handle_across_two_queued_wakes_with_same_override(
         tx,
         thread: None,
         connection_id: Some(agent.connection.clone()),
+        auth_mode: None,
         route_digest: admitted.route_digest_suffix.clone(),
         oauth_expires_at_ms: None,
         workspace: None,

@@ -270,8 +270,20 @@ impl PendingWakeQueueRecord {
         self.items.iter().any(|i| i.sender_is_person)
     }
 
-    pub fn set_hold(&mut self, reason: WakeHoldReason, now_ms: u64, retry_after_ms: Option<u64>) {
-        if self.hold_reason != Some(reason) {
+    /// Updates the queue hold state. Returns `true` if `hold_reason` or `retry_after_ms`
+    /// changed and the record must be persisted, or `false` when the hold is unchanged so
+    /// callers can skip redundant rewrites and fsyncs.
+    pub fn set_hold(
+        &mut self,
+        reason: WakeHoldReason,
+        now_ms: u64,
+        retry_after_ms: Option<u64>,
+    ) -> bool {
+        let reason_changed = self.hold_reason != Some(reason);
+        if !reason_changed && self.retry_after_ms == retry_after_ms {
+            return false;
+        }
+        if reason_changed {
             self.held_since_ms = Some(now_ms);
             org_observability::emit(
                 org_observability::Event::WakeHoldBegin,
@@ -283,6 +295,7 @@ impl PendingWakeQueueRecord {
         self.hold_reason = Some(reason);
         self.retry_after_ms = retry_after_ms;
         self.updated_at = rfc3339_now();
+        true
     }
 
     /// Ends the hold, if any; the caller saves the record.

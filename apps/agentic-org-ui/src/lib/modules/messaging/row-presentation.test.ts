@@ -67,6 +67,20 @@ describe('MEM-2 cold row presentation', () => {
 		expect(output).not.toContain('data-testid="message-menu"');
 		expect(output).not.toContain('role="toolbar"');
 	});
+	it('shows "replied to a thread" only for also_in_channel rows outside a thread', () => {
+		expect(
+			html({ message: { ...message, thread_root_id: 'parent', also_in_channel: true } })
+		).toContain('replied to a thread');
+		expect(
+			html({
+				message: { ...message, thread_root_id: 'parent', also_in_channel: true },
+				inThread: true
+			})
+		).not.toContain('replied to a thread');
+		expect(html({ message: { ...message, thread_root_id: 'parent' } })).not.toContain(
+			'replied to a thread'
+		);
+	});
 	const metadata: [string, Partial<typeof base>, string][] = [
 		['kind', { message: { ...message, kind: 'announcement' } }, 'Announcement'],
 		['bridge', { message: { ...message, bridge: 'slack' } }, 'data-testid="bridge-badge"'],

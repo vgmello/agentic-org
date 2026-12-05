@@ -6,8 +6,8 @@ use org_proto::msg::{
     is_urgent, json_string_len, HeaderPage, Message, MessageHeader, MessageLifecycleState,
     MessagePriority, MessageReceivedData, MsgInboxParams, MsgReadParams, MsgReadResult,
     MsgSendParams, MsgWaitParams, MsgWaitResult, SendResult, DEFAULT_PAGE_LIMIT,
-    KIND_DELIVERY_FAILED, KIND_REQUEST, MAX_BODY_BYTES, MAX_ID_BYTES, MAX_META_BYTES,
-    MAX_PAGE_LIMIT, MAX_SUBJECT_BYTES, MAX_WAIT_MS,
+    KIND_DELIVERY_FAILED, KIND_DISK_ALERT, KIND_REQUEST, MAX_BODY_BYTES, MAX_ID_BYTES,
+    MAX_META_BYTES, MAX_PAGE_LIMIT, MAX_SUBJECT_BYTES, MAX_WAIT_MS,
 };
 use org_proto::{ulid_time_ms, uuid_v7_time_ms, MemberKind};
 
@@ -33,7 +33,10 @@ impl Mailbox {
         }
         size(&params.kind, MAX_ID_BYTES)?;
         if params.kind.is_empty()
-            || matches!(params.kind.as_str(), KIND_REQUEST | KIND_DELIVERY_FAILED)
+            || matches!(
+                params.kind.as_str(),
+                KIND_REQUEST | KIND_DELIVERY_FAILED | KIND_DISK_ALERT
+            )
         {
             return Err(MailboxError::InvalidRequest);
         }

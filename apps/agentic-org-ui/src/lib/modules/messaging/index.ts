@@ -43,20 +43,21 @@ export {
 	type Sidebar
 } from './model';
 export type { ChatSnapshotOptions } from './api';
-export type {
-	AskOption,
-	AskQuestion,
-	ChatCall,
-	ChatCallStatus,
-	ChatMessage,
-	ChatSnapshot,
-	ChatState,
-	ComposerSendOptions,
-	Conversation,
-	LinkedChatThread,
-	MuteMode,
-	QuestionAnswer,
-	Reaction
+export {
+	CHAT_LIMITS,
+	type AskOption,
+	type AskQuestion,
+	type ChatCall,
+	type ChatCallStatus,
+	type ChatMessage,
+	type ChatSnapshot,
+	type ChatState,
+	type ComposerSendOptions,
+	type Conversation,
+	type LinkedChatThread,
+	type MuteMode,
+	type QuestionAnswer,
+	type Reaction
 } from './types';
 export { provideDraftStore, useDraftStore, useOptionalDraftStore } from './drafts/context';
 
@@ -75,3 +76,15 @@ export {
 	type DecodedChatConversation,
 	type DecodedChatMessage
 } from './http-wire';
+export {
+	clearClosedDms,
+	closeDmLocal,
+	conversationWatermark,
+	readClosedDms,
+	reconcileClosedDms,
+	reopenDmLocal,
+	shouldAutoReopenClosedDm,
+	type ClosedDmEntry,
+	type ClosedDmMap,
+	type ClosedDmWatermark
+} from './closed-dms';

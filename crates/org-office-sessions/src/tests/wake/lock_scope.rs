@@ -65,6 +65,7 @@ pub(super) fn stub_live_handle(
         tx,
         thread: None,
         connection_id: connection_id.map(str::to_owned),
+        auth_mode: None,
         route_digest: String::new(),
         oauth_expires_at_ms: None,
         workspace: None,

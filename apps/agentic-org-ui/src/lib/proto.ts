@@ -173,6 +173,7 @@ export interface OrgChangedNotice {
  */
 export type OrgFeedNotice =
 	| ({ kind: 'changed' } & OrgChangedNotice)
+	| { kind: 'resync'; organization_id: string }
 	| { kind: 'live'; organization_id: string; live: boolean };
 
 /** A team. Teams own teams (a tree). Optional lead: a member of the team. */
@@ -374,3 +375,4 @@ export function toAppError(e: unknown): AppError {
 }
 
 export * from './proto-work';
+export * from './proto-work-calls';

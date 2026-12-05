@@ -3,8 +3,8 @@
 use org_agent_runtime::transcript::TranscriptParser;
 use org_agent_runtime::{
     AgentRuntime, Capabilities, CostBasis, ImageInputMode, LaunchContext, LaunchPlan,
-    MidTurnDelivery, PlanError, Probe, ProbeContext, ProbeOutput, ProbeResult, ProbeRun,
-    RuntimeHostProfile, RuntimeId, Session, SessionSpec, UsageScope, VersionRange,
+    MidTurnDelivery, NativeResumeScope, PlanError, Probe, ProbeContext, ProbeOutput, ProbeResult,
+    ProbeRun, RuntimeHostProfile, RuntimeId, Session, SessionSpec, UsageScope, VersionRange,
 };
 
 use crate::plan::{build_headless_plan, build_take_over_plan};
@@ -100,32 +100,31 @@ pub static AGY_PROFILE: AcpProfile = AcpProfile {
     writable_dir_flag: Some("--add-dir"),
     system_prompt: SystemPromptDelivery::MetaAntigravityAppend,
     resume_method: "session/resume",
+    native_resume_scope: NativeResumeScope::SameConnectionOnly,
     modes: STANDARD_ACP_MODES,
     take_over: TakeOverStrategy::AgyConversation,
     env_add: &[
-        ("AGY_DISABLE_AUTOUPDATE", "1"),
+        ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
         ("AGY_SUBPROCESS_ENV_SCRUB", "1"),
     ],
-    probe_env_add: &[("AGY_DISABLE_AUTOUPDATE", "1")],
+    probe_env_add: &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")],
     config_dir_env: "AGY_CONFIG_DIR",
     config_dir_mapping: ConfigDirMapping::Direct,
     auth_env_names: &[
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "ANTIGRAVITY_API_KEY",
-        "AGY_AUTH_TOKEN",
         "GOOGLE_GEMINI_BASE_URL",
     ],
     secret_env_names: &[
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "ANTIGRAVITY_API_KEY",
-        "AGY_AUTH_TOKEN",
         "GOOGLE_APPLICATION_CREDENTIALS",
         "AGY_SESSION_TOKEN",
     ],
     endpoint_env_var: Some("GOOGLE_GEMINI_BASE_URL"),
-    subscription_auth_env_var: "AGY_AUTH_TOKEN",
+    subscription_auth_env_var: None,
     api_key_auth_env_var: "GEMINI_API_KEY",
     host_profile: RuntimeHostProfile {
         host_config_subdir: Some(".gemini"),
@@ -141,6 +140,7 @@ pub static AGY_PROFILE: AcpProfile = AcpProfile {
         outer_sandbox_required_config_files: &["antigravity-cli/antigravity-oauth-token"],
         outer_sandbox_isolated_state_rel: Some("gemini"),
         outer_sandbox_persist_subdirs: &["antigravity-cli/brain", "antigravity-cli/conversations"],
+        vault_config_credential_rel: Some("antigravity-cli/antigravity-oauth-token"),
     },
     auth_probe: AuthProbeStrategy::OneShot {
         args: &["models"],
@@ -171,6 +171,7 @@ pub static GEMINI_PROFILE: AcpProfile = AcpProfile {
         env_var: "GEMINI_SYSTEM_MD",
     },
     resume_method: "session/load",
+    native_resume_scope: NativeResumeScope::SameHarnessApiKey,
     modes: GEMINI_ACP_MODES,
     take_over: TakeOverStrategy::Unsupported,
     env_add: &[("GEMINI_TELEMETRY_ENABLED", "false"), ("NO_COLOR", "1")],
@@ -190,7 +191,7 @@ pub static GEMINI_PROFILE: AcpProfile = AcpProfile {
         "GOOGLE_APPLICATION_CREDENTIALS",
     ],
     endpoint_env_var: Some("GOOGLE_GEMINI_BASE_URL"),
-    subscription_auth_env_var: "GEMINI_OAUTH_TOKEN",
+    subscription_auth_env_var: Some("GEMINI_OAUTH_TOKEN"),
     api_key_auth_env_var: "GEMINI_API_KEY",
     host_profile: RuntimeHostProfile {
         host_config_subdir: None,
@@ -206,6 +207,7 @@ pub static GEMINI_PROFILE: AcpProfile = AcpProfile {
         outer_sandbox_required_config_files: &[],
         outer_sandbox_isolated_state_rel: None,
         outer_sandbox_persist_subdirs: &[],
+        vault_config_credential_rel: None,
     },
     auth_probe: AuthProbeStrategy::AcpInitialize {
         method: "gemini-acp",
@@ -230,6 +232,7 @@ pub static KIMI_PROFILE: AcpProfile = AcpProfile {
     writable_dir_flag: None,
     system_prompt: SystemPromptDelivery::FirstTurnPromptBlock,
     resume_method: "session/load",
+    native_resume_scope: NativeResumeScope::SameHarnessApiKey,
     modes: STANDARD_ACP_MODES,
     take_over: TakeOverStrategy::Unsupported,
     env_add: &[("NO_COLOR", "1")],
@@ -249,7 +252,7 @@ pub static KIMI_PROFILE: AcpProfile = AcpProfile {
         "KIMI_SESSION_TOKEN",
     ],
     endpoint_env_var: Some("KIMI_BASE_URL"),
-    subscription_auth_env_var: "KIMI_OAUTH_TOKEN",
+    subscription_auth_env_var: Some("KIMI_OAUTH_TOKEN"),
     api_key_auth_env_var: "KIMI_API_KEY",
     host_profile: RuntimeHostProfile {
         host_config_subdir: None,
@@ -265,6 +268,7 @@ pub static KIMI_PROFILE: AcpProfile = AcpProfile {
         outer_sandbox_required_config_files: &[],
         outer_sandbox_isolated_state_rel: None,
         outer_sandbox_persist_subdirs: &[],
+        vault_config_credential_rel: None,
     },
     auth_probe: AuthProbeStrategy::AcpInitialize { method: "kimi-acp" },
     tested_versions: ("0.1.0", "99.0.0"),
@@ -287,6 +291,7 @@ pub static PI_PROFILE: AcpProfile = AcpProfile {
     writable_dir_flag: None,
     system_prompt: SystemPromptDelivery::FirstTurnPromptBlock,
     resume_method: "session/load",
+    native_resume_scope: NativeResumeScope::SameHarnessApiKey,
     modes: STANDARD_ACP_MODES,
     take_over: TakeOverStrategy::Unsupported,
     env_add: &[("NO_COLOR", "1")],
@@ -299,7 +304,7 @@ pub static PI_PROFILE: AcpProfile = AcpProfile {
     auth_env_names: &["PI_API_KEY", "PI_OAUTH_TOKEN", "PI_BASE_URL"],
     secret_env_names: &["PI_API_KEY", "PI_OAUTH_TOKEN", "PI_SESSION_TOKEN"],
     endpoint_env_var: Some("PI_BASE_URL"),
-    subscription_auth_env_var: "PI_OAUTH_TOKEN",
+    subscription_auth_env_var: Some("PI_OAUTH_TOKEN"),
     api_key_auth_env_var: "PI_API_KEY",
     host_profile: RuntimeHostProfile {
         host_config_subdir: None,
@@ -315,6 +320,7 @@ pub static PI_PROFILE: AcpProfile = AcpProfile {
         outer_sandbox_required_config_files: &[],
         outer_sandbox_isolated_state_rel: None,
         outer_sandbox_persist_subdirs: &[],
+        vault_config_credential_rel: None,
     },
     auth_probe: AuthProbeStrategy::AcpInitialize { method: "pi-acp" },
     tested_versions: ("0.1.0", "99.0.0"),
@@ -338,6 +344,7 @@ fn profile_capabilities(profile: &'static AcpProfile) -> Capabilities {
         unsolicited_turns: false,
         session_id_known_up_front: false,
         resume_ignores_cwd: false,
+        native_resume_scope: profile.native_resume_scope,
         resume_applies_instructions: true,
         reads_workspace_instruction_files: false,
         tools_detach_from_group: true,
@@ -451,11 +458,11 @@ macro_rules! define_acp_runtime {
             }
 
             fn auth_env_var(&self, subscription_cli: bool, _secret: &str) -> Option<&'static str> {
-                Some(if subscription_cli {
+                if subscription_cli {
                     $profile_static.subscription_auth_env_var
                 } else {
-                    $profile_static.api_key_auth_env_var
-                })
+                    Some($profile_static.api_key_auth_env_var)
+                }
             }
 
             fn transcript_parser(&self) -> Option<&dyn TranscriptParser> {

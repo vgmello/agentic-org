@@ -164,6 +164,8 @@ pub fn is_plain_chat_kind(kind: &str) -> bool {
 ///
 /// Every other kind is a custom tag the server stores and passes on unread.
 pub const KIND_DELIVERY_FAILED: &str = "delivery_failed";
+/// A host disk-pressure alert sent to the lead when disk usage crosses the alert threshold (`TASK-333.86`).
+pub const KIND_DISK_ALERT: &str = "disk_alert";
 /// The sender of messages the server itself sends (`delivery_failed` notices), in place of a
 /// member id or handle. Reserved: no client may bind as, send to or address `office`.
 pub const OFFICE_SENDER: &str = "office";

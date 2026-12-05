@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isAfter, noteChanged, noteShown } from './live';
+import {
+	isAfter,
+	noteChanged,
+	noteResync,
+	noteShown,
+	resetLiveTracking,
+	shownPosition
+} from './live';
 import { liveState } from './live-state.svelte';
 
 const at = (epoch: number, seq: number) => ({ epoch, seq });
@@ -141,5 +148,84 @@ describe('LIVE when the screens are behind the office', () => {
 		const before = Date.now();
 		noteShown(id, at(1, 1));
 		expect(liveState.loadedAt[id].getTime()).toBeGreaterThanOrEqual(before);
+		expect(shownPosition(id)).toEqual(at(1, 1));
+	});
+
+	it('handles resync notices with single-flight coalescing and ignores unloaded organizations', async () => {
+		const unloaded = fresh();
+		const unloadedCalls = { count: 0 };
+		noteResync(unloaded, async () => {
+			unloadedCalls.count++;
+		});
+		await tick();
+		expect(unloadedCalls.count).toBe(0);
+
+		const id = fresh();
+		noteShown(id, at(1, 2));
+		let seq = 3;
+		const calls = { count: 0 };
+		const reload = async () => {
+			calls.count++;
+			const next = seq++;
+			await tick();
+			noteShown(id, at(1, next));
+		};
+		// Burst of resyncs before reload finishes coalesces into at most one follow-up pass.
+		noteResync(id, reload);
+		noteResync(id, reload);
+		noteResync(id, reload);
+		for (let i = 0; i < 6; i++) await tick();
+		expect(calls.count).toBe(2);
+
+		resetLiveTracking();
+		expect(shownPosition(id)).toBeUndefined();
+	});
+
+	it('isolates an in-flight reload from a subsequent session after resetLiveTracking', async () => {
+		const id = fresh();
+		noteShown(id, at(1, 1));
+		let resolveOld!: () => void;
+		const oldReloadCalls = { count: 0 };
+		const oldReload = () => {
+			oldReloadCalls.count++;
+			return new Promise<void>((resolve) => {
+				resolveOld = resolve;
+			});
+		};
+		noteChanged(notice(id, 1, 2), oldReload);
+		await tick();
+		expect(oldReloadCalls.count).toBe(1);
+
+		// Sign-out / account switch resets tracking while oldReload is still in flight.
+		resetLiveTracking();
+		noteShown(id, at(1, 1));
+		let resolveNew!: () => void;
+		const newReloadCalls = { count: 0 };
+		const newReload = () => {
+			newReloadCalls.count++;
+			return new Promise<void>((resolve) => {
+				resolveNew = resolve;
+			});
+		};
+		noteChanged(notice(id, 1, 2), newReload);
+		await tick();
+		expect(newReloadCalls.count).toBe(1);
+
+		// Settling oldReload must neither loop oldReload nor clear newReload's running lock.
+		resolveOld();
+		await tick();
+		expect(oldReloadCalls.count).toBe(1);
+		noteChanged(notice(id, 1, 3), newReload);
+		await tick();
+		expect(newReloadCalls.count).toBe(1); // still single-flight while newReload is active
+
+		noteShown(id, at(1, 2));
+		resolveNew();
+		await tick();
+		await tick();
+		expect(newReloadCalls.count).toBe(2); // catches up seq 3 once newReload finishes
+		noteShown(id, at(1, 3));
+		resolveNew();
+		await tick();
 	});
 });

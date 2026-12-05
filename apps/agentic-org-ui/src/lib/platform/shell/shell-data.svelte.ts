@@ -20,6 +20,7 @@ import {
 	type ShellRefreshResult
 } from '$lib/platform/workspace/shell-data-context';
 import { orgApi } from '$lib/modules/organization/api';
+import { noteShown } from '$lib/modules/organization/live';
 import { owner } from '$lib/modules/organization/model';
 import { needsYou } from '$lib/modules/work/saved';
 import { loadShellWorkItems } from '$lib/modules/workitems/shell-summary';
@@ -187,7 +188,10 @@ export class ShellData implements ShellDataContext {
 		]
 	): ShellRefreshResult {
 		const [orgRes, workRes, inboxRes, officesRes] = settled;
-		if (orgRes.status === 'fulfilled') this.snapshot = orgRes.value.snapshot;
+		if (orgRes.status === 'fulfilled') {
+			this.snapshot = orgRes.value.snapshot;
+			if (orgRes.value.snapshot.position) noteShown(id, orgRes.value.snapshot.position);
+		}
 		const workUpdated = workRes.status === 'fulfilled';
 		if (workUpdated) {
 			this.workItems = workRes.value;

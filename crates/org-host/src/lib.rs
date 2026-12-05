@@ -63,7 +63,7 @@ mod host_secrets;
 mod hostdb;
 pub mod human;
 pub mod ids;
-pub mod instance;
+pub use org_host_instance as instance;
 mod keys;
 pub mod local_domain;
 mod log_lane;

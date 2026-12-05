@@ -28,10 +28,19 @@ use serde_json::Value;
 
 use org_office::format_rfc3339_ms;
 
+mod airlock;
 mod discover;
 mod export;
 
-pub use export::{render_agent_conversation, ExportSnapshotCache, RenderedConversation};
+pub use airlock::{
+    build_airlock_seed_projection, is_airlock_excluded_text, merge_projection_delta,
+    AirlockDeltaMergeRequest, AirlockProjectionError, AirlockSeedRequest, AirlockSeedResult,
+    ValidatedAirlockDelta,
+};
+pub use export::{
+    export_context_projection, render_agent_conversation, sha256_hex, ExportSnapshotCache,
+    RenderedConversation,
+};
 
 use discover::{discover_sessions, read_bounded_utf8_with_limit, read_prefix_utf8};
 

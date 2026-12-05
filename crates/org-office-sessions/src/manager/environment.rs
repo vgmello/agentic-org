@@ -472,6 +472,7 @@ pub(super) fn office_env_names() -> Vec<EnvName> {
         "RUSTUP_HOME",
         "CARGO_HOME",
         "CARGO_TARGET_DIR",
+        "CARGO_INCREMENTAL",
         "CARGO_NET_OFFLINE",
         "CARGO_BUILD_JOBS",
         "RAYON_NUM_THREADS",

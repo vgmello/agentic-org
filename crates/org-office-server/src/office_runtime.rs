@@ -445,9 +445,23 @@ fn run_serve_loop(
         Arc::clone(&wake_stop),
         crate::git_calls::DEFAULT_WORKTREE_CLEANUP_INTERVAL,
     );
+    let build_cache_guard = Arc::new(crate::build_cache::BuildCacheGuard::new(
+        Arc::clone(office),
+        Arc::clone(session_manager),
+        Arc::clone(chat_svc),
+    ));
+    let build_cache_thread = crate::build_cache::spawn_build_cache_loop(
+        Arc::clone(&build_cache_guard),
+        Arc::clone(&wake_stop),
+        crate::build_cache::DEFAULT_BUILD_CACHE_SWEEP_INTERVAL,
+    );
     serve::run(listener, shared, stop);
     wake_stop.store(true, Ordering::SeqCst);
     git_svc.notify_cleanup_needed();
+    build_cache_guard.notify_stop();
+    if let Some(t) = build_cache_thread {
+        let _ = t.join();
+    }
     if let Some(t) = worktree_cleanup_thread {
         let _ = t.join();
     }

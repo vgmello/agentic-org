@@ -2,8 +2,10 @@ import { tick } from 'svelte';
 import { toast } from 'svelte-sonner';
 import { toAppError } from '$lib/proto';
 import {
+	conversationWatermark,
 	locate,
 	repliesTo,
+	shouldAutoReopenClosedDm,
 	titleOf,
 	type ChatCall,
 	type ChatContext,
@@ -12,8 +14,10 @@ import {
 	type ChatSnapshotOptions,
 	type ChatState,
 	type ChatView,
+	type ClosedDmMap,
 	type CommandEnv,
-	type Conversation
+	type Conversation,
+	type Sidebar
 } from '$lib/modules/messaging';
 import type { OrgSnapshot } from '$lib/proto';
 import type { ChatApi } from '../../api';
@@ -67,10 +71,21 @@ export function chatCommandEnv(
 	chatState: ChatState | undefined
 ): CommandEnv {
 	return {
-		projects: (snapshot.projects ?? []).map((p) => ({ id: p.id, name: p.name })),
+		projects: (snapshot.projects ?? [])
+			.filter((p) => !p.archived)
+			.map((p) => ({
+				id: p.id,
+				name: p.name,
+				ownerTeamId: snapshot.project_teams?.find((pt) => pt.project_id === p.id)?.team_id
+			})),
+		teams: snapshot.teams.map((t) => ({ id: t.id, name: t.name })),
 		members: ctx.members,
 		conversationTitle:
-			conversation && chatState ? titleOf(conversation, ctx, ctx.actor) : 'this conversation'
+			conversation && chatState ? titleOf(conversation, ctx, ctx.actor) : 'this conversation',
+		defaultProjectId:
+			conversation?.auto?.type === 'project' ? conversation.auto.project_id : undefined,
+		conversationId: conversation?.id,
+		conversationKind: conversation?.kind
 	};
 }
 
@@ -91,11 +106,13 @@ export function resolveChatPanelKind(
 	conversation: Conversation | undefined,
 	shownRoot: ChatMessage | undefined,
 	showMembers: boolean,
-	showPins: boolean
+	showPins: boolean,
+	showFiles = false
 ): ChatPanelKind | undefined {
 	if (!conversation) return undefined;
 	if (shownRoot) return 'thread';
 	if (showMembers) return 'members';
+	if (showFiles) return 'files';
 	return showPins ? 'pins' : undefined;
 }
 
@@ -206,6 +223,41 @@ export function findNewMarkerMessageId(
 ): string | undefined {
 	if (!readMarker || !shown) return undefined;
 	return shown.find((m) => m.from !== viewerId && m.created_at > readMarker)?.id;
+}
+
+/** Returns DM IDs currently hidden from the rail, excluding any auto-reopened by newer activity. */
+export function activeClosedDmIds(
+	closedDms: ClosedDmMap,
+	chatState: ChatState | undefined
+): Set<string> {
+	const out = new Set<string>();
+	const ids = Object.keys(closedDms);
+	if (!ids.length) return out;
+	const byId = new Map((chatState?.conversations ?? []).map((c) => [c.id, c]));
+	const messages = chatState?.messages ?? [];
+	for (const id of ids) {
+		const conv = byId.get(id);
+		if (!conv || !shouldAutoReopenClosedDm(closedDms[id], conversationWatermark(conv, messages))) {
+			out.add(id);
+		}
+	}
+	return out;
+}
+
+/** Picks the fallback view when the currently open DM is closed (prefers `#general`). */
+export function nextViewAfterCloseDm(
+	bar: Sidebar | undefined,
+	closedId: string,
+	closedIds: ReadonlySet<string>
+): ChatView {
+	const general = bar?.channels.find((r) => r.conversation.auto?.type === 'general');
+	if (general) return { type: 'conversation', id: general.conversation.id };
+	const firstChannel = bar?.channels[0];
+	if (firstChannel) return { type: 'conversation', id: firstChannel.conversation.id };
+	const nextDm = bar?.dms.find(
+		(r) => r.conversation.id !== closedId && !closedIds.has(r.conversation.id)
+	);
+	return nextDm ? { type: 'conversation', id: nextDm.conversation.id } : { type: 'mentions' };
 }
 
 export async function restoreTemporaryFocus(

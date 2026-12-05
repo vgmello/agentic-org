@@ -313,6 +313,8 @@ pub(crate) struct PumpContext {
     pub runtime: Arc<dyn org_agent_runtime::AgentRuntime>,
     pub supports_mid_turn: bool,
     pub connection_id: Option<String>,
+    pub auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
+    pub requested_resume_session_id: Option<String>,
     pub active_permit: Arc<Mutex<Option<(String, u64)>>>,
     pub workspace: Option<String>,
     pub task_ref: Option<String>,
@@ -326,6 +328,10 @@ pub(crate) struct PumpContext {
     pub stop_plan: org_agent_runtime::StopPlan,
     pub cleanup_paths: Vec<org_agent_runtime::CleanupPath>,
     pub binding_file: std::path::PathBuf,
+    pub materialized_credential_cleanup: Option<crate::host_auth::MaterializedCredentialCleanup>,
+    /// Zeroizing vault credential values extracted at launch so live replies, approvals, and
+    /// durable history always redact active provider tokens alongside session binding tokens.
+    pub vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     pub hooks: PumpHooks,
     /// The employee's explicit-stop epoch when this run was installed
     /// ([`crate::manager::SessionRegistry::stop_epoch`]), carried into every [`FailoverRequest`].
@@ -358,6 +364,18 @@ impl PumpContext {
     /// The partition this run serves, for a [`FailoverRequest`].
     pub(crate) fn partition_key(&self) -> Option<crate::partition::PartitionKey> {
         self.partition.as_ref().map(|p| p.key().clone())
+    }
+
+    /// Runs `f` with every active session binding token plus this run's vault secrets for
+    /// redaction (`ENROLL-3`).
+    pub(super) fn with_active_secrets<R>(&self, f: impl FnOnce(&[&str]) -> R) -> R {
+        let tokens = self.bindings.active_tokens();
+        let refs: Vec<&str> = tokens
+            .iter()
+            .map(String::as_str)
+            .chain(self.vault_redaction_secrets.iter().map(|s| s.as_str()))
+            .collect();
+        f(&refs)
     }
 }
 

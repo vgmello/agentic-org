@@ -366,7 +366,7 @@ fn run_org_feature<F: Feature>(
             if let Ok(rej) =
                 serde_json::from_slice::<crate::organization::features::OrgRejection>(&reply.bytes)
             {
-                return Ok(Err(ApiError::new(map_reject_code(rej.code), rej.message)));
+                return Ok(Err(crate::structure::wire::rejection_error(rej)));
             }
             Ok(Err(ApiError::new(
                 ErrorCode::InvalidRequest,
@@ -390,19 +390,5 @@ fn map_store_err(err: org_store::StoreError) -> ApiError {
             }
         }
         other => ApiError::new(ErrorCode::StorageError, other.to_string()),
-    }
-}
-
-fn map_reject_code(code: crate::organization::features::RejectCode) -> ErrorCode {
-    use crate::organization::features::RejectCode;
-    match code {
-        RejectCode::NotFound => ErrorCode::NotFound,
-        RejectCode::InvalidRequest => ErrorCode::InvalidRequest,
-        RejectCode::InvalidName => ErrorCode::InvalidName,
-        RejectCode::OwnerProtected => ErrorCode::OwnerProtected,
-        RejectCode::Cycle => ErrorCode::Cycle,
-        RejectCode::NotEmpty => ErrorCode::NotEmpty,
-        RejectCode::Conflict => ErrorCode::Conflict,
-        RejectCode::AlreadyExists => ErrorCode::AlreadyExists,
     }
 }

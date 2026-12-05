@@ -1,10 +1,10 @@
 <!--
   @component
-  Organization settings › Agent runtimes (prototype v6 P6): each model profile with its connections in the server's
-  fallback order (position, name, one readiness word with a shape) and the ready count. A
-  connection the profile names but the list lacks is shown flagged "Missing", never hidden. States: loading, error
-  with the structured code and Retry (`controller.reload()`), no profiles. It syncs on mount; the owner
-  of the controller disposes it. Left out: detected CLI runtimes (no route yet, TASK-418), verify state and estimates.
+  Organization settings › Agent runtimes (prototype v6 P6 + TASK-418): each model profile with its connections in
+  the server's fallback order (position, name, one readiness word with a shape) and the ready count, plus the
+  independent Detected CLI runtimes section probed on the office host. A connection the profile names but the list
+  lacks is shown flagged "Missing", never hidden. States: loading, error with the structured code and Retry, empty.
+  It syncs on mount; the owner of the controller disposes it. Left out: verify state and estimates.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -16,6 +16,7 @@
 	import { tone } from '$lib/components/pills';
 	import { cn } from '$lib/utils';
 	import type { AgentSetupController } from '../../agent-setup.svelte';
+	import DetectedCliRuntimesSection from './DetectedCliRuntimesSection.svelte';
 	import {
 		STATUS_WORD,
 		connectionStatus,
@@ -26,16 +27,27 @@
 	let { controller }: { controller: AgentSetupController } = $props();
 
 	// Loads on first show, and again if the organization changed since the controller last loaded.
-	onMount(() => controller.sync());
+	onMount(() => {
+		controller.sync();
+		controller.syncCliRuntimes();
+	});
 
 	/** Retry swaps the error for the loading rows, so focus moves to the heading first, never to the body. */
 	function retry() {
 		document.getElementById('agent-runtimes-heading')?.focus();
-		controller.reload();
+		void controller.reload();
+	}
+
+	/** Moves focus to the section heading before retrying so disabling Retry never drops focus to body. */
+	function retryCliRuntimes() {
+		document.getElementById('detected-cli-runtimes-heading')?.focus();
+		controller.reloadCliRuntimes();
 	}
 
 	const profiles = $derived(controller.profiles);
 	const state = $derived(controller.state);
+	const cliState = $derived(controller.cliRuntimesState);
+	const cliRuntimes = $derived(controller.cliRuntimes.runtimes);
 	const TONE: Record<ConnectionStatusKind, string> = {
 		ready: tone.ok,
 		auth_expired: tone.owner,
@@ -54,6 +66,7 @@
 	count={state.phase === 'ready' ? profiles.length : undefined}
 	countLabel={profiles.length === 1 ? 'model profile' : 'model profiles'}
 	description="A model profile lists provider connections in the order they are tried."
+	showSearch={false}
 />
 
 {#if state.phase === 'loading'}
@@ -149,3 +162,5 @@
 		{/each}
 	</ul>
 {/if}
+
+<DetectedCliRuntimesSection state={cliState} runtimes={cliRuntimes} onretry={retryCliRuntimes} />

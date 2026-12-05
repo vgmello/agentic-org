@@ -17,9 +17,9 @@ mod transcript;
 use org_agent_runtime::transcript::TranscriptParser;
 use org_agent_runtime::{
     AgentRuntime, Capabilities, CostBasis, ImageInputMode, LaunchContext, LaunchPlan,
-    MidTurnDelivery, PlanError, Probe, ProbeContext, ProbeOutput, ProbeResult, ProbeRun,
-    RuntimeHostProfile, RuntimeId, Session, SessionSpec, ToollessPromptAdapter, UsageScope,
-    VersionRange,
+    MidTurnDelivery, NativeResumeScope, PlanError, Probe, ProbeContext, ProbeOutput, ProbeResult,
+    ProbeRun, RuntimeHostProfile, RuntimeId, Session, SessionSpec, ToollessPromptAdapter,
+    UsageScope, VersionRange,
 };
 
 use crate::plan::{build_headless_plan, build_take_over_plan};
@@ -58,6 +58,7 @@ impl AgentRuntime for ClaudeRuntime {
             unsolicited_turns: true,
             session_id_known_up_front: true,
             resume_ignores_cwd: true,
+            native_resume_scope: NativeResumeScope::SameHarnessApiKey,
             resume_applies_instructions: false,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: true,
@@ -171,6 +172,7 @@ impl AgentRuntime for ClaudeRuntime {
             outer_sandbox_required_config_files: &[],
             outer_sandbox_isolated_state_rel: None,
             outer_sandbox_persist_subdirs: &[],
+            vault_config_credential_rel: None,
         }
     }
 

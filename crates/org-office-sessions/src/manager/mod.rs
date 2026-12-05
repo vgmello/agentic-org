@@ -78,7 +78,10 @@ mod views;
 mod warm;
 mod worktree_refresh;
 
+#[cfg(test)]
+pub(crate) use affinity::{decide_transition_migration, TransitionStrategy};
 pub use approvals::{ApprovalChangeHook, PendingToolApproval};
+pub use carryover::{AirlockDeltaDeliveryMode, MergedAirlockDeltaDelivery};
 pub(crate) use environment::task_process_context;
 #[cfg(test)]
 pub(crate) use environment::SessionEnvInput;
@@ -139,7 +142,7 @@ pub struct SessionManagerConfig {
     pub suspend_grace: Duration,
     pub mid_turn_limits: MidTurnLimits,
     pub runtimes: RuntimeRegistry,
-    pub enrollment_driver: Arc<dyn EnrollmentDriver>,
+    pub enrollment_driver: Option<Arc<dyn EnrollmentDriver>>,
     pub subscription_usage_collector: Arc<dyn SubscriptionUsageCollector>,
     pub hq_permits: Option<Arc<dyn crate::router::HqPermitCoordinator>>,
     /// The live `agent-os` command table builder for standing instructions; `with_runtimes` takes
@@ -174,7 +177,7 @@ impl SessionManagerConfig {
             suspend_grace: DEFAULT_SUSPEND_GRACE,
             mid_turn_limits: MidTurnLimits::default(),
             runtimes,
-            enrollment_driver: Arc::new(CliEnrollmentDriver),
+            enrollment_driver: None,
             subscription_usage_collector: Arc::new(ProviderSubscriptionUsageCollector::production()),
             hq_permits: None,
             command_catalogue: crate::instructions::installed_command_catalogue(),
@@ -202,6 +205,7 @@ pub(crate) struct LiveSessionHandle {
     pub tx: Sender<PumpCommand>,
     pub thread: Option<JoinHandle<()>>,
     pub connection_id: Option<String>,
+    pub auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
     pub route_digest: String,
     pub oauth_expires_at_ms: Option<u64>,
     pub workspace: Option<String>,
@@ -333,6 +337,7 @@ struct PlannedSessionLaunch {
     sandbox_plan: SandboxPlan,
     outer_sandbox: Option<org_platform::confinement::OuterSandboxConfig>,
     connection_id: Option<String>,
+    auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
     oauth_token_fp: Option<String>,
@@ -355,8 +360,12 @@ struct PlannedSessionLaunch {
     tmpdir: PathBuf,
     preset_cfg: PresetConfig,
     spec_hash: String,
+    effective_resume: Option<String>,
     fallback_notice: Option<String>,
+    auto_projection: Option<affinity::AutoProjectionRequest>,
     auth_env: Vec<(OsString, OsString)>,
+    materialized_credential: Option<crate::host_auth::MaterializedCredential>,
+    vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     ctx: LaunchContext,
     plan: org_agent_runtime::LaunchPlan,
     session: Box<dyn org_agent_runtime::Session>,
@@ -375,6 +384,8 @@ struct PreparedSessionLaunch {
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
     connection_id: Option<String>,
+    auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
+    requested_resume_session_id: Option<String>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
     oauth_token_fp: Option<String>,
@@ -396,6 +407,8 @@ struct PreparedSessionLaunch {
     attachments_root: PathBuf,
     tmpdir: PathBuf,
     binding_file: PathBuf,
+    materialized_credential_cleanup: Option<crate::host_auth::MaterializedCredentialCleanup>,
+    vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     preset_cfg: PresetConfig,
     spec_hash: String,
     objective: String,
@@ -516,12 +529,11 @@ impl SessionManager {
             .join("offices")
             .join(&info.office_id)
             .join("enroll-tmp");
-        let enrollment = EnrollmentManager::with_timeout(
-            vault,
-            enroll_tmp,
-            Arc::clone(&config.enrollment_driver),
-            config.enrollment_timeout,
-        );
+        let driver = config.enrollment_driver.clone().unwrap_or_else(|| {
+            Arc::new(CliEnrollmentDriver::with_runtimes(config.runtimes.clone()))
+        });
+        let enrollment =
+            EnrollmentManager::with_timeout(vault, enroll_tmp, driver, config.enrollment_timeout);
         let attachment_resolver = config.attachment_resolver.clone().unwrap_or_else(|| {
             Arc::new(
                 crate::turn_attachments_adapter::LocalOfficeAttachmentResolver::new(Arc::clone(

@@ -1,7 +1,9 @@
 //! Per-member capped exponential backoff for the background wake-retry loop (`TASK-333.3`).
 //!
 //! Admission and budget holds retry after 2 seconds, doubling to 5 minutes. A new wake
-//! or changed hold makes the member due immediately. Only hold transitions are logged.
+//! or changed hold makes the member due immediately. Members actively running a managed
+//! turn or holding an active external lease are skipped without disk/SQLite reads until
+//! the turn finishes or the lease releases/expires. Only hold transitions are logged.
 
 use std::collections::HashMap;
 
@@ -127,8 +129,10 @@ impl SessionManager {
         }
     }
 
-    /// [`Self::process_due_wakes`] for the retry loop: flushes usage for every member, but skips
-    /// members still inside their hold backoff. Returns the members whose wakes were attempted.
+    /// [`Self::process_due_wakes`] for the retry loop: flushes usage for every member, skips
+    /// members with an active managed turn or external lease (avoiding repeated disk/SQLite reads
+    /// while `Busy`), and skips members still inside their hold backoff. Returns the members whose
+    /// wakes were attempted.
     pub(crate) fn process_due_wakes_with_backoff(
         &self,
         backoff: &mut WakeBackoff,
@@ -147,6 +151,11 @@ impl SessionManager {
         let mut attempted = Vec::new();
         for emp_id in ids {
             let _ = flush_pending_usage(&self.office, &self.store, &emp_id);
+            if !backoff.members.contains_key(&emp_id)
+                && self.has_active_turn_or_lease_at(&emp_id, now)
+            {
+                continue;
+            }
             let mark = self.queue_mark(&emp_id);
             if (!full_scan && !mark.has_work && !backoff.members.contains_key(&emp_id))
                 || !backoff.due(&emp_id, now, &mark)

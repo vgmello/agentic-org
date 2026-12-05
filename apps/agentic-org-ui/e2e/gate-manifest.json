@@ -436,6 +436,7 @@
 				"src/lib/modules/messaging/**",
 				"e2e/fixtures/heroicons-*.json",
 				"e2e/chat-followups.ts",
+				"e2e/chat-header-helpers.ts",
 				"e2e/memory/**"
 			]
 		},
@@ -481,6 +482,7 @@
 				"access.spec.ts",
 				"agent-setup.spec.ts",
 				"agent-setup-pages.spec.ts",
+				"agent-setup-connections-edit.spec.ts",
 				"costs.spec.ts",
 				"insights.spec.ts",
 				"updates.spec.ts",
@@ -776,7 +778,7 @@
 			"src/lib/page-title.ts",
 			"src/lib/format.ts",
 			"src/lib/proto*.ts",
-			"src/lib/modules/organization/{actions,agent-actions,agent-lifecycle,agent-lifecycle-api,api,commands,http-api,live,live-state.svelte,load,mock,model,reducer,sample,session}.ts",
+			"src/lib/modules/organization/{actions,agent-actions,agent-lifecycle,agent-lifecycle-api,api,commands,feed-subscription,http-api,live,live-state.svelte,load,mock,model,reducer,sample,session}.ts",
 			"src/lib/platform/{feature-factory,unavailable-api}.ts",
 			"src/lib/platform/http/**",
 			"src/lib/platform/auth/**",

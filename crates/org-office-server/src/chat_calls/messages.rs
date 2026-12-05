@@ -87,6 +87,53 @@ impl ChatService {
         }
     }
 
+    /// Sends an urgent office-originated system alert (`SenderKind::Office`, `OFFICE_SENDER`) to
+    /// the organization lead (`effective_owner_member_id()`), surfacing in the lead's Inbox as a
+    /// non-replyable Problem and relaying cleanly from satellite worker hosts to HQ (`TASK-333.86`).
+    /// Returns `false` if deferred (e.g. satellite awaiting initial HQ snapshot) or storage fails.
+    pub(crate) fn send_system_alert_to_owner(
+        &self,
+        kind: &str,
+        subject: String,
+        body: String,
+    ) -> bool {
+        if self
+            .office
+            .sync_status()
+            .is_ok_and(|s| s.initial_snapshot_required)
+        {
+            return false;
+        }
+        let owner = self.office.effective_owner_member_id();
+        if owner.is_empty() {
+            return false;
+        }
+        match self.office.emit_office_notice(
+            &owner,
+            kind,
+            org_proto::msg::MessagePriority::Urgent,
+            subject,
+            body,
+        ) {
+            Ok(Ok(committed)) => {
+                if committed.inserted {
+                    self.mailbox.notify_member(&owner);
+                    if owner == self.owner_id {
+                        self.live.record_mailbox_change();
+                    }
+                    self.live
+                        .publish_live(Live::Received(Box::new(header_only_received(
+                            committed.stored.message.header,
+                        ))));
+                }
+                crate::federation::sync_native_message_relays(&self.office);
+                self.notify_sat_sync();
+                true
+            }
+            Ok(Err(_)) | Err(_) => false,
+        }
+    }
+
     pub(super) fn handle_chat_send(&self, member: &str, request: &Request) -> Response {
         let Ok(params) = request.params::<ChatSend>() else {
             return invalid_params(request.id, ChatSend::METHOD);

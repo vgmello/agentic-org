@@ -15,8 +15,8 @@ function chip(extra: Partial<AssemblyChip>): AssemblyChip {
 	};
 }
 
-function html(c: AssemblyChip) {
-	return render(AssemblyStageCell, { props: { stage: 'agents', chips: [c] } }).body;
+function html(c: AssemblyChip, stage: AssemblyChip['stage'] = 'agents') {
+	return render(AssemblyStageCell, { props: { stage, chips: [c] } }).body;
 }
 
 describe('AssemblyStageCell progress', () => {
@@ -41,5 +41,37 @@ describe('AssemblyStageCell progress', () => {
 
 	it('keeps a 0% checklist as a bar', () => {
 		expect(html(chip({ progressPct: 0 }))).toContain('aria-valuenow="0"');
+	});
+
+	it('renders filling progress card with live time and aria-haspopup on /work/ links', () => {
+		const body = html(
+			chip({
+				href: '/work/T-1',
+				progressPct: 60,
+				agentFirstName: 'Ada',
+				totalSeconds: 5400,
+				totalTimeLabel: '1.5h'
+			})
+		);
+		expect(body).toContain('data-progress="60"');
+		expect(body).toContain('data-active-card');
+		expect(body).toContain('aria-haspopup="dialog"');
+		expect(body).toContain('1.5h');
+	});
+
+	it('keeps queue and merged chips compact without active progress cards', () => {
+		const queueBody = html(
+			chip({ stage: 'queue', progressPct: 50, agentFirstName: 'Ada' }),
+			'queue'
+		);
+		expect(queueBody).not.toContain('role="progressbar"');
+		expect(queueBody).not.toContain('data-active-card');
+
+		const mergedBody = html(
+			chip({ stage: 'merged', href: '/work/T-1', progressPct: 100 }),
+			'merged'
+		);
+		expect(mergedBody).not.toContain('role="progressbar"');
+		expect(mergedBody).toContain('aria-haspopup="dialog"');
 	});
 });

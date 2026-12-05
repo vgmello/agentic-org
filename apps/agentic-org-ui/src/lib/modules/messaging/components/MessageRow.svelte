@@ -3,8 +3,7 @@
 	import type { MicroIconName } from '$lib/components/heroicons';
 	import Logo from '$lib/components/Logo.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
-	import { mimeBadgeLabel } from '$lib/components/attachments/model';
-	import FileText from '@lucide/svelte/icons/file-text';
+	import { hasMatchingAttachmentRef } from '$lib/components/attachments/ref-tokens';
 	import MessageSquareReply from '@lucide/svelte/icons/message-square-reply';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import { ModalTooltip } from '$lib/components/ui/tooltip';
@@ -30,6 +29,7 @@
 	import AskCard from '../features/answer-ask/AskCard.svelte';
 	import Avatar from './Avatar.svelte';
 	import MessageDeliveryNotice from './MessageDeliveryNotice.svelte';
+	import MessageFallbackAttachments from './MessageFallbackAttachments.svelte';
 	import Rich from './Rich.svelte';
 
 	/** One message in a conversation, a thread, a search result or a list (CHAT-14). */
@@ -43,6 +43,7 @@
 		active = false,
 		where,
 		inThread = false,
+		channels = [],
 		askDraftFor,
 		delivery,
 		onreact,
@@ -56,6 +57,7 @@
 		onhandback,
 		onwithdraw,
 		onopen,
+		onselectchannel,
 		onretry,
 		oncheck,
 		ondismiss
@@ -69,6 +71,7 @@
 		active?: boolean;
 		where?: string;
 		inThread?: boolean;
+		channels?: readonly { id: string; name?: string }[];
 		askDraftFor?: (askId: string) => DraftText;
 		/** A send in flight; `unknown`: the answer was lost, so the outcome is checked before any retry (chat-ux §6). */
 		delivery?: {
@@ -94,6 +97,7 @@
 		onhandback?: (m: ChatMessage, reason: string) => Promise<void> | void;
 		onwithdraw?: (m: ChatMessage, reason: string) => Promise<void> | void;
 		onopen?: (m: ChatMessage) => void;
+		onselectchannel?: (id: string) => void;
 		onretry?: (button: HTMLButtonElement) => void;
 		oncheck?: (button: HTMLButtonElement) => void;
 		ondismiss?: () => void;
@@ -112,10 +116,12 @@
 	let hovered = $state(false);
 	let focusWithin = $state(false);
 	let trigger = $state<HTMLButtonElement | null>(null);
+	let highlightedRef = $state<string | null>(null);
+	let gallery = $state<ReturnType<typeof AttachmentGallery> | undefined>();
 	const toolbar = $derived(hovered || focusWithin || active);
 	const from = $derived(ctx.members.find((m) => m.id === message.from));
 	const replies = $derived(inThread ? [] : rowData.replies);
-	const inlineReply = $derived(!inThread && !!(message.also_in_channel || message.thread_root_id));
+	const inlineReply = $derived(!inThread && !!message.also_in_channel);
 	const folded = $derived(rowData.folded);
 	// Product notices show as System, with no person's affordances and no replies (chat-ux §4.2).
 	const system = $derived(message.from === OFFICE);
@@ -124,6 +130,9 @@
 	const mode = $derived(from?.kind === 'agent' ? rowData.mode : 'none');
 	const mark = $derived(system ? undefined : kindIcon[message.kind]);
 	const card = $derived(message.kind === 'request' || message.kind === 'handoff');
+	const hasAttRefs = $derived(
+		!card && !delivery && hasMatchingAttachmentRef(message.body, message.attachment_meta)
+	);
 	const messageId = $derived(message.id);
 	const isRequest = $derived(message.kind === 'request');
 	const askDraft = $derived(isRequest ? askDraftFor?.(messageId) : undefined);
@@ -244,6 +253,13 @@
 					<Rich
 						body={expanded ? message.body : long.shown}
 						members={ctx.members}
+						{channels}
+						{onselectchannel}
+						attachments={!delivery ? message.attachment_meta : undefined}
+						activeAttachmentRef={highlightedRef}
+						onAttachmentRefHover={(ref) => (highlightedRef = ref)}
+						onOpenImageAttachment={(idx, opener) => gallery?.openImage(idx, opener)}
+						onDownloadFileAttachment={(att) => void gallery?.downloadFile(att)}
 					/>{#if long.hidden > 0}
 						<button
 							type="button"
@@ -256,31 +272,18 @@
 				</div>
 			{/if}{#if details}
 				{#if !card && !delivery && message.attachment_meta?.length}
-					<AttachmentGallery attachments={message.attachment_meta} />
+					<AttachmentGallery
+						bind:this={gallery}
+						attachments={message.attachment_meta}
+						showRefLabels={hasAttRefs}
+						activeRef={highlightedRef}
+						onRefHover={(ref) => (highlightedRef = ref)}
+					/>
 				{:else if !card && message.attachments?.length}
-					<ul class="mt-2 flex flex-wrap gap-2.5" aria-label="Attachments">
-						{#each message.attachments as a, i (message.attachment_meta?.[i]?.id ?? `${a}-${i}`)}<li
-								class="flex min-h-28 w-full max-w-[min(13.5rem,100%)] flex-col justify-between gap-3 rounded-xl border border-line bg-surface-raised p-3.5 text-fg-body sm:w-[min(13rem,100%)]"
-							>
-								<span
-									class="inline-flex size-11 shrink-0 items-center justify-center rounded-lg bg-surface-overlay text-fg-secondary ring-1 ring-inset ring-line-subtle"
-									aria-hidden="true"
-								>
-									<FileText class="size-6" />
-								</span>
-								<span class="flex min-w-0 flex-col gap-1.5">
-									<span
-										class="line-clamp-2 text-sm/5 font-semibold text-fg [overflow-wrap:anywhere]"
-										title={a}>{a}</span
-									>
-									<span
-										class="w-fit rounded bg-surface-overlay px-1.5 py-0.5 font-mono text-[11px]/4 font-medium text-fg-secondary"
-									>
-										{mimeBadgeLabel('', a)}
-									</span>
-								</span>
-							</li>{/each}
-					</ul>
+					<MessageFallbackAttachments
+						attachments={message.attachments}
+						meta={message.attachment_meta}
+					/>
 				{/if}
 
 				{#if hasReactions}
@@ -400,21 +403,13 @@
 								>
 							{/if}
 							<DropdownMenuSeparator />
-							<DropdownMenuItem
-								onSelect={() => {
-									if (trigger) onturn?.(message, 'bug', trigger);
-								}}>Turn into a bug…</DropdownMenuItem
-							>
-							<DropdownMenuItem
-								onSelect={() => {
-									if (trigger) onturn?.(message, 'request', trigger);
-								}}>Turn into a request…</DropdownMenuItem
-							>
-							<DropdownMenuItem
-								onSelect={() => {
-									if (trigger) onturn?.(message, 'task', trigger);
-								}}>Turn into a task…</DropdownMenuItem
-							>
+							{#each ['bug', 'request', 'task'] as const as into (into)}
+								<DropdownMenuItem
+									onSelect={() => {
+										if (trigger) onturn?.(message, into, trigger);
+									}}>Turn into a {into}…</DropdownMenuItem
+								>
+							{/each}
 							{#if onpin}<DropdownMenuSeparator /><DropdownMenuItem
 									disabled={!officeRunning}
 									onSelect={() => onpin(message)}

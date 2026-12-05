@@ -352,7 +352,7 @@ html[data-ui-theme='cozy'][data-cozy-contrast='high']
 	box-shadow: inset 0 0 0 1px var(--tone-accent-ink);
 }
 
-html[data-ui-theme='cozy'] .chat-frame .chat-conv-head input[type='search'] {
+html[data-ui-theme='cozy'] .chat-frame :is(.chat-conv-head, .chat-search-row) input[type='search'] {
 	background: var(--cozy-well);
 	outline-color: var(--field-border);
 }

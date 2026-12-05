@@ -227,6 +227,15 @@ pub(crate) fn failover_route_opts(
     if refreshed_same_conn {
         excluded.remove(&req.failed_connection_id);
     }
+    let failover_source =
+        (!req.failed_runtime_id.is_empty()).then(|| super::affinity::TransitionSource {
+            runtime_id: req.failed_runtime_id.clone(),
+            runtime_session_id: req.failed_runtime_session_id.clone(),
+            connection_id: (!req.failed_connection_id.is_empty())
+                .then(|| req.failed_connection_id.clone()),
+            auth_mode: req.failed_auth_mode,
+            reason: req.reason,
+        });
     LaunchRouteOpts {
         resume_runtime_session_id: None,
         force_fresh: false,
@@ -234,6 +243,7 @@ pub(crate) fn failover_route_opts(
         allow_sandbox_spec_change: false,
         task_ref: req.task_ref.as_deref(),
         is_failover_switch: !is_stale_recycle,
+        failover_source,
         oauth_refresh_attempted: req.oauth_refresh_attempted || refreshed_same_conn,
         excluded_connections: excluded,
         tried_connections: if is_stale_recycle {

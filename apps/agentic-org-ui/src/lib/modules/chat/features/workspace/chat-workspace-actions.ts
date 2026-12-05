@@ -1,19 +1,26 @@
 import { toast } from 'svelte-sonner';
 import {
+	closeDmLocal,
 	commandForm,
+	conversationWatermark,
 	nameOf,
 	parseSlash,
+	reopenDmLocal,
+	titleOf,
 	turnForm,
 	type ChatContext,
 	type ChatMessage,
 	type ChatState,
+	type ChatView,
+	type ClosedDmMap,
 	type ComposerSendOptions,
 	type CommandEnv,
 	type CommandForm,
 	type Conversation,
 	type MuteMode,
 	type QuestionAnswer,
-	type Reaction
+	type Reaction,
+	type Sidebar
 } from '$lib/modules/messaging';
 import { newId } from '$lib/modules/organization/commands';
 import { toAppError } from '$lib/proto';
@@ -23,6 +30,7 @@ import type { ChatAccepted, PendingMessage } from '../../types';
 import {
 	checkPendingMessageStatus,
 	deliverPendingMessage,
+	nextViewAfterCloseDm,
 	restoreTemporaryFocus
 } from './chat-workspace-helpers';
 
@@ -47,8 +55,14 @@ export interface ChatActionDeps {
 	pushPending: (item: PendingMessage) => PendingMessage;
 	removePending: (key: number) => void;
 	openCommandForm: (form: CommandForm | { error: string }) => boolean;
+	onOpenFiles?: () => boolean;
 	onTurnHeld: (messageId: string, opener: HTMLElement) => void;
 	onSelectConversation?: (id: string) => void;
+	getBar?: () => Sidebar | undefined;
+	getView?: () => ChatView;
+	onClosedDmsChanged?: (next: ClosedDmMap) => void;
+	onSelectView?: (view: ChatView) => void;
+	onFocusAfterDmToggle?: (conversationId: string, focusHeading: boolean) => void;
 }
 
 export function createChatMessageActions(deps: ChatActionDeps) {
@@ -126,6 +140,11 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 		if (slash) {
 			if (!slash.ok) {
 				toast.error(slash.message);
+				return false;
+			}
+			if (slash.name === 'files') {
+				if (deps.onOpenFiles) return deps.onOpenFiles();
+				toast.error('Files panel is unavailable in this view.');
 				return false;
 			}
 			return deps.openCommandForm(commandForm(slash, deps.getEnv()));
@@ -221,6 +240,52 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 		}
 	};
 
+	const reopenDm = (conversationId: string) => {
+		const next = reopenDmLocal(deps.getOrganizationId(), deps.getCtx().actor, conversationId);
+		deps.onClosedDmsChanged?.(next);
+	};
+
+	const closeDm = (conversationId: string) => {
+		const chatState = deps.getChatState?.();
+		const conv = chatState?.conversations.find((c) => c.id === conversationId);
+		if (!chatState || conv?.kind !== 'dm') return;
+		const orgId = deps.getOrganizationId();
+		const ctx = deps.getCtx();
+		const view = deps.getView?.();
+		const wasOpen = view?.type === 'conversation' && view.id === conversationId;
+		const next = closeDmLocal(
+			orgId,
+			ctx.actor,
+			conversationId,
+			conversationWatermark(conv, chatState.messages)
+		);
+		deps.onClosedDmsChanged?.(next);
+		if (wasOpen) {
+			const fallback = nextViewAfterCloseDm(
+				deps.getBar?.(),
+				conversationId,
+				new Set(Object.keys(next))
+			);
+			deps.onSelectView?.(fallback);
+			deps.onFocusAfterDmToggle?.(conversationId, true);
+		}
+		const dmLabel = titleOf(conv, ctx, ctx.actor);
+		toast.success(`Closed DM with ${dmLabel}`, {
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					reopenDm(conversationId);
+					if (wasOpen) {
+						deps.onSelectConversation?.(conversationId);
+						deps.onFocusAfterDmToggle?.(conversationId, true);
+					} else {
+						deps.onFocusAfterDmToggle?.(conversationId, false);
+					}
+				}
+			}
+		});
+	};
+
 	const openDm = async (memberId: string) => {
 		const viewer = deps.getCtx().actor;
 		const existing = deps
@@ -233,12 +298,16 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 					c.members.includes(memberId)
 			);
 		if (existing) {
+			reopenDm(existing.id);
 			deps.onSelectConversation?.(existing.id);
 			return;
 		}
 		if (!deps.getOfficeRunning()) return;
 		const accepted = await act({ method: 'dm.open', members: [memberId] });
-		if (accepted?.conversation_id) deps.onSelectConversation?.(accepted.conversation_id);
+		if (accepted?.conversation_id) {
+			reopenDm(accepted.conversation_id);
+			deps.onSelectConversation?.(accepted.conversation_id);
+		}
 	};
 
 	return {
@@ -257,7 +326,10 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 		withdraw,
 		removeMember,
 		archiveChannel,
-		openDm
+		closeDm,
+		reopenDm,
+		openDm,
+		selectConversation: (id: string) => deps.onSelectConversation?.(id)
 	};
 }
 
