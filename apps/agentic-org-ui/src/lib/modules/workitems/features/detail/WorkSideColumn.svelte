@@ -31,6 +31,7 @@
 	import type { AssignmentConflict, Choices, Priority, TaskDetail } from '../../types';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import TaskCostBlock from '../budgets/TaskCostBlock.svelte';
+	import TaskEffortTimeRows from './TaskEffortTimeRows.svelte';
 	import TaskLabels from './TaskLabels.svelte';
 	import TaskRunLine from './TaskRunLine.svelte';
 
@@ -237,12 +238,7 @@
 
 			<TaskLabels {organizationId} {task} editable={task.can.edit && !stale} {onchanged} />
 
-			{#if task.effort !== null}
-				<div class="flex items-baseline justify-between gap-3 py-2">
-					<dt class="text-xs/5 text-fg-muted">Effort</dt>
-					<dd class="text-fg-secondary tabular-nums">{task.effort} points</dd>
-				</div>
-			{/if}
+			<TaskEffortTimeRows {task} variant="side" />
 
 			{#if task.resolution}
 				<div class="flex items-baseline justify-between gap-3 py-2">

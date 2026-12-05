@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::instance::directory::{ControlFile, Directory};
-use crate::instance::{temp, Error};
+use crate::directory::{ControlFile, Directory};
+use crate::{temp, Error};
 
 use super::{decode, encode, Config, Instance, InstancePaths, CONFIG, MAX_BYTES, REGISTRY_CREATED};
 

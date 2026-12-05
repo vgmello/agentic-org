@@ -31,6 +31,7 @@ function rowToSummary(row: TaskRow): WorkItemSummary {
 		status: summaryStatus(row),
 		...(row.type === 'task' && row.status === 'cancelled' ? { resolution: 'cancelled' } : {}),
 		priority: row.priority,
+		...(row.effort !== null ? { effort: row.effort } : {}),
 		severity: row.severity ?? undefined,
 		project_id: row.project?.id,
 		assignee_id: row.assignee?.id,

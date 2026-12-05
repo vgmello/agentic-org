@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { shot } from './shot';
+import { openChatSearch, resolveMembersOpener } from './chat-header-helpers';
 import { visit } from './ready';
 import {
 	largeTextFlow,
@@ -340,7 +341,7 @@ for (const width of [320, 640, 960, 1280])
 				}
 				for (const mode of ['muted', 'digest']) {
 					await visit(page, '/chat?c=c-general');
-					await page.getByRole('button', { name: 'Members', exact: true }).click();
+					await (await resolveMembersOpener(page)).click();
 					const members = page.getByTestId('members-panel');
 					await members
 						.getByTestId('member-row')
@@ -764,11 +765,22 @@ test(
 	async ({ page }) => {
 		await openChat(page, 320, 2.5, '/chat?c=c-general');
 		await headerGeometry(page);
-		const search = page.getByRole('searchbox', { name: 'Search chat', exact: true });
-		await search.evaluate((e) => (e as HTMLElement).style.setProperty('width', '0px', 'important'));
+		const search = await openChatSearch(page);
+		await search.evaluate((e) => {
+			const el = e as HTMLElement;
+			el.style.setProperty('flex', '0 0 0px', 'important');
+			el.style.setProperty('min-width', '0px', 'important');
+			el.style.setProperty('width', '0px', 'important');
+		});
 		await expect(headerGeometry(page)).rejects.toThrow(/GreaterThanOrEqual/);
-		await search.evaluate((e) => (e as HTMLElement).style.removeProperty('width'));
+		await search.evaluate((e) => {
+			const el = e as HTMLElement;
+			el.style.removeProperty('flex');
+			el.style.removeProperty('min-width');
+			el.style.removeProperty('width');
+		});
 		await headerGeometry(page);
+		await page.getByTestId('chat-search-close').click();
 		const nav = await navigation(page);
 		await creationGeometry(nav);
 		for (const name of ['Add channel', 'New message']) {
@@ -863,9 +875,7 @@ test(
 		expect(geometry, JSON.stringify(geometry)).toMatchObject({ fits: true });
 		expect(geometry.headerScroll).toBeLessThanOrEqual(geometry.headerWidth + 1);
 		await expect(title).toHaveCSS('overflow-wrap', 'anywhere');
-		await page
-			.getByRole('searchbox', { name: 'Search chat', exact: true })
-			.fill('no-such-title-134');
+		await (await openChatSearch(page)).fill('no-such-title-134');
 		await expect(title).toHaveText('Search');
 		expect(new URL(page.url()).searchParams.get('c')).toBe(conversationId);
 		await expect(title).toHaveCSS('overflow-wrap', 'normal');
