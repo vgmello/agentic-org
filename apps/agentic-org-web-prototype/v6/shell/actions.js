@@ -854,6 +854,8 @@ function handleEscapeKeydown(e) {
   }
   if (e.target.closest?.(".search") && document.body.classList.contains("searching") && narrowSearch()) { e.preventDefault(); closeNarrowSearch(); return; }
   if (document.querySelector(".sheet")) closeSheet();
+  const dockedWork = document.querySelector("#work-panel.is-docked[open]");
+  if (dockedWork && !e.target.closest?.("#chat-dock")) { e.preventDefault(); closeWorkPanel(); return; }
   closeMenus(); endSearch(); document.body.classList.remove("drawer");
 }
 

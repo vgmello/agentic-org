@@ -1423,11 +1423,35 @@ function workDetail(w, parent, opts = {}) {
   </dialog>`;
 }
 
+const wantsWorkDockMode = () => document.body.classList.contains("has-chat-dock") && matchMedia("(min-width: 1080px)").matches;
+
 function showSidePanel(panel, animate = true) {
+  const docked = wantsWorkDockMode();
   panel.classList.toggle("is-opening", animate);
-  panel.showModal();
+  panel.classList.toggle("is-docked", docked);
+  if (panel.open) panel.close();
+  if (docked) panel.show();
+  else panel.showModal();
   panel.querySelector("[tabindex='-1']")?.focus({ preventScroll: true });
 }
+
+function syncWorkPanelMode() {
+  const panel = document.getElementById("work-panel");
+  if (!panel?.open) return;
+  const wantDock = wantsWorkDockMode();
+  const isModal = panel.matches(":modal");
+  panel.classList.toggle("is-docked", wantDock);
+  if (wantDock && isModal) {
+    panel.classList.remove("is-opening");
+    panel.close();
+    panel.show();
+  } else if (!wantDock && !isModal) {
+    panel.classList.remove("is-opening");
+    panel.close();
+    panel.showModal();
+  }
+}
+window.matchMedia?.("(min-width: 1080px)").addEventListener?.("change", syncWorkPanelMode);
 
 function closeWorkPanel() {
   location.hash = workItemHref();
@@ -1982,6 +2006,7 @@ export {
   selectWorkView,
   setWorkPanelExpanded,
   showSidePanel,
+  syncWorkPanelMode,
   teamWork,
   toggleWorkGroup,
   visibleWorkItems,

@@ -266,6 +266,7 @@ function render(focus = true) {
   if (sameWorkPage) content.scrollTop = snap.pageScroll;
   const results = main.querySelector("#work-results");
   if (sameWorkPage || key === S.lastRoute) restoreBoardInPlace(results, snap.workBoardPlace);
+  renderChatDock(r);
   restoreFocusAfterRender({ main, content, r0, r1, key, focus, workPanel, priorPanel: snap.priorPanel, sameWorkPage, toolbarFocus: snap.toolbarFocus, toolbarCaret: snap.toolbarCaret });
   if (focus && key !== S.lastRoute && !workPanel) restoreReturnedBoard(results);
   if (r0 !== "chat") S.lastNonChatRoute = key || "#/home";
@@ -274,7 +275,6 @@ function render(focus = true) {
   fitTextarea(document.getElementById("work-comment"));
   fitTextarea(document.getElementById("compose"));
   if (r0 === "chat") mountChat();
-  renderChatDock(r);
   applyShortcuts();
   syncTopbarUtils(r);
   syncAssemblySimulationTimer();
