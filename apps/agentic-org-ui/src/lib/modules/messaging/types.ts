@@ -71,6 +71,14 @@ export interface Conversation {
 	invite_requests?: string[];
 	members: string[];
 	archived?: boolean;
+	/** Server-reported membership flag when present (`false` for owner-inspected A2A DMs). */
+	is_member?: boolean;
+	/** Monotonic activity sequence when supplied by the server. */
+	last_seq?: number;
+	/** Latest message identifier when supplied by the conversation summary. */
+	last_message_id?: string;
+	/** Latest message timestamp (RFC 3339) when supplied by the conversation summary. */
+	last_message_at?: string;
 	/** Set on the channels the office keeps in sync with the organization. */
 	auto?: AutoChannel;
 	created_at: string;

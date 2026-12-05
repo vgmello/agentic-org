@@ -1,8 +1,17 @@
 <script lang="ts">
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Pin from '@lucide/svelte/icons/pin';
 	import Users from '@lucide/svelte/icons/users';
+	import X from '@lucide/svelte/icons/x';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
+	import { Button, buttonVariants } from '$lib/components/ui/button';
+	import {
+		DropdownMenu,
+		DropdownMenuContent,
+		DropdownMenuItem,
+		DropdownMenuTrigger
+	} from '$lib/components/ui/dropdown-menu';
+	import { ModalTooltip } from '$lib/components/ui/tooltip';
 	import type { Conversation } from '$lib/modules/messaging';
 	import { ChatAvatar } from '$lib/modules/messaging/ui';
 	import type { PresenceId } from '$lib/platform/workspace/presence';
@@ -29,7 +38,8 @@
 		onopensidebar,
 		ontogglepins,
 		ontogglemembers,
-		onquerychange
+		onquerychange,
+		onclosedm
 	}: {
 		viewTitle: string;
 		subtitle: string;
@@ -55,7 +65,10 @@
 		ontogglepins: (opener: HTMLElement) => void;
 		ontogglemembers: (opener: HTMLElement) => void;
 		onquerychange: (value: string) => void;
+		onclosedm?: (conversationId: string, source: 'row' | 'header') => void;
 	} = $props();
+
+	let dmMenuOpen = $state(false);
 </script>
 
 <div
@@ -148,6 +161,31 @@
 				onclick={(event) => ontogglemembers(event.currentTarget)}
 				><Users aria-hidden="true" /> Members</Button
 			>
+			{#if conversation.kind === 'dm' && onclosedm}
+				<DropdownMenu bind:open={dmMenuOpen}>
+					<ModalTooltip label="More actions" side="bottom" disabled={dmMenuOpen}>
+						<DropdownMenuTrigger
+							class="{buttonVariants({
+								variant: 'ghost',
+								size: 'icon-sm'
+							})} text-fg-secondary hover:text-fg"
+							aria-label="More actions for the conversation with {viewTitle}"
+							data-testid="dm-header-menu"
+						>
+							<Ellipsis class="size-4" aria-hidden="true" />
+						</DropdownMenuTrigger>
+					</ModalTooltip>
+					<DropdownMenuContent align="end">
+						<DropdownMenuItem
+							data-testid="dm-header-close"
+							onclick={() => onclosedm(conversation.id, 'header')}
+						>
+							<X class="size-4" aria-hidden="true" />
+							Close conversation
+						</DropdownMenuItem>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			{/if}
 		{/if}
 		<InteriorSearchBar
 			id="chat-search"

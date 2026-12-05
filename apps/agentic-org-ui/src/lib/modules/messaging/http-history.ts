@@ -107,14 +107,16 @@ export function speculativeHistoryIds(
 	cache: CacheState
 ): string[] {
 	if (fullScope) return [];
-	const knownUnjoined = (id: string) => {
+	const skipSpeculative = (id: string, explicit: boolean) => {
 		const snap = cache.lastSnapshot;
-		if (!snap?.listedConversationIds) return false;
-		return (
-			snap.state.conversations.some((c) => c.id === id) && !snap.listedConversationIds.includes(id)
-		);
+		if (!snap) return false;
+		const conv = snap.state.conversations.find((c) => c.id === id);
+		if (!explicit && conv?.is_member === false) return true;
+		if (!snap.listedConversationIds) return false;
+		return Boolean(conv) && !snap.listedConversationIds.includes(id);
 	};
 	const ids: string[] = [];
+	const explicitPrimary = Boolean(options?.activeConversationId ?? linkedThread?.conversationId);
 	const primary =
 		options?.activeConversationId ??
 		linkedThread?.conversationId ??
@@ -125,11 +127,11 @@ export function speculativeHistoryIds(
 					cache.lastSnapshot.listedConversationIds
 				)
 			: undefined);
-	if (primary && !knownUnjoined(primary)) ids.push(primary);
+	if (primary && !skipSpeculative(primary, explicitPrimary)) ids.push(primary);
 	if (
 		linkedThread?.conversationId &&
 		!ids.includes(linkedThread.conversationId) &&
-		!knownUnjoined(linkedThread.conversationId)
+		!skipSpeculative(linkedThread.conversationId, true)
 	) {
 		ids.push(linkedThread.conversationId);
 	}
@@ -138,6 +140,8 @@ export function speculativeHistoryIds(
 
 /**
  * Picks authoritative conversation IDs to include in this snapshot after `/conversations` settles.
+ * Skips eager history prefetch for `!is_member` A2A conversations unless explicitly targeted via
+ * `activeConversationId` or `linkedThread` (preserving direct `/chat?c=<id>` navigation).
  * Also includes any previously withdrawn conversation re-listed by the server so confirmed
  * history can restore access even in `historyScope: 'active'`.
  */
@@ -149,8 +153,20 @@ export function selectHistoryTargets(
 	conversations: readonly Conversation[],
 	allowedJoined: readonly string[]
 ): string[] {
-	if (fullScope) return [...allowedJoined];
 	const allowedSet = new Set(allowedJoined);
+	const nonMemberIds = new Set(conversations.filter((c) => c.is_member === false).map((c) => c.id));
+	if (fullScope) {
+		const targets = allowedJoined.filter((id) => !nonMemberIds.has(id));
+		const explicitIds = [
+			options?.activeConversationId,
+			linkedThread?.conversationId,
+			...cache.fence.pendingWithdrawals(allowedJoined)
+		];
+		for (const id of explicitIds) {
+			if (id && allowedSet.has(id) && !targets.includes(id)) targets.push(id);
+		}
+		return targets;
+	}
 	const preferred =
 		(options?.activeConversationId && allowedSet.has(options.activeConversationId)
 			? options.activeConversationId
@@ -158,7 +174,9 @@ export function selectHistoryTargets(
 		(linkedThread?.conversationId && allowedSet.has(linkedThread.conversationId)
 			? linkedThread.conversationId
 			: undefined) ??
-		(cache.lastActiveConversationId && allowedSet.has(cache.lastActiveConversationId)
+		(cache.lastActiveConversationId &&
+		allowedSet.has(cache.lastActiveConversationId) &&
+		!nonMemberIds.has(cache.lastActiveConversationId)
 			? cache.lastActiveConversationId
 			: undefined) ??
 		pickDefaultConversationId(conversations, allowedJoined);

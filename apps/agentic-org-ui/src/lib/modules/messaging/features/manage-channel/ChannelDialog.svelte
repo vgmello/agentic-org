@@ -107,29 +107,40 @@
 		</DialogHeader>
 		<form class="space-y-4" onsubmit={submit} novalidate>
 			{#if mode !== 'members'}
-				<div class="space-y-2">
+				<div class="space-y-1.5">
 					<Label for="channel-name">Name</Label>
-					<Input
-						id="channel-name"
-						bind:value={name}
-						maxlength={60}
-						disabled={busy}
-						autocomplete="off"
-						placeholder="release-v2"
-						aria-invalid={nameError || error ? true : undefined}
-						aria-describedby={nameError
-							? 'channel-name-error'
-							: error
-								? 'channel-submit-error'
-								: undefined}
-						oninput={() => (error = undefined)}
-					/>
+					<div class="relative flex items-center">
+						<span
+							class="pointer-events-none absolute left-3 z-1 text-sm font-semibold text-fg-muted"
+							aria-hidden="true">#</span
+						>
+						<Input
+							id="channel-name"
+							bind:value={name}
+							maxlength={60}
+							disabled={busy}
+							autocomplete="off"
+							spellcheck={false}
+							placeholder="release-v2"
+							class="pl-7"
+							aria-invalid={nameError || error ? true : undefined}
+							aria-describedby={nameError
+								? 'channel-name-error channel-name-hint'
+								: error
+									? 'channel-submit-error channel-name-hint'
+									: 'channel-name-hint'}
+							oninput={() => (error = undefined)}
+						/>
+					</div>
 					{#if clean && clean !== name}<p class="text-xs/5 text-fg-muted">
 							It will be #{clean}.
 						</p>{/if}
 					{#if nameError}<p id="channel-name-error" class="text-sm/6 text-danger" role="alert">
 							{nameError}
 						</p>{/if}
+					<p id="channel-name-hint" class="text-xs/5 text-fg-muted">
+						Lowercase letters, numbers and hyphens.
+					</p>
 				</div>
 			{/if}
 			{#if mode !== 'rename'}
