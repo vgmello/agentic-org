@@ -387,154 +387,73 @@ impl ApiBackend for SessionApi {
     }
     fn dispatch_async(self: Arc<Self>, call: Call) -> AsyncDispatch<Call> {
         match call {
-            Call::OrgSnapshot(pair, org_id) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(org_routes::execute_org_snapshot(&self, pair, &org_id).await)
-                }),
-                streaming: false,
-            },
-            Call::OrgProjects(pair, org_id, include_archived) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(
-                        org_routes::execute_projects_list(&self, pair, &org_id, include_archived)
-                            .await,
-                    )
-                }),
-                streaming: false,
-            },
-            Call::OrgProjectInspect(pair, org_id, project_ref) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(
-                        org_routes::execute_project_inspect(&self, pair, &org_id, &project_ref)
-                            .await,
-                    )
-                }),
-                streaming: false,
-            },
-            Call::OrgProjectCreate(pair, org_id, op_id, params) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(
-                        org_routes::execute_project_create(&self, pair, &org_id, op_id, params)
-                            .await,
-                    )
-                }),
-                streaming: false,
-            },
-            Call::OrgOffices(pair, org_id) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(org_routes::execute_org_offices(&self, pair, &org_id).await)
-                }),
-                streaming: false,
-            },
-            Call::OfficeRestart(pair, org_id, office_id, op_id) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(
-                        org_routes::execute_office_restart(&self, pair, &org_id, &office_id, op_id)
-                            .await,
-                    )
-                }),
-                streaming: false,
-            },
-            Call::OrgMutation(pair, org_id, command) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(
-                        org_routes::execute_org_mutation(&self, pair, &org_id, command).await,
-                    )
-                }),
-                streaming: false,
-            },
-            Call::OrgOperation(pair, org_id, op_id) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(
-                        org_routes::execute_org_operation(&self, pair, &org_id, op_id).await,
-                    )
-                }),
-                streaming: false,
-            },
-            Call::CliCommand(pair, command) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(cli_routes::execute(&self, pair, command).await)
-                }),
-                streaming: false,
-            },
+            Call::OrgSnapshot(pair, org_id) => dispatch_json(async move {
+                org_routes::execute_org_snapshot(&self, pair, &org_id).await
+            }),
+            Call::OrgProjects(pair, org_id, include_archived) => dispatch_json(async move {
+                org_routes::execute_projects_list(&self, pair, &org_id, include_archived).await
+            }),
+            Call::OrgProjectInspect(pair, org_id, project_ref) => dispatch_json(async move {
+                org_routes::execute_project_inspect(&self, pair, &org_id, &project_ref).await
+            }),
+            Call::OrgProjectCreate(pair, org_id, op_id, params) => dispatch_json(async move {
+                org_routes::execute_project_create(&self, pair, &org_id, op_id, params).await
+            }),
+            Call::OrgOffices(pair, org_id) => {
+                dispatch_json(
+                    async move { org_routes::execute_org_offices(&self, pair, &org_id).await },
+                )
+            }
+            Call::OfficeRestart(pair, org_id, office_id, op_id) => dispatch_json(async move {
+                org_routes::execute_office_restart(&self, pair, &org_id, &office_id, op_id).await
+            }),
+            Call::OrgMutation(pair, org_id, command) => dispatch_json(async move {
+                org_routes::execute_org_mutation(&self, pair, &org_id, command).await
+            }),
+            Call::OrgOperation(pair, org_id, op_id) => dispatch_json(async move {
+                org_routes::execute_org_operation(&self, pair, &org_id, op_id).await
+            }),
+            Call::CliCommand(pair, command) => {
+                dispatch_json(async move { cli_routes::execute(&self, pair, command).await })
+            }
             Call::EventsStream(pair, request) => AsyncDispatch::Async {
                 future: Box::pin(async move { self.execute_events_stream(pair, request).await }),
                 streaming: true,
             },
-            Call::CliApprovalDecide(pair, link, approve) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(
-                        org_routes::execute_cli_approval_decide(&self, pair, link, approve).await,
-                    )
-                }),
-                streaming: false,
-            },
-            Call::Hiring(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(hiring_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
-            Call::Sessions(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(session_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
-            Call::Chat(call) => AsyncDispatch::Async {
-                future: Box::pin(
-                    async move { WebReply::Json(chat_routes::execute(&self, call).await) },
-                ),
-                streaming: false,
-            },
-            Call::Tasks(call) => AsyncDispatch::Async {
-                future: Box::pin(
-                    async move { WebReply::Json(task_routes::execute(&self, call).await) },
-                ),
-                streaming: false,
-            },
-            Call::Notes(call) => AsyncDispatch::Async {
-                future: Box::pin(
-                    async move { WebReply::Json(note_routes::execute(&self, call).await) },
-                ),
-                streaming: false,
-            },
-            Call::Git(call) => AsyncDispatch::Async {
-                future: Box::pin(
-                    async move { WebReply::Json(git_routes::execute(&self, call).await) },
-                ),
-                streaming: false,
-            },
-            Call::GitHub(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(github_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
-            Call::Process(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(process_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
-            Call::Docs(call) => AsyncDispatch::Async {
-                future: Box::pin(
-                    async move { WebReply::Json(doc_routes::execute(&self, call).await) },
-                ),
-                streaming: false,
-            },
-            Call::Delivery(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(delivery_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
-            Call::Search(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(search_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
+            Call::CliApprovalDecide(pair, link, approve) => dispatch_json(async move {
+                org_routes::execute_cli_approval_decide(&self, pair, link, approve).await
+            }),
+            Call::Hiring(call) => {
+                dispatch_json(async move { hiring_routes::execute(&self, call).await })
+            }
+            Call::Sessions(call) => {
+                dispatch_json(async move { session_routes::execute(&self, call).await })
+            }
+            Call::Chat(call) => {
+                dispatch_json(async move { chat_routes::execute(&self, call).await })
+            }
+            Call::Tasks(call) => {
+                dispatch_json(async move { task_routes::execute(&self, call).await })
+            }
+            Call::Notes(call) => {
+                dispatch_json(async move { note_routes::execute(&self, call).await })
+            }
+            Call::Git(call) => dispatch_json(async move { git_routes::execute(&self, call).await }),
+            Call::GitHub(call) => {
+                dispatch_json(async move { github_routes::execute(&self, call).await })
+            }
+            Call::Process(call) => {
+                dispatch_json(async move { process_routes::execute(&self, call).await })
+            }
+            Call::Docs(call) => {
+                dispatch_json(async move { doc_routes::execute(&self, call).await })
+            }
+            Call::Delivery(call) => {
+                dispatch_json(async move { delivery_routes::execute(&self, call).await })
+            }
+            Call::Search(call) => {
+                dispatch_json(async move { search_routes::execute(&self, call).await })
+            }
             Call::Copilot(call) => match call.timeout() {
                 Some(timeout) => AsyncDispatch::AsyncBounded {
                     future: Box::pin(async move {
@@ -542,31 +461,17 @@ impl ApiBackend for SessionApi {
                     }),
                     timeout,
                 },
-                None => AsyncDispatch::Async {
-                    future: Box::pin(async move {
-                        WebReply::Json(copilot_routes::execute(&self, call).await)
-                    }),
-                    streaming: false,
-                },
+                None => dispatch_json(async move { copilot_routes::execute(&self, call).await }),
             },
-            Call::Cost(call) => AsyncDispatch::Async {
-                future: Box::pin(
-                    async move { WebReply::Json(cost_routes::execute(&self, call).await) },
-                ),
-                streaming: false,
-            },
-            Call::Provider(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(provider_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
-            Call::OfficeFederation(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(office_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
+            Call::Cost(call) => {
+                dispatch_json(async move { cost_routes::execute(&self, call).await })
+            }
+            Call::Provider(call) => {
+                dispatch_json(async move { provider_routes::execute(&self, call).await })
+            }
+            Call::OfficeFederation(call) => {
+                dispatch_json(async move { office_routes::execute(&self, call).await })
+            }
             Call::Attachments(call) => AsyncDispatch::Async {
                 future: Box::pin(attachment_routes::execute(self, call)),
                 streaming: false,
@@ -575,12 +480,9 @@ impl ApiBackend for SessionApi {
                 streaming: tess_routes::is_streaming(&call),
                 future: Box::pin(tess_routes::execute(self, call)),
             },
-            Call::ExternalAuth(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(external_auth_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
+            Call::ExternalAuth(call) => {
+                dispatch_json(async move { external_auth_routes::execute(&self, call).await })
+            }
             Call::OpenOrg(call) => {
                 let timeout = call.timeout();
                 AsyncDispatch::AsyncBounded {
@@ -590,12 +492,9 @@ impl ApiBackend for SessionApi {
                     timeout,
                 }
             }
-            Call::Reviews(call) => AsyncDispatch::Async {
-                future: Box::pin(async move {
-                    WebReply::Json(review_routes::execute(&self, call).await)
-                }),
-                streaming: false,
-            },
+            Call::Reviews(call) => {
+                dispatch_json(async move { review_routes::execute(&self, call).await })
+            }
             other => AsyncDispatch::Sync(other),
         }
     }
@@ -847,5 +746,15 @@ fn execute_operation(api: &SessionApi, pair: CallerAuth, id: OperationId) -> Api
             outcome,
         }),
         Err(e) => failure(e),
+    }
+}
+
+fn dispatch_json<F>(fut: F) -> AsyncDispatch<Call>
+where
+    F: std::future::Future<Output = ApiReply> + Send + 'static,
+{
+    AsyncDispatch::Async {
+        future: Box::pin(async move { WebReply::Json(fut.await) }),
+        streaming: false,
     }
 }
