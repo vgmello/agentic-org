@@ -302,6 +302,16 @@ impl GitService {
             Ok(LockedCleanupResult::Cleaned(cleaned))
         });
 
+        self.apply_cleanup_outcome(ws_key, ws, outcome, report);
+    }
+
+    fn apply_cleanup_outcome(
+        &self,
+        ws_key: &str,
+        ws: &TaskWorkspaceRecord,
+        outcome: Result<LockedCleanupResult, GitError>,
+        report: &mut WorktreeCleanupReport,
+    ) {
         match outcome {
             Ok(LockedCleanupResult::Cleaned(cleaned)) => {
                 self.mark_workspace_cleaned(ws_key, &ws.branch);
