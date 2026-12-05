@@ -695,17 +695,21 @@ impl Feature for CreateProviderConnection {
 
 /// Validates provider connection create fields and attributes each refusal to its wire `field`.
 ///
-/// Key pattern rule (single source of truth): `key` is validated here with [`records::is_line`]
-/// (trimmed single line, 1..=200 chars, no control or invisible/break characters), matching
-/// `doc-88` §4 ("organization-unique readable strings") and `records::decode_provider_connection`
-/// on disk; organization-wide uniqueness across provider connections and model profiles is
-/// enforced in [`validate_provider_connection`].
+/// Key pattern rule (single source of truth): `key` is validated via
+/// [`org_providers::validate_connection_slug`] (secret-prefix rejection first, then
+/// `^[a-z0-9][a-z0-9-]{1,47}$`), mirrored by `records::decode_provider_connection` on disk;
+/// `name` and `subscription_identity` also reject secret-shaped strings via
+/// [`org_providers::looks_like_secret`]. Organization-wide uniqueness across provider
+/// connections and model profiles is enforced in [`validate_provider_connection`].
 fn check_provider_fields(cmd: &CreateProviderConnection) -> Result<(), Refusal> {
-    if !records::is_line(&cmd.key) {
+    if let Err(err) = org_providers::validate_connection_slug(&cmd.key) {
+        return reject_field(RejectCode::InvalidName, "key", err.message());
+    }
+    if org_providers::looks_like_secret(&cmd.name) {
         return reject_field(
             RejectCode::InvalidName,
-            "key",
-            "key must be a single line of text",
+            "name",
+            org_providers::CREDENTIAL_IN_FIELD_MESSAGE,
         );
     }
     if !records::is_line(&cmd.name) {
@@ -734,6 +738,17 @@ fn check_provider_fields(cmd: &CreateProviderConnection) -> Result<(), Refusal> 
             RejectCode::InvalidRequest,
             "max_concurrent_turns",
             "max_concurrent_turns must be between 1 and 1000",
+        );
+    }
+    if cmd
+        .subscription_identity
+        .as_deref()
+        .is_some_and(org_providers::looks_like_secret)
+    {
+        return reject_field(
+            RejectCode::InvalidName,
+            "subscription_identity",
+            org_providers::CREDENTIAL_IN_FIELD_MESSAGE,
         );
     }
     let bad_sub = cmd

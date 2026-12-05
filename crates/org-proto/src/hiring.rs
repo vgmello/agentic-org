@@ -515,10 +515,9 @@ pub struct ProviderConnectionCreate;
 #[serde(deny_unknown_fields)]
 pub struct ProviderConnectionCreateParams {
     pub command_id: String,
-    /// Organization-unique readable key (`doc-88` §4).
-    /// Pattern validation lives in one place on the office: `check_provider_fields` in
-    /// `org_office::organization::features::agent_lifecycle` (`records::is_line`: trimmed
-    /// single line, 1..=200 chars, no control or invisible/break characters), mirrored by
+    /// Organization-unique readable slug (`doc-88` §4, `TASK-460`).
+    /// Validated via `org_providers::validate_connection_slug` (secret-prefix rejection first,
+    /// then `^[a-z0-9][a-z0-9-]{1,47}$`) in `check_provider_fields` and mirrored by
     /// `records::decode_provider_connection` on disk; org-wide uniqueness across connections
     /// and model profiles is enforced in `validate_provider_connection`.
     pub key: String,

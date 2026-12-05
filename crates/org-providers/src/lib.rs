@@ -5,6 +5,13 @@
 //! (`TASK-54`, `FC-098`, `FC-099`, `doc-88`, `doc-89`, `TASK-2` offline execution).
 
 pub mod memory;
+pub mod slug;
+
+pub use slug::{
+    looks_like_secret, validate_connection_slug, ConnectionSlugError, CREDENTIAL_IN_FIELD_MESSAGE,
+    CREDENTIAL_IN_SLUG_MESSAGE, INVALID_CONNECTION_SLUG_MESSAGE, MAX_CONNECTION_SLUG_LEN,
+    MIN_CONNECTION_SLUG_LEN,
+};
 
 use org_office_core::OfficeError;
 use org_proto::providers::{
