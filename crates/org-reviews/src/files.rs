@@ -267,10 +267,9 @@ fn validate_reviewers<T: ReviewsRead>(
             .iter()
             .find(|rd| rd.round_number == rr.round_number)
             .map(|rd| &rd.submitted_by);
-        let indep_ok = !(r.independent
-            && !rr.removed
+        let no_self_review_ok = !(!rr.removed
             && (rr.reviewer_id == r.created_by || round_submitter == Some(&rr.reviewer_id)));
-        if rr.round_number > r.current_round || !routing_ok || !verdict_ok || !indep_ok {
+        if rr.round_number > r.current_round || !routing_ok || !verdict_ok || !no_self_review_ok {
             return Err(refuse(path, "invalid reviewer assignment"));
         }
     }

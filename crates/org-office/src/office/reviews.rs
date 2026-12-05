@@ -46,6 +46,7 @@ impl Office {
     ) -> Answer<ReviewRoundResult> {
         self.r_run(ReviewRequestOp(
             self.identity.office_id.clone(),
+            self.effective_owner_for_ops(),
             c.into(),
             p,
             pin,
@@ -78,7 +79,7 @@ impl Office {
         self.r_read(ReviewReviewerRecordsRead(id))
     }
     pub fn review_route(&self, c: &str, p: ReviewRouteParams) -> Answer<ReviewRouteResult> {
-        self.r_run(ReviewRouteOp(c.into(), p))
+        self.r_run(ReviewRouteOp(self.effective_owner_for_ops(), c.into(), p))
     }
     pub fn review_finding(&self, c: &str, p: ReviewFindingParams) -> Answer<ReviewFindingResult> {
         self.r_run(ReviewFindingOpCmd(c.into(), p))
