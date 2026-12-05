@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentSetupController } from './agent-setup.svelte';
 import type { WireConnection, WireProfile } from './http-wire';
 import { createSetupReaders, type SetupReaders, type WireBinding } from './setup-readers';
+import type { CliRuntimesResult } from './types';
 
 const sessionEnded = vi.hoisted(() => new Set<() => void>());
 vi.mock('$lib/platform/auth/app-session.svelte', () => ({
@@ -35,6 +36,28 @@ const binding: WireBinding = {
 	stale: false,
 	modelIds: ['m1', 'm2']
 };
+const cliResult: CliRuntimesResult = {
+	officeId: 'o1',
+	runtimes: [
+		{
+			runtimeId: 'claude',
+			displayName: 'Claude Code',
+			binaryName: 'claude',
+			protocol: 'stream_json',
+			providerType: 'anthropic',
+			installed: true,
+			binaryPath: '/usr/local/bin/claude'
+		},
+		{
+			runtimeId: 'gemini',
+			displayName: 'Gemini CLI',
+			binaryName: 'gemini',
+			protocol: 'acp',
+			providerType: 'google',
+			installed: false
+		}
+	]
+};
 
 interface Call {
 	org: string;
@@ -43,20 +66,30 @@ interface Call {
 	reject(e: unknown): void;
 }
 
-/** Readers whose three calls of one load settle together, when the test says so. */
+/** Readers whose calls settle when the test says so. */
 function setup(org = 'org-1') {
 	const state = { org };
 	const calls: Call[] = [];
+	const cliCalls: Call[] = [];
 	const readers: SetupReaders = {
 		readConnections: (o, signal) =>
 			new Promise((resolve, reject) => {
 				calls.push({ org: o, signal, resolve: () => resolve([conn]), reject });
 			}),
 		readProfiles: () => Promise.resolve([profile]),
-		readBindings: () => Promise.resolve([binding])
+		readBindings: () => Promise.resolve([binding]),
+		readCliRuntimes: (o, options) =>
+			new Promise((resolve, reject) => {
+				cliCalls.push({
+					org: o,
+					signal: options?.signal,
+					resolve: () => resolve(cliResult),
+					reject
+				});
+			})
 	};
 	const controller = new AgentSetupController({ organizationId: () => state.org, readers });
-	return { controller, calls, state };
+	return { controller, calls, cliCalls, state };
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -197,5 +230,73 @@ describe('AgentSetupController', () => {
 		await flush();
 		expect(controller.state).toMatchObject({ phase: 'error', code: 'not_authorized' });
 		expect(controller.connections).toEqual([]);
+	});
+
+	it('loads detected CLI runtimes independently without blocking model profiles', async () => {
+		const { controller, calls, cliCalls } = setup();
+		controller.sync();
+		controller.syncCliRuntimes();
+		expect(controller.cliRuntimesState).toEqual({ phase: 'loading' });
+
+		calls[0]!.resolve();
+		cliCalls[0]!.reject({ source: 'api', code: 'unavailable', message: 'Office offline.' });
+		await flush();
+
+		expect(controller.state).toEqual({ phase: 'ready' });
+		expect(controller.profiles).toHaveLength(1);
+		expect(controller.cliRuntimesState).toEqual({
+			phase: 'error',
+			code: 'unavailable',
+			message: 'Office offline.'
+		});
+		expect(controller.cliRuntimes).toEqual({ officeId: '', runtimes: [] });
+
+		controller.reloadCliRuntimes();
+		expect(controller.cliRuntimesState).toEqual({
+			phase: 'loading',
+			failure: { code: 'unavailable', message: 'Office offline.' }
+		});
+		cliCalls[1]!.resolve();
+		await flush();
+		expect(controller.cliRuntimesState).toEqual({ phase: 'ready' });
+		expect(controller.cliRuntimes).toEqual(cliResult);
+	});
+
+	it('aborts superseded CLI runtime loads, ignores stale late results, and cleans up on dispose and session end', async () => {
+		const { controller, cliCalls, state } = setup();
+		controller.syncCliRuntimes();
+		controller.syncCliRuntimes();
+		expect(cliCalls).toHaveLength(1);
+
+		controller.reloadCliRuntimes();
+		expect(cliCalls[0]!.signal?.aborted).toBe(true);
+		expect(cliCalls[1]!.signal?.aborted).toBe(false);
+		cliCalls[0]!.resolve();
+		await flush();
+		expect(controller.cliRuntimesState).toEqual({ phase: 'loading' });
+		expect(controller.cliRuntimes.runtimes).toEqual([]);
+
+		cliCalls[1]!.resolve();
+		await flush();
+		expect(controller.cliRuntimesState).toEqual({ phase: 'ready' });
+		expect(controller.cliRuntimes.runtimes).toHaveLength(2);
+
+		// Session end drops CLI runtime data and allows next syncCliRuntimes() to reload.
+		for (const listener of sessionEnded) listener();
+		expect(controller.cliRuntimesState).toEqual({ phase: 'loading' });
+		expect(controller.cliRuntimes).toEqual({ officeId: '', runtimes: [] });
+
+		controller.syncCliRuntimes();
+		expect(cliCalls).toHaveLength(3);
+		state.org = 'org-2';
+		controller.syncCliRuntimes();
+		expect(cliCalls[2]!.signal?.aborted).toBe(true);
+		expect(cliCalls[3]!.org).toBe('org-2');
+
+		controller.dispose();
+		expect(cliCalls[3]!.signal?.aborted).toBe(true);
+		cliCalls[3]!.resolve();
+		await flush();
+		expect(controller.cliRuntimes.runtimes).toEqual([]);
 	});
 });
