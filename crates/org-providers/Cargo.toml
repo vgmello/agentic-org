@@ -1,0 +1,15 @@
+[package]
+name = "org-providers"
+description = "Consumer-owned provider connection bindings, readiness discovery, and quota permit/cooldown storage port."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+org-office-core = { path = "../org-office-core" }
+org-proto = { path = "../org-proto" }
+serde.workspace = true
+
+[lints]
+workspace = true
