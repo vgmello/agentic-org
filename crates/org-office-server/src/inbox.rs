@@ -9,9 +9,11 @@ mod approvals_source;
 mod hint;
 mod list;
 mod org_source;
+mod recovery_source;
 mod reviews_source;
 pub(crate) use approvals_source::PendingApprovalsInboxSource;
 pub(crate) use hint::Hint;
+pub(crate) use recovery_source::RecoveryInboxSource;
 
 /// HQ's real source registration and the clock also used by hint delivery.
 pub(crate) struct Hq {

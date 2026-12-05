@@ -378,40 +378,49 @@ pub(crate) fn install_unrecovered_pre_pump_handle(
             st.to_view(),
         )
     };
+    let reason = view.last_error.clone();
     mgr.last_states
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .insert(emp_id.to_owned(), view);
-    let _ = mgr.store.persist_recovery_required(
-        emp_id,
-        run_id.as_deref(),
-        session_id.as_deref(),
-        runtime_session_id.as_deref(),
-    );
+    let freshly_entered = mgr
+        .store
+        .persist_recovery_required_with_reason(
+            emp_id,
+            run_id.as_deref(),
+            session_id.as_deref(),
+            runtime_session_id.as_deref(),
+            reason.as_deref(),
+        )
+        .unwrap_or(false);
     // Check admissions under the same `registry` lock that inserts, so a drain or shutdown that
     // starts in between can never miss this handle (Pass 6).
-    let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
-    if reg.draining || reg.shutting_down {
-        return;
+    {
+        let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
+        if !(reg.draining || reg.shutting_down) {
+            let handle = LiveSessionHandle {
+                state: meta.state,
+                tx: meta.tx,
+                thread: None,
+                connection_id: meta.connection_id,
+                auth_mode: meta.auth_mode,
+                route_digest: meta.route_digest,
+                oauth_expires_at_ms: meta.oauth_expires_at_ms,
+                workspace: meta.workspace,
+                active_permit: meta.active_permit,
+                supports_mid_turn: meta.supports_mid_turn,
+                sandbox_plan: meta.sandbox_plan,
+                partition: meta.partition,
+                active_model: meta.active_model,
+                active_effort: meta.active_effort,
+                pinned_override: meta.pinned_override,
+            };
+            reg.live.insert(emp_id.to_owned(), handle);
+        }
     }
-    let handle = LiveSessionHandle {
-        state: meta.state,
-        tx: meta.tx,
-        thread: None,
-        connection_id: meta.connection_id,
-        auth_mode: meta.auth_mode,
-        route_digest: meta.route_digest,
-        oauth_expires_at_ms: meta.oauth_expires_at_ms,
-        workspace: meta.workspace,
-        active_permit: meta.active_permit,
-        supports_mid_turn: meta.supports_mid_turn,
-        sandbox_plan: meta.sandbox_plan,
-        partition: meta.partition,
-        active_model: meta.active_model,
-        active_effort: meta.active_effort,
-        pinned_override: meta.pinned_override,
-    };
-    reg.live.insert(emp_id.to_owned(), handle);
+    if freshly_entered {
+        mgr.on_recovery_required_entered(emp_id, reason.as_deref(), true);
+    }
 }
 
 pub(super) fn spawn_pump_thread(
@@ -515,13 +524,18 @@ pub(super) fn abort_pre_pump_shutdown(
         let st = pump_ctx.state.lock().unwrap_or_else(|p| p.into_inner());
         (st.session_id.clone(), st.to_view())
     };
+    let reason = view.last_error.clone();
     record_aborted_view(mgr, emp_id, view);
     if !cleanup_verified {
-        let _ = mgr.store.persist_recovery_required(
+        mgr.persist_and_notify_recovery_required(
             emp_id,
             Some(&pump_ctx.run_id),
             session_id.as_deref(),
             None,
+            reason
+                .as_deref()
+                .or(Some("child process cleanup could not be verified")),
+            false,
         );
     }
     let _ = persist_shutdown_cancellation(mgr, emp_id, &pump_ctx.run_id, !cleanup_verified);
@@ -641,6 +655,7 @@ pub(super) fn abort_post_spawn_shutdown(
     if cleared_approvals {
         mgr.notify_approval_changed();
     }
+    let reason = view.last_error.clone();
     record_aborted_view(mgr, emp_id, view);
     if let Some((pid, _)) = active_permit
         .lock()
@@ -651,9 +666,14 @@ pub(super) fn abort_post_spawn_shutdown(
         let _ = mgr.office.mark_turn_permit_release_pending(&pid);
     }
     if recovery_required {
-        let _ =
-            mgr.store
-                .persist_recovery_required(emp_id, cancelled_run_id.as_deref(), None, None);
+        mgr.persist_and_notify_recovery_required(
+            emp_id,
+            cancelled_run_id.as_deref(),
+            None,
+            None,
+            reason.as_deref(),
+            false,
+        );
     }
     if let Some(cancelled_run_id) = cancelled_run_id {
         return persist_shutdown_cancellation(mgr, emp_id, &cancelled_run_id, recovery_required);

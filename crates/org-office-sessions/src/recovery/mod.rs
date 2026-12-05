@@ -108,6 +108,9 @@ pub struct RecoveryReport {
     pub actions: Vec<RecoveryAction>,
     /// Employees whose prior pending-start and active-turn processes this pass proved exited.
     pub exited: Vec<String>,
+    /// Employees that freshly transitioned `recovery_required: false -> true` during this scan
+    /// along with their recovery reason (used to emit manager notifications once without spam).
+    pub newly_recovery_required: Vec<(String, String)>,
 }
 
 /// Abstraction over proving whether a prior run's processes are gone (real `org-supervise`

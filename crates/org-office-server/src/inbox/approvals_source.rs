@@ -119,7 +119,10 @@ impl Source for PendingApprovalsInboxSource {
     }
 }
 
-fn ensure_live_owner_in_snapshot(snapshot: &OrgSnapshot, caller_id: &str) -> Result<(), ApiError> {
+pub(super) fn ensure_live_owner_in_snapshot(
+    snapshot: &OrgSnapshot,
+    caller_id: &str,
+) -> Result<(), ApiError> {
     let is_live_owner = snapshot
         .members
         .iter()
@@ -183,7 +186,7 @@ fn collect_filtered_items(
     items
 }
 
-fn matches_scope_filters(
+pub(super) fn matches_scope_filters(
     snapshot: &OrgSnapshot,
     home_team: Option<&str>,
     query: &Query<'_>,
