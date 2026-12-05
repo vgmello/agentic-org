@@ -119,3 +119,39 @@ fn blocking_dependency_and_history_params_round_trip() {
     assert_eq!(tr.reason.as_deref(), Some("Waiting on DNS"));
     assert_eq!(tr.waiting_on_owner, Some(true));
 }
+
+#[test]
+fn task_view_working_ms_round_trips_and_omits_none() {
+    use super::TaskView;
+
+    let base = json!({
+        "id": "0193a5c0-0000-7000-8000-000000000101",
+        "office_code": "A",
+        "number": 1,
+        "key": "T-A1",
+        "revision": 1,
+        "team_id": "0193a5c0-0000-7000-8000-000000000010",
+        "type": "task",
+        "title": "Measure working time",
+        "status": "in_progress",
+        "priority": "high",
+        "created_by_kind": "employee",
+        "updated_by_kind": "employee",
+        "checklist_total": 0,
+        "checklist_done": 0,
+        "comment_count": 0,
+        "watcher_count": 0
+    });
+    let mut view: TaskView = serde_json::from_value(base).unwrap();
+    assert_eq!(view.working_ms, None);
+    let omitted = serde_json::to_value(&view).unwrap();
+    assert!(omitted.get("working_ms").is_none());
+
+    for expected in [0u64, 42_500u64] {
+        view.working_ms = Some(expected);
+        let wire = serde_json::to_value(&view).unwrap();
+        assert_eq!(wire["working_ms"], json!(expected));
+        let parsed: TaskView = serde_json::from_value(wire).unwrap();
+        assert_eq!(parsed.working_ms, Some(expected));
+    }
+}

@@ -82,6 +82,7 @@ mod sandbox;
 mod sandbox_runner;
 mod subagents_binding;
 mod subscription_usage;
+mod task_working_time;
 mod telemetry;
 mod wake;
 mod warm;
@@ -740,6 +741,7 @@ fn spawn_stub_bwrap_handle(
         pending_wake_reason: None,
         queued_turns: 0,
         serving_task: None,
+        serving_task_started_at: None,
         activity: Default::default(),
     }));
     (

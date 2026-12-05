@@ -58,6 +58,7 @@ pub(super) fn stub_live_handle(
         pending_wake_reason: None,
         queued_turns: 0,
         serving_task: None,
+        serving_task_started_at: None,
         activity: Default::default(),
     }));
     let handle = LiveSessionHandle {

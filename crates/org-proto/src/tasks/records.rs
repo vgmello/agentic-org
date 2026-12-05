@@ -265,6 +265,9 @@ pub struct TaskView {
     /// `tasks.list` rows only: the assignee agent's live run on this task (`TASK-333.52`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<TaskRunSummary>,
+    /// Total time spent on this task across completed and active agent runs, in milliseconds (`TASK-415`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_ms: Option<u64>,
 }
 
 /// Full inspected task with checklist, comments, attachments, watchers, history, and dependency summaries.

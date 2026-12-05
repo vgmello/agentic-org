@@ -437,6 +437,7 @@ pub(crate) fn task_view(task: &TaskRecord, rollup: TaskRollup) -> TaskView {
         comment_count: rollup.comment_count,
         watcher_count: rollup.watcher_count,
         run: None,
+        working_ms: None,
     }
 }
 

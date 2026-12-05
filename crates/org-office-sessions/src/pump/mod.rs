@@ -190,9 +190,37 @@ pub(crate) struct SessionRuntimeState {
     /// The task key the running turn serves: set at dispatch from its wake, or when the agent
     /// starts or comments on its own task mid-turn; cleared at turn end (`TASK-333.52`).
     pub serving_task: Option<String>,
+    /// Monotonic instant when the active turn started serving `serving_task` (`TASK-415`).
+    pub serving_task_started_at: Option<Instant>,
 }
 
 impl SessionRuntimeState {
+    /// Arms the active task timer once the turn has been dispatched (`TASK-415`). Idempotent so
+    /// re-entering on `TurnStarted` or commenting on the same task never resets elapsed time.
+    pub(crate) fn arm_serving_task(&mut self, now: Instant) {
+        if self.serving_task.is_some() && self.serving_task_started_at.is_none() {
+            self.serving_task_started_at = Some(now);
+        }
+    }
+
+    /// Returns `(task_key, elapsed_ms)` for the currently running task turn, if armed.
+    pub(crate) fn active_serving_task_elapsed(&self, now: Instant) -> Option<(&str, u64)> {
+        let task = self.serving_task.as_deref()?;
+        let started = self.serving_task_started_at?;
+        let elapsed_ms =
+            u64::try_from(now.saturating_duration_since(started).as_millis()).unwrap_or(u64::MAX);
+        Some((task, elapsed_ms))
+    }
+
+    /// Clears `serving_task` and returns `(task_key, elapsed_ms)` once so callers can persist
+    /// the completed span outside the state lock without double-counting (`TASK-415`).
+    pub(crate) fn take_serving_task_elapsed(&mut self, now: Instant) -> Option<(String, u64)> {
+        let task = self.serving_task.take()?;
+        let started = self.serving_task_started_at.take()?;
+        let elapsed_ms =
+            u64::try_from(now.saturating_duration_since(started).as_millis()).unwrap_or(u64::MAX);
+        Some((task, elapsed_ms))
+    }
     /// Forgets `n` turns that left the pump's queue: dispatched, refused or carried into a
     /// failover objective.
     pub(crate) fn dequeue_turns(&mut self, n: usize) {
@@ -360,6 +388,14 @@ impl PumpContext {
     /// The partition this run serves, for a [`FailoverRequest`].
     pub(crate) fn partition_key(&self) -> Option<crate::partition::PartitionKey> {
         self.partition.as_ref().map(|p| p.key().clone())
+    }
+
+    /// True when this run serves a private Chief of Staff caller or DM partition whose activity
+    /// must never leak into shared task working time.
+    pub(crate) fn is_private_partition(&self) -> bool {
+        self.partition
+            .as_ref()
+            .is_some_and(|p| p.key().caller_id().is_some() || p.key().dm_sender_id().is_some())
     }
 }
 

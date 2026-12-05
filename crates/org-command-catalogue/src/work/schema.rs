@@ -133,6 +133,11 @@ pub(super) const TASK_FIELDS: &[Field] = &[
         Type::Object(LIST_RUN_FIELDS),
         "task list only: the assignee agent's live turn on this task",
     ),
+    Field::optional(
+        "working_ms",
+        Type::Integer,
+        "Total time spent on this task across completed and active agent runs, in milliseconds",
+    ),
 ];
 
 const LIST_RUN_FIELDS: &[Field] = &[

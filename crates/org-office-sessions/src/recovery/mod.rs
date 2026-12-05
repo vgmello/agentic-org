@@ -16,6 +16,7 @@ use crate::credentials::{is_safe_id, rfc3339_now};
 mod affinity_store;
 mod external_store;
 mod startup;
+mod task_time_store;
 mod usage_store;
 mod wake_store;
 
@@ -262,6 +263,8 @@ pub struct SessionStore {
     /// Serializes carry-over writes, reads and deletes, and remembers the digest of each
     /// delivered carry-over whose delete failed (`TASK-391.1`).
     carryover: CarryoverStore,
+    /// Durable completed task working-time totals (`TASK-415`), cached in memory for zero-I/O reads.
+    task_time: Arc<task_time_store::TaskTimeStore>,
 }
 
 impl SessionStore {
@@ -271,10 +274,14 @@ impl SessionStore {
             .join("offices")
             .join(office_id)
             .join("sessions");
+        let task_time = Arc::new(task_time_store::TaskTimeStore::load(
+            &sessions_root.join("task-working-time.v1.json"),
+        ));
         Self {
             carryover: CarryoverStore::new(sessions_root.clone()),
             sessions_root,
             lock: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+            task_time,
         }
     }
 

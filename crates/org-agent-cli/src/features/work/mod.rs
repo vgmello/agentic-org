@@ -143,6 +143,9 @@ fn task_to_row(t: &TaskView) -> Value {
     m.insert("checklist_done".into(), json!(t.checklist_done));
     m.insert("comment_count".into(), json!(t.comment_count));
     m.insert("watcher_count".into(), json!(t.watcher_count));
+    if let Some(v) = t.working_ms {
+        m.insert("working_ms".into(), json!(v));
+    }
     Value::Object(m)
 }
 

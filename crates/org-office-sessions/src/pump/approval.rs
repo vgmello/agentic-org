@@ -244,21 +244,26 @@ pub(super) fn notify_approval_changed(ctx: &PumpContext) {
 }
 
 pub(super) fn begin_pump_teardown(ctx: &PumpContext) {
-    let had_approvals = {
+    let (had_approvals, finished_task) = {
         let mut guard = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
         let had = !guard.pending_approvals.is_empty();
         guard.pending_approvals.clear();
         // Turns still queued die with the pump (a preserved failover carries its own objective).
         guard.queued_turns = 0;
-        guard.serving_task = None;
+        let finished_task = guard.take_serving_task_elapsed(Instant::now());
         if !matches!(
             guard.state,
             SessionState::StallLocked | SessionState::RecoveryRequired
         ) {
             guard.state = SessionState::Stopping;
         }
-        had
+        (had, finished_task)
     };
+    if !ctx.is_private_partition() {
+        if let Some((task_key, elapsed_ms)) = finished_task {
+            let _ = ctx.store.record_task_working_ms(&task_key, elapsed_ms);
+        }
+    }
     if had_approvals {
         notify_approval_changed(ctx);
     }

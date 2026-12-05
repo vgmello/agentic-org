@@ -279,7 +279,10 @@ pub(super) fn dispatch_next_turn(
     {
         let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
         st.dequeue_turns(1);
-        st.serving_task = queued.task_id.clone();
+        st.serving_task = (!ctx.is_private_partition())
+            .then(|| queued.task_id.clone())
+            .flatten();
+        st.serving_task_started_at = None;
     }
     let next_seq = loop_state.turns_dispatched.saturating_add(1);
     let (send_res, mut prepared, retried_text_only) =
@@ -303,11 +306,14 @@ pub(super) fn dispatch_next_turn(
             loop_state.turn_active = true;
             loop_state.turns_dispatched = next_seq;
             // Start the new turn with a fresh stall budget so warm idle time never counts as silence.
-            ctx.state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .watchdog
-                .record_activity(Instant::now());
+            let now = Instant::now();
+            {
+                let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
+                st.watchdog.record_activity(now);
+                if !ctx.is_private_partition() {
+                    st.arm_serving_task(now);
+                }
+            }
             if let Some(t) = ctx.telemetry.as_ref() {
                 t.on_turn_started(&ctx.employee_id);
             }
@@ -370,6 +376,7 @@ pub(super) fn dispatch_next_turn(
                 }
                 st.last_error = Some(err_msg);
                 st.serving_task = None;
+                st.serving_task_started_at = None;
                 st.settle_idle();
             }
             let note = serde_json::json!({

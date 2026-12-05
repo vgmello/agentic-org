@@ -3,6 +3,7 @@
 //! pool failover and shutdown all reap through [`reap_live_handle`].
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use org_proto::sessions::SessionState;
 use org_proto::{ApiError, ErrorCode};
@@ -136,11 +137,20 @@ pub(crate) fn reap_live_handle(
         .thread
         .take()
         .is_none_or(|thread| thread.join().is_ok());
-    let (needs_recovery, run_id, session_id, runtime_session_id, view, cleared_approvals) = {
+    let (
+        needs_recovery,
+        run_id,
+        session_id,
+        runtime_session_id,
+        view,
+        cleared_approvals,
+        finished_task,
+    ) = {
         let mut st = handle.state.lock().unwrap_or_else(|p| p.into_inner());
         let cleared_approvals = !st.pending_approvals.is_empty();
         st.pending_approvals.clear();
         st.watchdog.clear_stall_warning();
+        let finished_task = st.take_serving_task_elapsed(Instant::now());
         let needs_recovery =
             !joined_ok || st.recovery_required || st.state == SessionState::RecoveryRequired;
         if needs_recovery {
@@ -154,8 +164,14 @@ pub(crate) fn reap_live_handle(
             st.runtime_session_id.clone(),
             st.to_view(),
             cleared_approvals,
+            finished_task,
         )
     };
+    if !super::task_runs::is_private_partition(handle.partition.as_ref()) {
+        if let Some((task_key, elapsed_ms)) = finished_task {
+            let _ = mgr.store.record_task_working_ms(&task_key, elapsed_ms);
+        }
+    }
     org_observability::emit(
         org_observability::Event::SessionReap,
         employee_id,

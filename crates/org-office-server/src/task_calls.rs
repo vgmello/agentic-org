@@ -573,6 +573,9 @@ impl TaskService {
         {
             Ok(Ok(mut result)) => {
                 result.run = self.task_run(member, &result.task);
+                if let Some(sessions) = self.sessions.as_ref() {
+                    result.task.working_ms = sessions.task_working_ms(member, &result.task.key);
+                }
                 match params.fields.as_deref() {
                     None => ok_reply::<TasksInspect>(request.id, &result),
                     Some(_) => match serde_json::to_value(&result) {

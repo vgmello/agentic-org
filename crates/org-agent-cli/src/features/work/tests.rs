@@ -1819,3 +1819,77 @@ fn task_105_and_84_cli_list_defaults_blocking_transitions_and_history_filters() 
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["change"]["to"], "blocked");
 }
+
+#[test]
+fn task_list_and_inspect_surface_working_ms() {
+    struct WorkingTimeTransport;
+
+    impl OfficeTransport for WorkingTimeTransport {
+        fn call_method(&mut self, method: &str, _params: Value) -> Result<Value, Refusal> {
+            let row = |id: &str, key: &str, number: u64, working_ms: u64| {
+                json!({
+                    "id": id,
+                    "office_code": "A",
+                    "number": number,
+                    "key": key,
+                    "revision": 1,
+                    "team_id": "0193a5c0-0000-7000-8000-000000000010",
+                    "type": "task",
+                    "title": key,
+                    "status": "in_progress",
+                    "body_markdown": "body",
+                    "priority": "high",
+                    "labels": [],
+                    "reference_files": [],
+                    "modified_files": [],
+                    "depends_on": [],
+                    "dependents": [],
+                    "created_by_kind": "employee",
+                    "updated_by_kind": "employee",
+                    "checklist_total": 0,
+                    "checklist_done": 0,
+                    "comment_count": 0,
+                    "watcher_count": 0,
+                    "working_ms": working_ms
+                })
+            };
+            match method {
+                "tasks.list" => Ok(json!({
+                    "tasks": [
+                        row("0193a5c0-0000-7000-8000-000000000101", "T-A1", 1, 0),
+                        row("0193a5c0-0000-7000-8000-000000000102", "T-A2", 2, 15_250)
+                    ],
+                    "total": 2
+                })),
+                "tasks.inspect" => Ok(json!({
+                    "task": row("0193a5c0-0000-7000-8000-000000000102", "T-A2", 2, 15_250),
+                    "checklist": [],
+                    "comments": [],
+                    "watchers": [],
+                    "depends_on_tasks": [],
+                    "dependent_tasks": [],
+                    "history": []
+                })),
+                other => panic!("unexpected method {other}"),
+            }
+        }
+    }
+
+    let run = |office: &mut TransportOffice<WorkingTimeTransport>, args: &[&str]| {
+        let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        crate::execute_with_office("agent-os", &owned, office)
+    };
+    let mut office = TransportOffice(WorkingTimeTransport);
+    let listed = run(&mut office, &["task", "list"]);
+    assert_eq!(listed.exit_code, 0, "{}", listed.stdout);
+    let list_env: Value = serde_json::from_str(&listed.stdout).unwrap();
+    let rows = list_env["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["working_ms"], json!(0));
+    assert_eq!(rows[1]["working_ms"], json!(15_250));
+
+    let inspected = run(&mut office, &["task", "inspect", "--task", "T-A2"]);
+    assert_eq!(inspected.exit_code, 0, "{}", inspected.stdout);
+    let inspect_env: Value = serde_json::from_str(&inspected.stdout).unwrap();
+    assert_eq!(inspect_env["data"]["task"]["working_ms"], json!(15_250));
+}

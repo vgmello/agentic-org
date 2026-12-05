@@ -127,6 +127,7 @@ fn task_comment_wake_summary_carries_lightweight_attachment_ids_only() {
             comment_count: 1,
             watcher_count: 0,
             run: None,
+            working_ms: None,
             details: None,
             final_summary: None,
         },

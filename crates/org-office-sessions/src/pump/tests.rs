@@ -78,6 +78,7 @@ pub(super) fn test_pump_ctx(
         pending_wake_reason: None,
         queued_turns: 0,
         serving_task: None,
+        serving_task_started_at: None,
         activity: Default::default(),
     }));
     PumpContext {

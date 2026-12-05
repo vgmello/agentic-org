@@ -308,6 +308,9 @@ pub(super) fn handle_event(
         }
         SessionEvent::TurnStarted { .. } => {
             let cleared = handle_turn_started(&mut state, loop_state);
+            if !ctx.is_private_partition() {
+                state.arm_serving_task(Instant::now());
+            }
             drop(state);
             if cleared {
                 notify_approval_changed(ctx);
@@ -378,9 +381,14 @@ pub(super) fn handle_event(
         SessionEvent::TurnEnded {
             outcome, errors, ..
         } => {
-            let (cleared, post_side_effect_blocked) =
+            let (cleared, post_side_effect_blocked, finished_task) =
                 handle_turn_ended(&mut state, loop_state, ctx, outcome, errors);
             drop(state);
+            if !ctx.is_private_partition() {
+                if let Some((task_key, elapsed_ms)) = finished_task {
+                    let _ = ctx.store.record_task_working_ms(&task_key, elapsed_ms);
+                }
+            }
             if let Some(blocked) = post_side_effect_blocked {
                 record_post_side_effect_failover_blocked(ctx, blocked);
             }
@@ -539,7 +547,7 @@ pub(super) fn handle_turn_ended(
     ctx: &PumpContext,
     outcome: &org_agent_runtime::TurnOutcome,
     errors: &[String],
-) -> (bool, Option<PostSideEffectBlocked>) {
+) -> (bool, Option<PostSideEffectBlocked>, Option<(String, u64)>) {
     // Immediately purge every ephemeral turn-scoped `0400` attachment file staged for this turn
     // (including any mid-turn deliveries) as soon as the turn finishes (`TASK-98.3` AC #3).
     purge_active_turn_attachments(ctx, loop_state);
@@ -563,7 +571,7 @@ pub(super) fn handle_turn_ended(
     }
     let retried_text_only = !interrupted
         && maybe_retry_image_rejection_text_only(state, loop_state, ctx, outcome, errors);
-    state.serving_task = None;
+    let finished_task = state.take_serving_task_elapsed(Instant::now());
     loop_state.current_turn_had_protocol_images = false;
     loop_state.current_turn_image_fallback_retried = false;
     loop_state.current_turn_remaining_staging_budget =
@@ -638,7 +646,7 @@ pub(super) fn handle_turn_ended(
             rec.accepted_commands = mem_cmds;
         }
     });
-    (cleared_approvals, post_side_effect_blocked)
+    (cleared_approvals, post_side_effect_blocked, finished_task)
 }
 
 /// Maps a finished turn to a pool failover reason (`doc-88` §7). A turn that completed without

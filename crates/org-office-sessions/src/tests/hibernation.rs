@@ -338,6 +338,7 @@ fn insert_stub_handle(mgr: &SessionManager, spec: StubSessionSpec<'_>) -> StubSe
         pending_wake_reason: None,
         queued_turns: 0,
         serving_task: None,
+        serving_task_started_at: None,
         activity: Default::default(),
     }));
     let permit = Arc::new(Mutex::new(None));
@@ -988,6 +989,7 @@ fn task133_hibernation_fails_closed_when_teardown_panics() {
         pending_wake_reason: None,
         queued_turns: 0,
         serving_task: None,
+        serving_task_started_at: None,
         activity: Default::default(),
     }));
     mgr.registry.lock().unwrap().live.insert(

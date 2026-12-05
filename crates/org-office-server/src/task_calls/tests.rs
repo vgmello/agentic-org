@@ -2295,3 +2295,175 @@ fn transition_checks_omitted_and_stale_revisions_for_each_caller() {
         }
     }
 }
+
+#[test]
+fn tasks_list_and_inspect_expose_working_ms_across_runs_and_readers() {
+    use org_office::rules::OrgCommand;
+    use org_office_sessions::{RuntimeRegistry, SessionManager, SessionManagerConfig};
+    use org_proto::org::{MemberAddPersonParams, MemberRemoveParams, TeamCreateParams};
+    use org_proto::tasks::{TaskInspectResult, TasksListResult};
+
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let team_b = office
+        .submit_org(
+            &owner,
+            OrgCommand::TeamCreate(TeamCreateParams {
+                command_id: uuid(901),
+                name: "Beta".into(),
+                owner_team_id: Some(root_team.clone()),
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    let peer = office
+        .submit_org(
+            &owner,
+            OrgCommand::MemberAddPerson(MemberAddPersonParams {
+                command_id: uuid(903),
+                name: "Peer Reader".into(),
+                handle: Some("peer-reader".into()),
+                contact: None,
+                home_team_id: Some(team_b.clone()),
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    let inactive = office
+        .submit_org(
+            &owner,
+            OrgCommand::MemberAddPerson(MemberAddPersonParams {
+                command_id: uuid(905),
+                name: "Inactive".into(),
+                handle: Some("inactive-reader".into()),
+                contact: None,
+                home_team_id: Some(root_team.clone()),
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    let inactive_version = office
+        .org_snapshot()
+        .unwrap()
+        .members
+        .into_iter()
+        .find(|m| m.id == inactive)
+        .unwrap()
+        .version;
+    office
+        .submit_org(
+            &owner,
+            OrgCommand::MemberRemove(MemberRemoveParams {
+                command_id: uuid(906),
+                member_id: inactive.clone(),
+                expected_version: inactive_version,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+
+    let sock_dir = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&office),
+        SessionManagerConfig::with_runtimes(
+            sock_dir.path().join("office.sock"),
+            RuntimeRegistry::empty(),
+        ),
+    ));
+    let svc = TaskService::new(
+        Arc::clone(&office),
+        Arc::new(LiveEvents::new(Box::new(|| {}))),
+        Some(Arc::clone(&sessions)),
+    );
+
+    let t1 = answer::<TasksCreate>(&svc, &owner, &create_params(910, Some(&root_team), None))
+        .unwrap()
+        .task;
+    let t2 = answer::<TasksCreate>(&svc, &owner, &create_params(920, Some(&team_b), None))
+        .unwrap()
+        .task;
+
+    // Unbound caller rejected on both list and inspect.
+    let list_req = Request::new::<TasksList>(1, &TasksListParams::default()).unwrap();
+    assert!(matches!(
+        svc.dispatch(None, &list_req).unwrap().outcome,
+        Outcome::Error(e) if e.code == ErrorCode::NotBound
+    ));
+    let inspect_req = Request::new::<TasksInspect>(2, &TasksInspectParams::new(&t1.key)).unwrap();
+    assert!(matches!(
+        svc.dispatch(None, &inspect_req).unwrap().outcome,
+        Outcome::Error(e) if e.code == ErrorCode::NotBound
+    ));
+
+    // Zero runs -> working_ms == Some(0) on list and inspect for authorized readers.
+    let zero_list: TasksListResult =
+        answer::<TasksList>(&svc, &owner, &TasksListParams::default()).unwrap();
+    assert_eq!(zero_list.tasks.len(), 2);
+    for row in &zero_list.tasks {
+        assert_eq!(row.working_ms, Some(0));
+    }
+    let zero_inspect: TaskInspectResult =
+        answer::<TasksInspect>(&svc, &peer, &TasksInspectParams::new(&t1.key)).unwrap();
+    assert_eq!(zero_inspect.task.working_ms, Some(0));
+
+    // Completed runs recorded on t1 aggregate cleanly on both tasks.list and tasks.inspect
+    // (including --fields pruned inspect) without leaking into t2.
+    sessions
+        .store()
+        .record_task_working_ms(&t1.key, 8_250)
+        .unwrap();
+    sessions
+        .store()
+        .record_task_working_ms(&t1.key, 4_250)
+        .unwrap();
+
+    let listed: TasksListResult =
+        answer::<TasksList>(&svc, &peer, &TasksListParams::default()).unwrap();
+    let row_t1 = listed.tasks.iter().find(|t| t.key == t1.key).unwrap();
+    let row_t2 = listed.tasks.iter().find(|t| t.key == t2.key).unwrap();
+    assert_eq!(row_t1.working_ms, Some(12_500));
+    assert_eq!(row_t2.working_ms, Some(0));
+
+    let inspected: TaskInspectResult =
+        answer::<TasksInspect>(&svc, &owner, &TasksInspectParams::new(&t1.key)).unwrap();
+    assert_eq!(inspected.task.working_ms, Some(12_500));
+
+    // Pruned --fields inspect preserves task.working_ms.
+    let pruned_req = Request::new::<TasksInspect>(
+        3,
+        &TasksInspectParams {
+            task: t1.key.clone(),
+            fields: Some(vec!["checklist".into()]),
+        },
+    )
+    .unwrap();
+    let Outcome::Result(pruned_val) = svc.dispatch(Some(&peer), &pruned_req).unwrap().outcome
+    else {
+        panic!("expected pruned inspect result");
+    };
+    assert_eq!(pruned_val["task"]["working_ms"], serde_json::json!(12_500));
+
+    // Deactivated/unauthorized caller fails closed (working_ms omitted).
+    let inactive_list: TasksListResult =
+        answer::<TasksList>(&svc, &inactive, &TasksListParams::default()).unwrap();
+    assert_eq!(
+        inactive_list
+            .tasks
+            .iter()
+            .find(|t| t.key == t1.key)
+            .unwrap()
+            .working_ms,
+        None
+    );
+    let inactive_inspect: TaskInspectResult =
+        answer::<TasksInspect>(&svc, &inactive, &TasksInspectParams::new(&t1.key)).unwrap();
+    assert_eq!(inactive_inspect.task.working_ms, None);
+}
