@@ -23,6 +23,8 @@ pub(in crate::serve) struct FakePort {
     visible: Vec<(String, Vec<ConversationSummary>)>,
     /// `(message, conversation)` of every message on record.
     messages: Vec<(String, String)>,
+    /// `(message, sender, target)` of asks addressed to a specific member.
+    asks: Vec<(String, String, String)>,
     drafts: Mutex<Vec<(String, String)>>,
 }
 
@@ -36,6 +38,7 @@ impl FakePort {
             hires: Vec::new(),
             visible: Vec::new(),
             messages: Vec::new(),
+            asks: Vec::new(),
             drafts: Mutex::new(Vec::new()),
         }
     }
@@ -87,9 +90,13 @@ impl ChiefOfStaffPort for FakePort {
             .map(|(_, conversation)| conversation.clone()))
     }
 
-    fn ask_parties(&self, _message_id: &str) -> Result<Option<(String, String)>, ApiError> {
+    fn ask_parties(&self, message_id: &str) -> Result<Option<(String, String)>, ApiError> {
         self.fails()?;
-        Ok(None)
+        Ok(self
+            .asks
+            .iter()
+            .find(|(id, _, _)| id == message_id)
+            .map(|(_, sender, target)| (sender.clone(), target.clone())))
     }
 
     fn attachment_conversation(&self, _attachment_id: &str) -> Result<Option<String>, ApiError> {
@@ -1241,4 +1248,105 @@ fn office_metrics_is_never_delegated_and_agents_fail_closed() {
         ),
         "ordinary agent on office socket must fail closed with NotAuthorized on office.metrics, got {agent_resp:?}"
     );
+}
+
+#[test]
+fn represented_person_who_left_conversation_cannot_have_their_ask_answered() {
+    use crate::serve::tests::{launch_key, ports, test_info};
+    use crate::serve::SnapshotFailure;
+
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let dir = tempfile::TempDir::new().unwrap();
+
+    let active_gdm = conversation("gdm-active", "group_dm", &[MEMBER_B, "alice", TESS]);
+    let left_gdm: ConversationSummary = serde_json::from_value(json!({
+        "id": "gdm-left",
+        "kind": "group_dm",
+        "archived": false,
+        "revision": 1,
+        "created_at": "2026-01-01T00:00:00.000Z",
+        "members": [
+            {"employee_id": MEMBER_B, "joined_at": "2026-01-01T00:00:00.000Z", "left_at": "2026-01-02T00:00:00.000Z"},
+            {"employee_id": "alice", "joined_at": "2026-01-01T00:00:00.000Z"},
+            {"employee_id": TESS, "joined_at": "2026-01-01T00:00:00.000Z"}
+        ]
+    }))
+    .unwrap();
+
+    let mut fake = FakePort::new(TESS, acting_for_b());
+    fake.visible = vec![(MEMBER_B.into(), vec![active_gdm, left_gdm])];
+    fake.messages = vec![
+        ("ask-active".into(), "gdm-active".into()),
+        ("ask-left".into(), "gdm-left".into()),
+    ];
+    fake.asks = vec![
+        ("ask-active".into(), MEMBER_B.into(), TESS.into()),
+        ("ask-left".into(), MEMBER_B.into(), TESS.into()),
+    ];
+    let port = Arc::new(fake);
+    let mut p = ports(Box::new(|| Err(SnapshotFailure::Storage)));
+    p.delegation = Some(Arc::clone(&port) as Arc<dyn ChiefOfStaffPort>);
+    let shared = Shared::new(&test_info(), &dir.path().join("left.sock"), p, launch_key());
+
+    // While B is still an active member of the group DM, answering B's ask passes the gate.
+    for (method, params) in [
+        (
+            "chat.answer",
+            json!({"ask_id": "ask-active", "answers": []}),
+        ),
+        (
+            "msg.reply",
+            json!({"id": "r1", "to_id": "ask-active", "body": "answer"}),
+        ),
+    ] {
+        let resp = shared.answer_for_test(&call(method, params), TESS, false);
+        assert!(
+            !matches!(
+                resp.outcome,
+                Outcome::Error(ref e)
+                    if e.code == ErrorCode::PolicyViolation || e.code == ErrorCode::NotAuthorized
+            ),
+            "`{method}` on active group DM ask must pass gate: {resp:?}"
+        );
+    }
+
+    // Once B has left the group DM, answering or replying to B's ask is refused by scope::admit.
+    for (method, params) in [
+        ("chat.answer", json!({"ask_id": "ask-left", "answers": []})),
+        (
+            "msg.reply",
+            json!({"id": "r2", "to_id": "ask-left", "body": "answer"}),
+        ),
+    ] {
+        let resp = shared.answer_for_test(&call(method, params), TESS, false);
+        assert!(
+            matches!(
+                resp.outcome,
+                Outcome::Error(ref e)
+                    if e.code == ErrorCode::NotAuthorized && e.message == DELEGATION_DENIED
+            ),
+            "`{method}` on left conversation ask must be denied: {resp:?}"
+        );
+    }
+
+    // Reactions outside the 1:1 DM are refused with the reaction rule, not "did not receive".
+    let react = shared.answer_for_test(
+        &call(
+            "chat.react",
+            json!({"message_id": "ask-active", "reaction": "seen"}),
+        ),
+        TESS,
+        false,
+    );
+    match react.outcome {
+        Outcome::Error(err) => {
+            assert_eq!(err.code, ErrorCode::PolicyViolation);
+            assert!(
+                err.message.contains("reactions are allowed only"),
+                "{err:?}"
+            );
+            assert!(!err.message.contains("did not receive"), "{err:?}");
+        }
+        Outcome::Result(v) => panic!("chat.react outside 1:1 DM should fail, got {v}"),
+    }
 }

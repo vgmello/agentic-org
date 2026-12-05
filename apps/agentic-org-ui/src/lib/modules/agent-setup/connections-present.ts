@@ -9,12 +9,21 @@ export interface OfficeConnectionStatus {
 	modelCount: number;
 }
 
-/** What a provider connection row shows; only fields the server sends. */
+/** What a provider connection row and detail dialog show; only fields the server sends. */
 export interface ConnectionDisplay {
 	id: string;
+	revision: number;
+	/** Read-only connection slug (`key` on the wire); never labeled bare "Key". */
+	slug: string;
 	provider: string;
+	providerType: string;
+	authMode: string;
+	subscriptionIdentity?: string;
 	displayName: string;
+	endpointUrl?: string;
 	enabled: boolean;
+	archived: boolean;
+	maxConcurrentTurns: number;
 	offices: OfficeConnectionStatus[];
 	/** Distinct models discovered across all of this connection's office bindings. */
 	discoveredModelCount: number;
@@ -28,9 +37,19 @@ export function presentConnection(
 	const discovered = new Set(mine.flatMap((b) => b.modelIds));
 	return {
 		id: connection.id,
+		revision: connection.revision,
+		slug: connection.key,
 		provider: connection.runtimeDriver,
+		providerType: connection.providerType,
+		authMode: connection.authMode,
+		...(connection.subscriptionIdentity
+			? { subscriptionIdentity: connection.subscriptionIdentity }
+			: {}),
 		displayName: connection.name,
+		...(connection.endpointUrl ? { endpointUrl: connection.endpointUrl } : {}),
 		enabled: connection.enabled,
+		archived: connection.archived,
+		maxConcurrentTurns: connection.maxConcurrentTurns,
 		offices: mine.map((b) => ({
 			officeId: b.officeId,
 			...(b.status ? { status: b.status } : {}),

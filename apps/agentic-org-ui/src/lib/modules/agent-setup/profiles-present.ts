@@ -33,6 +33,7 @@ export interface ProfileDisplay {
 function isReady(connection: WireConnection, bindings: readonly WireBinding[]): boolean {
 	return (
 		connection.enabled &&
+		!connection.archived &&
 		bindings.some(
 			(b) => b.connectionId === connection.id && b.status === 'ready' && b.stale !== true
 		)

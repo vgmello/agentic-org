@@ -2618,6 +2618,206 @@ fn provider_connection_create_mints_ids_idempotently_rejects_client_ids_and_name
     }
 }
 
+/// TASK-460: `provider.connection.create` and `provider.connection.update` reject secret-shaped
+/// strings in `key`, `name`, and `subscription_identity` without echoing the secret, and enforce
+/// `^[a-z0-9][a-z0-9-]{1,47}$` on `key` with exact field attribution.
+#[test]
+fn provider_connection_create_and_update_reject_secret_shaped_and_invalid_slugs() {
+    use org_proto::providers::{ProviderConnectionListParams, ProviderConnectionUpdateParams};
+
+    for engine in engines() {
+        let site = Site::new();
+        let office = site.provision(engine.clone()).unwrap();
+
+        let make_create =
+            |n: u32, key: String, name: &str, sub: Option<&str>| ProviderConnectionCreateParams {
+                command_id: cmd_id(n),
+                key,
+                name: name.into(),
+                provider_type: "anthropic".into(),
+                auth_mode: if sub.is_some() {
+                    "subscription_cli".into()
+                } else {
+                    "api_key".into()
+                },
+                subscription_identity: sub.map(str::to_owned),
+                runtime_driver: "claude".into(),
+                endpoint_url: None,
+                max_concurrent_turns: 1,
+            };
+
+        // 1. Secret-shaped keys are rejected with credential-in-slug guidance and zero echo.
+        let secrets = [
+            "sk-ant-api03-supersecretvalue999",
+            "ghp_GitHubSecretToken1234567890",
+            "AIzaSyGoogleSecretKey1234567890",
+            "xoxb-1234567890-slack-secret",
+            "  bEaReR bearer-secret-token-xyz  ",
+        ];
+        for (idx, secret) in secrets.iter().enumerate() {
+            let params = make_create(
+                600 + idx as u32,
+                (*secret).to_owned(),
+                "Normal Display Name",
+                None,
+            );
+            let err = call_c2::<ProviderConnectionCreate>(&office, CREATOR, &params).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidName, "secret {secret:?}");
+            assert_eq!(err.field.as_deref(), Some("key"), "secret {secret:?}");
+            assert!(
+                err.message.contains("encrypted host vault"),
+                "expected vault hint for {secret:?}, got: {}",
+                err.message
+            );
+            assert!(
+                !err.message.contains(secret.trim()),
+                "refusal echoed secret {secret:?}: {}",
+                err.message
+            );
+        }
+
+        // 2. Non-conforming slug formats (length 1, length 49, uppercase, underscore, space, leading hyphen).
+        let len_49 = "a".repeat(49);
+        let bad_slugs = [
+            "a",
+            len_49.as_str(),
+            "Claude-Team",
+            "claude_team",
+            "claude team",
+            "-claude",
+        ];
+        for (idx, bad) in bad_slugs.iter().enumerate() {
+            let params = make_create(
+                620 + idx as u32,
+                (*bad).to_owned(),
+                "Normal Display Name",
+                None,
+            );
+            let err = call_c2::<ProviderConnectionCreate>(&office, CREATOR, &params).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidName, "bad slug {bad:?}");
+            assert_eq!(err.field.as_deref(), Some("key"), "bad slug {bad:?}");
+            assert!(
+                !err.message.contains("encrypted host vault"),
+                "format error should not claim credential for {bad:?}: {}",
+                err.message
+            );
+        }
+
+        // 3. Secret-shaped `name` and `subscription_identity` are rejected with field attribution and zero echo.
+        let bad_name_secret = "sk-ant-name-secret-value-42";
+        let err = call_c2::<ProviderConnectionCreate>(
+            &office,
+            CREATOR,
+            &make_create(640, "valid-slug-1".into(), bad_name_secret, None),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidName);
+        assert_eq!(err.field.as_deref(), Some("name"));
+        assert!(err.message.contains("encrypted host vault"));
+        assert!(!err.message.contains(bad_name_secret));
+
+        let bad_sub_secret = "ghp_SubSecretTokenValue42";
+        let err = call_c2::<ProviderConnectionCreate>(
+            &office,
+            CREATOR,
+            &make_create(
+                641,
+                "valid-slug-2".into(),
+                "Claude Team (HQ)",
+                Some(bad_sub_secret),
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidName);
+        assert_eq!(err.field.as_deref(), Some("subscription_identity"));
+        assert!(err.message.contains("encrypted host vault"));
+        assert!(!err.message.contains(bad_sub_secret));
+
+        // 4. Valid boundary slugs (len 2 and len 48) with normal display names succeed.
+        let min_slug = call_c2::<ProviderConnectionCreate>(
+            &office,
+            CREATOR,
+            &make_create(650, "a1".into(), "Claude Team (HQ)", None),
+        )
+        .unwrap();
+        let max_slug_str = format!("a{}", "b".repeat(47));
+        assert_eq!(max_slug_str.len(), 48);
+        let _max_slug = call_c2::<ProviderConnectionCreate>(
+            &office,
+            CREATOR,
+            &make_create(651, max_slug_str, "Max Length Slug Pool", None),
+        )
+        .unwrap();
+
+        // 5. `provider.connection.update` rejects secret-shaped `name` with `field: "name"` and zero echo.
+        for (idx, secret_name) in [
+            "sk-ant-update-secret-777",
+            "  BEARER update-secret-token-888  ",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let err = office
+                .provider_connection_update(
+                    CREATOR,
+                    ProviderConnectionUpdateParams {
+                        command_id: cmd_id(660 + idx as u32),
+                        connection_id: min_slug.connection_id.clone(),
+                        expected_version: min_slug.revision,
+                        name: Some((*secret_name).to_owned()),
+                        endpoint_url: None,
+                        clear_endpoint_url: false,
+                        enabled: None,
+                        archived: None,
+                        max_concurrent_turns: None,
+                    },
+                )
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidName);
+            assert_eq!(err.field.as_deref(), Some("name"));
+            assert!(err.message.contains("encrypted host vault"));
+            assert!(!err.message.contains(secret_name.trim()));
+        }
+
+        // Normal display-name update succeeds and persists.
+        let updated = office
+            .provider_connection_update(
+                CREATOR,
+                ProviderConnectionUpdateParams {
+                    command_id: cmd_id(670),
+                    connection_id: min_slug.connection_id.clone(),
+                    expected_version: min_slug.revision,
+                    name: Some("Claude Team Renamed (HQ)".into()),
+                    endpoint_url: None,
+                    clear_endpoint_url: false,
+                    enabled: None,
+                    archived: None,
+                    max_concurrent_turns: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.revision, min_slug.revision + 1);
+        let listed = office
+            .provider_connection_list(
+                CREATOR,
+                ProviderConnectionListParams {
+                    include_archived: true,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let conn = listed
+            .connections
+            .iter()
+            .find(|c| c.id == min_slug.connection_id)
+            .expect("connection exists");
+        assert_eq!(conn.key, "a1");
+        assert_eq!(conn.name, "Claude Team Renamed (HQ)");
+    }
+}
+
 #[test]
 fn task333_57_hires_without_manager_default_to_tess_explicit_wins_and_clear_falls_back() {
     for engine in engines() {

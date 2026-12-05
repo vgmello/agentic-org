@@ -35,7 +35,7 @@
 	/** Retry swaps the error for the loading rows, so focus moves to the heading first, never to the body. */
 	function retry() {
 		document.getElementById('agent-runtimes-heading')?.focus();
-		controller.reload();
+		void controller.reload();
 	}
 
 	/** Moves focus to the section heading before retrying so disabling Retry never drops focus to body. */

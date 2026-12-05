@@ -185,6 +185,12 @@ export interface CliRuntimesResult {
 	runtimes: DetectedCliRuntime[];
 }
 
+/** Query and cancellation options for listing provider connections. */
+export interface ListConnectionsOptions {
+	includeArchived?: boolean;
+	signal?: AbortSignal;
+}
+
 /** Query and cancellation options for listing detected CLI runtimes. */
 export interface ListCliRuntimesOptions {
 	officeId?: string;

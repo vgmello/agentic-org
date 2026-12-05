@@ -594,6 +594,7 @@ fn task135_assign_and_self_claim_auto_preprepare_worktrees_and_allow_real_git_wo
     .unwrap();
     let resp = h.tasks.dispatch(Some(&h.owner), &create_req).unwrap();
     assert!(matches!(resp.outcome, Outcome::Result(_)));
+    h.tasks.flush_post_commit();
 
     let state = OfficeGitState::load(h.office.runtime_root(), &h.office.info().office_id).unwrap();
     let rec = state
@@ -670,6 +671,7 @@ fn task135_assign_and_self_claim_auto_preprepare_worktrees_and_allow_real_git_wo
             .outcome,
         Outcome::Result(_)
     ));
+    h.tasks.flush_post_commit();
     let after_claim =
         OfficeGitState::load(h.office.runtime_root(), &h.office.info().office_id).unwrap();
     let rec2 = after_claim
@@ -1319,4 +1321,74 @@ fn task160_idle_warm_handle_auto_preprepare_does_not_race_async_recycle() {
     );
     assert_midturn_settings_isolation(&h, &t_new, &peer_admin);
     let _ = h.sessions.stop_session(&h.self_agent, "done");
+}
+
+/// `TASK-333.26`: post-commit worktree pre-prepare (which may block on repo lock contention or
+/// network fetch) must run asynchronously so `tasks.create` replies immediately after commit
+/// instead of blocking past the web gateway's 5s RPC deadline.
+#[test]
+fn task_create_returns_before_blocked_post_commit_worktree_preprepare() {
+    let h = build_harness(None, false);
+    let repo_id = org_store::Id::parse(&h.repo1_id).unwrap();
+    let bare_path = org_office::git::bare_cache_path(
+        h.office.runtime_root(),
+        &h.office.info().office_id,
+        &repo_id,
+    );
+    let (locked_tx, locked_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let git_for_blocker = Arc::clone(&h.git);
+    let bare_for_blocker = bare_path.clone();
+    let blocker = std::thread::spawn(move || {
+        let _ = git_for_blocker.locks.with_lock(&bare_for_blocker, || {
+            let _ = locked_tx.send(());
+            let _ = release_rx.recv();
+            Ok(())
+        });
+    });
+    locked_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("blocker thread acquires repo lock");
+
+    let task_id = test_uuid(790);
+    let create_req = Request::new::<TasksCreate>(
+        1,
+        &project_task_params(
+            791,
+            &task_id,
+            &h.project_id,
+            Some(&h.self_agent),
+            "Non-blocking post-commit pre-prepare",
+            1,
+        ),
+    )
+    .unwrap();
+    let started = Instant::now();
+    let resp = h.tasks.dispatch(Some(&h.owner), &create_req).unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        matches!(resp.outcome, Outcome::Result(_)),
+        "committed tasks.create must succeed immediately: {resp:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "tasks.create blocked for {elapsed:?} while repo lock was held by post-commit pre-prepare"
+    );
+
+    // Releasing the repo lock lets the background worker finish pre-preparing the worktree.
+    let _ = release_tx.send(());
+    blocker.join().unwrap();
+    h.tasks.flush_post_commit();
+
+    let state = OfficeGitState::load(h.office.runtime_root(), &h.office.info().office_id).unwrap();
+    assert!(
+        state
+            .workspaces
+            .contains_key(&OfficeGitState::workspace_key(
+                &task_id,
+                &h.repo1_id,
+                &h.self_agent,
+            )),
+        "background post-commit worker must still pre-prepare worktree once lock clears"
+    );
 }

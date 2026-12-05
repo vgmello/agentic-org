@@ -1,12 +1,22 @@
-import { asNum, asRec, asStr, asStrList } from '$lib/platform/http/decode';
+import { asNonEmptyStr, asNum, asRec, asStr, asStrList } from '$lib/platform/http/decode';
 import type { Member } from '$lib/proto';
 import type { Blocker, ConnectionState, Placement, ProfileModel, Readiness } from './types';
 
 export interface WireConnection {
 	id: string;
+	revision: number;
+	key: string;
 	name: string;
+	providerType: string;
+	authMode: string;
+	subscriptionIdentity?: string;
 	runtimeDriver: string;
+	endpointUrl?: string;
 	enabled: boolean;
+	archived: boolean;
+	maxConcurrentTurns: number;
+	createdAt?: string;
+	updatedAt?: string;
 }
 
 export interface WireProfile {
@@ -67,19 +77,39 @@ export function runtimeFromMember(member: Member): string[] {
 export function decodeConnections(raw: unknown): WireConnection[] {
 	const rec = asRec(raw);
 	const list = Array.isArray(rec?.connections) ? rec.connections : [];
-	return list
-		.map((item): WireConnection | undefined => {
-			const r = asRec(item);
-			const id = asStr(r?.id);
-			if (!r || !id) return undefined;
-			return {
-				id,
-				name: asStr(r.name) ?? asStr(r.key) ?? id,
-				runtimeDriver: asStr(r.runtime_driver) ?? asStr(r.provider_type) ?? '',
-				enabled: r.enabled !== false && r.archived !== true
-			};
-		})
-		.filter((c): c is WireConnection => c !== undefined);
+	const seen = new Set<string>();
+	const out: WireConnection[] = [];
+	for (const item of list) {
+		const r = asRec(item);
+		const id = asStr(r?.id);
+		if (!r || !id || seen.has(id)) continue;
+		seen.add(id);
+		const key = asStr(r.key) ?? id;
+		const subscriptionIdentity = asNonEmptyStr(r.subscription_identity);
+		const endpointUrl = asNonEmptyStr(r.endpoint_url);
+		const createdAt = asNonEmptyStr(r.created_at);
+		const updatedAt = asNonEmptyStr(r.updated_at);
+		const archived = r.archived === true;
+		const rev = asNum(r.revision);
+		const turns = asNum(r.max_concurrent_turns);
+		out.push({
+			id,
+			revision: rev !== undefined && Number.isInteger(rev) && rev >= 0 ? rev : 1,
+			key,
+			name: asStr(r.name) ?? key,
+			providerType: asStr(r.provider_type) ?? '',
+			authMode: asStr(r.auth_mode) ?? '',
+			...(subscriptionIdentity ? { subscriptionIdentity } : {}),
+			runtimeDriver: asStr(r.runtime_driver) ?? asStr(r.provider_type) ?? '',
+			...(endpointUrl ? { endpointUrl } : {}),
+			enabled: r.enabled !== false && !archived,
+			archived,
+			maxConcurrentTurns: turns !== undefined && Number.isInteger(turns) && turns >= 1 ? turns : 1,
+			...(createdAt ? { createdAt } : {}),
+			...(updatedAt ? { updatedAt } : {})
+		});
+	}
+	return out;
 }
 
 export function decodeProfiles(raw: unknown): WireProfile[] {
