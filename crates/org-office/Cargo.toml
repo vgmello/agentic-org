@@ -20,6 +20,7 @@ base64.workspace = true
 image = { workspace = true, optional = true }
 org-office-core = { path = "../org-office-core" }
 org-private-notes = { path = "../org-private-notes" }
+org-providers = { path = "../org-providers" }
 org-accounting = { path = "../org-accounting" }
 org-budgets = { path = "../org-budgets" }
 org-docs = { path = "../org-docs" }

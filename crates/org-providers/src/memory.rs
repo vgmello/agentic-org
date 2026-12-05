@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use org_office_core::OfficeError;
 use org_proto::providers::{ConnectionReadinessStatus, TurnPermitState};
 use org_proto::{ApiError, ErrorCode};
 
@@ -12,7 +13,6 @@ use super::{
     PermitAcquireOutcome, PermitAcquireRequest, PermitSnapshot, ProviderPoolStore,
     TurnPermitRecord, PERMIT_LEASE_MS,
 };
-use crate::error::OfficeError;
 
 type BindKey = (String, String, String);
 type QuotaKey = (String, String, String);

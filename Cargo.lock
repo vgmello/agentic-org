@@ -2135,6 +2135,7 @@ dependencies = [
  "org-private-notes",
  "org-process",
  "org-proto",
+ "org-providers",
  "org-reviews",
  "org-store",
  "org-sync",
@@ -2351,6 +2352,15 @@ dependencies = [
  "serde",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "org-providers"
+version = "0.0.0"
+dependencies = [
+ "org-office-core",
+ "org-proto",
+ "serde",
 ]
 
 [[package]]
