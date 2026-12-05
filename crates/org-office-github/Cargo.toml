@@ -1,0 +1,26 @@
+[package]
+name = "org-office-github"
+description = "Office-side GitHub App credential vault, webhook ingestion, PR/CI store, and RPC service."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+org-github = { path = "../org-github" }
+org-office = { path = "../org-office" }
+org-pki = { path = "../org-pki" }
+org-platform = { path = "../org-platform" }
+org-proto = { path = "../org-proto" }
+serde.workspace = true
+serde_json.workspace = true
+zeroize = "=1.9.1"
+
+[dev-dependencies]
+org-github = { path = "../org-github", features = ["testkit"] }
+org-office = { path = "../org-office", features = ["testkit"] }
+org-office-sqlite = { path = "../org-office-sqlite", features = ["testkit"] }
+
+[lints]
+workspace = true

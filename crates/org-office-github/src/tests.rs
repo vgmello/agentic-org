@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -28,11 +29,24 @@ use org_proto::tasks::TasksCreateParams;
 use org_proto::{ApiError, Call, Empty, ErrorCode, Outcome, Request, MAX_FRAME_BYTES};
 use serde_json::json;
 
-use crate::live::LiveEvents;
-
 use super::linking::sha_matches;
 use super::store::{load_pr, save_pr, StoredPrRecord, MAX_PR_RECORD_BYTES, MAX_STORE_FILE_BYTES};
-use super::GitHubService;
+use super::{GitHubService, OrgChangeNotifier};
+
+#[derive(Default)]
+struct CountingNotifier(AtomicU64);
+
+impl CountingNotifier {
+    fn org_change_head(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl OrgChangeNotifier for CountingNotifier {
+    fn record_org_changed(&self) {
+        self.0.fetch_add(1, Ordering::AcqRel);
+    }
+}
 
 fn call_err_detail<C: Call>(
     svc: &GitHubService,
@@ -92,7 +106,7 @@ fn call_err<C: Call>(
 
 struct GitHubFixture {
     office: Arc<Office>,
-    live: Arc<LiveEvents>,
+    live: Arc<CountingNotifier>,
     http: Arc<FakeGitHubHttpClient>,
     svc: GitHubService,
     owner: String,
@@ -349,11 +363,11 @@ fn setup_fixture() -> GitHubFixture {
         .unwrap()
         .unwrap();
 
-    let live = Arc::new(LiveEvents::for_owner(Box::new(|| {}), owner.clone()));
+    let live = Arc::new(CountingNotifier::default());
     let http = Arc::new(FakeGitHubHttpClient::new());
     let svc = GitHubService::with_http_client(
         Arc::clone(&office),
-        Arc::clone(&live),
+        Arc::clone(&live) as Arc<dyn OrgChangeNotifier>,
         Arc::clone(&http) as Arc<dyn org_github::GitHubHttpClient>,
     );
 
@@ -1591,7 +1605,7 @@ fn p2_2_pr_sync_aborts_with_conflict_on_concurrent_revoke_or_unbind() {
     });
     let svc = Arc::new(GitHubService::with_http_client(
         Arc::clone(&fx.office),
-        Arc::clone(&fx.live),
+        Arc::clone(&fx.live) as Arc<dyn OrgChangeNotifier>,
         Arc::clone(&hooked) as Arc<dyn org_github::GitHubHttpClient>,
     ));
 
