@@ -8,6 +8,54 @@ import { av, esc, ic, toast } from "../ui.js";
 import { route } from "./router.js";
 import { renderNav } from "./sidebar.js";
 
+const DOCK_W_STORE = "agentic-org.v6.chatDockW";
+const DOCK_W_MIN = 360;
+const DOCK_W_MAX = () => Math.min(760, Math.round(window.innerWidth * 0.55));
+const clampDockW = (px) => Math.max(DOCK_W_MIN, Math.min(DOCK_W_MAX(), Math.round(px)));
+function applySavedDockWidth() {
+  try {
+    const raw = Number(localStorage.getItem(DOCK_W_STORE));
+    if (Number.isFinite(raw) && raw >= DOCK_W_MIN) {
+      document.documentElement.style.setProperty("--chat-dock-w", `${clampDockW(raw)}px`);
+      return;
+    }
+  } catch (e) {}
+  document.documentElement.style.removeProperty("--chat-dock-w");
+}
+applySavedDockWidth();
+
+function bindDockResize(dock) {
+  const handle = dock.querySelector(".chat-dock-resize");
+  if (!handle) return;
+  handle.addEventListener("dblclick", () => {
+    try { localStorage.removeItem(DOCK_W_STORE); } catch (e) {}
+    document.documentElement.style.removeProperty("--chat-dock-w");
+    window.dispatchEvent(new Event("resize"));
+  });
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    document.body.classList.add("is-chat-dock-resizing");
+    const onMove = (ev) => {
+      const next = clampDockW(window.innerWidth - ev.clientX);
+      document.documentElement.style.setProperty("--chat-dock-w", `${next}px`);
+    };
+    const onUp = (ev) => {
+      document.body.classList.remove("is-chat-dock-resizing");
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      const finalW = clampDockW(window.innerWidth - ev.clientX);
+      try { localStorage.setItem(DOCK_W_STORE, String(finalW)); } catch (err) {}
+      window.dispatchEvent(new Event("resize"));
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  });
+}
+
 function dockChannelId() {
   if (S.chatDockCh && CH[S.chatDockCh]) return S.chatDockCh;
   const shown = shownConversations();
@@ -78,7 +126,8 @@ function renderChatDock(currentRoute = route()) {
   const surface = S.chatSurface === "light" ? "light" : "auto";
   const title = chatTitle(ch);
   dock.hidden = false;
-  dock.innerHTML = `<div class="chat is-dock" data-ch="${esc(id)}" data-chat-surface="${surface}">
+  dock.innerHTML = `<div class="chat-dock-resize" title="Drag to resize · Double-click to reset" aria-hidden="true"></div>
+  <div class="chat is-dock" data-ch="${esc(id)}" data-chat-surface="${surface}">
     <header class="chhead chat-dock-head">
       ${dockSwitcherHtml(id)}
       <div class="chat-dock-acts">
@@ -93,6 +142,7 @@ function renderChatDock(currentRoute = route()) {
     </section>
   </div>`;
   const root = dock.querySelector(".chat");
+  bindDockResize(dock);
   bindChatDock(root);
   const stream = dock.querySelector(".msgs[data-ch]");
   if (stream) {

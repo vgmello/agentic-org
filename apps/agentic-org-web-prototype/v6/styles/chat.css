@@ -1077,8 +1077,10 @@ body:has(.chat .chat-compose) .toasts { bottom: 112px; }
 :is(#main, #chat-dock) .chat :is(#compose, #thread-compose, #dock-compose):not(:focus) { box-shadow: none; }
 
 /* ---------------------------------------------------------------- permanent docked Chat side tab */
-:root { --chat-dock-w: clamp(350px, 27vw, 410px); }
+:root { --chat-dock-w: clamp(420px, 34vw, 540px); }
 :is(.content, .home-scroll-hint) { transition: padding-left .32s cubic-bezier(.22, 1, .36, 1), padding-right .26s cubic-bezier(.22, 1, .36, 1); }
+body.is-chat-dock-resizing :is(.content, .home-scroll-hint, .proto-hotzone, .proto-banner) { transition: none !important; }
+body.is-chat-dock-resizing { user-select: none; cursor: col-resize; }
 body.has-chat-dock :is(.content, .home-scroll-hint) { padding-right: var(--chat-dock-w); }
 body.has-chat-dock :is(.proto-hotzone, .proto-banner) { right: var(--chat-dock-w); }
 body.has-chat-dock .toasts { right: calc(var(--chat-dock-w) + 24px); }
@@ -1094,6 +1096,25 @@ body.has-chat-dock .toasts { right: calc(var(--chat-dock-w) + 24px); }
   border-left: 1px solid var(--line);
   background: var(--ocean-list, var(--graphite-rail, var(--cozy-summary-surface, var(--workspace-secondary-surface, var(--gray-900)))));
   box-shadow: -8px 0 28px -14px rgba(0, 0, 0, .42);
+}
+.chat-dock-resize {
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  z-index: 6;
+  cursor: col-resize;
+}
+.chat-dock-resize::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color .14s ease;
+}
+.chat-dock-resize:hover::after,
+body.is-chat-dock-resizing .chat-dock-resize::after {
+  background: var(--tone-accent);
 }
 html[data-theme="report"] .chat-dock {
   background: #F9FAFC;
@@ -1220,5 +1241,6 @@ html[data-theme="cozy"] .chat-dock {
   body.has-chat-dock :is(.content, .home-scroll-hint) { padding-right: 0; }
   body.has-chat-dock :is(.proto-hotzone, .proto-banner) { right: 0; }
   body.has-chat-dock .toasts { right: 24px; }
-  .chat-dock { width: min(390px, calc(100vw - 24px)); z-index: 55; box-shadow: -16px 0 40px rgba(0, 0, 0, .55); }
+  .chat-dock { width: min(440px, calc(100vw - 24px)); z-index: 55; box-shadow: -16px 0 40px rgba(0, 0, 0, .55); }
+  .chat-dock-resize { display: none; }
 }
