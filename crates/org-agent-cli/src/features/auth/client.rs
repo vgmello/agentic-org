@@ -12,7 +12,7 @@ use org_proto::external_auth::{
     AuthExchangeResult, ChallengePurpose, SignedChallengeParams, MAX_HOSTNAME_BYTES,
     MAX_WORKSPACE_PATH_BYTES,
 };
-use org_proto::location::{OFFICE_HOME_ENV, OFFICE_RUNTIME_DIR_ENV};
+use org_proto::location::{selected_office_socket_in, OFFICE_HOME_ENV, OFFICE_RUNTIME_DIR_ENV};
 use org_proto::msg::{MsgBind, MsgBindParams};
 use org_proto::{Call, ErrorCode};
 use ring::rand::SystemRandom;
@@ -20,7 +20,9 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 use zeroize::Zeroizing;
 
 use super::store::WorkspaceState;
-use crate::runtime::binding::{map_client_error, OFFICE_ENV, RUNTIME_DIR_ENV, SOCKET_ENV};
+use crate::runtime::binding::{
+    map_client_error, map_target_connect_error, OFFICE_ENV, RUNTIME_DIR_ENV, SOCKET_ENV,
+};
 
 /// Which office socket to talk to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -52,9 +54,13 @@ impl Target {
             return Self::resolve_named_office(office_selector);
         }
         if let Some(socket) = env_path(SOCKET_ENV) {
+            let env_office = std::env::var(OFFICE_ENV)
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty());
             return Ok(Self {
                 socket: Some(socket),
-                office_id: None,
+                office_id: env_office,
                 runtime_dir: None,
             });
         }
@@ -123,25 +129,31 @@ impl Target {
 
     /// A fresh connection to the office socket.
     pub fn connect(&self) -> Result<Client, Refusal> {
-        let connected = match (&self.socket, &self.office_id, &self.runtime_dir) {
-            (Some(socket), _, _) => Client::connect(socket),
-            (None, Some(office), Some(dir)) => Client::connect_selected_office(office, dir),
+        let (resolved_socket, connected) = match (&self.socket, &self.office_id, &self.runtime_dir)
+        {
+            (Some(socket), _, _) => (Some(socket.clone()), Client::connect(socket)),
+            (None, Some(office), Some(dir)) => (
+                selected_office_socket_in(dir, office),
+                Client::connect_selected_office(office, dir),
+            ),
             _ => {
+                let message = match &self.office_id {
+                    Some(office) => {
+                        format!(
+                            "Office `{office}` cannot be contacted: no socket path or runtime directory was resolved."
+                        )
+                    }
+                    None => "The office socket cannot be found.".to_owned(),
+                };
                 return Err(Refusal::new(
                     ErrorCode::NotFound,
-                    "The office socket cannot be found.",
+                    message,
                     "Pass --socket <path>, or set AGENT_OS_RUNTIME_DIR for --office.",
-                ))
+                ));
             }
         };
-        connected.map_err(|e| match e {
-            org_client::ClientError::NotRunning(_)
-            | org_client::ClientError::OfficeNotReachable => Refusal::new(
-                ErrorCode::NotFound,
-                "The office is not running or its socket was not found.",
-                "Check that the office is active and --socket / --office is correct.",
-            ),
-            other => map_client_error(other),
+        connected.map_err(|e| {
+            map_target_connect_error(e, self.office_id.as_deref(), resolved_socket.as_deref())
         })
     }
 }

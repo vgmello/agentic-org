@@ -31,7 +31,7 @@ use std::sync::OnceLock;
 
 pub use org_command::{
     validate_input, Ack, Alias, Command, CommandTable, Example, Field, IfMatch, Kind,
-    MutationPolicy, PolicyOverride, Type,
+    MutationPolicy, PolicyOverride, RevisionSource, Type,
 };
 
 /// All declarative command row groups in canonical table order.
@@ -157,6 +157,56 @@ pub const ALIASES: &[Alias] = &[
     organization::WHO_ALIAS,
 ];
 
+/// Explicit read command overrides for `--if-match` commands whose revision is read from a
+/// command other than `<resource> inspect` or `<resource> show` (`TASK-388`).
+pub const REVISION_SOURCES: &[RevisionSource] = &[
+    RevisionSource {
+        resource: "agent",
+        verb: "execution-set",
+        reads: &[("agent", "execution-get")],
+    },
+    RevisionSource {
+        resource: "checklist",
+        verb: "check",
+        reads: &[("checklist", "list")],
+    },
+    RevisionSource {
+        resource: "checklist",
+        verb: "edit",
+        reads: &[("checklist", "list")],
+    },
+    RevisionSource {
+        resource: "checklist",
+        verb: "move",
+        reads: &[("checklist", "list")],
+    },
+    RevisionSource {
+        resource: "checklist",
+        verb: "remove",
+        reads: &[("checklist", "list")],
+    },
+    RevisionSource {
+        resource: "doc",
+        verb: "put",
+        reads: &[("doc", "index")],
+    },
+    RevisionSource {
+        resource: "member",
+        verb: "rename",
+        reads: &[("agent", "inspect"), ("person", "inspect")],
+    },
+    RevisionSource {
+        resource: "member",
+        verb: "set-hiring",
+        reads: &[("agent", "inspect"), ("person", "inspect")],
+    },
+    RevisionSource {
+        resource: "team",
+        verb: "decide-limit",
+        reads: &[("team", "limit-requests")],
+    },
+];
+
 /// Every domain's command row slices in canonical order.
 pub fn rows() -> Vec<&'static [Command]> {
     DOMAIN_ROW_GROUPS
@@ -172,6 +222,7 @@ pub fn table() -> CommandTable {
         .expect("agent-os command table is valid")
         .with_aliases(ALIASES)
         .with_policies(POLICY_OVERRIDES)
+        .with_revision_sources(REVISION_SOURCES)
 }
 
 /// The live `agent-os` [`CommandTable`], built once per process without re-validating every
@@ -182,6 +233,7 @@ pub fn runtime_table() -> &'static CommandTable {
         CommandTable::unchecked(&rows())
             .with_aliases(ALIASES)
             .with_policies(POLICY_OVERRIDES)
+            .with_revision_sources(REVISION_SOURCES)
     })
 }
 

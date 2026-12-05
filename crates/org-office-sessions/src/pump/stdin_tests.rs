@@ -196,14 +196,16 @@ fn a_line_larger_than_the_pipe_reaches_a_slow_reader_whole_before_it_is_marked_d
 fn a_carryover_whose_opening_turn_fails_to_write_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::recovery::SessionStore::new(dir.path(), "office-1");
-    let record = crate::recovery::CarryoverRecord {
-        version: 1,
+    let record = crate::recovery::ContextProjectionRecord {
         employee_id: "emp-1".into(),
         imported_by_name: "Owner".into(),
         imported_by_handle: None,
         imported_by_relation: "owner".into(),
         imported_at: "2026-12-03T00:00:00Z".into(),
-        document: "earlier conversation".into(),
+        packet: org_agent_runtime::carryover::ContextProjectionPacket::from_manual_document(
+            "earlier conversation".into(),
+            &org_context_projection::sha256_hex,
+        ),
     };
     store.carryover().write_carryover(&record).unwrap();
     // The runtime closes its stdin without reading, so the opening turn's write fails.
@@ -276,4 +278,129 @@ fn a_rejected_final_carryover_requeues_the_folded_launch() {
     assert_eq!(st.queued_turns, 1);
     assert_eq!(st.state, org_proto::sessions::SessionState::Running);
     assert!(st.serving_task.is_none());
+}
+
+#[test]
+fn warm_turn_persists_active_before_control_send_and_resets_on_send_error() {
+    use crate::recovery::{ActiveTurnRecord, SessionStore};
+    use std::sync::{Arc, Mutex};
+
+    struct InspectOnSendSession {
+        store: SessionStore,
+        seen: Arc<Mutex<Option<ActiveTurnRecord>>>,
+        fail: bool,
+    }
+
+    impl Session for InspectOnSendSession {
+        fn start(&mut self, _now: Instant) -> Vec<Output> {
+            Vec::new()
+        }
+        fn on_line(&mut self, _line: &[u8], _now: Instant) -> Vec<Output> {
+            Vec::new()
+        }
+        fn on_truncated(&mut self, _len: usize, _now: Instant) -> Vec<Output> {
+            Vec::new()
+        }
+        fn on_stderr_line(&mut self, _line: &[u8], _now: Instant) -> Vec<Output> {
+            Vec::new()
+        }
+        fn on_stdout_closed(&mut self, _now: Instant) -> Vec<Output> {
+            Vec::new()
+        }
+        fn on_exit(&mut self, _exit: ExitInfo, _now: Instant) -> Vec<Output> {
+            Vec::new()
+        }
+        fn on_tick(&mut self, _now: Instant) -> Vec<Output> {
+            Vec::new()
+        }
+        fn control(&mut self, cmd: Control, _now: Instant) -> Result<Vec<Output>, ControlError> {
+            if matches!(cmd, Control::Send { .. }) {
+                *self.seen.lock().unwrap() = self.store.read_active_turn("emp-1").unwrap();
+                if self.fail {
+                    return Err(ControlError::Busy);
+                }
+            }
+            Ok(Vec::new())
+        }
+        fn next_deadline(&self) -> Option<Instant> {
+            None
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let spawned = spawn_sh(dir.path(), "cat > /dev/null");
+    let mut stdin = spawned.stdin.clone();
+    let ctx = test_pump_ctx(dir.path(), None, None);
+    ctx.store
+        .write_active_turn(&ActiveTurnRecord {
+            version: 1,
+            employee_id: "emp-1".into(),
+            run_id: "run-1".into(),
+            session_id: "sess-1".into(),
+            runtime_session_id: None,
+            mark: "mark-warm".into(),
+            pid: Some(4242),
+            pgid: Some(4242),
+            started_identity: Some("100:1".into()),
+            boot_identity: Some("boot-1".into()),
+            objective: "turn 1".into(),
+            attachment_ids: Vec::new(),
+            accepted_commands: Vec::new(),
+            resume_attempts: 0,
+            consecutive_stalls: 0,
+            stall_locked: false,
+            recovery_required: false,
+            recovery_reason: None,
+            wakes: Vec::new(),
+            active: false,
+            updated_at: "2026-12-05T00:00:00Z".into(),
+        })
+        .unwrap();
+
+    // Turn 2 on a warm session: `active = true` must be durable before `Control::Send` runs.
+    let seen = Arc::new(Mutex::new(None));
+    let mut loop_state = super::PumpLoopState::new(false);
+    loop_state.ready = true;
+    loop_state.turns_dispatched = 1;
+    loop_state
+        .pending_turns
+        .push(QueuedTurn::new("warm turn 2".into(), vec!["att-2".into()]));
+    ctx.state.lock().unwrap().queued_turns = 1;
+    let mut session: Box<dyn Session> = Box::new(InspectOnSendSession {
+        store: ctx.store.clone(),
+        seen: Arc::clone(&seen),
+        fail: false,
+    });
+    super::turn::dispatch_next_turn(&mut stdin, &ctx, &mut loop_state, &mut session);
+    let during_send = seen
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("active-turn record existed during Control::Send");
+    assert!(
+        during_send.active,
+        "warm turn must persist active=true before Control::Send (TASK-333.27)"
+    );
+    assert_eq!(during_send.objective, "warm turn 2");
+    assert_eq!(during_send.attachment_ids, vec!["att-2"]);
+
+    // When `Control::Send` fails, `active` is rolled back to false after releasing the permit.
+    let mut loop_state_err = super::PumpLoopState::new(false);
+    loop_state_err.ready = true;
+    loop_state_err.turns_dispatched = 2;
+    loop_state_err
+        .pending_turns
+        .push(QueuedTurn::text_only("warm turn 3".into()));
+    ctx.state.lock().unwrap().queued_turns = 1;
+    let mut err_session: Box<dyn Session> = Box::new(InspectOnSendSession {
+        store: ctx.store.clone(),
+        seen: Arc::clone(&seen),
+        fail: true,
+    });
+    super::turn::dispatch_next_turn(&mut stdin, &ctx, &mut loop_state_err, &mut err_session);
+    let after_err = ctx.store.read_active_turn("emp-1").unwrap().unwrap();
+    assert!(
+        !after_err.active,
+        "failed Control::Send must clear active back to false"
+    );
 }

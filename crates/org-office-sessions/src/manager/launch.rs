@@ -333,12 +333,23 @@ impl SessionManager {
                 reason: reason.into(),
             });
         }
+        let saved_resume = matches!(
+            stop_reason,
+            Some("model_or_effort_changed" | "oauth_token_expiring" | "warm_route_stale")
+        )
+        .then(|| super::reap::SavedResume::of(handle, &state, &reg, emp_id))
+        .flatten();
         drop(state);
         let finished = reg.live.remove(emp_id).map(Box::new);
         reg.starting.insert(emp_id.to_owned());
+        let start_stop_epoch = reg.stop_epoch(emp_id);
+        drop(reg);
+        if let Some(saved) = saved_resume {
+            saved.save(self, emp_id, None);
+        }
         Ok(Some(StartDecision::Cold {
             finished,
-            start_stop_epoch: reg.stop_epoch(emp_id),
+            start_stop_epoch,
         }))
     }
 
@@ -352,13 +363,28 @@ impl SessionManager {
     ) -> Result<PreparedSessionLaunch, ApiError> {
         let emp_id = employee.id.as_str();
         let objective = self.prepend_watch_notices(emp_id, objective);
-        let carryover = self.pending_carryover(emp_id)?;
+        // An explicit `fresh = true` start discards any orphaned automatic projection left behind
+        // by an earlier failed failover while preserving an explicit manual import (`TASK-391`).
+        if opts.force_fresh {
+            self.store.carryover().clear_auto_projection(emp_id);
+        }
+        let mut carryover = self.pending_carryover(emp_id)?;
         if carryover.is_some() {
             opts.resume_runtime_session_id = None;
             opts.force_fresh = true;
         }
         let planned = self.plan_session_launch(employee, params, opts)?;
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
+        if carryover.is_none() {
+            if let Some(auto) = planned.auto_projection.as_ref() {
+                carryover = self.stage_auto_projection(
+                    employee,
+                    auto.source_session_id.as_deref(),
+                    auto.mode,
+                    None,
+                )?;
+            }
+        }
         let (delivery, objective, attachment_ids) = match carryover {
             Some((record, digest, done)) => {
                 match org_context_projection::delivery::carryover_delivery(
@@ -485,6 +511,7 @@ impl SessionManager {
             sandbox_plan,
             outer_sandbox,
             connection_id,
+            auth_mode,
             route_digest,
             oauth_expires_at_ms,
             oauth_token_fp,
@@ -506,7 +533,9 @@ impl SessionManager {
             tmpdir,
             preset_cfg,
             spec_hash,
+            effective_resume,
             fallback_notice: _,
+            auto_projection: _,
             auth_env,
             ctx,
             plan,
@@ -590,7 +619,14 @@ impl SessionManager {
         if let Some(rsid) = initial_rsid {
             let _ = self.store.record_session_affinity(
                 &emp_id,
-                affinity_entry(rsid, &runtime_id, &workspace_spec, &spec_hash),
+                affinity_entry(
+                    rsid,
+                    &runtime_id,
+                    connection_id.clone(),
+                    auth_mode,
+                    &workspace_spec,
+                    &spec_hash,
+                ),
             );
         }
         binding_guard.disarm();
@@ -608,6 +644,8 @@ impl SessionManager {
             allow_host_auth,
             sandbox_plan,
             connection_id,
+            auth_mode,
+            requested_resume_session_id: effective_resume,
             route_digest,
             oauth_expires_at_ms,
             oauth_token_fp,

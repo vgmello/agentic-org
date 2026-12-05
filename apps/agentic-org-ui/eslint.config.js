@@ -181,7 +181,10 @@ const LEGACY_LOCAL_STORAGE_FILES = [
 ];
 
 /** Caller-scoped device storage modules permitted to use localStorage + sessionStorage. */
-const DEVICE_STORAGE_FILES = ['src/lib/modules/inbox/device-comments.ts'];
+const DEVICE_STORAGE_FILES = [
+	'src/lib/modules/inbox/device-comments.ts',
+	'src/lib/modules/messaging/closed-dms.ts'
+];
 
 /** Narrow legacy sessionStorage-only files. */
 const LEGACY_SESSION_STORAGE_FILES = ['src/lib/modules/workitems/archive.ts'];

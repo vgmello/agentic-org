@@ -79,7 +79,7 @@ export function createHttpAgentSetupApi(deps: {
 		}
 	}
 
-	const { readConnections, readProfiles } = createSetupReaders(deps.http);
+	const { readConnections, readProfiles, readCliRuntimes } = createSetupReaders(deps.http);
 
 	async function readRoles(organizationId: string): Promise<Ref[]> {
 		try {
@@ -412,6 +412,8 @@ export function createHttpAgentSetupApi(deps: {
 		},
 
 		agent: loadAgentDetail,
+
+		listCliRuntimes: readCliRuntimes,
 
 		async saveExecution(
 			organizationId: string,

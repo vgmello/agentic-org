@@ -31,6 +31,7 @@ import {
 	filterStreamEntries,
 	groupStreamEntriesByDay
 } from './assembly-stream';
+import { sumElapsedSeconds } from './assembly-progress';
 import type {
 	ActivityCommandCenterModel,
 	AssemblyStage,
@@ -204,8 +205,10 @@ export function deriveActivityCommandCenter(input: CommandCenterInput): Activity
 		areas: snapshot.areas ?? [],
 		snapshot,
 		reviewInboxByRef,
-		ownerId: resolvedOwnerId
+		ownerId: resolvedOwnerId,
+		nowMs
 	});
+	const totalTimeSeconds = sumElapsedSeconds(milestones.map((m) => m.totalSeconds));
 
 	const {
 		stageCounts,
@@ -307,6 +310,7 @@ export function deriveActivityCommandCenter(input: CommandCenterInput): Activity
 		openInboxCount: scopedOpenInbox.length,
 		actionableWorkCount,
 		avgCycleHours: null,
+		totalTimeSeconds,
 		waitingOnPeopleHours: humanWaitingItems.length === 0 ? 0 : null,
 		actionableWorkRefs,
 		openInboxWorkRefs,

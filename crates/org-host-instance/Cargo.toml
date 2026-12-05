@@ -1,0 +1,27 @@
+[package]
+name = "org-host-instance"
+description = "Host instance locator, filesystem-checked directory operations, reservation registry, and setup continuation journal."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc.workspace = true
+org-host-auth = { path = "../org-host-auth" }
+org-host-control = { path = "../org-host-control" }
+org-host-release = { path = "../org-host-release" }
+org-office-launch = { path = "../org-office-launch" }
+org-platform = { path = "../org-platform" }
+org-platform-host = { path = "../org-platform-host" }
+org-proto = { path = "../org-proto" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+org-platform = { path = "../org-platform", features = ["test-support"] }
+org-platform-host = { path = "../org-platform-host", features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

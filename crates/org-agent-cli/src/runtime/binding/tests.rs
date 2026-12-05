@@ -1,11 +1,12 @@
 use std::io::{Error, ErrorKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use org_client::ClientError;
 use org_proto::ErrorCode;
 
 use super::{
-    map_client_error, map_connect_error, read_binding_file_token, Binding, MAX_BINDING_FILE_BYTES,
+    map_client_error, map_connect_error, map_connect_error_in, read_binding_file_token,
+    redact_home_path, Binding, MAX_BINDING_FILE_BYTES,
 };
 use crate::runtime::transport::hint_for;
 
@@ -26,6 +27,7 @@ fn a_socket_permission_failure_points_to_the_session_sandbox() {
     let refusal = map_connect_error(
         ClientError::Io(Error::new(ErrorKind::PermissionDenied, "private OS detail")),
         None,
+        None,
     );
     assert_eq!(refusal.code, ErrorCode::Unavailable);
     assert_eq!(
@@ -37,9 +39,123 @@ fn a_socket_permission_failure_points_to_the_session_sandbox() {
     let missing = map_connect_error(
         ClientError::NotRunning(Error::from(ErrorKind::ConnectionRefused)),
         None,
+        None,
     );
     assert_eq!(missing.code, ErrorCode::NotFound);
     assert!(missing.hint.contains("office is active"));
+}
+
+#[test]
+fn redact_home_path_replaces_user_home_and_ignores_root_or_relative_home() {
+    let home = Path::new("/Users/ada");
+    assert_eq!(
+        redact_home_path(Path::new("/Users/ada/run/o/abc/s.sock"), Some(home)),
+        "~/run/o/abc/s.sock"
+    );
+    assert_eq!(redact_home_path(home, Some(home)), "~");
+    assert_eq!(
+        redact_home_path(Path::new("/tmp/o/abc/s.sock"), Some(home)),
+        "/tmp/o/abc/s.sock"
+    );
+    assert_eq!(
+        redact_home_path(Path::new("/tmp/o/abc/s.sock"), Some(Path::new("/"))),
+        "/tmp/o/abc/s.sock"
+    );
+    assert_eq!(
+        redact_home_path(Path::new("run/s.sock"), Some(Path::new("run"))),
+        "run/s.sock"
+    );
+}
+
+#[test]
+fn connect_errors_name_office_id_redacted_socket_and_failure_reason() {
+    let office = "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071a0";
+    let home = Path::new("/Users/ada");
+    let sock = Path::new("/Users/ada/.local/run/o/h1/s.sock");
+
+    let missing = map_connect_error_in(
+        ClientError::NotRunning(Error::from(ErrorKind::NotFound)),
+        Some(office),
+        Some(sock),
+        Some(home),
+        "Check flags.",
+    );
+    assert_eq!(missing.code, ErrorCode::NotFound);
+    assert!(missing.message.contains(office), "{}", missing.message);
+    assert!(
+        missing.message.contains("~/.local/run/o/h1/s.sock"),
+        "{}",
+        missing.message
+    );
+    assert!(
+        !missing.message.contains("/Users/ada"),
+        "{}",
+        missing.message
+    );
+    assert!(
+        missing.message.contains("socket file not found"),
+        "{}",
+        missing.message
+    );
+
+    let refused = map_connect_error_in(
+        ClientError::NotRunning(Error::from(ErrorKind::ConnectionRefused)),
+        Some(office),
+        Some(sock),
+        Some(home),
+        "Check flags.",
+    );
+    assert_eq!(refused.code, ErrorCode::NotFound);
+    assert!(refused.message.contains(office), "{}", refused.message);
+    assert!(
+        refused.message.contains("~/.local/run/o/h1/s.sock"),
+        "{}",
+        refused.message
+    );
+    assert!(
+        refused.message.contains("stopping, or starting"),
+        "{}",
+        refused.message
+    );
+
+    let unreachable = map_connect_error_in(
+        ClientError::OfficeNotReachable,
+        Some(office),
+        Some(sock),
+        Some(home),
+        "Check flags.",
+    );
+    assert_eq!(unreachable.code, ErrorCode::NotFound);
+    assert!(
+        unreachable.message.contains(office),
+        "{}",
+        unreachable.message
+    );
+    assert!(
+        unreachable.message.contains("~/.local/run/o/h1/s.sock"),
+        "{}",
+        unreachable.message
+    );
+
+    let denied = map_connect_error_in(
+        ClientError::Io(Error::new(ErrorKind::PermissionDenied, "secret os detail")),
+        Some(office),
+        Some(sock),
+        Some(home),
+        "Check flags.",
+    );
+    assert_eq!(denied.code, ErrorCode::Unavailable);
+    assert!(denied.message.contains(office), "{}", denied.message);
+    assert!(
+        denied.message.contains("~/.local/run/o/h1/s.sock"),
+        "{}",
+        denied.message
+    );
+    assert!(
+        !denied.message.contains("secret os detail"),
+        "{}",
+        denied.message
+    );
 }
 
 #[test]

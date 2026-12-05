@@ -880,3 +880,160 @@ fn safe_setuid_root_executable_validation_permits_04755_root_and_rejects_setgid_
         }
     }
 }
+
+#[test]
+fn filesystem_usage_reports_disk_capacity_and_ceiling_percentage() {
+    let temp = tempfile::tempdir().unwrap();
+    let usage = super::filesystem_usage(temp.path()).expect("statvfs succeeds on tempdir");
+    assert!(usage.total_bytes > 0);
+    assert!(usage.available_bytes <= usage.total_bytes);
+    assert!(usage.used_percent() <= 100);
+
+    let missing = temp.path().join("does-not-exist");
+    assert!(super::filesystem_usage(&missing).is_err());
+
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: 0,
+            available_bytes: 0,
+        }
+        .used_percent(),
+        0
+    );
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: 1_000,
+            available_bytes: 1_000,
+        }
+        .used_percent(),
+        0
+    );
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: 1_000,
+            available_bytes: 150,
+        }
+        .used_percent(),
+        85
+    );
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: 1_000,
+            available_bytes: 149,
+        }
+        .used_percent(),
+        86
+    );
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: u64::MAX,
+            available_bytes: 0,
+        }
+        .used_percent(),
+        100
+    );
+}
+
+#[test]
+fn safe_dir_handle_stages_and_removes_trees_without_following_symlinks_or_blocking_on_fifos() {
+    let uid = super::effective_uid().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let decoy = tempfile::tempdir().unwrap();
+    let decoy_inc = decoy.path().join("incremental");
+    fs::create_dir_all(&decoy_inc).unwrap();
+    let sentinel = decoy_inc.join("keep.bin");
+    fs::write(&sentinel, b"must survive").unwrap();
+
+    let cache = temp.path().join("cache");
+    let target = cache.join("cargo-target");
+    fs::create_dir_all(target.join("debug/incremental")).unwrap();
+    fs::write(target.join("debug/incremental/a.bin"), vec![1u8; 4096]).unwrap();
+    fs::write(target.join("debug/lib.rlib"), vec![2u8; 8192]).unwrap();
+
+    // Intermediate symlink `fake-profile` -> `decoy` (which has an `incremental/` subdir).
+    super::create_symlink(decoy.path(), &target.join("fake-profile")).unwrap();
+
+    // Create a real FIFO inside `debug/` to verify `remove_all_entries` unlinks special files
+    // without blocking and lets parent `AT_REMOVEDIR` succeed.
+    let fifo = target.join("debug/pipe.fifo");
+    let fifo_c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: `fifo_c` is a NUL-terminated path for creating a test FIFO inside our tempdir.
+    assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+
+    let cache_dir = super::SafeDirHandle::open(&cache, uid).unwrap();
+    let target_dir = cache_dir
+        .open_child(std::ffi::OsStr::new("cargo-target"), uid)
+        .unwrap();
+
+    let stats = target_dir.measure_tree(None).unwrap();
+    assert_eq!(stats.total_bytes, 4096 + 8192);
+
+    // Discover & stage only real `incremental` dirs; symlinked `fake-profile/incremental` MUST NOT be touched.
+    let inc_paths = target_dir
+        .find_named_subdir_paths(std::ffi::OsStr::new("incremental"), 2, None)
+        .unwrap();
+    assert_eq!(inc_paths.len(), 1);
+    let inc_stage = cache_dir
+        .create_private_child(std::ffi::OsStr::new(".stage-inc"), uid)
+        .unwrap();
+    let staged_inc = target_dir
+        .stage_relative_subdirs_into(&inc_paths, &inc_stage)
+        .unwrap();
+    assert_eq!(staged_inc, 1);
+    let freed_inc = inc_stage.remove_all_entries(None).unwrap();
+    assert_eq!(freed_inc, 4096);
+    cache_dir
+        .remove_empty_child_dir(std::ffi::OsStr::new(".stage-inc"))
+        .unwrap();
+    assert_eq!(fs::read(&sentinel).unwrap(), b"must survive");
+
+    // Stage all remaining entries (including FIFO + symlink) and remove cleanly.
+    let all_stage = cache_dir
+        .create_private_child(std::ffi::OsStr::new(".stage-all"), uid)
+        .unwrap();
+    assert!(target_dir.stage_all_entries_into(&all_stage).unwrap() >= 2);
+    let freed_all = all_stage.remove_all_entries(None).unwrap();
+    assert_eq!(freed_all, 8192);
+    cache_dir
+        .remove_empty_child_dir(std::ffi::OsStr::new(".stage-all"))
+        .unwrap();
+
+    assert!(
+        target.is_dir(),
+        "cargo-target directory itself stays intact"
+    );
+    assert!(target_dir.list_entry_names().unwrap().is_empty());
+    assert_eq!(
+        fs::read(&sentinel).unwrap(),
+        b"must survive",
+        "intermediate symlink target must remain completely untouched"
+    );
+}
+
+#[test]
+fn safe_dir_handle_handles_wide_sibling_trees_with_bounded_open_fds() {
+    let uid = super::effective_uid().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let fp_dir = temp.path().join("debug/.fingerprint");
+    fs::create_dir_all(&fp_dir).unwrap();
+
+    // 350 sibling subdirectories exceeds macOS default `RLIMIT_NOFILE` (256), proving `measure_tree`
+    // and `remove_all_entries` hold only O(depth) FDs rather than O(breadth).
+    let count = 350usize;
+    for i in 0..count {
+        let sub = fp_dir.join(format!("crate-{i:04}"));
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("dep-lib"), vec![7u8; 128]).unwrap();
+    }
+
+    let root = super::SafeDirHandle::open(temp.path(), uid).unwrap();
+    let stats = root.measure_tree(None).unwrap();
+    assert_eq!(stats.total_bytes, (count * 128) as u64);
+
+    let freed = root.remove_all_entries(None).unwrap();
+    assert_eq!(freed, (count * 128) as u64);
+    assert!(
+        root.list_entry_names().unwrap().is_empty(),
+        "all 350 sibling subdirectories must be removed without EMFILE"
+    );
+}

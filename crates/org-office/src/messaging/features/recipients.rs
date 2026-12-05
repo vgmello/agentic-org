@@ -123,11 +123,11 @@ pub(in crate::messaging) fn resolve_send_target(
 
 fn insert_recipient_reason(
     reasons: &mut BTreeMap<Id, DeliveredBecause>,
-    sender_id: &Id,
+    sender_id: Option<&Id>,
     emp_id: Id,
     because: DeliveredBecause,
 ) {
-    if emp_id == *sender_id {
+    if sender_id.is_some_and(|sid| emp_id == *sid) {
         return;
     }
     reasons
@@ -145,7 +145,7 @@ fn collect_thread_reply_recipients(
     conv_id: &Id,
     root_id: &str,
     active_members: &[Id],
-    sender_id: &Id,
+    sender_id: Option<&Id>,
     reasons: &mut BTreeMap<Id, DeliveredBecause>,
 ) -> Result<(), Refusal> {
     let authors = read
@@ -166,7 +166,7 @@ fn collect_thread_reply_recipients(
 pub(crate) fn collect_recipient_reasons(
     read: &impl MessagingRead,
     conv: &ConversationRecord,
-    sender_id: &Id,
+    sender_id: Option<&Id>,
     active_members: &[Id],
     mentions: &[MentionedMember],
     thread_root_id: Option<&str>,
@@ -275,19 +275,22 @@ pub(crate) fn build_mention_candidates(
 ) -> Vec<MentionCandidate> {
     let mut out = Vec::new();
     for e in employees {
-        if !is_addressable_employee(e) || !active_members.contains(&e.id) {
+        if !is_addressable_employee(e) {
             continue;
         }
+        let in_conversation = active_members.contains(&e.id);
         out.push(MentionCandidate {
             employee_id: e.id.clone(),
             handle: e.handle.clone(),
             display_name: e.name.clone(),
+            in_conversation,
         });
         if e.id == *owner && !e.handle.eq_ignore_ascii_case("owner") {
             out.push(MentionCandidate {
                 employee_id: e.id.clone(),
                 handle: "owner".into(),
                 display_name: e.name.clone(),
+                in_conversation,
             });
         }
     }

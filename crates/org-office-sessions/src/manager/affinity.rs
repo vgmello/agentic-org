@@ -5,14 +5,100 @@
 //! session with an explicit notice (guarding runtimes where `resume_ignores_cwd` is true or
 //! `resume_applies_instructions` is false, such as Claude Code).
 
-use org_agent_runtime::Capabilities;
+use org_agent_runtime::carryover::ProjectionMode;
+use org_agent_runtime::{Capabilities, NativeResumeScope};
+use org_office::organization_family::records::ProviderAuthMode;
 use org_proto::sessions::{MemberSessionStartParams, SessionState};
 use org_proto::{ApiError, ErrorCode};
 
 use crate::binding::RunBindingRegistry;
 use crate::credentials::rfc3339_now;
+use crate::partition::PartitionKey;
 use crate::recovery::{SessionAffinityEntry, SessionStore};
 use crate::transcript::is_safe_session_id;
+
+/// Strips the trailing `:conn=<id>` suffix from a launch `spec_hash` so same-harness API-key swaps
+/// can verify identical instructions, tools, permissions, mounts, and MCP directories without
+/// falsely triggering projection rewrite (`TASK-433.2`).
+pub(super) fn spec_hash_without_conn(hash: &str) -> &str {
+    hash.split(":conn=").next().unwrap_or(hash)
+}
+
+/// How a session launch continues prior conversation state (`TASK-433.2`, ADR-0048).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransitionStrategy {
+    /// Continue via the runtime's native resume session ID.
+    NativeResume,
+    /// Open a fresh session and inject a deterministic signed `ContextProjectionPacket` v1.
+    ProjectContext(ProjectionMode),
+}
+
+/// Source session metadata carried across a failover or resume-failure relaunch (`TASK-433.2`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TransitionSource {
+    pub runtime_id: String,
+    pub runtime_session_id: Option<String>,
+    pub connection_id: Option<String>,
+    pub auth_mode: Option<ProviderAuthMode>,
+    pub reason: &'static str,
+}
+
+/// Automatic context projection staged for a fresh launch when native resume cannot safely cross
+/// harnesses, subscriptions, or a refused native resume (`TASK-433.2`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AutoProjectionRequest {
+    pub source_session_id: Option<String>,
+    pub mode: ProjectionMode,
+}
+
+/// Launch parameters needed to decide native resume vs automatic context projection (`TASK-433.2`).
+pub(super) struct LaunchResumeInput<'a> {
+    pub(super) connection_id: Option<&'a str>,
+    pub(super) auth_mode: Option<ProviderAuthMode>,
+    pub(super) workspace_spec_str: &'a str,
+    pub(super) spec_hash: &'a str,
+    pub(super) resume_runtime_session_id: Option<&'a str>,
+    pub(super) force_fresh: bool,
+    pub(super) enforce_affinity_guard: bool,
+    pub(super) allow_sandbox_spec_change: bool,
+    pub(super) is_failover_switch: bool,
+    pub(super) failover_source: Option<&'a TransitionSource>,
+    pub(super) partition: Option<&'a PartitionKey>,
+}
+
+/// Outcome of deciding resume vs automatic context projection at session launch (`TASK-433.2`).
+pub(super) struct LaunchResumePlan {
+    pub(super) effective_resume: Option<String>,
+    pub(super) fallback_notice: Option<String>,
+    pub(super) auto_projection: Option<AutoProjectionRequest>,
+}
+
+/// Decides whether a transition from `(source_runtime_id, source_connection_id, source_auth_mode)`
+/// to `(target_runtime_id, target_connection_id, target_auth_mode)` may safely use native resume
+/// or must project context deterministically (`TASK-433.2`, ADR-0048).
+pub(crate) fn decide_transition_migration(
+    source_runtime_id: &str,
+    source_connection_id: Option<&str>,
+    source_auth_mode: Option<ProviderAuthMode>,
+    target_runtime_id: &str,
+    target_connection_id: Option<&str>,
+    target_auth_mode: Option<ProviderAuthMode>,
+    target_scope: NativeResumeScope,
+) -> TransitionStrategy {
+    if source_runtime_id != target_runtime_id {
+        return TransitionStrategy::ProjectContext(ProjectionMode::CrossHarnessSwitch);
+    }
+    if source_connection_id == target_connection_id {
+        return TransitionStrategy::NativeResume;
+    }
+    if target_scope == NativeResumeScope::SameHarnessApiKey
+        && source_auth_mode == Some(ProviderAuthMode::ApiKey)
+        && target_auth_mode == Some(ProviderAuthMode::ApiKey)
+    {
+        return TransitionStrategy::NativeResume;
+    }
+    TransitionStrategy::ProjectContext(ProjectionMode::SubscriptionFailover)
+}
 
 /// How a session start treats an already-live warm handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -96,6 +182,8 @@ pub(super) struct ResumeAffinityCheck<'a> {
     /// changing runtime or workspace.
     pub(super) allow_sandbox_spec_change: bool,
     pub(super) runtime_id: &'a str,
+    pub(super) connection_id: Option<&'a str>,
+    pub(super) auth_mode: Option<ProviderAuthMode>,
     pub(super) workspace: &'a str,
     pub(super) spec_hash: &'a str,
     pub(super) capabilities: Capabilities,
@@ -107,6 +195,7 @@ pub(super) struct ResumeResolution {
     pub(super) effective_resume: Option<String>,
     pub(super) fallback_notice: Option<String>,
     pub(super) fallback_reason: Option<&'static str>,
+    pub(super) auto_projection_mode: Option<ProjectionMode>,
 }
 
 /// Validates `fresh` and `resume_runtime_session_id` on `MemberSessionStartParams`.
@@ -145,6 +234,7 @@ pub(super) fn resolve_safe_resume(
             effective_resume: None,
             fallback_notice: None,
             fallback_reason: None,
+            auto_projection_mode: None,
         };
     }
     let Some(requested) = check
@@ -156,6 +246,7 @@ pub(super) fn resolve_safe_resume(
             effective_resume: None,
             fallback_notice: None,
             fallback_reason: None,
+            auto_projection_mode: None,
         };
     };
     let recorded = store
@@ -169,11 +260,13 @@ pub(super) fn resolve_safe_resume(
             requested,
             "unverified_session_affinity",
             "no recorded workspace/instruction snapshot matched that session",
+            None,
         ),
         None => ResumeResolution {
             effective_resume: Some(requested.to_owned()),
             fallback_notice: None,
             fallback_reason: None,
+            auto_projection_mode: None,
         },
     }
 }
@@ -183,15 +276,44 @@ fn evaluate_recorded_entry(
     entry: &SessionAffinityEntry,
     check: &ResumeAffinityCheck<'_>,
 ) -> ResumeResolution {
+    let strategy = decide_transition_migration(
+        &entry.runtime_id,
+        entry.connection_id.as_deref(),
+        entry.auth_mode,
+        check.runtime_id,
+        check.connection_id,
+        check.auth_mode,
+        check.capabilities.native_resume_scope,
+    );
     let same_runtime = entry.runtime_id == check.runtime_id;
     let same_workspace = entry.workspace == check.workspace;
-    let same_spec_hash = entry.spec_hash == check.spec_hash;
-    if same_runtime && same_workspace && same_spec_hash {
+    let same_spec_hash = if strategy == TransitionStrategy::NativeResume {
+        spec_hash_without_conn(&entry.spec_hash) == spec_hash_without_conn(check.spec_hash)
+    } else {
+        false
+    };
+    if strategy == TransitionStrategy::NativeResume && same_workspace && same_spec_hash {
         return ResumeResolution {
             effective_resume: Some(requested.to_owned()),
             fallback_notice: None,
             fallback_reason: None,
+            auto_projection_mode: None,
         };
+    }
+    if let TransitionStrategy::ProjectContext(mode) = strategy {
+        let (reason, detail) = if !same_runtime {
+            (
+                "runtime_changed",
+                "the agent's active runtime changed since that session ran",
+            )
+        } else {
+            (
+                "subscription_or_connection_changed",
+                "the agent's provider connection changed and cannot safely share native resume state",
+            )
+        };
+        let auto_mode = (same_workspace && !check.enforce_affinity_guard).then_some(mode);
+        return fallback(requested, reason, detail, auto_mode);
     }
     let strict_mismatch = check.enforce_affinity_guard
         || !same_runtime
@@ -204,14 +326,10 @@ fn evaluate_recorded_entry(
             effective_resume: Some(requested.to_owned()),
             fallback_notice: None,
             fallback_reason: None,
+            auto_projection_mode: None,
         };
     }
-    let (reason, detail) = if !same_runtime {
-        (
-            "runtime_changed",
-            "the agent's active runtime changed since that session ran",
-        )
-    } else if !same_workspace {
+    let (reason, detail) = if !same_workspace {
         (
             "workspace_changed",
             "the session workspace changed since that session ran",
@@ -222,16 +340,22 @@ fn evaluate_recorded_entry(
             "the agent's instructions or execution spec changed since that session ran",
         )
     };
-    fallback(requested, reason, detail)
+    fallback(requested, reason, detail, None)
 }
 
-fn fallback(requested: &str, reason: &'static str, detail: &str) -> ResumeResolution {
+fn fallback(
+    requested: &str,
+    reason: &'static str,
+    detail: &str,
+    auto_projection_mode: Option<ProjectionMode>,
+) -> ResumeResolution {
     ResumeResolution {
         effective_resume: None,
         fallback_notice: Some(format!(
             "[Session notice: started a fresh session instead of resuming `{requested}` because {detail}. Re-inspect the full target context before concluding.]"
         )),
         fallback_reason: Some(reason),
+        auto_projection_mode,
     }
 }
 
@@ -251,12 +375,16 @@ pub(super) fn prepend_fallback_notice(notice: Option<&str>, objective: String) -
 pub(super) fn affinity_entry(
     runtime_session_id: impl Into<String>,
     runtime_id: impl Into<String>,
+    connection_id: Option<String>,
+    auth_mode: Option<ProviderAuthMode>,
     workspace: impl Into<String>,
     spec_hash: impl Into<String>,
 ) -> SessionAffinityEntry {
     SessionAffinityEntry {
         runtime_session_id: runtime_session_id.into(),
         runtime_id: runtime_id.into(),
+        connection_id,
+        auth_mode,
         workspace: workspace.into(),
         spec_hash: spec_hash.into(),
         recorded_at: rfc3339_now(),
@@ -298,60 +426,208 @@ pub(super) fn is_warm_state_reusable(state: SessionState) -> bool {
     )
 }
 
+fn affinity_workspace_matches(
+    store: &SessionStore,
+    emp_id: &str,
+    runtime_session_id: &str,
+    workspace_spec_str: &str,
+) -> bool {
+    match store
+        .lookup_session_affinity(emp_id, runtime_session_id)
+        .ok()
+        .flatten()
+    {
+        Some(entry) => entry.workspace == workspace_spec_str,
+        None => true,
+    }
+}
+
 impl super::SessionManager {
     pub(super) fn resolve_effective_resume_for_launch(
         &self,
         emp_id: &str,
         adapter: &dyn org_agent_runtime::AgentRuntime,
-        workspace_spec_str: &str,
-        spec_hash: &str,
-        opts: &super::warm::LaunchRouteOpts<'_>,
-    ) -> (Option<String>, Option<String>) {
+        input: &LaunchResumeInput<'_>,
+    ) -> LaunchResumePlan {
         let runtime_id = adapter.id().as_str().to_owned();
+        let capabilities = adapter.capabilities();
         let resume_res = resolve_and_audit_resume(
             &self.store,
             &self.bindings,
             &ResumeAffinityCheck {
                 employee_id: emp_id,
-                requested_resume: opts.resume_runtime_session_id,
-                force_fresh: opts.force_fresh,
-                enforce_affinity_guard: opts.enforce_affinity_guard,
-                allow_sandbox_spec_change: opts.allow_sandbox_spec_change,
+                requested_resume: input.resume_runtime_session_id,
+                force_fresh: input.force_fresh,
+                enforce_affinity_guard: input.enforce_affinity_guard,
+                allow_sandbox_spec_change: input.allow_sandbox_spec_change,
                 runtime_id: &runtime_id,
-                workspace: workspace_spec_str,
-                spec_hash,
-                capabilities: adapter.capabilities(),
+                connection_id: input.connection_id,
+                auth_mode: input.auth_mode,
+                workspace: input.workspace_spec_str,
+                spec_hash: input.spec_hash,
+                capabilities: capabilities.clone(),
             },
         );
         // A cold start always consumes its partition's saved conversation, so a stale one can
         // never outlive a fresh start; a failover switch leaves it for the next start.
-        let saved = (!opts.is_failover_switch)
+        let saved = (!input.is_failover_switch)
             .then(|| {
-                let partition = opts.partition.as_ref().map_or("", |k| k.as_str());
+                let partition = input.partition.map_or("", PartitionKey::as_str);
                 self.store
                     .take_resumable_session(emp_id, partition)
                     .ok()
                     .flatten()
             })
             .flatten();
-        let effective = if let Some(explicit) = resume_res.effective_resume {
-            Some(explicit)
-        } else if opts.force_fresh
-            || resume_res.fallback_notice.is_some()
-            || opts.resume_runtime_session_id.is_some()
-        {
-            None
-        } else {
-            // Only the exact same runtime, workspace and own launch spec (instructions, model,
-            // tools and mounts) resumes; anything else starts fresh (`TASK-333.35`, `TASK-333.75`).
-            saved
-                .filter(|s| {
-                    s.runtime_id == runtime_id
-                        && s.workspace == workspace_spec_str
-                        && s.spec_hash == spec_hash
-                })
-                .map(|s| s.runtime_session_id)
+
+        if let Some(explicit) = resume_res.effective_resume {
+            return LaunchResumePlan {
+                effective_resume: Some(explicit),
+                fallback_notice: resume_res.fallback_notice,
+                auto_projection: None,
+            };
+        }
+        if input.force_fresh {
+            return LaunchResumePlan {
+                effective_resume: None,
+                fallback_notice: resume_res.fallback_notice,
+                auto_projection: None,
+            };
+        }
+        if resume_res.fallback_notice.is_some() || input.resume_runtime_session_id.is_some() {
+            let auto_projection = resume_res.auto_projection_mode.and_then(|mode| {
+                input
+                    .resume_runtime_session_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|rsid| AutoProjectionRequest {
+                        source_session_id: Some(rsid.to_owned()),
+                        mode,
+                    })
+            });
+            return LaunchResumePlan {
+                effective_resume: None,
+                fallback_notice: resume_res.fallback_notice,
+                auto_projection,
+            };
+        }
+        if let Some(src) = input.failover_source {
+            if src.reason == "resume_failed" {
+                let auto_projection = src
+                    .runtime_session_id
+                    .as_ref()
+                    .filter(|rsid| {
+                        affinity_workspace_matches(
+                            &self.store,
+                            emp_id,
+                            rsid,
+                            input.workspace_spec_str,
+                        )
+                    })
+                    .map(|rsid| AutoProjectionRequest {
+                        source_session_id: Some(rsid.clone()),
+                        mode: ProjectionMode::ResumeFallback,
+                    });
+                return LaunchResumePlan {
+                    effective_resume: None,
+                    fallback_notice: None,
+                    auto_projection,
+                };
+            }
+            let strategy = decide_transition_migration(
+                &src.runtime_id,
+                src.connection_id.as_deref(),
+                src.auth_mode,
+                &runtime_id,
+                input.connection_id,
+                input.auth_mode,
+                capabilities.native_resume_scope,
+            );
+            return match strategy {
+                TransitionStrategy::NativeResume => {
+                    let effective_resume = src.runtime_session_id.as_deref().and_then(|rsid| {
+                        let entry = self.store.lookup_session_affinity(emp_id, rsid).ok()??;
+                        let matches = entry.runtime_id == runtime_id
+                            && entry.workspace == input.workspace_spec_str
+                            && spec_hash_without_conn(&entry.spec_hash)
+                                == spec_hash_without_conn(input.spec_hash);
+                        matches.then(|| rsid.to_owned())
+                    });
+                    LaunchResumePlan {
+                        effective_resume,
+                        fallback_notice: None,
+                        auto_projection: None,
+                    }
+                }
+                TransitionStrategy::ProjectContext(mode) => {
+                    let auto_projection = src
+                        .runtime_session_id
+                        .as_ref()
+                        .filter(|rsid| {
+                            affinity_workspace_matches(
+                                &self.store,
+                                emp_id,
+                                rsid,
+                                input.workspace_spec_str,
+                            )
+                        })
+                        .map(|rsid| AutoProjectionRequest {
+                            source_session_id: Some(rsid.clone()),
+                            mode,
+                        });
+                    LaunchResumePlan {
+                        effective_resume: None,
+                        fallback_notice: None,
+                        auto_projection,
+                    }
+                }
+            };
+        }
+        let Some(saved) = saved else {
+            return LaunchResumePlan {
+                effective_resume: None,
+                fallback_notice: None,
+                auto_projection: None,
+            };
         };
-        (effective, resume_res.fallback_notice)
+        if saved.workspace != input.workspace_spec_str {
+            return LaunchResumePlan {
+                effective_resume: None,
+                fallback_notice: None,
+                auto_projection: None,
+            };
+        }
+        let strategy = decide_transition_migration(
+            &saved.runtime_id,
+            saved.connection_id.as_deref(),
+            saved.auth_mode,
+            &runtime_id,
+            input.connection_id,
+            input.auth_mode,
+            capabilities.native_resume_scope,
+        );
+        match strategy {
+            TransitionStrategy::NativeResume => {
+                // Only the exact same runtime, workspace, and own launch spec (instructions,
+                // tools, permissions, mounts; excluding model/effort and `:conn=` for eligible
+                // `SameHarnessApiKey` swaps) resumes natively (`TASK-333.75`, `TASK-433.2`).
+                let effective_resume = (spec_hash_without_conn(&saved.spec_hash)
+                    == spec_hash_without_conn(input.spec_hash))
+                .then_some(saved.runtime_session_id);
+                LaunchResumePlan {
+                    effective_resume,
+                    fallback_notice: None,
+                    auto_projection: None,
+                }
+            }
+            TransitionStrategy::ProjectContext(mode) => LaunchResumePlan {
+                effective_resume: None,
+                fallback_notice: None,
+                auto_projection: Some(AutoProjectionRequest {
+                    source_session_id: Some(saved.runtime_session_id),
+                    mode,
+                }),
+            },
+        }
     }
 }

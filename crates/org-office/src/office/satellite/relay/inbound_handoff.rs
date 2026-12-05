@@ -85,7 +85,7 @@ fn validate_relayed_handoff_accept_target(
     if msg.sender_employee_id.as_ref() == Some(&req.emp_id) {
         return Err(Refusal::invalid("handoff sender cannot accept own handoff"));
     }
-    let sender_id = msg.sender_employee_id.as_ref().unwrap_or(owner);
+    let sender_id = msg.sender_employee_id.as_ref();
     let candidates = build_mention_candidates(employees, active_members, owner);
     let scan = extract_mentions(&msg.body_markdown, &candidates);
     let reasons = collect_recipient_reasons(

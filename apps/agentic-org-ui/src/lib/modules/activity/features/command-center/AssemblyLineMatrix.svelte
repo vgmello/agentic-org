@@ -2,6 +2,7 @@
 	import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 	import Layers from '@lucide/svelte/icons/layers';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import { formatCompactDuration } from '$lib/modules/workitems';
 	import AssemblyLegendBar from './AssemblyLegendBar.svelte';
 	import AssemblyStageCell from './AssemblyStageCell.svelte';
 	import AssemblySummaryStrip from './AssemblySummaryStrip.svelte';
@@ -198,7 +199,11 @@
 											max={Math.max(1, milestone.totalCount)}
 											aria-label={`${milestone.name} progress: ${milestone.pct}%`}
 										></progress>
-										<span class="assembly-milestone-summary tabular-nums">{milestone.summary}</span>
+										<span class="assembly-milestone-summary tabular-nums">
+											{milestone.totalSeconds !== null && milestone.totalSeconds > 0
+												? `${milestone.summary} · ${formatCompactDuration(milestone.totalSeconds)} total`
+												: milestone.summary}
+										</span>
 									</div>
 								</div>
 							</th>
@@ -227,6 +232,11 @@
 											aria-label={`${lane.name} release progress: ${lane.pct}%`}
 										></progress>
 										<span class="tabular-nums">{lane.doneCount}/{lane.totalCount}</span>
+										{#if lane.totalSeconds !== null && lane.totalSeconds > 0}
+											<span class="assembly-row-time tabular-nums">
+												{formatCompactDuration(lane.totalSeconds)} total
+											</span>
+										{/if}
 									</div>
 								</td>
 							</tr>
@@ -306,7 +316,7 @@
 	}
 	.assembly-table {
 		width: 100%;
-		min-width: 760px;
+		min-width: 820px;
 		border-collapse: collapse;
 		table-layout: fixed;
 		text-align: start;
@@ -338,10 +348,10 @@
 		font-weight: 600;
 	}
 	.assembly-table thead th:first-child {
-		width: 22%;
+		width: 19%;
 	}
 	.assembly-table thead th:last-child {
-		width: 13%;
+		width: 14%;
 	}
 	.assembly-table thead th.col-track {
 		min-width: 156px;
@@ -418,6 +428,10 @@
 	}
 	.assembly-pct.is-complete {
 		color: var(--exec-ok);
+	}
+	.assembly-row-time {
+		color: var(--fg-secondary);
+		font-size: 0.6875rem;
 	}
 	.assembly-progress progress {
 		appearance: none;

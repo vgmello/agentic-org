@@ -175,7 +175,7 @@ mod usage;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-pub use caps::{Capabilities, ImageInputMode, MidTurnDelivery, VersionRange};
+pub use caps::{Capabilities, ImageInputMode, MidTurnDelivery, NativeResumeScope, VersionRange};
 pub use event::{
     Activity, ApprovalId, ApprovalKind, ApprovalRequest, Escalation, ExitInfo, LimitKind,
     NoticeKind, SessionEvent, StartFailure, TurnOutcome,

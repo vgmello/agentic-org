@@ -503,11 +503,25 @@ describe('Home Prototype Parity (TASK-262)', () => {
 		expect(body).not.toContain('space-y-2 whitespace-pre-wrap');
 		const highlighted = render(SafeMarkdown, {
 			props: {
-				body: '**needle**',
+				body: '### Heading **needle**\n\n1. Step needle\n\n---\n\n```ts\nconst needle = 1;\n```',
 				highlighted: createRawSnippet<[string]>(() => ({ render: () => '<mark>needle</mark>' }))
 			}
 		}).body;
+		expect(highlighted).toContain('<h5');
+		expect(highlighted).toContain('<ol');
+		expect(highlighted).toContain('<hr');
+		expect(highlighted).toContain('data-lang="ts"');
 		expect(highlighted).toContain('<mark>needle</mark>');
+		expect(highlighted).not.toContain('### Heading');
+
+		const xss = render(SafeMarkdown, {
+			props: {
+				body: '## <script>alert(1)</script>\n1. <img src=x onerror=alert(1)>'
+			}
+		}).body;
+		expect(xss).toContain('<h4');
+		expect(xss).not.toContain('<script>');
+		expect(xss).not.toContain('<img');
 	});
 
 	it('renders HomeDayOne empty-org CTAs and cleared-in-session receipt state with h3 when nested', () => {
