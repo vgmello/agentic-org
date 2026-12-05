@@ -376,6 +376,15 @@ Any other key, a control character or an over-long value makes it invalid (exit 
 - `agentic-org repo revoke-credential --repo <id-or-key> [--office <office_id>] [--json]`
   Delete an office's stored per-repository HTTPS token from its credential vault.
   **Use when:** rotating or revoking a scoped repository HTTPS token on an office.
+- `agentic-org github connect [--no-wait] [--office <office_id>] [--json]`
+  Connect the organization's GitHub agent (machine) account at HQ via OAuth device flow (owner only; satellites refuse with `connect at HQ`). Prints instructions to sign in as the machine account (not personally), open the verification URL, enter the code, and install the Agentic Org GitHub App (`https://github.com/apps/agentic-org-hq/installations/new`), then polls until connected or `--no-wait` returns immediately after starting.
+  **Use when:** authorizing the organization's GitHub machine account at HQ.
+- `agentic-org github status [--office <office_id>] [--json]`
+  Show the non-secret connection status (`disconnected`, `pending`, or `connected`) of the organization's GitHub agent account (any active person; pending device codes are shown only to the initiator).
+  **Use when:** checking whether the organization's GitHub agent account is connected or finishing a pending device flow.
+- `agentic-org github disconnect [--yes] [--dry-run] [--office <office_id>] [--json]`
+  Cancel any pending device flow and delete the stored GitHub agent credential from the office vault (owner only), with guidance to revoke the OAuth grant at `https://github.com/settings/applications`.
+  **Use when:** removing or rotating the organization's GitHub agent account connection.
 - `agentic-org worktree list|prepare`
   List or prepare isolated task Git worktrees over an approved office channel.
   **Use when:** preparing a clean per-task Git worktree before editing code or inspecting active worktrees.

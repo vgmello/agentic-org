@@ -7,7 +7,7 @@ use org_cli_shell::context::{ColorMode, Modes};
 
 use crate::args::{FormatArg, PassArgs};
 use crate::features::{
-    admin, backup, completion, context, diagnostics, domain, instance, office, org, project,
+    admin, backup, completion, context, diagnostics, domain, github, instance, office, org, project,
 };
 use crate::features::{provider, release, repo, service, setup, sign_in, status};
 
@@ -145,6 +145,10 @@ pub(crate) enum TopCommand {
     /// Use when: configuring org-wide Claude/Codex/Agy connections on HQ or binding local runtimes.
     #[command(verbatim_doc_comment)]
     Provider(provider::ProviderArgs),
+    /// Connect, check, or disconnect the organization's GitHub agent account (on HQ)
+    /// Use when: authorizing or revoking the organization's GitHub machine account via device flow.
+    #[command(verbatim_doc_comment)]
+    Github(github::GithubArgs),
     /// Verify and pin a signed release bundle into this host's release store
     /// Use when: installing or upgrading prebuilt signed binaries without compiling from source.
     #[command(verbatim_doc_comment)]
@@ -355,6 +359,7 @@ impl TopCommand {
     fn yes(&self) -> bool {
         match self {
             Self::Office(args) => args.yes(),
+            Self::Github(args) => args.yes(),
             Self::Context(args) => args.yes(),
             Self::Admin(args) => args.yes(),
             Self::Service(args) => args.yes(),
