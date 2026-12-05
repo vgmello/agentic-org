@@ -12,6 +12,8 @@
 //! locks is outside v1's threat model. The final metadata check before rename
 //! narrows the replacement window; it is not an atomic inode compare-and-swap.
 
+#![forbid(unsafe_code)]
+
 mod directory;
 pub use directory::RootProbe;
 pub mod registry;
