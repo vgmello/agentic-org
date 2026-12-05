@@ -1001,10 +1001,34 @@ function handleDenyInputEnter(e) {
   return true;
 }
 
+function activeChatComposer(targetEl) {
+  if (route()[0] !== "chat" || overlayOpen()) return null;
+  if (document.querySelector(".chat.is-picking") || document.querySelector(".menu:not([hidden])")) return null;
+  const el = targetEl?.closest?.(".thread") ? document.getElementById("thread-compose") : document.getElementById("compose");
+  return el && el.getClientRects().length && !el.closest("[inert]") ? el : null;
+}
+
+function tryChatTypeToCompose(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || inTextField(e.target)) return false;
+  const composer = activeChatComposer(e.target);
+  if (!composer) return false;
+  if (e.key === "Enter" && !e.target.closest?.("a, button, summary, [role='button'], [role='menuitem'], [role='option'], [role='tab']")) {
+    e.preventDefault();
+    composer.focus();
+    return true;
+  }
+  if (e.key.length === 1 && /^[a-z0-9@]$/i.test(e.key)) {
+    composer.focus();
+    return true;
+  }
+  return false;
+}
+
 function handleDocumentKeydown(e) {
   if (e.isComposing || e.target.closest?.(".work-task-dialog")) return;
   if (handleComposerKeydown(e) || e.target.closest?.(".side-panel") || handleSearchGlobalKeydown(e)) return;
   if (CMDK.open) { handleCmdkKeydown(e); return; }
+  if (tryChatTypeToCompose(e)) return;
   if (handleNavigationKeys(e)) return;
   const openMenu = e.target.closest?.(".menu:not([hidden])");
   if (openMenu && handleOpenMenuKeydown(e, openMenu)) return;

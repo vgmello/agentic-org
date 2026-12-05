@@ -1032,6 +1032,7 @@ function onChatKeydown(e) {
   const t = e.target;
   if (onAssistKeydown(e)) return;
   if (t.id === "chat-search-input" && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); toggleSearch(local.search.id); return; }
+  if ((t.id === "compose" || t.id === "thread-compose") && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); t.blur(); return; }
   if (e.key === "Escape" && t.closest(".chat-assign-ask")) { e.preventDefault(); e.stopPropagation(); cancelAssign(t.closest("form")); return; }
   if (e.key === "Escape" && t.closest(".chat-members-panel")) { e.preventDefault(); e.stopPropagation(); toggleMembers(); return; }
   if (e.key === "Escape" && t.closest(".chat-files-panel")) { e.preventDefault(); e.stopPropagation(); toggleFiles(); return; }
@@ -1138,8 +1139,13 @@ function mountChat() {
   watchListMode(root, onListModeCross);
   /* A render at inline width (the shell re-renders at its own breakpoints) closes a drawer left open. */
   if (S.chatList && !root.classList.contains("list-overlay")) closeDrawerInline();
-  takeListFocus();
+  const listFocused = takeListFocus();
   takeArrivalFocus();
+  if (!listFocused && !S.thread && !root.classList.contains("is-picking") && matchesMedia("(pointer: fine)")) {
+    const active = document.activeElement;
+    const landed = active && active !== document.body && active !== document.getElementById("ch-title") && active !== root.querySelector(".chhead h1");
+    if (!landed) document.getElementById("compose")?.focus({ preventScroll: true });
+  }
 }
 
 /* "#" and the New message command open the list (as the drawer below 960 px) on its search or recipient picker. */
