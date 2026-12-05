@@ -2849,7 +2849,7 @@ html[data-theme="report"] { --side-panel-shadow: -16px 0 40px -14px rgb(15 23 42
 @media (min-width: 1080px) {
   body.has-chat-dock .side-panel {
     right: var(--chat-dock-w);
-    z-index: 44;
+    z-index: 43;
     width: min(calc(100% - var(--content-start) - var(--chat-dock-w)), var(--side-panel-width));
   }
   body.has-chat-dock .work-panel {
@@ -2857,7 +2857,8 @@ html[data-theme="report"] { --side-panel-shadow: -16px 0 40px -14px rgb(15 23 42
     width: min(var(--work-page-width), var(--side-panel-width));
   }
   body.has-chat-dock .work-panel[data-expanded] { width: var(--work-page-width); }
-  body.has-chat-dock .side-panel.person-panel[open] { z-index: 46; }
+  /* Stay above docked Work/Proc panels (43) while staying behind #chat-dock (45) so entry slides out from Chat's left edge. */
+  body.has-chat-dock .side-panel.person-panel[open] { z-index: 44; }
   body.is-chat-dock-resizing .side-panel { transition: none !important; }
 }
 .work-panel .toasts { max-width: calc(100% - 48px); pointer-events: none; }
