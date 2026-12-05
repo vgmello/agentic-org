@@ -165,6 +165,9 @@ pub type AttachmentsFn =
 /// Dispatches C7 repository, worktree, and Git push RPCs (`TASK-51`).
 pub type GitFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
 
+/// Dispatches GitHub agent-account connection RPCs (`ADR-0051`).
+pub type GitHubFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
+
 /// Dispatches universal `review.*` RPCs (`TASK-92.1`).
 pub type ReviewsFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
 
@@ -252,6 +255,8 @@ pub struct OfficePorts {
     pub attachments: Option<AttachmentsFn>,
     /// C7 repository, worktree, and Git push dispatcher (`TASK-51`).
     pub git: Option<GitFn>,
+    /// GitHub agent-account connection dispatcher (`ADR-0051`).
+    pub github: Option<GitHubFn>,
     /// Universal `review.*` dispatcher (`TASK-92.1`).
     pub reviews: Option<ReviewsFn>,
     /// C5 organization processes, standards, and built-in skills dispatcher (`TASK-44`).

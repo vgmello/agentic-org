@@ -179,6 +179,8 @@ fn secrets_and_owner_reads_are_never_hers_even_for_the_owner() {
         "member.external_renew",
         "git.push",
         "github.connection.start",
+        "github.connection.status",
+        "github.connection.disconnect",
         "github.pr.open",
         "search.query",
         "suggestion.apply",

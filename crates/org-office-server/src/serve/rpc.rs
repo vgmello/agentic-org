@@ -247,6 +247,49 @@ pub(super) fn git_rpc(request: &Request, shared: &Shared, binding: &Binding) -> 
     ))
 }
 
+/// Matches every GitHub connection RPC using explicit `request.is::<Call>()` checks so the host
+/// operation inventory AST scan recognizes each served method directly inside `org-office-server`.
+fn is_github_method(request: &Request) -> bool {
+    use org_proto::github::{
+        GitHubConnectionDisconnect, GitHubConnectionStart, GitHubConnectionStatus,
+    };
+    request.is::<GitHubConnectionStart>()
+        || request.is::<GitHubConnectionStatus>()
+        || request.is::<GitHubConnectionDisconnect>()
+}
+
+/// Dispatches `github.connection.{start,status,disconnect}` (`ADR-0051`). All require a verified
+/// human host grant (`via_grant`); agent sessions are refused.
+pub(super) fn github_rpc(
+    request: &Request,
+    shared: &Shared,
+    binding: &Binding,
+) -> Option<Response> {
+    if !is_github_method(request) {
+        return None;
+    }
+    let Some(member) = binding.member() else {
+        return Some(Response::error(
+            request.id,
+            ApiError::new(ErrorCode::NotBound, "connection is not bound"),
+        ));
+    };
+    if !binding.via_grant() {
+        return Some(Response::error(
+            request.id,
+            ApiError::new(
+                ErrorCode::NotAuthorized,
+                "GitHub connection management requires a verified person host grant",
+            ),
+        ));
+    }
+    Some(dispatch_actor_port(
+        request,
+        member,
+        shared.ports.github.as_ref(),
+    ))
+}
+
 pub(super) fn reviews_rpc(
     request: &Request,
     shared: &Shared,

@@ -15,6 +15,7 @@ org-observability = { path = "../org-observability" }
 org-channel-watcher = { path = "../org-channel-watcher" }
 org-copilot = { path = "../org-copilot" }
 org-federation = { path = "../org-federation" }
+org-office-github = { path = "../org-office-github" }
 org-pki = { path = "../org-pki" }
 base64.workspace = true
 zeroize = "=1.9.1"

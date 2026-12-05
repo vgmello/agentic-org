@@ -1,6 +1,10 @@
-//! Office-side GitHub integration crate (ADR-0051).
+//! Office-side GitHub integration service (`ADR-0051`).
 //!
-//! Hosted here for the device-flow GitHub account connection and office-mediated PR/Actions
-//! services introduced in TASK-348 slices S1-S4.
+//! Manages the organization's GitHub agent-account device flow at HQ and encrypted local vault
+//! custody under `<office folder>/github/agent.json`.
 
 #![forbid(unsafe_code)]
+
+pub mod connection;
+
+pub use connection::{Clock, GitHubService, SystemClock};

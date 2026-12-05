@@ -891,6 +891,7 @@ pub(super) fn ports(snapshot: SnapshotFn) -> OfficePorts {
         tasks: None,
         attachments: None,
         git: None,
+        github: None,
         reviews: None,
         processes: None,
         docs: None,
@@ -1427,6 +1428,7 @@ fn serving(
             tasks: None,
             attachments: None,
             git: None,
+            github: None,
             reviews: None,
             processes: None,
             docs: None,
@@ -1917,6 +1919,7 @@ fn following_with(
                 tasks: None,
                 attachments: None,
                 git: None,
+                github: None,
                 reviews: None,
                 processes: None,
                 docs: None,
@@ -2429,6 +2432,7 @@ fn asking(
             tasks: None,
             attachments: None,
             git: None,
+            github: None,
             reviews: None,
             processes: None,
             docs: None,
@@ -4216,4 +4220,69 @@ fn custom_run_binding_verifier_rejects_mismatched_or_external_managed_binding() 
         );
         assert_eq!(binding, Binding::Anonymous);
     }
+}
+
+#[test]
+fn github_connection_rpcs_refuse_agent_sessions_without_host_grant() {
+    use org_proto::github::{
+        AccountView, GitHubConnectionDisconnect, GitHubConnectionStart, GitHubConnectionState,
+        GitHubConnectionStatus,
+    };
+    use org_proto::Call as _;
+
+    let mut test_ports = ports(Box::new(|| Err(SnapshotFailure::Storage)));
+    test_ports.github = Some(Box::new(|_member, request| {
+        Some(
+            Response::ok::<GitHubConnectionStatus>(
+                request.id,
+                &AccountView {
+                    state: GitHubConnectionState::Disconnected,
+                    login: None,
+                    connected_at: None,
+                    pending: None,
+                    last_error: None,
+                },
+            )
+            .unwrap(),
+        )
+    }));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("office.sock");
+    let shared = Shared::new(&test_info(), &path, test_ports, launch_key());
+
+    for method in [
+        GitHubConnectionStart::METHOD,
+        GitHubConnectionStatus::METHOD,
+        GitHubConnectionDisconnect::METHOD,
+    ] {
+        let req = Request {
+            id: 1,
+            method: method.into(),
+            params: serde_json::json!({}),
+            principal: None,
+        };
+        let mut agent_binding = Binding::Member {
+            id: ADA_ID.into(),
+            via_grant: false,
+        };
+        let refused = super::dispatch::answer(&req, &shared, &mut agent_binding);
+        assert_eq!(
+            code_of(refused.outcome),
+            ErrorCode::NotAuthorized,
+            "agent session without via_grant must be refused for {method}"
+        );
+    }
+
+    let status_req = Request {
+        id: 2,
+        method: GitHubConnectionStatus::METHOD.into(),
+        params: serde_json::json!({}),
+        principal: None,
+    };
+    let mut person_grant_binding = Binding::Member {
+        id: PAT_ID.into(),
+        via_grant: true,
+    };
+    let ok = super::dispatch::answer(&status_req, &shared, &mut person_grant_binding);
+    assert!(matches!(ok.outcome, org_proto::Outcome::Result(_)));
 }

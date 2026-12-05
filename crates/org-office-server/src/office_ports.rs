@@ -522,6 +522,14 @@ pub(crate) fn build_office_ports(
         Arc::clone(&session_manager),
     ));
     let tess = build_tess_port(&office, &session_manager, &delegation_gate);
+    let github_live = Arc::clone(&live);
+    let github_svc = Arc::new(
+        org_office_github::GitHubService::new(Arc::clone(&office)).with_on_change(Arc::new(
+            move || {
+                github_live.record_org_changed();
+            },
+        )),
+    );
     let git_svc_ret = Arc::clone(&git_svc);
     let ports = serve::OfficePorts {
         operation_get: {
@@ -582,6 +590,9 @@ pub(crate) fn build_office_ports(
         )),
         git: Some(gate_rpc_port(&office, move |member, request| {
             git_svc.dispatch(member, request)
+        })),
+        github: Some(gate_rpc_port(&office, move |member, request| {
+            github_svc.dispatch(member, request)
         })),
         reviews: Some(gate_rpc_port(&office, move |member, request| {
             review_svc.dispatch(member, request)

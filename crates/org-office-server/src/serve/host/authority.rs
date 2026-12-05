@@ -108,6 +108,8 @@ fn requires_owner(method: &str) -> bool {
             | "repo.credential_set"
             | "repo.credential_status"
             | "repo.credential_revoke"
+            | "github.connection.start"
+            | "github.connection.disconnect"
     )
 }
 

@@ -527,3 +527,47 @@ fn provider_cli_runtimes_list_allows_active_person_and_satellite_operator_only()
         Err(ErrorCode::NotAuthorized)
     );
 }
+
+#[test]
+fn github_connection_methods_enforce_owner_for_start_disconnect_and_person_for_status() {
+    for owner_only in [
+        org_proto::github::GitHubConnectionStart::METHOD,
+        org_proto::github::GitHubConnectionDisconnect::METHOD,
+    ] {
+        assert!(requires_owner(owner_only), "{owner_only}");
+        let mut req = request(claims());
+        req.method = owner_only.into();
+        assert_eq!(
+            authorize(&req, "channel", &office(), &Probe::default()),
+            Ok("owner".into())
+        );
+        assert_eq!(
+            authorize(
+                &req,
+                "channel",
+                &office(),
+                &PersonOnly(Some("alice".into()))
+            ),
+            Err(ErrorCode::NotAuthorized),
+            "{owner_only} must refuse non-owner person"
+        );
+    }
+
+    let status_method = org_proto::github::GitHubConnectionStatus::METHOD;
+    assert!(!requires_owner(status_method));
+    let mut req = request(claims());
+    req.method = status_method.into();
+    assert_eq!(
+        authorize(
+            &req,
+            "channel",
+            &office(),
+            &PersonOnly(Some("alice".into()))
+        ),
+        Ok("alice".into())
+    );
+    assert_eq!(
+        authorize(&req, "channel", &office(), &PersonOnly(None)),
+        Err(ErrorCode::NotAuthorized)
+    );
+}
