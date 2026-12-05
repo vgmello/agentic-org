@@ -1008,7 +1008,7 @@ function activeChatComposer(targetEl) {
   return el && el.getClientRects().length && !el.closest("[inert]") ? el : null;
 }
 
-function tryChatTypeToCompose(e) {
+function tryChatComposeFocus(e) {
   if (e.metaKey || e.ctrlKey || e.altKey || inTextField(e.target)) return false;
   const composer = activeChatComposer(e.target);
   if (!composer) return false;
@@ -1017,7 +1017,8 @@ function tryChatTypeToCompose(e) {
     composer.focus();
     return true;
   }
-  if (e.key.length === 1 && /^[a-z0-9@]$/i.test(e.key)) {
+  if (S.singleKey && !e.repeat && (e.key === "c" || e.key === "C" || e.key === "i" || e.key === "I")) {
+    e.preventDefault();
     composer.focus();
     return true;
   }
@@ -1028,8 +1029,8 @@ function handleDocumentKeydown(e) {
   if (e.isComposing || e.target.closest?.(".work-task-dialog")) return;
   if (handleComposerKeydown(e) || e.target.closest?.(".side-panel") || handleSearchGlobalKeydown(e)) return;
   if (CMDK.open) { handleCmdkKeydown(e); return; }
-  if (tryChatTypeToCompose(e)) return;
   if (handleNavigationKeys(e)) return;
+  if (tryChatComposeFocus(e)) return;
   const openMenu = e.target.closest?.(".menu:not([hidden])");
   if (openMenu && handleOpenMenuKeydown(e, openMenu)) return;
   if (handleDenyInputEnter(e)) return;
