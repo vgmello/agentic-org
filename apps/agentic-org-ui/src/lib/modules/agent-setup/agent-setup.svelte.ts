@@ -46,6 +46,7 @@ function carryFailure(
 export class AgentSetupController {
 	#state = $state.raw<AgentSetupState>({ phase: 'loading' });
 	#data = $state.raw<SetupData>(EMPTY);
+	#includeArchived = $state(false);
 	#request: AbortController | undefined;
 	#epoch = 0;
 	#org: string | null = null;
@@ -72,6 +73,16 @@ export class AgentSetupController {
 		return this.#state;
 	}
 
+	get includeArchived(): boolean {
+		return this.#includeArchived;
+	}
+
+	setIncludeArchived(next: boolean): void {
+		if (this.#disposed || this.#includeArchived === next) return;
+		this.#includeArchived = next;
+		void this.reload();
+	}
+
 	get cliRuntimesState(): AgentSetupState {
 		return this.#cliState;
 	}
@@ -83,7 +94,7 @@ export class AgentSetupController {
 	/** Loads on first call and again when the organization changed since the last load. */
 	sync(): void {
 		if (this.#disposed) return;
-		if (this.opts.organizationId() !== this.#org) this.reload();
+		if (this.opts.organizationId() !== this.#org) void this.reload();
 	}
 
 	/** Loads detected CLI runtimes on first call and again when the organization changed. */
@@ -92,8 +103,8 @@ export class AgentSetupController {
 		if (this.opts.organizationId() !== this.#cliOrg) this.reloadCliRuntimes();
 	}
 
-	reload(): void {
-		if (this.#disposed) return;
+	reload(): Promise<void> {
+		if (this.#disposed) return Promise.resolve();
 		const org = this.opts.organizationId();
 		this.#abort();
 		if (org !== this.#org) {
@@ -112,7 +123,7 @@ export class AgentSetupController {
 		// A reload that follows a failure keeps it, so the page can leave its error (and Retry) mounted.
 		const failure = carryFailure(this.#state);
 		this.#state = failure ? { phase: 'loading', failure } : { phase: 'loading' };
-		void this.#load(org, epoch, request);
+		return this.#load(org, epoch, request);
 	}
 
 	reloadCliRuntimes(): void {
@@ -143,7 +154,7 @@ export class AgentSetupController {
 		let failure: AgentSetupState | undefined;
 		try {
 			const [connections, profiles, bindings] = await Promise.all([
-				readers.readConnections(org, signal),
+				readers.readConnections(org, { includeArchived: this.#includeArchived, signal }),
 				readers.readProfiles(org, signal),
 				readers.readBindings(org, signal)
 			]);
@@ -190,6 +201,7 @@ export class AgentSetupController {
 		this.#abortCli();
 		this.#org = null;
 		this.#cliOrg = null;
+		this.#includeArchived = false;
 		this.#data = EMPTY;
 		this.#cliData = EMPTY_CLI_RUNTIMES;
 		this.#state = { phase: 'loading' };

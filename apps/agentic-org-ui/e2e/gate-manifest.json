@@ -482,6 +482,7 @@
 				"access.spec.ts",
 				"agent-setup.spec.ts",
 				"agent-setup-pages.spec.ts",
+				"agent-setup-connections-edit.spec.ts",
 				"costs.spec.ts",
 				"insights.spec.ts",
 				"updates.spec.ts",
