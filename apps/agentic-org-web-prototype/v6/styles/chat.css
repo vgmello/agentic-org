@@ -184,6 +184,9 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
    message stream (.chmain) and thread drawer (.thread) to crisp Light mode. */
 :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) {
   color-scheme: light;
+  /* Theme-matched light-surface primary accent (Ocean default; overridden per theme below) */
+  --chat-light-accent: #0369A1;
+  --chat-light-accent-hi: #075985;
   --white: #1D1C1D;
   --gray-300: #1D1C1D;
   --gray-400: #616061;
@@ -198,15 +201,15 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   --card-surface: #FFFFFF;
   --chat-sticky-bg: #FFFFFF;
   --toolbar-divider-color: #D4DCE8;
-  --tone-accent: #1D4ED8;
-  --tone-accent-ink: #1D4ED8;
-  --tone-accent-hover: #1E40AF;
-  --tone-accent-on-soft: #1E3A8A;
-  --tone-accent-solid: #1D4ED8;
-  --tone-accent-solid-hi: #1E40AF;
-  --tone-accent-soft: rgba(29, 78, 216, 0.09);
-  --tone-accent-soft-hi: rgba(29, 78, 216, 0.16);
-  --tone-accent-ring: rgba(29, 78, 216, 0.28);
+  --tone-accent: var(--chat-light-accent);
+  --tone-accent-ink: var(--chat-light-accent);
+  --tone-accent-hover: var(--chat-light-accent-hi);
+  --tone-accent-on-soft: var(--chat-light-accent-hi);
+  --tone-accent-solid: var(--chat-light-accent);
+  --tone-accent-solid-hi: var(--chat-light-accent-hi);
+  --tone-accent-soft: color-mix(in srgb, var(--chat-light-accent) 10%, transparent);
+  --tone-accent-soft-hi: color-mix(in srgb, var(--chat-light-accent) 17%, transparent);
+  --tone-accent-ring: color-mix(in srgb, var(--chat-light-accent) 30%, transparent);
   --tone-ok: #15803D;
   --tone-ok-ink: #15803D;
   --tone-ok-soft: rgba(21, 128, 61, 0.10);
@@ -223,6 +226,22 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   background-image: none !important;
   color: #1D1C1D;
 }
+html[data-theme="classic"] :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) {
+  --chat-light-accent: #4A7096;
+  --chat-light-accent-hi: #3D5E80;
+}
+html[data-theme^="report"] :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) {
+  --chat-light-accent: #1D4E89;
+  --chat-light-accent-hi: #163C6B;
+}
+html[data-theme^="graphite"] :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) {
+  --chat-light-accent: #3A3A3F;
+  --chat-light-accent-hi: #242428;
+}
+html[data-theme="cozy"] :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) {
+  --chat-light-accent: #316762;
+  --chat-light-accent-hi: #265450;
+}
 :is(#main, #chat-dock) .chat[data-chat-surface="light"] > .thread {
   border-left: 1px solid #E6EBF2;
   background: #FAFBFD !important;
@@ -237,12 +256,12 @@ html[data-theme="report"] :is(#main, #chat-dock) .chat > :is(.chmain, .thread) .
   background: #FAFBFD !important;
 }
 :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) :is(.btn.primary, .compose button[type="submit"].primary) {
-  background: #1D4ED8;
+  background: var(--chat-light-accent);
   color: #FFFFFF;
   box-shadow: none;
 }
 :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) :is(.btn.primary, .compose button[type="submit"].primary):hover {
-  background: #1E40AF;
+  background: var(--chat-light-accent-hi);
   color: #FFFFFF;
 }
 :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) .btn.ghost {
@@ -294,7 +313,7 @@ html[data-theme="report"] :is(#main, #chat-dock) .chat > :is(.chmain, .thread) .
 }
 :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) .chat-av-star {
   background: #FFFFFF;
-  color: #1D4ED8;
+  color: var(--chat-light-accent);
   box-shadow: 0 0 0 1px #E2E8F0;
 }
 :is(#main, #chat-dock) .chat[data-chat-surface="light"] > :is(.chmain, .thread) .menu {
@@ -823,7 +842,7 @@ html[data-theme="report"] :is(#main, #chat-dock) .chat .chat-compose-box {
 :is(#main, #chat-dock) .chat[data-chat-surface="light"] .chat-compose-box:focus-within,
 html[data-theme="report"] :is(#main, #chat-dock) .chat .chat-compose-box:focus-within {
   background: #FFFFFF;
-  box-shadow: inset 0 0 0 1.5px #1D4ED8;
+  box-shadow: inset 0 0 0 1.5px var(--tone-accent);
 }
 :is(#main, #chat-dock) .chat .chat-compose-box > textarea.field {
   width: 100%;
