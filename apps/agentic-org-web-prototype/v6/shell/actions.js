@@ -305,7 +305,15 @@ const CLICK_ACTIONS = {
     const m = document.getElementById("menu-" + id), open = m.hidden;
     closeMenus(m.id); m.hidden = !open; t.setAttribute("aria-expanded", String(open));
     if (isPopoverMenu(m)) { if (open) openPopoverMenu(m, t); else closePopoverMenu(m); }
-    if (open) (m.querySelector('[role^="menuitem"][aria-checked="true"]') || m.querySelector('[role^="menuitem"], button'))?.focus();
+    if (open) {
+      const search = m.querySelector('input[type="search"]');
+      if (search) {
+        if (search.value) { search.value = ""; search.dispatchEvent(new Event("input")); }
+        search.focus();
+      } else {
+        (m.querySelector('[role^="menuitem"][aria-checked="true"]') || m.querySelector('[role^="menuitem"], button'))?.focus();
+      }
+    }
   },
   proto: (_e, t, _id, v) => {
     const mm = t.closest(".menu"); closeMenus();
@@ -785,7 +793,19 @@ function handleCmdkKeydown(e) {
 function handleOpenMenuKeydown(e, openMenu) {
   /* Items a narrow layout hides (an overflow link shown only on phones) are skipped */
   const items = [...openMenu.querySelectorAll('[role^="menuitem"]')].filter((el) => el.getClientRects().length), i = items.indexOf(e.target);
-  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); return true; };
+  const inMenuSearch = e.target.matches?.('input[type="search"]');
+  if (inMenuSearch) {
+    if (e.key === "ArrowDown" && items.length) { e.preventDefault(); items[0].focus(); return true; }
+    if (e.key === "Enter" && items.length) { e.preventDefault(); items[0].click(); return true; }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (e.target.value) { e.target.value = ""; e.target.dispatchEvent(new Event("input")); return true; }
+      const trigger = document.querySelector(`[aria-controls="${openMenu.id}"]`);
+      closeMenus(); trigger?.focus(); return true;
+    }
+    return false;
+  }
+  const go = (n) => { e.preventDefault(); if (items.length) items[(n + items.length) % items.length].focus(); return true; };
   if (e.key === "ArrowDown") return go(i + 1);
   if (e.key === "ArrowUp") return go(i - 1);
   if (e.key === "Home") return go(0);

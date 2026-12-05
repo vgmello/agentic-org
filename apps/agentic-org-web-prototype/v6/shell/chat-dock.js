@@ -2,9 +2,9 @@
 import { CH } from "../data.js";
 import { bindChatDock, chatSurfaceButton, dockComposerHtml, streamHtml } from "../pages/chat.js";
 import { needsCount, unreadDot } from "../pages/chat-list.js";
-import { DEFAULT_CHAT, chatTitle, openAsks, shownConversations } from "../pages/chat-model.js";
+import { DEFAULT_CHAT, chatTitle, findConversations, openAsks, shownConversations } from "../pages/chat-model.js";
 import { S, saveChatDock } from "../state.js";
-import { av, esc, ic, toast } from "../ui.js";
+import { esc, ic, toast } from "../ui.js";
 import { route } from "./router.js";
 import { renderNav } from "./sidebar.js";
 
@@ -66,8 +66,8 @@ function dockChannelId() {
 
 function dockRowLead(ch) {
   if (ch.kind === "channel") return ic(ch.private ? "lock" : "hash", "ic14");
-  if (ch.kind === "dm") return av(ch.with, 20);
-  return ic("eye", "ic14");
+  if (ch.kind === "a2a") return ic("eye", "ic14");
+  return "";
 }
 
 function switcherGroupHtml(label, keys, activeId) {
@@ -77,8 +77,9 @@ function switcherGroupHtml(label, keys, activeId) {
     const needs = openAsks(ch).length;
     const unread = ch.unread && k !== activeId;
     const active = k === activeId;
+    const lead = dockRowLead(ch);
     return `<button class="chat-dock-opt${active ? " is-cur" : ""}${unread ? " is-unread" : ""}" type="button" role="menuitemradio" aria-checked="${active}" data-act="chat-dock-ch" data-id="${esc(k)}">
-      <span class="chat-dock-opt-lead">${dockRowLead(ch)}</span>
+      ${lead ? `<span class="chat-dock-opt-lead">${lead}</span>` : ""}
       <span class="chat-dock-opt-name">${esc(ch.kind === "channel" ? ch.name : chatTitle(ch))}</span>
       ${needs ? needsCount(needs) : ""}${unread ? unreadDot : ""}
     </button>`;
@@ -86,25 +87,46 @@ function switcherGroupHtml(label, keys, activeId) {
   return `<div class="chat-dock-grp"><span class="chat-dock-grp-lbl">${esc(label)}</span>${items}</div>`;
 }
 
-function dockSwitcherHtml(id) {
-  const ch = CH[id];
-  const keys = shownConversations();
+function switcherListHtml(activeId, query = "") {
+  const q = query.trim().toLowerCase();
+  const keys = q ? findConversations(q) : shownConversations();
   const channels = keys.filter((k) => CH[k].kind === "channel");
   const dms = keys.filter((k) => CH[k].kind === "dm");
+  if (!channels.length && !dms.length) {
+    return `<p class="chat-dock-empty">No conversations match “${esc(query.trim())}”.</p>`;
+  }
+  return switcherGroupHtml("Channels", channels, activeId) + switcherGroupHtml("Direct messages", dms, activeId);
+}
+
+function dockSwitcherHtml(id) {
+  const ch = CH[id];
   const label = ch.kind === "channel" ? ch.name : chatTitle(ch);
+  const lead = dockRowLead(ch);
   const needs = openAsks(ch).length;
   return `<div class="menu-wrap chat-dock-sw-wrap">
     <button class="chat-dock-sw" type="button" data-act="menu" data-id="chat-dock-switch" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-chat-dock-switch" title="Switch conversation">
-      <span class="chat-dock-sw-lead">${dockRowLead(ch)}</span>
+      ${lead ? `<span class="chat-dock-sw-lead">${lead}</span>` : ""}
       <span class="chat-dock-sw-title">${esc(label)}</span>
       ${needs ? needsCount(needs) : ""}
       ${ic("chev-down", "ic14 chat-dock-sw-chev")}
     </button>
     <div class="menu chat-dock-menu" id="menu-chat-dock-switch" role="menu" aria-label="Switch Chat conversation" hidden>
-      ${switcherGroupHtml("Channels", channels, id)}
-      ${switcherGroupHtml("Direct messages", dms, id)}
+      <div class="chat-dock-search">
+        ${ic("search", "ic14")}
+        <input id="chat-dock-find" type="search" placeholder="Find channel or person…" autocomplete="off" aria-label="Find channel or person">
+      </div>
+      <div class="chat-dock-sw-list" id="chat-dock-sw-list">${switcherListHtml(id)}</div>
     </div>
   </div>`;
+}
+
+function bindDockSwitcherSearch(dock, activeId) {
+  const input = dock.querySelector("#chat-dock-find");
+  const listEl = dock.querySelector("#chat-dock-sw-list");
+  if (!input || !listEl) return;
+  input.addEventListener("input", () => {
+    listEl.innerHTML = switcherListHtml(activeId, input.value);
+  });
 }
 
 function renderChatDock(currentRoute = route()) {
@@ -143,6 +165,7 @@ function renderChatDock(currentRoute = route()) {
   </div>`;
   const root = dock.querySelector(".chat");
   bindDockResize(dock);
+  bindDockSwitcherSearch(dock, id);
   bindChatDock(root);
   const stream = dock.querySelector(".msgs[data-ch]");
   if (stream) {
