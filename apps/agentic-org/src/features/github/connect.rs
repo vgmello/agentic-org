@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use clap::Args;
 use clap_complete::engine::ArgValueCompleter;
-use org_cli_shell::context::ExecutionContext;
+use org_cli_shell::context::{ExecutionContext, OutputFormat};
 use org_cli_shell::terminal::sanitize_lines;
 use org_proto::github::{
     GitHubConnectionError, GitHubConnectionStart, GitHubConnectionStartResult,
@@ -75,8 +75,9 @@ pub(super) fn run_with_client(
     let started = call_typed::<GitHubConnectionStart>(client, &Empty {})?;
     let instructions = format_instructions(&started);
 
+    let structured = ctx.modes().quiet || ctx.output_format() != OutputFormat::Table;
     if no_wait {
-        if ctx.modes().json || ctx.modes().format.is_some() || ctx.modes().quiet {
+        if structured {
             let payload = json!({
                 "state": "pending",
                 "user_code": started.user_code,
@@ -93,10 +94,10 @@ pub(super) fn run_with_client(
         return Ok(());
     }
 
-    // In structured output modes, print the human verification prompt on stderr so stdout stays
-    // a single valid JSON/YAML/compact document containing the final AccountView.
+    // In structured output (JSON/YAML/compact, or TSV when stdout is piped), print the human
+    // verification prompt on stderr so stdout stays one machine-readable AccountView.
     let prompt = format!("{instructions}Waiting for GitHub authorization...\n");
-    if ctx.modes().json || ctx.modes().format.is_some() || ctx.modes().quiet {
+    if structured {
         ctx.err_lines(&prompt);
     } else {
         ctx.out(&sanitize_lines(&prompt))?;

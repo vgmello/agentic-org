@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use clap::Parser;
-use org_cli_shell::context::{ExecutionContext, Modes};
+use org_cli_shell::context::{ExecutionContext, Modes, OutputFormat};
 use org_cli_shell::error::CliDiagnostic;
 use org_cli_shell::terminal::Terminal;
 use org_proto::github::{
@@ -64,9 +64,14 @@ impl io::Write for SharedBuf {
 }
 
 fn buffered_ctx_with_err(modes: Modes) -> (ExecutionContext, SharedBuf, SharedBuf) {
+    buffered_ctx_on(modes, false)
+}
+
+/// `stdout_tty: true` resolves the plain table format; a piped stdout resolves TSV.
+fn buffered_ctx_on(modes: Modes, stdout_tty: bool) -> (ExecutionContext, SharedBuf, SharedBuf) {
     let terminal = Terminal {
         stdin_tty: false,
-        stdout_tty: false,
+        stdout_tty,
         stderr_tty: false,
         width: Some(100),
     };
@@ -376,9 +381,29 @@ fn connect_sanitizes_instructions_on_execution_context_streams() {
         Ok(serde_json::to_value(&start_res).unwrap()),
         Ok(serde_json::to_value(&connected_view).unwrap()),
     ]);
-    let (mut ctx, out_buf, _) = buffered_ctx_with_err(Modes::default());
+    let (mut ctx, out_buf, _) = buffered_ctx_on(Modes::default(), true);
     connect::run_with_client(false, &mut fake_plain, &mut ctx, &mut |_| {}).unwrap();
     let out_text = out_buf.text();
     assert!(out_text.contains("\\u{1b}[31mEVIL-1234"));
-    assert!(!out_text.contains('\u{1b}'));
+    // A TTY may colour the final table; only the injected escape must never reach it raw.
+    assert!(!out_text.contains("\u{1b}[31mEVIL"));
+
+    // Piped stdout (TSV) and YAML are structured too: the prompt goes to stderr and stdout
+    // carries only the final view.
+    for modes in [
+        Modes::default(),
+        Modes {
+            format: Some(OutputFormat::Yaml),
+            ..Modes::default()
+        },
+    ] {
+        let mut fake = FakeRpcClient::new(vec![
+            Ok(serde_json::to_value(&start_res).unwrap()),
+            Ok(serde_json::to_value(&connected_view).unwrap()),
+        ]);
+        let (mut ctx, out_buf, err_buf) = buffered_ctx_on(modes, false);
+        connect::run_with_client(false, &mut fake, &mut ctx, &mut |_| {}).unwrap();
+        assert!(err_buf.text().contains("EVIL-1234"));
+        assert!(!out_buf.text().contains("EVIL-1234"));
+    }
 }
