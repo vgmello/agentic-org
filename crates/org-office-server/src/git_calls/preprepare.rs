@@ -175,7 +175,13 @@ impl GitService {
             .locks
             .with_lock(&bare_path, || prepare_worktree_locked(self, &args))
         {
-            Ok(Ok(outcome)) => Some(outcome),
+            Ok(Ok(outcome)) => {
+                self.seed_or_refresh_codegraph_for_worktree(
+                    repo.id.as_str(),
+                    std::path::Path::new(&outcome.result.worktree.worktree_path),
+                );
+                Some(outcome)
+            }
             Ok(Err(api_err)) => {
                 eprintln!(
                     "agentic-org-office: worktree pre-prepare deferred for task {} repo {}: {}",

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use org_agent_runtime::LaunchContext;
 use org_office::Office;
@@ -140,6 +140,10 @@ pub struct SessionManagerConfig {
     pub hourly_wake_limit: usize,
     pub wake_window: Duration,
     pub suspend_grace: Duration,
+    /// Short in-memory burst-coalescing window for rapid idle-agent wake notifications
+    /// (`TASK-458`). `Duration::ZERO` dispatches immediately; production office startup sets
+    /// [`crate::DEFAULT_WAKE_COALESCE_WINDOW`].
+    pub wake_coalesce_window: Duration,
     pub mid_turn_limits: MidTurnLimits,
     pub runtimes: RuntimeRegistry,
     pub enrollment_driver: Arc<dyn EnrollmentDriver>,
@@ -175,6 +179,7 @@ impl SessionManagerConfig {
             hourly_wake_limit: DEFAULT_HOURLY_WAKE_LIMIT,
             wake_window: DEFAULT_WAKE_WINDOW,
             suspend_grace: DEFAULT_SUSPEND_GRACE,
+            wake_coalesce_window: Duration::ZERO,
             mid_turn_limits: MidTurnLimits::default(),
             runtimes,
             enrollment_driver: Arc::new(CliEnrollmentDriver),
@@ -487,6 +492,7 @@ pub struct SessionManager {
     pub(crate) budget_hold: Arc<Mutex<Option<String>>>,
     pub(crate) employee_locks: Arc<crate::employee_locks::EmployeeLockMap>,
     pub(crate) dispatching_wakes: Arc<Mutex<HashSet<String>>>,
+    pub(crate) pending_coalesce: Arc<Mutex<HashMap<String, Instant>>>,
     pub(crate) waiting_messages: Arc<Mutex<HashMap<String, Arc<AtomicU32>>>>,
     pub(crate) mid_turn_rates: Arc<Mutex<HashMap<String, MidTurnRateTracker>>>,
     pub(crate) hibernation: hibernation::HibernationState,
@@ -556,6 +562,7 @@ impl SessionManager {
             budget_hold: Arc::new(Mutex::new(None)),
             employee_locks: Arc::new(crate::employee_locks::EmployeeLockMap::default()),
             dispatching_wakes: Arc::new(Mutex::new(HashSet::new())),
+            pending_coalesce: Arc::new(Mutex::new(HashMap::new())),
             waiting_messages: Arc::new(Mutex::new(HashMap::new())),
             mid_turn_rates: Arc::new(Mutex::new(HashMap::new())),
             hibernation: hibernation::HibernationState::default(),

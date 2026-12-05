@@ -74,6 +74,10 @@ impl GitService {
             .with_lock(&bare_path, || prepare_worktree_locked(self, &prep))
             .map_err(map_git_error)??;
 
+        self.seed_or_refresh_codegraph_for_worktree(
+            repo.id.as_str(),
+            Path::new(&outcome.result.worktree.worktree_path),
+        );
         self.live.record_mailbox_change();
         self.notify_session_worktree_prepared(member, &mut outcome);
         Ok(outcome.result)

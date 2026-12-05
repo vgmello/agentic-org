@@ -248,7 +248,7 @@ impl super::SessionManager {
         workspace_real: &Path,
         workspace_spec: SpecPath,
         attachments_root: &Path,
-        preset_cfg: &PresetConfig,
+        preset_cfg: &mut PresetConfig,
         sandbox_plan: &mut super::sandbox_runner::SandboxPlan,
         task_ref: Option<&str>,
         tmpdir: &Path,
@@ -304,6 +304,7 @@ impl super::SessionManager {
         if !cwds.is_empty() {
             self.sandbox_runner
                 .confine_mcp_servers(&mut spec, &cwds, root.as_deref())?;
+            super::mcp_tools::allow_admitted_servers(&mut spec, preset_cfg);
         }
         Ok((spec, spec_hash))
     }
@@ -396,7 +397,7 @@ impl super::SessionManager {
         let active_host_config_subdir = allow_host_auth
             .then_some(host_profile.host_config_subdir)
             .flatten();
-        let dirs = self.prepare_launch_runtime_dirs(
+        let mut dirs = self.prepare_launch_runtime_dirs(
             employee,
             admitted.preset,
             admitted.sandbox_enabled,
@@ -419,7 +420,7 @@ impl super::SessionManager {
             &workspace.workspace_real,
             workspace.workspace_spec.clone(),
             &dirs.attachments_root,
-            &dirs.preset_cfg,
+            &mut dirs.preset_cfg,
             &mut sandbox_plan,
             opts.task_ref,
             &dirs.tmpdir,
