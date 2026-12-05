@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { serveAgentSetupReads, type ServeAgentSetupReadsOptions } from './fakes/agent-setup-reads';
 import { enterMockedOrganization } from './mock-organization';
 import { visit } from './ready';
+import { shot } from './shot';
 import { signInAsAdmin } from './web-session';
 
 async function open(page: Page, path = '/settings/agents', options?: ServeAgentSetupReadsOptions) {
@@ -143,5 +144,87 @@ test('Agent setup Connections: a plain member sees no Add connection', async ({ 
 	const errors = await open(page, '/settings/agents/connections?mock=as-leo');
 	await expect(page.locator('main li[data-connection="conn-claude"]')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Add connection' })).toHaveCount(0);
+	expect(errors).toEqual([]);
+});
+
+test('Agent setup Connections: wizard labels Connection slug, warns immediately on secret paste, blocks Next, and passes WCAG 2.1 AA in Ocean and Report themes', async ({
+	page
+}) => {
+	const postBodies: string[] = [];
+	page.on('request', (req) => {
+		if (req.method() === 'POST' && req.url().includes('/provider-connections')) {
+			postBodies.push(req.postData() ?? '');
+		}
+	});
+	const errors = await open(page, '/settings/agents/connections');
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+
+	await page.getByRole('button', { name: 'Add connection' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toBeVisible();
+	await dialog.getByLabel('Provider').selectOption('claude');
+	await dialog.getByRole('button', { name: 'Next' }).click();
+
+	const slugInput = dialog.getByLabel('Connection slug');
+	await expect(slugInput).toBeVisible();
+	await expect(slugInput).toHaveAttribute('placeholder', 'e.g. claude-api');
+	await expect(
+		dialog.getByText(
+			'A short lowercase identifier (e.g. claude-api), unique in this organization — not an API key.'
+		)
+	).toBeVisible();
+
+	await dialog.getByLabel('Display name').fill('Claude API');
+	await dialog.getByLabel('Subscription identity').fill('team@example.com');
+	await slugInput.fill('sk-test-dummy-not-a-real-key');
+
+	// Immediate inline alert appears before clicking Next, with zero network calls.
+	const alert = dialog.getByRole('alert');
+	await expect(alert).toBeVisible();
+	await expect(alert).toContainText(
+		'This looks like an API key or secret. Do not paste credentials here'
+	);
+	await expect(slugInput).toHaveAttribute('aria-invalid', 'true');
+
+	// Clicking Next is blocked on the Details step.
+	await dialog.getByRole('button', { name: 'Next' }).click();
+	await expect(dialog).toContainText('Step 2 of 3: Details.');
+	await expect(alert).toBeVisible();
+	expect(postBodies).toEqual([]);
+
+	// WCAG 2.1 AA in Ocean (dark) theme while warning is visible.
+	await expect(page.locator('html')).toHaveAttribute('data-ui-theme', 'ocean');
+	await shot(page, 'connection-slug-secret-warning-ocean', { context: dialog });
+	const oceanAxe = await new AxeBuilder({ page })
+		.include('[role="dialog"]')
+		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+		.analyze();
+	expect(oceanAxe.violations).toEqual([]);
+
+	// Replacing with a valid slug clears the alert and advances to Review showing Connection slug.
+	await slugInput.fill('claude-api');
+	await expect(alert).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Next' }).click();
+	await expect(dialog).toContainText('Step 3 of 3: Review.');
+	await expect(dialog.locator('dt', { hasText: 'Connection slug' })).toBeVisible();
+	await expect(dialog.locator('dd', { hasText: 'claude-api' })).toBeVisible();
+	await expect(dialog.locator('dt', { hasText: /^Key$/ })).toHaveCount(0);
+
+	// WCAG 2.1 AA in Report (light) theme while warning is visible.
+	await visit(page, '/settings/agents/connections?theme=report');
+	await expect(page.locator('html')).toHaveAttribute('data-ui-theme', 'report');
+	await page.getByRole('button', { name: 'Add connection' }).click();
+	await expect(dialog).toBeVisible();
+	await dialog.getByLabel('Provider').selectOption('claude');
+	await dialog.getByRole('button', { name: 'Next' }).click();
+	await dialog.getByLabel('Connection slug').fill('sk-test-dummy-not-a-real-key');
+	await expect(dialog.getByRole('alert')).toBeVisible();
+	await shot(page, 'connection-slug-secret-warning-report', { context: dialog });
+	const reportAxe = await new AxeBuilder({ page })
+		.include('[role="dialog"]')
+		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+		.analyze();
+	expect(reportAxe.violations).toEqual([]);
+	expect(postBodies).toEqual([]);
 	expect(errors).toEqual([]);
 });

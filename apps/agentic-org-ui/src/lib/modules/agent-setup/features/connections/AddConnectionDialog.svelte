@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 	import {
 		errorClass,
 		helpClass,
@@ -27,6 +28,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import {
 		PROVIDER_KINDS,
+		SECRET_SLUG_ERROR,
 		WIZARD_STEPS,
 		type ProviderWizard,
 		type WizardStep
@@ -68,20 +70,38 @@
 {#snippet field(
 	name: 'name' | 'key' | 'subscriptionIdentity' | 'endpointUrl' | 'maxConcurrentTurns',
 	label: string,
-	help?: string
+	help?: string,
+	placeholder?: string
 )}
+	{@const secretWarning = name === 'key' && wizard.keyLooksLikeSecret}
+	{@const fieldError = secretWarning ? undefined : wizard.fieldErrors[name]}
+	{@const describedBy = secretWarning
+		? `${ids}-${name}-secret-warning ${ids}-${name}-note`
+		: `${ids}-${name}-note`}
 	<div>
 		<Label for="{ids}-{name}">{label}</Label>
 		<Input
 			id="{ids}-{name}"
 			class="mt-2 {inputClass}"
 			bind:value={wizard[name]}
-			aria-invalid={wizard.fieldErrors[name] ? true : undefined}
-			aria-describedby="{ids}-{name}-note"
+			{placeholder}
+			oninput={() => wizard.clearFieldError(name)}
+			aria-invalid={secretWarning || fieldError ? true : undefined}
+			aria-describedby={describedBy}
 			autocomplete="off"
 		/>
-		<p id="{ids}-{name}-note" class={wizard.fieldErrors[name] ? errorClass : helpClass}>
-			{wizard.fieldErrors[name] ?? help ?? ''}
+		{#if secretWarning}
+			<div
+				id="{ids}-{name}-secret-warning"
+				role="alert"
+				class="mt-2 flex items-start gap-2 rounded-md border border-[var(--tone-bad-ring)] bg-[var(--tone-bad-bg)] px-3 py-2 text-xs/5 font-medium text-danger-text [overflow-wrap:anywhere]"
+			>
+				<AlertTriangle class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+				<span>{SECRET_SLUG_ERROR}</span>
+			</div>
+		{/if}
+		<p id="{ids}-{name}-note" class={fieldError ? errorClass : helpClass}>
+			{fieldError ?? help ?? ''}
 		</p>
 	</div>
 {/snippet}
@@ -121,7 +141,12 @@
 					</div>
 				{:else if wizard.step === 'details'}
 					{@render field('name', 'Display name')}
-					{@render field('key', 'Key', 'A short identifier, unique in this organization.')}
+					{@render field(
+						'key',
+						'Connection slug',
+						'A short lowercase identifier (e.g. claude-api), unique in this organization — not an API key.',
+						'e.g. claude-api'
+					)}
 					{@render field(
 						'subscriptionIdentity',
 						'Subscription identity',
@@ -139,7 +164,7 @@
 						<dd class="[overflow-wrap:anywhere]">{providerLabel(wizard.kind)}</dd>
 						<dt class="text-fg-muted">Display name</dt>
 						<dd class="[overflow-wrap:anywhere]">{wizard.name.trim()}</dd>
-						<dt class="text-fg-muted">Key</dt>
+						<dt class="text-fg-muted">Connection slug</dt>
 						<dd class="font-mono [overflow-wrap:anywhere]">{wizard.key.trim()}</dd>
 						<dt class="text-fg-muted">Subscription identity</dt>
 						<dd class="[overflow-wrap:anywhere]">{wizard.subscriptionIdentity.trim()}</dd>

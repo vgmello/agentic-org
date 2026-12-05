@@ -436,6 +436,7 @@
 				"src/lib/modules/messaging/**",
 				"e2e/fixtures/heroicons-*.json",
 				"e2e/chat-followups.ts",
+				"e2e/chat-header-helpers.ts",
 				"e2e/memory/**"
 			]
 		},
