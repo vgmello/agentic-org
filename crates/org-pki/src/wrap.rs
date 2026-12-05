@@ -19,10 +19,12 @@ use zeroize::Zeroizing;
 const DOMAIN: &[u8] = b"agentic-org/office-private-key/v1";
 const PROVIDER_CREDENTIAL_DOMAIN: &[u8] = b"agentic-org/provider-credential/v1";
 const GIT_CREDENTIAL_DOMAIN: &[u8] = b"agentic-org/git-credential/v1";
+const CODE_HOST_CREDENTIAL_DOMAIN: &[u8] = b"agentic-org/code-host-credential/v1";
 const HKDF_SALT: &[u8] = b"agentic-org/hkdf-salt/v1";
 const HKDF_INFO_OFFICE_PRIVATE_KEY: &[u8] = b"agentic-org/wrap-key/office-private-key/v1";
 const HKDF_INFO_PROVIDER_CREDENTIAL: &[u8] = b"agentic-org/wrap-key/provider-credential/v1";
 const HKDF_INFO_GIT_CREDENTIAL: &[u8] = b"agentic-org/wrap-key/git-credential/v1";
+const HKDF_INFO_CODE_HOST_CREDENTIAL: &[u8] = b"agentic-org/wrap-key/code-host-credential/v1";
 const VERSION: u8 = 1;
 const NONCE: usize = 12;
 const TAG: usize = 16;
@@ -38,6 +40,8 @@ pub enum KeyClass {
     ProviderCredential,
     /// Separate wrapping key for per-repository scoped Git HTTPS tokens (`TASK-135`, `doc-35`).
     GitCredential,
+    /// Separate wrapping key for code-host (GitHub) credentials (`ADR-0051`).
+    CodeHostCredential,
 }
 
 impl KeyClass {
@@ -46,6 +50,7 @@ impl KeyClass {
             Self::OfficePrivateKey => HKDF_INFO_OFFICE_PRIVATE_KEY,
             Self::ProviderCredential => HKDF_INFO_PROVIDER_CREDENTIAL,
             Self::GitCredential => HKDF_INFO_GIT_CREDENTIAL,
+            Self::CodeHostCredential => HKDF_INFO_CODE_HOST_CREDENTIAL,
         }
     }
 }
@@ -89,6 +94,14 @@ pub struct GitCredentialBinding<'a> {
     pub office_id: &'a str,
     pub repository_id: &'a str,
     pub scope_url: &'a str,
+}
+
+/// Binding for a wrapped code-host credential (`ADR-0051`, `ADR-0016`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeHostCredentialBinding<'a> {
+    pub organization_id: &'a str,
+    pub office_id: &'a str,
+    pub account: &'a str,
 }
 
 /// The role of the wrapped private key (ADR-0016 decision 3, `doc-67`).
@@ -209,6 +222,30 @@ pub fn unwrap_git_credential(
     unwrap_with_aad(git_key, &aad, record)
 }
 
+/// Encrypts a code-host credential under a dedicated `KeyClass::CodeHostCredential` wrapping key
+/// and the `agentic-org/code-host-credential/v1` AAD domain (`ADR-0051`, `ADR-0016`).
+pub fn wrap_code_host_credential(
+    code_host_key: &[u8; 32],
+    binding: &CodeHostCredentialBinding<'_>,
+    secret: &[u8],
+) -> Result<Vec<u8>, WrapError> {
+    if secret.is_empty() || secret.len() > MAX_KEY_BYTES {
+        return Err(WrapError::Invalid);
+    }
+    let aad = code_host_credential_aad(binding)?;
+    wrap_with_aad(code_host_key, &aad, secret)
+}
+
+/// Opens a code-host credential record made by [`wrap_code_host_credential`].
+pub fn unwrap_code_host_credential(
+    code_host_key: &[u8; 32],
+    binding: &CodeHostCredentialBinding<'_>,
+    record: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, WrapError> {
+    let aad = code_host_credential_aad(binding)?;
+    unwrap_with_aad(code_host_key, &aad, record)
+}
+
 fn wrap_with_aad(key: &[u8; 32], aad: &[u8], secret: &[u8]) -> Result<Vec<u8>, WrapError> {
     let mut nonce = [0; NONCE];
     SystemRandom::new()
@@ -299,6 +336,18 @@ fn git_credential_aad(binding: &GitCredentialBinding<'_>) -> Result<Vec<u8>, Wra
             binding.office_id.as_bytes(),
             binding.repository_id.as_bytes(),
             scope_digest.as_ref(),
+        ],
+    )
+}
+
+fn code_host_credential_aad(binding: &CodeHostCredentialBinding<'_>) -> Result<Vec<u8>, WrapError> {
+    encode_aad(
+        CODE_HOST_CREDENTIAL_DOMAIN,
+        &[
+            b"code-host-credential",
+            binding.organization_id.as_bytes(),
+            binding.office_id.as_bytes(),
+            binding.account.as_bytes(),
         ],
     )
 }

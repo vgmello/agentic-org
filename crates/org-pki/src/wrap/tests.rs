@@ -240,3 +240,79 @@ fn task_135_git_credentials_use_distinct_key_class_and_strict_repo_scope_binding
         Err(WrapError::Invalid)
     );
 }
+
+#[test]
+fn adr_0051_code_host_credentials_use_distinct_key_class_and_account_binding() {
+    let ca_key = derive_wrapping_key(&KEY, KeyClass::OfficePrivateKey).unwrap();
+    let provider_key = derive_wrapping_key(&KEY, KeyClass::ProviderCredential).unwrap();
+    let git_key = derive_wrapping_key(&KEY, KeyClass::GitCredential).unwrap();
+    let code_host_key = derive_wrapping_key(&KEY, KeyClass::CodeHostCredential).unwrap();
+
+    assert_ne!(*code_host_key, *ca_key);
+    assert_ne!(*code_host_key, *provider_key);
+    assert_ne!(*code_host_key, *git_key);
+    assert_ne!(*code_host_key, KEY);
+
+    let binding = CodeHostCredentialBinding {
+        organization_id: ORG,
+        office_id: OFFICE,
+        account: "agent",
+    };
+    let secret = b"ghu_agent_account_token_value";
+    let wrapped = wrap_code_host_credential(&code_host_key, &binding, secret).unwrap();
+    assert!(!wrapped.windows(secret.len()).any(|w| w == secret));
+    assert_eq!(
+        *unwrap_code_host_credential(&code_host_key, &binding, &wrapped).unwrap(),
+        secret
+    );
+
+    // Cross-class, cross-org, cross-office, and cross-account unwrapping fail closed.
+    assert_eq!(
+        unwrap_code_host_credential(&git_key, &binding, &wrapped),
+        Err(WrapError::Rejected)
+    );
+    assert_eq!(
+        unwrap_code_host_credential(
+            &code_host_key,
+            &CodeHostCredentialBinding {
+                organization_id: "01J0000000000000000000ORG2",
+                ..binding
+            },
+            &wrapped
+        ),
+        Err(WrapError::Rejected)
+    );
+    assert_eq!(
+        unwrap_code_host_credential(
+            &code_host_key,
+            &CodeHostCredentialBinding {
+                office_id: "01J000000000000000000OFFC2",
+                ..binding
+            },
+            &wrapped
+        ),
+        Err(WrapError::Rejected)
+    );
+    assert_eq!(
+        unwrap_code_host_credential(
+            &code_host_key,
+            &CodeHostCredentialBinding {
+                account: "member:other",
+                ..binding
+            },
+            &wrapped
+        ),
+        Err(WrapError::Rejected)
+    );
+    assert_eq!(
+        wrap_code_host_credential(
+            &code_host_key,
+            &CodeHostCredentialBinding {
+                account: "",
+                ..binding
+            },
+            secret
+        ),
+        Err(WrapError::Invalid)
+    );
+}
