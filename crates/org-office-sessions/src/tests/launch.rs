@@ -258,6 +258,7 @@ printf '{"kind":"reply","text":"Completed in %s with token=%s"}\n' "$pwd_now" "$
             command_id: new_uuid_v7(),
             connection_id: "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071c0".into(),
             provider: Some("anthropic".into()),
+            office_id: None,
         },
     )
     .unwrap();
@@ -300,6 +301,7 @@ printf '{"kind":"reply","text":"Completed in %s with token=%s"}\n' "$pwd_now" "$
             command_id: enroll_cmd_id.clone(),
             connection_id: "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071c0".into(),
             provider: Some("anthropic".into()),
+            office_id: None,
         },
     )
     .unwrap();
@@ -328,6 +330,7 @@ printf '{"kind":"reply","text":"Completed in %s with token=%s"}\n' "$pwd_now" "$
             command_id: enroll_cmd_id,
             connection_id: "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071ff".into(),
             provider: Some("openai".into()),
+            office_id: None,
         },
     )
     .unwrap();

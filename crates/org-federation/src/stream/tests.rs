@@ -247,3 +247,46 @@ fn satellite_rpc_workers_share_one_budget_across_reconnected_sessions() {
         active_workers.load(Ordering::Acquire) == 0
     });
 }
+
+#[test]
+fn proxied_provider_enrollment_rpcs_are_allowlisted_and_reject_non_owners_on_satellite() {
+    let methods = [
+        "provider.enrollment_start",
+        "provider.enrollment_status",
+        "provider.enrollment_submit",
+        "provider.enrollment_cancel",
+        "provider.credential_status",
+        "provider.credential_revoke",
+    ];
+    let active_workers = Arc::new(AtomicUsize::new(0));
+    let sat_wake = Arc::new(SatSyncWake::default());
+    let sessions = std::sync::Weak::<org_office_sessions::SessionManager>::new();
+    let replies: Arc<Mutex<VecDeque<SyncFrame>>> = Arc::default();
+    let ctx = SatRpcContext {
+        sessions: &sessions,
+        replies: &replies,
+        sat_wake: &sat_wake,
+        active_workers: &active_workers,
+    };
+
+    for method in methods {
+        assert!(is_proxied_session_method(method), "missing {method}");
+        assert!(
+            is_proxied_provider_enrollment_method(method),
+            "missing enrollment flag for {method}"
+        );
+        spawn_satellite_session_rpc(
+            format!("non-owner-{method}"),
+            "member-non-owner".into(),
+            false,
+            method.into(),
+            "{}".into(),
+            &ctx,
+        );
+        match take_reply(&replies) {
+            Some(Outcome::Error(err)) => assert_eq!(err.code, ErrorCode::NotAuthorized),
+            other => panic!("expected NotAuthorized for non-owner {method}, got {other:?}"),
+        }
+    }
+    assert_eq!(active_workers.load(Ordering::Acquire), 0);
+}

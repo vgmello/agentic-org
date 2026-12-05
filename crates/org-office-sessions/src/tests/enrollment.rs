@@ -225,6 +225,7 @@ fn enrollment_submit_command_cache_hashes_params_without_retaining_plaintext_cod
             command_id: new_uuid_v7(),
             connection_id: conn_id.clone(),
             provider: Some("anthropic".into()),
+            office_id: None,
         },
     )
     .unwrap();
@@ -243,6 +244,7 @@ fn enrollment_submit_command_cache_hashes_params_without_retaining_plaintext_cod
             connection_id: conn_id.clone(),
             login_id: login_id.clone(),
             code: raw_code.to_owned(),
+            office_id: None,
         },
     )
     .unwrap();
@@ -261,6 +263,7 @@ fn enrollment_submit_command_cache_hashes_params_without_retaining_plaintext_cod
             connection_id: conn_id,
             login_id,
             code: "different-code-123".into(),
+            office_id: None,
         },
     )
     .unwrap();
@@ -282,4 +285,146 @@ fn enrollment_submit_command_cache_hashes_params_without_retaining_plaintext_cod
             "raw enrollment code must never be stored in command_cache"
         );
     }
+}
+
+#[test]
+fn hq_proxied_enrollment_rpcs_enforce_owner_and_local_office_target() {
+    use org_proto::sessions::{
+        ProviderCredentialRevoke, ProviderCredentialRevokeParams, ProviderCredentialStatus,
+        ProviderCredentialStatusParams, ProviderCredentialView, ProviderEnrollmentSubmit,
+        ProviderEnrollmentSubmitParams,
+    };
+
+    let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
+    let owner_id = office.owner_member_id().to_owned();
+    let office_id = office.info().office_id.clone();
+    let sock_dir = tempfile::tempdir().unwrap();
+    let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
+    cfg.enrollment_driver = Arc::new(FakeEnrollmentDriver {
+        secret: "sk-ant-oat-proxied-sat-secret-9999".into(),
+    });
+    let manager = SessionManager::new(Arc::clone(&office), cfg);
+    let conn_id = "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071cc".to_owned();
+
+    // Non-owner proxied call fails closed with NotAuthorized.
+    let start_req = Request::new::<ProviderEnrollmentStart>(
+        1,
+        &ProviderEnrollmentStartParams {
+            command_id: new_uuid_v7(),
+            connection_id: conn_id.clone(),
+            provider: Some("anthropic".into()),
+            office_id: Some(office_id.clone()),
+        },
+    )
+    .unwrap();
+    let non_owner = manager
+        .dispatch_hq_proxied_rpc("someone-else", false, &start_req)
+        .unwrap();
+    assert!(matches!(
+        non_owner.outcome,
+        org_proto::Outcome::Error(ref e) if e.code == org_proto::ErrorCode::NotAuthorized
+    ));
+
+    // Mismatched caller_id even with caller_is_owner=true fails closed when effective owner is known.
+    let spoofed_owner = manager
+        .dispatch_hq_proxied_rpc("not-the-owner", true, &start_req)
+        .unwrap();
+    assert!(matches!(
+        spoofed_owner.outcome,
+        org_proto::Outcome::Error(ref e) if e.code == org_proto::ErrorCode::NotAuthorized
+    ));
+
+    // Targeting a different office fails closed with NotFound; malformed office_id returns InvalidRequest.
+    let wrong_office_req = Request::new::<ProviderCredentialStatus>(
+        2,
+        &ProviderCredentialStatusParams {
+            connection_id: conn_id.clone(),
+            office_id: Some("0190a5d2-7c3e-7a01-8b2c-3d4e5f609999".into()),
+        },
+    )
+    .unwrap();
+    let wrong_office = manager
+        .dispatch_hq_proxied_rpc(&owner_id, true, &wrong_office_req)
+        .unwrap();
+    assert!(matches!(
+        wrong_office.outcome,
+        org_proto::Outcome::Error(ref e) if e.code == org_proto::ErrorCode::NotFound
+    ));
+
+    let bad_office_req = Request::new::<ProviderCredentialStatus>(
+        3,
+        &ProviderCredentialStatusParams {
+            connection_id: conn_id.clone(),
+            office_id: Some("../escape".into()),
+        },
+    )
+    .unwrap();
+    let bad_office = manager
+        .dispatch_hq_proxied_rpc(&owner_id, true, &bad_office_req)
+        .unwrap();
+    assert!(matches!(
+        bad_office.outcome,
+        org_proto::Outcome::Error(ref e) if e.code == org_proto::ErrorCode::InvalidRequest
+    ));
+
+    // Valid owner-attested proxied flow succeeds start -> submit -> status -> revoke.
+    let started = manager
+        .dispatch_hq_proxied_rpc(&owner_id, true, &start_req)
+        .unwrap();
+    let login_id = match started.outcome {
+        org_proto::Outcome::Result(v) => v["login_id"].as_str().unwrap().to_owned(),
+        org_proto::Outcome::Error(e) => panic!("proxied start failed: {e:?}"),
+    };
+    let submit_req = Request::new::<ProviderEnrollmentSubmit>(
+        4,
+        &ProviderEnrollmentSubmitParams {
+            command_id: new_uuid_v7(),
+            connection_id: conn_id.clone(),
+            login_id,
+            code: "callback-code-sat-123".into(),
+            office_id: Some(office_id.clone()),
+        },
+    )
+    .unwrap();
+    let submitted = manager
+        .dispatch_hq_proxied_rpc(&owner_id, true, &submit_req)
+        .unwrap();
+    assert!(matches!(submitted.outcome, org_proto::Outcome::Result(_)));
+
+    let status_req = Request::new::<ProviderCredentialStatus>(
+        5,
+        &ProviderCredentialStatusParams {
+            connection_id: conn_id.clone(),
+            office_id: Some(office_id.clone()),
+        },
+    )
+    .unwrap();
+    let status = manager
+        .dispatch_hq_proxied_rpc(&owner_id, true, &status_req)
+        .unwrap();
+    let view: ProviderCredentialView = match status.outcome {
+        org_proto::Outcome::Result(v) => serde_json::from_value(v).unwrap(),
+        org_proto::Outcome::Error(e) => panic!("proxied status failed: {e:?}"),
+    };
+    assert_eq!(view.office_id, office_id);
+    assert!(view.enrolled);
+
+    let revoke_req = Request::new::<ProviderCredentialRevoke>(
+        6,
+        &ProviderCredentialRevokeParams {
+            command_id: new_uuid_v7(),
+            connection_id: conn_id,
+            office_id: Some(office_id.clone()),
+        },
+    )
+    .unwrap();
+    let revoked = manager
+        .dispatch_hq_proxied_rpc(&owner_id, true, &revoke_req)
+        .unwrap();
+    let revoked_view: ProviderCredentialView = match revoked.outcome {
+        org_proto::Outcome::Result(v) => serde_json::from_value(v).unwrap(),
+        org_proto::Outcome::Error(e) => panic!("proxied revoke failed: {e:?}"),
+    };
+    assert_eq!(revoked_view.office_id, office_id);
+    assert!(!revoked_view.enrolled);
 }

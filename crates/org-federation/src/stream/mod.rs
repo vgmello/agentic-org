@@ -37,22 +37,37 @@ const RECONNECT_MIN: Duration = Duration::from_millis(100);
 const RECONNECT_MAX: Duration = Duration::from_secs(5);
 const IDLE_POLL_SLICE: Duration = Duration::from_millis(500);
 
-/// Returns `true` when `method` is allowed to be proxied from HQ to a satellite office where
-/// the target agent is placed (`TASK-143` AC #3).
-pub fn is_proxied_session_method(method: &str) -> bool {
+/// Returns `true` when `method` is an owner-only provider enrollment or credential RPC that HQ
+/// may forward over mTLS to a joined satellite office (`ENROLL-2` / `TASK-333.62`).
+pub fn is_proxied_provider_enrollment_method(method: &str) -> bool {
     matches!(
         method,
-        "member.session_inspect"
-            | "member.session_list"
-            | "member.session_approval"
-            | "member.session_stop"
-            | "member.session_interrupt"
-            | "member.session_steer"
-            | "member.session_start"
-            | "member.session_transcript"
-            | "member.session_clear_stall"
-            | "member.session_grants"
+        "provider.enrollment_start"
+            | "provider.enrollment_status"
+            | "provider.enrollment_submit"
+            | "provider.enrollment_cancel"
+            | "provider.credential_status"
+            | "provider.credential_revoke"
     )
+}
+
+/// Returns `true` when `method` is allowed to be proxied from HQ to a satellite office
+/// (`TASK-143` AC #3, `TASK-333.62` `ENROLL-2`).
+pub fn is_proxied_session_method(method: &str) -> bool {
+    is_proxied_provider_enrollment_method(method)
+        || matches!(
+            method,
+            "member.session_inspect"
+                | "member.session_list"
+                | "member.session_approval"
+                | "member.session_stop"
+                | "member.session_interrupt"
+                | "member.session_steer"
+                | "member.session_start"
+                | "member.session_transcript"
+                | "member.session_clear_stall"
+                | "member.session_grants"
+        )
 }
 
 /// Combined condvar + self-pipe wake signal for the satellite persistent mTLS loop (`TASK-140`).

@@ -7,7 +7,8 @@ use org_proto::sessions::{
     MemberSessionApprovalDecideParams, MemberSessionClearStallParams, MemberSessionInterruptParams,
     MemberSessionListParams, MemberSessionStartParams, MemberSessionSteerParams,
     MemberSessionStopParams, MemberSessionTranscriptParams, ProviderCredentialRevokeParams,
-    ProviderEnrollmentCancelParams, ProviderEnrollmentStartParams, ProviderEnrollmentSubmitParams,
+    ProviderCredentialStatusParams, ProviderEnrollmentCancelParams, ProviderEnrollmentStartParams,
+    ProviderEnrollmentStatusParams, ProviderEnrollmentSubmitParams,
 };
 use org_proto::web::organizations;
 use serde::Deserialize;
@@ -30,12 +31,12 @@ pub enum SessionRoute {
     Grants(CallerAuth, String, String),
     Approval(CallerAuth, String, String),
     ClearStall(CallerAuth, String, String),
-    EnrollStart(CallerAuth, String, String),
-    EnrollStatus(CallerAuth, String, String, String),
-    EnrollSubmit(CallerAuth, String, String, String),
-    EnrollCancel(CallerAuth, String, String, String),
-    CredentialStatus(CallerAuth, String, String),
-    CredentialRevoke(CallerAuth, String, String),
+    EnrollStart(CallerAuth, String, String, Option<String>),
+    EnrollStatus(CallerAuth, String, String, String, Option<String>),
+    EnrollSubmit(CallerAuth, String, String, String, Option<String>),
+    EnrollCancel(CallerAuth, String, String, String, Option<String>),
+    CredentialStatus(CallerAuth, String, String, Option<String>),
+    CredentialRevoke(CallerAuth, String, String, Option<String>),
 }
 
 pub enum SessionCall {
@@ -50,10 +51,10 @@ pub enum SessionCall {
     Approval(CallerAuth, String, MemberSessionApprovalDecideParams),
     ClearStall(CallerAuth, String, MemberSessionClearStallParams),
     EnrollStart(CallerAuth, String, ProviderEnrollmentStartParams),
-    EnrollStatus(CallerAuth, String, String, String),
+    EnrollStatus(CallerAuth, String, ProviderEnrollmentStatusParams),
     EnrollSubmit(CallerAuth, String, ProviderEnrollmentSubmitParams),
     EnrollCancel(CallerAuth, String, ProviderEnrollmentCancelParams),
-    CredentialStatus(CallerAuth, String, String),
+    CredentialStatus(CallerAuth, String, ProviderCredentialStatusParams),
     CredentialRevoke(CallerAuth, String, ProviderCredentialRevokeParams),
 }
 
@@ -108,6 +109,8 @@ struct EnrollStartBody {
     command_id: String,
     #[serde(default)]
     provider: Option<String>,
+    #[serde(default)]
+    office_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +118,16 @@ struct EnrollStartBody {
 struct EnrollSubmitBody {
     command_id: String,
     code: String,
+    #[serde(default)]
+    office_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderCommandBody {
+    command_id: String,
+    #[serde(default)]
+    office_id: Option<String>,
 }
 
 fn valid_org_id(id: &str) -> Result<(), ApiReply> {
@@ -143,6 +156,7 @@ pub(super) fn try_route(
     query: bool,
 ) -> Option<Result<Route, ApiReply>> {
     let is_get_method = matches!(request.method, Method::GET | Method::HEAD);
+    let is_post_method = request.method == Method::POST;
     let is_get = is_get_method && !query;
     match tail {
         ["agents", id, "sessions"] => {
@@ -156,7 +170,7 @@ pub(super) fn try_route(
         }
         ["agents", id, action] => route_agent_session(api, request, org, id, action, is_get, post),
         ["provider-connections", id, rest @ ..] => {
-            route_provider_conn(api, request, org, id, rest, is_get, post)
+            route_provider_conn(api, request, org, id, rest, is_get_method, is_post_method)
         }
         _ => None,
     }
@@ -402,7 +416,7 @@ fn route_provider_get(
 ) -> Option<Result<Route, ApiReply>> {
     match rest {
         ["enroll", "start"] => Some(Err(invalid())),
-        ["enroll", login_id] => Some(auth_pair(
+        ["enroll", login_id] => Some(auth_pair_with_office(
             api,
             request,
             org,
@@ -410,7 +424,7 @@ fn route_provider_get(
             login_id,
             SessionRoute::EnrollStatus,
         )),
-        ["credential"] => Some(auth_uuid(
+        ["credential"] => Some(auth_uuid_with_office(
             api,
             request,
             org,
@@ -430,8 +444,14 @@ fn route_provider_post(
     rest: &[&str],
 ) -> Option<Result<Route, ApiReply>> {
     match rest {
-        ["enroll", "start"] => Some(auth_uuid(api, request, org, id, SessionRoute::EnrollStart)),
-        ["enroll", login_id, "submit"] => Some(auth_pair(
+        ["enroll", "start"] => Some(auth_uuid_with_office(
+            api,
+            request,
+            org,
+            id,
+            SessionRoute::EnrollStart,
+        )),
+        ["enroll", login_id, "submit"] => Some(auth_pair_with_office(
             api,
             request,
             org,
@@ -439,7 +459,7 @@ fn route_provider_post(
             login_id,
             SessionRoute::EnrollSubmit,
         )),
-        ["enroll", login_id, "cancel"] => Some(auth_pair(
+        ["enroll", login_id, "cancel"] => Some(auth_pair_with_office(
             api,
             request,
             org,
@@ -447,7 +467,7 @@ fn route_provider_post(
             login_id,
             SessionRoute::EnrollCancel,
         )),
-        ["credential", "revoke"] => Some(auth_uuid(
+        ["credential", "revoke"] => Some(auth_uuid_with_office(
             api,
             request,
             org,
@@ -457,6 +477,69 @@ fn route_provider_post(
         tail if is_known_provider_tail(tail) => Some(Err(invalid())),
         _ => None,
     }
+}
+
+fn parse_optional_office_id_query(query: Option<&str>) -> Result<Option<String>, ApiReply> {
+    let Some(raw) = query.filter(|q| !q.is_empty()) else {
+        return Ok(None);
+    };
+    let mut office_id = None;
+    for pair in raw.split('&') {
+        let (k, v) = pair.split_once('=').ok_or_else(invalid)?;
+        match k {
+            "office_id" if office_id.is_none() => {
+                valid_org_id(v)?;
+                office_id = Some(v.to_owned());
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(office_id)
+}
+
+fn auth_uuid_with_office(
+    api: &SessionApi,
+    request: &Parts,
+    org: &str,
+    id: &str,
+    build: fn(CallerAuth, String, String, Option<String>) -> SessionRoute,
+) -> Result<Route, ApiReply> {
+    let caller = api.caller_auth(request)?;
+    valid_org_id(org)?;
+    if !org_office_launch::is_storage_id(id) {
+        return Err(invalid());
+    }
+    let office_id = parse_optional_office_id_query(request.uri.query())?;
+    Ok(Route::Sessions(build(
+        caller,
+        org.to_owned(),
+        id.to_owned(),
+        office_id,
+    )))
+}
+
+fn auth_pair_with_office(
+    api: &SessionApi,
+    request: &Parts,
+    org: &str,
+    id: &str,
+    login_id: &str,
+    build: fn(CallerAuth, String, String, String, Option<String>) -> SessionRoute,
+) -> Result<Route, ApiReply> {
+    let caller = api.caller_auth(request)?;
+    valid_org_id(org)?;
+    if !org_office_launch::is_storage_id(id) {
+        return Err(invalid());
+    }
+    valid_id(login_id)?;
+    let office_id = parse_optional_office_id_query(request.uri.query())?;
+    Ok(Route::Sessions(build(
+        caller,
+        org.to_owned(),
+        id.to_owned(),
+        login_id.to_owned(),
+        office_id,
+    )))
 }
 
 fn is_known_provider_tail(rest: &[&str]) -> bool {
@@ -485,28 +568,6 @@ fn auth_uuid(
         caller,
         org.to_owned(),
         id.to_owned(),
-    )))
-}
-
-fn auth_pair(
-    api: &SessionApi,
-    request: &Parts,
-    org: &str,
-    id: &str,
-    login_id: &str,
-    build: fn(CallerAuth, String, String, String) -> SessionRoute,
-) -> Result<Route, ApiReply> {
-    let caller = api.caller_auth(request)?;
-    valid_org_id(org)?;
-    if !org_office_launch::is_storage_id(id) {
-        return Err(invalid());
-    }
-    valid_id(login_id)?;
-    Ok(Route::Sessions(build(
-        caller,
-        org.to_owned(),
-        id.to_owned(),
-        login_id.to_owned(),
     )))
 }
 

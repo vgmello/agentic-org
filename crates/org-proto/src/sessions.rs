@@ -777,6 +777,9 @@ pub struct ProviderEnrollmentStartParams {
     /// Optional provider selector (`"anthropic"` / `"openai"` / `"claude"` / `"codex"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// Optional target office ID; defaults to the connected office (or HQ) when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub office_id: Option<String>,
 }
 
 impl Call for ProviderEnrollmentStart {
@@ -792,6 +795,8 @@ pub struct ProviderEnrollmentStatus;
 pub struct ProviderEnrollmentStatusParams {
     pub connection_id: String,
     pub login_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub office_id: Option<String>,
 }
 
 impl Call for ProviderEnrollmentStatus {
@@ -810,6 +815,8 @@ pub struct ProviderEnrollmentSubmitParams {
     pub connection_id: String,
     pub login_id: String,
     pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub office_id: Option<String>,
 }
 
 impl fmt::Debug for ProviderEnrollmentSubmitParams {
@@ -819,6 +826,7 @@ impl fmt::Debug for ProviderEnrollmentSubmitParams {
             .field("connection_id", &self.connection_id)
             .field("login_id", &self.login_id)
             .field("code", &"<redacted>")
+            .field("office_id", &self.office_id)
             .finish()
     }
 }
@@ -837,6 +845,8 @@ pub struct ProviderEnrollmentCancelParams {
     pub command_id: String,
     pub connection_id: String,
     pub login_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub office_id: Option<String>,
 }
 
 impl Call for ProviderEnrollmentCancel {
@@ -851,6 +861,8 @@ pub struct ProviderCredentialStatus;
 #[serde(deny_unknown_fields)]
 pub struct ProviderCredentialStatusParams {
     pub connection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub office_id: Option<String>,
 }
 
 impl Call for ProviderCredentialStatus {
@@ -866,6 +878,8 @@ pub struct ProviderCredentialRevoke;
 pub struct ProviderCredentialRevokeParams {
     pub command_id: String,
     pub connection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub office_id: Option<String>,
 }
 
 impl Call for ProviderCredentialRevoke {

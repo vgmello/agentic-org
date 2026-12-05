@@ -65,6 +65,7 @@ struct FakeEnrollRpc {
     cred_status: Option<Result<ProviderCredentialView, ApiError>>,
     submitted_codes: Vec<String>,
     cancelled: Vec<(String, String)>,
+    seen_office_ids: Vec<(&'static str, Option<String>)>,
 }
 
 impl FakeEnrollRpc {
@@ -84,6 +85,7 @@ impl FakeEnrollRpc {
             })),
             submitted_codes: Vec::new(),
             cancelled: Vec::new(),
+            seen_office_ids: Vec::new(),
         }
     }
 }
@@ -100,15 +102,19 @@ impl EnrollRpc for FakeEnrollRpc {
 
     fn enrollment_start(
         &mut self,
-        _params: &ProviderEnrollmentStartParams,
+        params: &ProviderEnrollmentStartParams,
     ) -> Result<Result<EnrollmentSessionView, ApiError>, HostCliError> {
+        self.seen_office_ids
+            .push(("start", params.office_id.clone()));
         Ok(self.start_res.take().expect("start_res configured"))
     }
 
     fn enrollment_status(
         &mut self,
-        _params: &ProviderEnrollmentStatusParams,
+        params: &ProviderEnrollmentStatusParams,
     ) -> Result<Result<EnrollmentSessionView, ApiError>, HostCliError> {
+        self.seen_office_ids
+            .push(("status", params.office_id.clone()));
         Ok(self.polls.pop_front().expect("poll response configured"))
     }
 
@@ -116,6 +122,8 @@ impl EnrollRpc for FakeEnrollRpc {
         &mut self,
         params: &ProviderEnrollmentSubmitParams,
     ) -> Result<Result<EnrollmentSessionView, ApiError>, HostCliError> {
+        self.seen_office_ids
+            .push(("submit", params.office_id.clone()));
         self.submitted_codes.push(params.code.clone());
         Ok(self.submit_res.take().expect("submit_res configured"))
     }
@@ -124,6 +132,8 @@ impl EnrollRpc for FakeEnrollRpc {
         &mut self,
         params: &ProviderEnrollmentCancelParams,
     ) -> Result<Result<EnrollmentSessionView, ApiError>, HostCliError> {
+        self.seen_office_ids
+            .push(("cancel", params.office_id.clone()));
         self.cancelled
             .push((params.connection_id.clone(), params.login_id.clone()));
         Ok(Ok(view(
@@ -139,8 +149,10 @@ impl EnrollRpc for FakeEnrollRpc {
 
     fn credential_status(
         &mut self,
-        _params: &ProviderCredentialStatusParams,
+        params: &ProviderCredentialStatusParams,
     ) -> Result<Result<ProviderCredentialView, ApiError>, HostCliError> {
+        self.seen_office_ids
+            .push(("credential_status", params.office_id.clone()));
         Ok(self.cred_status.take().expect("cred_status configured"))
     }
 }
@@ -172,6 +184,7 @@ fn resolves_connection_by_key_submits_stdin_secret_and_never_echoes_secret() {
     let enrolled = enroll_over_rpc(
         &mut rpc,
         "agy-main",
+        None,
         EnrollSecretSource::Stdin(Zeroizing::new(format!("  {secret}\n"))),
         &mut stderr,
         Duration::ZERO,
@@ -237,6 +250,7 @@ fn interactive_device_flow_prints_url_and_code_polls_and_completes() {
     let enrolled = enroll_over_rpc(
         &mut rpc,
         "conn-1",
+        None,
         EnrollSecretSource::Terminal(&mut ask),
         &mut stderr,
         Duration::ZERO,
@@ -295,6 +309,7 @@ fn pending_browser_transitioning_to_awaiting_code_prompts_terminal_and_submits()
     let enrolled = enroll_over_rpc(
         &mut rpc,
         "codex-team",
+        None,
         EnrollSecretSource::Terminal(&mut ask),
         &mut stderr,
         Duration::ZERO,
@@ -329,6 +344,7 @@ fn cancelling_prompt_or_failed_submit_cancels_active_enrollment_session() {
     let err = enroll_over_rpc(
         &mut rpc,
         "claude-team",
+        None,
         EnrollSecretSource::Terminal(&mut ask),
         &mut stderr,
         Duration::ZERO,
@@ -364,6 +380,7 @@ fn cancelling_prompt_or_failed_submit_cancels_active_enrollment_session() {
     let err = enroll_over_rpc(
         &mut rpc,
         "claude-team",
+        None,
         EnrollSecretSource::Stdin(Zeroizing::new(bad_secret.into())),
         &mut Vec::new(),
         Duration::ZERO,
@@ -384,6 +401,7 @@ fn non_owner_authorization_and_unknown_connection_fail_closed() {
     let missing = enroll_over_rpc(
         &mut rpc,
         "does-not-exist",
+        None,
         EnrollSecretSource::Unavailable("no terminal"),
         &mut Vec::new(),
         Duration::ZERO,
@@ -399,6 +417,7 @@ fn non_owner_authorization_and_unknown_connection_fail_closed() {
     let unauth = enroll_over_rpc(
         &mut rpc,
         "agy-main",
+        None,
         EnrollSecretSource::Stdin(Zeroizing::new("secret".into())),
         &mut Vec::new(),
         Duration::ZERO,
@@ -407,4 +426,102 @@ fn non_owner_authorization_and_unknown_connection_fail_closed() {
     .unwrap_err();
     assert_eq!(unauth.kind, HostCliErrorKind::Auth);
     assert_eq!(unauth.code, Some(ErrorCode::NotAuthorized));
+}
+
+#[test]
+fn forwards_target_satellite_office_id_on_every_enrollment_rpc() {
+    let sat_id = "0193a5c0-0000-7000-8000-000000000009";
+    let mut rpc = FakeEnrollRpc::new(vec![sample_connection("conn-1", "codex-team", "openai")]);
+    rpc.cred_status = Some(Ok(ProviderCredentialView {
+        connection_id: "conn-1".into(),
+        office_id: sat_id.into(),
+        enrolled: true,
+        enrolled_at: Some("2026-12-05T05:00:00.000Z".into()),
+        expires_at: None,
+        account_hint: Some("openai-cli-enrolled".into()),
+    }));
+    rpc.start_res = Some(Ok(view(
+        "enroll-sat",
+        "conn-1",
+        "openai",
+        EnrollmentState::PendingBrowser,
+        Some("https://auth.openai.com/codex/device"),
+        Some("SAT1-2345"),
+        None,
+    )));
+    rpc.polls.push_back(Ok(view(
+        "enroll-sat",
+        "conn-1",
+        "openai",
+        EnrollmentState::AwaitingCode,
+        None,
+        None,
+        None,
+    )));
+    rpc.submit_res = Some(Ok(view(
+        "enroll-sat",
+        "conn-1",
+        "openai",
+        EnrollmentState::Completed,
+        None,
+        None,
+        None,
+    )));
+
+    let mut ask = |_label: &str| Ok(Zeroizing::new("sat-secret-code-123".to_owned()));
+    let enrolled = enroll_over_rpc(
+        &mut rpc,
+        "codex-team",
+        Some(sat_id),
+        EnrollSecretSource::Terminal(&mut ask),
+        &mut Vec::new(),
+        Duration::ZERO,
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert_eq!(enrolled.office_id, sat_id);
+    assert_eq!(
+        rpc.seen_office_ids,
+        vec![
+            ("start", Some(sat_id.into())),
+            ("status", Some(sat_id.into())),
+            ("submit", Some(sat_id.into())),
+            ("credential_status", Some(sat_id.into())),
+        ]
+    );
+
+    // Best-effort cancel on failure also forwards target office_id.
+    let mut rpc_cancel = FakeEnrollRpc::new(vec![sample_connection(
+        "conn-1",
+        "claude-team",
+        "anthropic",
+    )]);
+    rpc_cancel.start_res = Some(Ok(view(
+        "enroll-sat-cancel",
+        "conn-1",
+        "anthropic",
+        EnrollmentState::AwaitingCode,
+        None,
+        None,
+        None,
+    )));
+    let mut cancel_ask = |_label: &str| Err(HostCliError::cancelled());
+    let err = enroll_over_rpc(
+        &mut rpc_cancel,
+        "claude-team",
+        Some(sat_id),
+        EnrollSecretSource::Terminal(&mut cancel_ask),
+        &mut Vec::new(),
+        Duration::ZERO,
+        Duration::from_secs(5),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, HostCliErrorKind::Cancelled);
+    assert_eq!(
+        rpc_cancel.seen_office_ids,
+        vec![
+            ("start", Some(sat_id.into())),
+            ("cancel", Some(sat_id.into())),
+        ]
+    );
 }

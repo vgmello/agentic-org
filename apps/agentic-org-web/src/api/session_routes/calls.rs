@@ -3,8 +3,9 @@
 use super::super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::super::{failure, invalid, result, unavailable, Call, CallerAuth, SessionApi};
 use super::{
-    decode_mut, prepare_mut, read_call, ApprovalBody, CommandOnlyBody, EnrollStartBody,
-    EnrollSubmitBody, SessionCall, SessionRoute, StartBody, SteerBody, StopBody,
+    decode_mut, missing_command_id, prepare_mut, read_call, valid_org_id, ApprovalBody,
+    CommandOnlyBody, EnrollStartBody, EnrollSubmitBody, ProviderCommandBody, SessionCall,
+    SessionRoute, StartBody, SteerBody, StopBody,
 };
 use crate::host::Failure;
 use crate::office::OfficeFailure;
@@ -31,12 +32,29 @@ pub(in crate::api) fn prepare(
         SessionRoute::ListSessions(c, o, p) => read_call(SessionCall::ListSessions(c, o, p), bytes),
         SessionRoute::Transcript(c, o, p) => read_call(SessionCall::Transcript(c, o, p), bytes),
         SessionRoute::Grants(c, o, id) => read_call(SessionCall::Grants(c, o, id), bytes),
-        SessionRoute::EnrollStatus(c, o, id, login) => {
-            read_call(SessionCall::EnrollStatus(c, o, id, login), bytes)
-        }
-        SessionRoute::CredentialStatus(c, o, id) => {
-            read_call(SessionCall::CredentialStatus(c, o, id), bytes)
-        }
+        SessionRoute::EnrollStatus(c, o, connection_id, login_id, office_id) => read_call(
+            SessionCall::EnrollStatus(
+                c,
+                o,
+                ProviderEnrollmentStatusParams {
+                    connection_id,
+                    login_id,
+                    office_id,
+                },
+            ),
+            bytes,
+        ),
+        SessionRoute::CredentialStatus(c, o, connection_id, office_id) => read_call(
+            SessionCall::CredentialStatus(
+                c,
+                o,
+                ProviderCredentialStatusParams {
+                    connection_id,
+                    office_id,
+                },
+            ),
+            bytes,
+        ),
         SessionRoute::Start(..)
         | SessionRoute::Stop(..)
         | SessionRoute::Approval(..)
@@ -169,71 +187,113 @@ pub(super) fn prepare_turn_control(
     }
 }
 
+fn merge_office_id(
+    query_office_id: Option<String>,
+    body_office_id: Option<String>,
+) -> Result<Option<String>, ApiReply> {
+    if let Some(ref id) = body_office_id {
+        valid_org_id(id)?;
+    }
+    match (query_office_id, body_office_id) {
+        (Some(q), Some(b)) if q != b => Err(invalid()),
+        (Some(q), _) => Ok(Some(q)),
+        (None, b) => Ok(b),
+    }
+}
+
 pub(super) fn prepare_provider_mut(
     route: SessionRoute,
     bytes: &[u8],
 ) -> Result<PreparedCall<Call>, ApiReply> {
     match route {
-        SessionRoute::EnrollStart(c, o, id) => decode_mut(
-            bytes,
-            |b: &EnrollStartBody| &b.command_id,
-            |b| {
-                SessionCall::EnrollStart(
-                    c,
-                    o,
-                    ProviderEnrollmentStartParams {
-                        command_id: b.command_id,
-                        connection_id: id,
-                        provider: b.provider,
-                    },
-                )
-            },
-        ),
-        SessionRoute::EnrollSubmit(c, o, id, login_id) => decode_mut(
-            bytes,
-            |b: &EnrollSubmitBody| &b.command_id,
-            |b| {
-                SessionCall::EnrollSubmit(
-                    c,
-                    o,
-                    ProviderEnrollmentSubmitParams {
-                        command_id: b.command_id,
-                        connection_id: id,
-                        login_id,
-                        code: b.code,
-                    },
-                )
-            },
-        ),
-        SessionRoute::EnrollCancel(c, o, id, login_id) => decode_mut(
-            bytes,
-            |b: &CommandOnlyBody| &b.command_id,
-            |b| {
-                SessionCall::EnrollCancel(
-                    c,
-                    o,
-                    ProviderEnrollmentCancelParams {
-                        command_id: b.command_id,
-                        connection_id: id,
-                        login_id,
-                    },
-                )
-            },
-        ),
-        SessionRoute::CredentialRevoke(c, o, id) => decode_mut(
-            bytes,
-            |b: &CommandOnlyBody| &b.command_id,
-            |b| {
-                SessionCall::CredentialRevoke(
-                    c,
-                    o,
-                    ProviderCredentialRevokeParams {
-                        command_id: b.command_id,
-                        connection_id: id,
-                    },
-                )
-            },
-        ),
+        SessionRoute::EnrollStart(c, o, id, query_office_id) => {
+            let body: EnrollStartBody =
+                serde_json::from_slice(bytes).map_err(|_| missing_command_id(bytes))?;
+            let office_id = merge_office_id(query_office_id, body.office_id)?;
+            prepare_mut(
+                (body.command_id, body.provider, office_id),
+                bytes.len(),
+                |(cid, _, _)| cid.as_str(),
+                |(command_id, provider, office_id)| {
+                    SessionCall::EnrollStart(
+                        c,
+                        o,
+                        ProviderEnrollmentStartParams {
+                            command_id,
+                            connection_id: id,
+                            provider,
+                            office_id,
+                        },
+                    )
+                },
+            )
+        }
+        SessionRoute::EnrollSubmit(c, o, id, login_id, query_office_id) => {
+            let body: EnrollSubmitBody =
+                serde_json::from_slice(bytes).map_err(|_| missing_command_id(bytes))?;
+            let office_id = merge_office_id(query_office_id, body.office_id)?;
+            prepare_mut(
+                (body.command_id, body.code, office_id),
+                bytes.len(),
+                |(cid, _, _)| cid.as_str(),
+                |(command_id, code, office_id)| {
+                    SessionCall::EnrollSubmit(
+                        c,
+                        o,
+                        ProviderEnrollmentSubmitParams {
+                            command_id,
+                            connection_id: id,
+                            login_id,
+                            code,
+                            office_id,
+                        },
+                    )
+                },
+            )
+        }
+        SessionRoute::EnrollCancel(c, o, id, login_id, query_office_id) => {
+            let body: ProviderCommandBody =
+                serde_json::from_slice(bytes).map_err(|_| missing_command_id(bytes))?;
+            let office_id = merge_office_id(query_office_id, body.office_id)?;
+            prepare_mut(
+                (body.command_id, office_id),
+                bytes.len(),
+                |(cid, _)| cid.as_str(),
+                |(command_id, office_id)| {
+                    SessionCall::EnrollCancel(
+                        c,
+                        o,
+                        ProviderEnrollmentCancelParams {
+                            command_id,
+                            connection_id: id,
+                            login_id,
+                            office_id,
+                        },
+                    )
+                },
+            )
+        }
+        SessionRoute::CredentialRevoke(c, o, id, query_office_id) => {
+            let body: ProviderCommandBody =
+                serde_json::from_slice(bytes).map_err(|_| missing_command_id(bytes))?;
+            let office_id = merge_office_id(query_office_id, body.office_id)?;
+            prepare_mut(
+                (body.command_id, office_id),
+                bytes.len(),
+                |(cid, _)| cid.as_str(),
+                |(command_id, office_id)| {
+                    SessionCall::CredentialRevoke(
+                        c,
+                        o,
+                        ProviderCredentialRevokeParams {
+                            command_id,
+                            connection_id: id,
+                            office_id,
+                        },
+                    )
+                },
+            )
+        }
         _ => unreachable!(),
     }
 }
@@ -352,12 +412,8 @@ pub(super) async fn execute_provider(api: &SessionApi, call: SessionCall) -> Api
         SessionCall::EnrollStart(c, o, p) => {
             run_office::<ProviderEnrollmentStart>(api, c, &o, &p, false).await
         }
-        SessionCall::EnrollStatus(c, o, connection_id, login_id) => {
-            let params = ProviderEnrollmentStatusParams {
-                connection_id,
-                login_id,
-            };
-            run_office::<ProviderEnrollmentStatus>(api, c, &o, &params, true).await
+        SessionCall::EnrollStatus(c, o, p) => {
+            run_office::<ProviderEnrollmentStatus>(api, c, &o, &p, true).await
         }
         SessionCall::EnrollSubmit(c, o, p) => {
             run_office::<ProviderEnrollmentSubmit>(api, c, &o, &p, false).await
@@ -365,9 +421,8 @@ pub(super) async fn execute_provider(api: &SessionApi, call: SessionCall) -> Api
         SessionCall::EnrollCancel(c, o, p) => {
             run_office::<ProviderEnrollmentCancel>(api, c, &o, &p, false).await
         }
-        SessionCall::CredentialStatus(c, o, connection_id) => {
-            let params = ProviderCredentialStatusParams { connection_id };
-            run_office::<ProviderCredentialStatus>(api, c, &o, &params, true).await
+        SessionCall::CredentialStatus(c, o, p) => {
+            run_office::<ProviderCredentialStatus>(api, c, &o, &p, true).await
         }
         SessionCall::CredentialRevoke(c, o, p) => {
             run_office::<ProviderCredentialRevoke>(api, c, &o, &p, false).await

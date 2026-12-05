@@ -33,7 +33,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::cli_session::{connect_cli_session, end_session, Target};
 use super::project_command::OfficeSession;
 use super::wire::registered;
-use crate::cli_error::{office_refused, HostCliError};
+use crate::cli_error::{office_refused, HostCliError, HostCliErrorKind};
 use org_host::human::Wire;
 
 /// Default poll interval while waiting for interactive browser/device-flow completion.
@@ -178,6 +178,10 @@ pub fn provider_enroll(
             "provider connection key or ID cannot be empty",
         ));
     }
+    let target_office_id = match input.office_id.map(str::trim) {
+        Some("") => return Err(HostCliError::usage("office ID cannot be empty")),
+        other => other,
+    };
     let (_, id, socket) = registered(&org_host::human::paths(instance_name)?, instance_name)?;
     let target = Target {
         socket: &socket,
@@ -187,8 +191,25 @@ pub fn provider_enroll(
     let (mut wire, session) =
         connect_cli_session(&target, login, &mut org_host::human::password, prompt_out)?;
     let answer = (|| {
-        let mut office =
-            OfficeSession::open_for_office(&mut wire, &session, input.org_id, input.office_id)?;
+        // When targeting a specific office (e.g. a remote satellite), connect via HQ when present
+        // on this host so HQ proxies the owner-authorized enrollment RPCs over mTLS (`ENROLL-2`);
+        // fall back to opening the local office directly when running on a satellite-only host.
+        let mut office = if let Some(requested_office) = target_office_id {
+            match OfficeSession::open_hq(&mut wire, &session, input.org_id) {
+                Ok(hq) => hq,
+                Err(err) if err.kind == HostCliErrorKind::Refused && err.code.is_none() => {
+                    OfficeSession::open_for_office(
+                        &mut wire,
+                        &session,
+                        input.org_id,
+                        Some(requested_office),
+                    )?
+                }
+                Err(err) => return Err(err),
+            }
+        } else {
+            OfficeSession::open_for_office(&mut wire, &session, input.org_id, None)?
+        };
         let mut rpc = LiveEnrollRpc {
             office: &mut office,
             wire: &mut wire,
@@ -197,6 +218,7 @@ pub fn provider_enroll(
         enroll_over_rpc(
             &mut rpc,
             conn_ref,
+            target_office_id,
             secret_source,
             prompt_out,
             DEFAULT_POLL_INTERVAL,
@@ -266,7 +288,12 @@ fn resolve_connection(
     }
 }
 
-fn cancel_best_effort(rpc: &mut dyn EnrollRpc, connection_id: &str, login_id: &str) {
+fn cancel_best_effort(
+    rpc: &mut dyn EnrollRpc,
+    connection_id: &str,
+    login_id: &str,
+    target_office_id: Option<&str>,
+) {
     let Ok(command_id) = org_host::ids::uuid_v7() else {
         return;
     };
@@ -274,6 +301,7 @@ fn cancel_best_effort(rpc: &mut dyn EnrollRpc, connection_id: &str, login_id: &s
         command_id,
         connection_id: connection_id.to_owned(),
         login_id: login_id.to_owned(),
+        office_id: target_office_id.map(str::to_owned),
     });
 }
 
@@ -281,10 +309,12 @@ fn finish_enrolled(
     rpc: &mut dyn EnrollRpc,
     conn: &ProviderConnectionView,
     provider: String,
+    target_office_id: Option<&str>,
 ) -> Result<ProviderEnrolled, HostCliError> {
     let status = rpc
         .credential_status(&ProviderCredentialStatusParams {
             connection_id: conn.id.clone(),
+            office_id: target_office_id.map(str::to_owned),
         })?
         .map_err(|err| office_refused("reading enrolled credential status", &err))?;
     Ok(ProviderEnrolled {
@@ -321,6 +351,7 @@ fn fail_terminal(view: &EnrollmentSessionView) -> HostCliError {
 pub(crate) fn enroll_over_rpc(
     rpc: &mut dyn EnrollRpc,
     conn_ref: &str,
+    target_office_id: Option<&str>,
     mut secret_source: EnrollSecretSource<'_>,
     prompt_out: &mut dyn Write,
     poll_interval: Duration,
@@ -334,6 +365,7 @@ pub(crate) fn enroll_over_rpc(
             command_id: start_cmd_id,
             connection_id: conn.id.clone(),
             provider: None,
+            office_id: target_office_id.map(str::to_owned),
         })?
         .map_err(|err| office_refused("starting provider enrollment", &err))?;
 
@@ -348,7 +380,7 @@ pub(crate) fn enroll_over_rpc(
             break;
         }
         if started.elapsed() >= max_wait {
-            cancel_best_effort(rpc, &conn.id, &view.login_id);
+            cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
             return Err(HostCliError::refused(
                 ErrorCode::Expired,
                 "provider enrollment timed out waiting for browser authorization",
@@ -360,14 +392,15 @@ pub(crate) fn enroll_over_rpc(
         view = match rpc.enrollment_status(&ProviderEnrollmentStatusParams {
             connection_id: conn.id.clone(),
             login_id: view.login_id.clone(),
+            office_id: target_office_id.map(str::to_owned),
         }) {
             Ok(Ok(next)) => next,
             Ok(Err(err)) => {
-                cancel_best_effort(rpc, &conn.id, &view.login_id);
+                cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
                 return Err(office_refused("polling provider enrollment", &err));
             }
             Err(err) => {
-                cancel_best_effort(rpc, &conn.id, &view.login_id);
+                cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
                 return Err(err);
             }
         };
@@ -375,7 +408,9 @@ pub(crate) fn enroll_over_rpc(
     }
 
     match view.state {
-        EnrollmentState::Completed => return finish_enrolled(rpc, &conn, view.provider),
+        EnrollmentState::Completed => {
+            return finish_enrolled(rpc, &conn, view.provider, target_office_id)
+        }
         EnrollmentState::AwaitingCode | EnrollmentState::PendingBrowser => {}
         _ => return Err(fail_terminal(&view)),
     }
@@ -387,13 +422,13 @@ pub(crate) fn enroll_over_rpc(
             match ask("Paste credential or authorization code: ") {
                 Ok(raw) => Zeroizing::new(raw.trim().to_owned()),
                 Err(err) => {
-                    cancel_best_effort(rpc, &conn.id, &view.login_id);
+                    cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
                     return Err(err);
                 }
             }
         }
         EnrollSecretSource::Unavailable(why) => {
-            cancel_best_effort(rpc, &conn.id, &view.login_id);
+            cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
             return Err(
                 HostCliError::usage(format!("a provider credential is needed and {why}"))
                     .with_help("pipe the credential on stdin or run interactively in a terminal"),
@@ -401,7 +436,7 @@ pub(crate) fn enroll_over_rpc(
         }
     };
     if secret.is_empty() {
-        cancel_best_effort(rpc, &conn.id, &view.login_id);
+        cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
         return Err(HostCliError::usage("provider credential cannot be empty"));
     }
 
@@ -412,6 +447,7 @@ pub(crate) fn enroll_over_rpc(
         connection_id: conn.id.clone(),
         login_id: view.login_id.clone(),
         code: (*secret).clone(),
+        office_id: target_office_id.map(str::to_owned),
     };
     let submitted = rpc.enrollment_submit(&submit_params);
     submit_params.code.zeroize();
@@ -420,11 +456,11 @@ pub(crate) fn enroll_over_rpc(
     view = match submitted {
         Ok(Ok(next)) => next,
         Ok(Err(err)) => {
-            cancel_best_effort(rpc, &conn.id, &view.login_id);
+            cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
             return Err(office_refused("submitting provider credential", &err));
         }
         Err(err) => {
-            cancel_best_effort(rpc, &conn.id, &view.login_id);
+            cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
             return Err(err);
         }
     };
@@ -432,7 +468,7 @@ pub(crate) fn enroll_over_rpc(
 
     while view.state == EnrollmentState::PendingBrowser {
         if started.elapsed() >= max_wait {
-            cancel_best_effort(rpc, &conn.id, &view.login_id);
+            cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
             return Err(HostCliError::refused(
                 ErrorCode::Expired,
                 "provider enrollment timed out waiting for completion",
@@ -444,14 +480,15 @@ pub(crate) fn enroll_over_rpc(
         view = match rpc.enrollment_status(&ProviderEnrollmentStatusParams {
             connection_id: conn.id.clone(),
             login_id: view.login_id.clone(),
+            office_id: target_office_id.map(str::to_owned),
         }) {
             Ok(Ok(next)) => next,
             Ok(Err(err)) => {
-                cancel_best_effort(rpc, &conn.id, &view.login_id);
+                cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
                 return Err(office_refused("polling provider enrollment", &err));
             }
             Err(err) => {
-                cancel_best_effort(rpc, &conn.id, &view.login_id);
+                cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
                 return Err(err);
             }
         };
@@ -459,10 +496,10 @@ pub(crate) fn enroll_over_rpc(
     }
 
     if view.state == EnrollmentState::Completed {
-        finish_enrolled(rpc, &conn, view.provider)
+        finish_enrolled(rpc, &conn, view.provider, target_office_id)
     } else {
         if view.state == EnrollmentState::AwaitingCode {
-            cancel_best_effort(rpc, &conn.id, &view.login_id);
+            cancel_best_effort(rpc, &conn.id, &view.login_id, target_office_id);
         }
         Err(fail_terminal(&view))
     }

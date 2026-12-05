@@ -146,3 +146,89 @@ fn member_session_start_params_supports_optional_resume_and_fresh() {
     assert_eq!(fresh.resume_runtime_session_id, None);
     assert_eq!(serde_json::to_value(&fresh).unwrap()["fresh"], json!(true));
 }
+
+#[test]
+fn provider_enrollment_params_support_optional_office_id_and_redact_code() {
+    let sat = "0193a5c0-0000-7000-8000-000000000009";
+
+    let start: ProviderEnrollmentStartParams = serde_json::from_value(json!({
+        "command_id": "c1",
+        "connection_id": "conn-1",
+        "provider": "anthropic",
+        "office_id": sat
+    }))
+    .unwrap();
+    assert_eq!(start.office_id.as_deref(), Some(sat));
+    assert_eq!(
+        serde_json::to_value(&start).unwrap()["office_id"],
+        json!(sat)
+    );
+
+    let start_default: ProviderEnrollmentStartParams = serde_json::from_value(json!({
+        "command_id": "c1",
+        "connection_id": "conn-1"
+    }))
+    .unwrap();
+    assert_eq!(start_default.office_id, None);
+    assert!(serde_json::to_value(&start_default)
+        .unwrap()
+        .get("office_id")
+        .is_none());
+
+    let status: ProviderEnrollmentStatusParams = serde_json::from_value(json!({
+        "connection_id": "conn-1",
+        "login_id": "l1",
+        "office_id": sat
+    }))
+    .unwrap();
+    assert_eq!(status.office_id.as_deref(), Some(sat));
+
+    let submit: ProviderEnrollmentSubmitParams = serde_json::from_value(json!({
+        "command_id": "c2",
+        "connection_id": "conn-1",
+        "login_id": "l1",
+        "code": "secret-token-xyz",
+        "office_id": sat
+    }))
+    .unwrap();
+    assert_eq!(submit.office_id.as_deref(), Some(sat));
+    let dbg = format!("{submit:?}");
+    assert!(
+        !dbg.contains("secret-token-xyz"),
+        "Debug leaked code: {dbg}"
+    );
+    assert!(dbg.contains("<redacted>"));
+    assert!(dbg.contains(sat));
+
+    let cancel: ProviderEnrollmentCancelParams = serde_json::from_value(json!({
+        "command_id": "c3",
+        "connection_id": "conn-1",
+        "login_id": "l1",
+        "office_id": sat
+    }))
+    .unwrap();
+    assert_eq!(cancel.office_id.as_deref(), Some(sat));
+
+    let cred_status: ProviderCredentialStatusParams = serde_json::from_value(json!({
+        "connection_id": "conn-1",
+        "office_id": sat
+    }))
+    .unwrap();
+    assert_eq!(cred_status.office_id.as_deref(), Some(sat));
+
+    let cred_revoke: ProviderCredentialRevokeParams = serde_json::from_value(json!({
+        "command_id": "c4",
+        "connection_id": "conn-1",
+        "office_id": sat
+    }))
+    .unwrap();
+    assert_eq!(cred_revoke.office_id.as_deref(), Some(sat));
+
+    assert!(
+        serde_json::from_value::<ProviderCredentialStatusParams>(json!({
+            "connection_id": "conn-1",
+            "unknown": true
+        }))
+        .is_err()
+    );
+}

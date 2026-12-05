@@ -18,25 +18,25 @@ use super::{CachedRpcResponse, SessionManager, MAX_COMMAND_CACHE_ENTRIES};
 impl SessionManager {
     /// Dispatches all C3 session & provider-enrollment RPCs with caller-scoped `command_id` replay.
     pub fn dispatch_rpc(&self, member: Option<&str>, request: &Request) -> Option<Response> {
-        self.dispatch_rpc_inner(member, false, true, request)
+        self.dispatch_rpc_inner(member, false, false, request)
     }
 
-    /// Dispatches an HQ-authenticated, mTLS-proxied session-control RPC on a satellite office
-    /// (`TASK-143` AC #3). Never dispatches provider-enrollment RPCs.
+    /// Dispatches an HQ-authenticated, mTLS-proxied session-control or owner-authorized
+    /// provider-enrollment RPC on a satellite office (`TASK-143` AC #3, `TASK-333.62` `ENROLL-2`).
     pub fn dispatch_hq_proxied_rpc(
         &self,
         caller_id: &str,
         caller_is_owner: bool,
         request: &Request,
     ) -> Option<Response> {
-        self.dispatch_rpc_inner(Some(caller_id), caller_is_owner, false, request)
+        self.dispatch_rpc_inner(Some(caller_id), true, caller_is_owner, request)
     }
 
     pub(super) fn dispatch_rpc_inner(
         &self,
         member: Option<&str>,
+        is_hq_proxied: bool,
         hq_attested_owner: bool,
-        allow_enrollment: bool,
         request: &Request,
     ) -> Option<Response> {
         if !is_c3_rpc_method(&request.method) {
@@ -48,7 +48,9 @@ impl SessionManager {
                 ApiError::new(ErrorCode::NotAuthorized, "authenticated caller required"),
             ));
         };
-        if let Err(err) = self.authorize_rpc_caller(caller_id, hq_attested_owner, &request.method) {
+        if let Err(err) =
+            self.authorize_rpc_caller(caller_id, is_hq_proxied, hq_attested_owner, &request.method)
+        {
             return Some(Response::error(request.id, err));
         }
         let cache_meta = command_cache_meta(request);
@@ -62,9 +64,12 @@ impl SessionManager {
         let resp = self
             .dispatch_session_rpcs(Some(caller_id), hq_attested_owner, request)
             .or_else(|| {
-                allow_enrollment
-                    .then(|| self.dispatch_enrollment_rpcs(Some(caller_id), request))
-                    .flatten()
+                self.dispatch_enrollment_rpcs(
+                    Some(caller_id),
+                    is_hq_proxied,
+                    hq_attested_owner,
+                    request,
+                )
             })?;
         if let (Some((cid, fp)), org_proto::Outcome::Result(_)) = (cache_meta, &resp.outcome) {
             self.store_command_cache(caller_id, &request.method, cid, fp, &resp);
@@ -125,6 +130,7 @@ impl SessionManager {
     pub(super) fn authorize_rpc_caller(
         &self,
         caller_id: &str,
+        is_hq_proxied: bool,
         hq_attested_owner: bool,
         method: &str,
     ) -> Result<(), ApiError> {
@@ -134,10 +140,12 @@ impl SessionManager {
             | "provider.enrollment_submit"
             | "provider.enrollment_cancel"
             | "provider.credential_status"
-            | "provider.credential_revoke"
-            | "member.session_approval"
-            | "member.session_clear_stall"
-            | "office.metrics" => self.authorize_owner_only_inner(caller_id, hq_attested_owner),
+            | "provider.credential_revoke" => {
+                self.authorize_enrollment_caller(caller_id, is_hq_proxied, hq_attested_owner)
+            }
+            "member.session_approval" | "member.session_clear_stall" | "office.metrics" => {
+                self.authorize_owner_only_inner(caller_id, hq_attested_owner)
+            }
             "member.session_start"
             | "member.session_stop"
             | "member.session_interrupt"
@@ -146,6 +154,60 @@ impl SessionManager {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Owner-only guard for provider enrollment & credential custody RPCs.
+    ///
+    /// On HQ-proxied calls (`ENROLL-2`), requires HQ's mTLS owner attestation (`hq_attested_owner`)
+    /// AND rejects any caller that disagrees with the satellite's replicated organization owner
+    /// once `hq-owner.v1.json` has been established.
+    fn authorize_enrollment_caller(
+        &self,
+        caller_id: &str,
+        is_hq_proxied: bool,
+        hq_attested_owner: bool,
+    ) -> Result<(), ApiError> {
+        if !is_hq_proxied {
+            return self.authorize_owner_only(caller_id);
+        }
+        if !hq_attested_owner {
+            return Err(ApiError::new(
+                ErrorCode::NotAuthorized,
+                "only the organization owner may perform this operation",
+            ));
+        }
+        let effective_owner = self.office.effective_owner_member_id();
+        if effective_owner != self.office.info().office_id && caller_id != effective_owner {
+            return Err(ApiError::new(
+                ErrorCode::NotAuthorized,
+                "proxied caller does not match the organization owner",
+            ));
+        }
+        Ok(())
+    }
+
+    fn verify_local_office_target(&self, office_id: Option<&str>) -> Result<(), ApiError> {
+        let Some(target) = office_id else {
+            return Ok(());
+        };
+        let valid = !target.is_empty()
+            && target.len() <= 128
+            && target
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !valid {
+            return Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "invalid target office_id",
+            ));
+        }
+        if target != self.office.info().office_id {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                format!("office `{target}` is not served by this office"),
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn dispatch_session_rpcs(
@@ -280,6 +342,8 @@ impl SessionManager {
     pub(super) fn dispatch_enrollment_rpcs(
         &self,
         member: Option<&str>,
+        is_hq_proxied: bool,
+        hq_attested_owner: bool,
         request: &Request,
     ) -> Option<Response> {
         if request.is::<ProviderEnrollmentStart>() {
@@ -287,7 +351,8 @@ impl SessionManager {
                 request,
                 member,
                 |m, p| {
-                    self.authorize_owner_only(m)?;
+                    self.authorize_enrollment_caller(m, is_hq_proxied, hq_attested_owner)?;
+                    self.verify_local_office_target(p.office_id.as_deref())?;
                     let provider =
                         self.resolve_connection_provider(&p.connection_id, p.provider)?;
                     self.enrollment
@@ -301,7 +366,8 @@ impl SessionManager {
                 request,
                 member,
                 |m, p| {
-                    self.authorize_owner_only(m)?;
+                    self.authorize_enrollment_caller(m, is_hq_proxied, hq_attested_owner)?;
+                    self.verify_local_office_target(p.office_id.as_deref())?;
                     self.enrollment
                         .status(m, &p.connection_id, &p.login_id)
                         .map_err(map_vault_err)
@@ -313,7 +379,8 @@ impl SessionManager {
                 request,
                 member,
                 |m, p| {
-                    self.authorize_owner_only(m)?;
+                    self.authorize_enrollment_caller(m, is_hq_proxied, hq_attested_owner)?;
+                    self.verify_local_office_target(p.office_id.as_deref())?;
                     self.enrollment
                         .submit_code(m, &p.connection_id, &p.login_id, &p.code)
                         .map_err(map_vault_err)
@@ -325,7 +392,8 @@ impl SessionManager {
                 request,
                 member,
                 |m, p| {
-                    self.authorize_owner_only(m)?;
+                    self.authorize_enrollment_caller(m, is_hq_proxied, hq_attested_owner)?;
+                    self.verify_local_office_target(p.office_id.as_deref())?;
                     self.enrollment
                         .cancel(m, &p.connection_id, &p.login_id)
                         .map_err(map_vault_err)
@@ -337,7 +405,8 @@ impl SessionManager {
                 request,
                 member,
                 |m, p| {
-                    self.authorize_owner_only(m)?;
+                    self.authorize_enrollment_caller(m, is_hq_proxied, hq_attested_owner)?;
+                    self.verify_local_office_target(p.office_id.as_deref())?;
                     self.enrollment
                         .vault()
                         .status(&p.connection_id)
@@ -350,7 +419,8 @@ impl SessionManager {
                 request,
                 member,
                 |m, p| {
-                    self.authorize_owner_only(m)?;
+                    self.authorize_enrollment_caller(m, is_hq_proxied, hq_attested_owner)?;
+                    self.verify_local_office_target(p.office_id.as_deref())?;
                     self.enrollment
                         .vault()
                         .revoke(&p.connection_id)

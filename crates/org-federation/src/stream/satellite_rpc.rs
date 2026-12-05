@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex, Weak};
 use org_proto::{ApiError, ErrorCode, Outcome, Request};
 use org_sync_proto::SyncFrame;
 
-use super::{is_proxied_session_method, SatSyncWake, MAX_SATELLITE_RPC_WORKERS};
+use super::{
+    is_proxied_provider_enrollment_method, is_proxied_session_method, SatSyncWake,
+    MAX_SATELLITE_RPC_WORKERS,
+};
 
 /// One of the satellite's `MAX_SATELLITE_RPC_WORKERS` RPC worker slots, released on drop.
 pub(super) struct WorkerSlot(Arc<AtomicUsize>);
@@ -89,6 +92,16 @@ pub(crate) fn spawn_satellite_session_rpc(
             Outcome::Error(ApiError::new(
                 ErrorCode::NotAuthorized,
                 "method is not permitted over HQ session proxy",
+            )),
+        );
+        return;
+    }
+    if is_proxied_provider_enrollment_method(&method) && !caller_is_owner {
+        push_reply(
+            request_id,
+            Outcome::Error(ApiError::new(
+                ErrorCode::NotAuthorized,
+                "only the organization owner may manage satellite provider credentials",
             )),
         );
         return;

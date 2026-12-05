@@ -5,6 +5,7 @@ mod external_auth;
 mod federation_blob_hardening;
 mod federation_blobs;
 mod org_event_bursts;
+mod satellite_enrollment;
 mod task_replication;
 mod team_move_snapshot;
 mod transfer_composition;

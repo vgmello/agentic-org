@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use zeroize::Zeroize;
+
 use crate::federation_runtime::HqFederationSlot;
 use crate::{federation_stream, serve};
 use org_office::Office;
@@ -102,6 +104,16 @@ fn authorize_hq_proxied_session_caller(
                 ))
             }
         }
+        m if federation_stream::is_proxied_provider_enrollment_method(m) => {
+            if is_owner {
+                Ok(true)
+            } else {
+                Err(org_proto::ApiError::new(
+                    org_proto::ErrorCode::NotAuthorized,
+                    "only the organization owner may manage provider credentials",
+                ))
+            }
+        }
         _ => {
             if is_active_person {
                 Ok(is_owner)
@@ -129,12 +141,260 @@ fn rewrite_proxied_employee_id(
     forwarded
 }
 
+fn is_safe_office_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+struct ParsedEnrollmentTarget {
+    office_id: Option<String>,
+    /// Populated only for `provider.enrollment_start` when `provider` was omitted by the caller,
+    /// so HQ can resolve the authoritative `provider_type` before forwarding to a satellite.
+    start_connection_without_provider: Option<String>,
+}
+
+fn parse_enrollment_target(
+    request: &org_proto::Request,
+) -> Result<ParsedEnrollmentTarget, org_proto::ApiError> {
+    use org_proto::sessions::{
+        ProviderCredentialRevoke, ProviderCredentialStatus, ProviderEnrollmentCancel,
+        ProviderEnrollmentStart, ProviderEnrollmentStatus, ProviderEnrollmentSubmit,
+    };
+    let invalid = || {
+        org_proto::ApiError::new(
+            org_proto::ErrorCode::InvalidRequest,
+            format!("invalid params for `{}`", request.method),
+        )
+    };
+    if request.is::<ProviderEnrollmentStart>() {
+        let p = request
+            .params::<ProviderEnrollmentStart>()
+            .map_err(|_| invalid())?;
+        return Ok(ParsedEnrollmentTarget {
+            office_id: p.office_id,
+            start_connection_without_provider: p.provider.is_none().then_some(p.connection_id),
+        });
+    }
+    if request.is::<ProviderEnrollmentStatus>() {
+        let p = request
+            .params::<ProviderEnrollmentStatus>()
+            .map_err(|_| invalid())?;
+        return Ok(ParsedEnrollmentTarget {
+            office_id: p.office_id,
+            start_connection_without_provider: None,
+        });
+    }
+    if request.is::<ProviderEnrollmentSubmit>() {
+        let mut p = request
+            .params::<ProviderEnrollmentSubmit>()
+            .map_err(|_| invalid())?;
+        // Never retain submitted callback codes or tokens in temporary HQ memory.
+        p.code.zeroize();
+        return Ok(ParsedEnrollmentTarget {
+            office_id: p.office_id,
+            start_connection_without_provider: None,
+        });
+    }
+    if request.is::<ProviderEnrollmentCancel>() {
+        let p = request
+            .params::<ProviderEnrollmentCancel>()
+            .map_err(|_| invalid())?;
+        return Ok(ParsedEnrollmentTarget {
+            office_id: p.office_id,
+            start_connection_without_provider: None,
+        });
+    }
+    if request.is::<ProviderCredentialStatus>() {
+        let p = request
+            .params::<ProviderCredentialStatus>()
+            .map_err(|_| invalid())?;
+        return Ok(ParsedEnrollmentTarget {
+            office_id: p.office_id,
+            start_connection_without_provider: None,
+        });
+    }
+    if request.is::<ProviderCredentialRevoke>() {
+        let p = request
+            .params::<ProviderCredentialRevoke>()
+            .map_err(|_| invalid())?;
+        return Ok(ParsedEnrollmentTarget {
+            office_id: p.office_id,
+            start_connection_without_provider: None,
+        });
+    }
+    Err(invalid())
+}
+
+fn is_local_org_owner(office: &Office, caller_id: &str) -> bool {
+    let effective_owner = office.effective_owner_member_id();
+    (caller_id == effective_owner && caller_id != office.info().office_id)
+        || (matches!(office.is_hq(), Ok(true)) && caller_id == office.owner_member_id())
+}
+
+fn try_proxy_remote_enrollment_rpc(
+    office: &Office,
+    hq_fed_slot: &HqFederationSlot,
+    member: Option<&str>,
+    request: &org_proto::Request,
+) -> Option<org_proto::Response> {
+    if !federation_stream::is_proxied_provider_enrollment_method(&request.method) {
+        return None;
+    }
+    let Some(caller_id) = member else {
+        return Some(org_proto::Response::error(
+            request.id,
+            org_proto::ApiError::new(org_proto::ErrorCode::NotBound, "connection is not bound"),
+        ));
+    };
+    if !is_local_org_owner(office, caller_id) {
+        return Some(org_proto::Response::error(
+            request.id,
+            org_proto::ApiError::new(
+                org_proto::ErrorCode::NotAuthorized,
+                "only the organization owner may manage provider credentials",
+            ),
+        ));
+    }
+    let parsed = match parse_enrollment_target(request) {
+        Ok(p) => p,
+        Err(err) => return Some(org_proto::Response::error(request.id, err)),
+    };
+    let target_office = parsed.office_id?;
+    if !is_safe_office_id(&target_office) {
+        return Some(org_proto::Response::error(
+            request.id,
+            org_proto::ApiError::new(
+                org_proto::ErrorCode::InvalidRequest,
+                "invalid target office_id",
+            ),
+        ));
+    }
+    if target_office == office.info().office_id {
+        return None;
+    }
+    if !matches!(office.is_hq(), Ok(true)) {
+        return Some(org_proto::Response::error(
+            request.id,
+            org_proto::ApiError::new(
+                org_proto::ErrorCode::NotFound,
+                format!("office `{target_office}` is not served by this office"),
+            ),
+        ));
+    }
+    let known = match office.list_org_offices() {
+        Ok(offices) => offices.iter().any(|o| o.id.as_str() == target_office),
+        Err(_) => {
+            return Some(org_proto::Response::error(
+                request.id,
+                org_proto::ApiError::new(
+                    org_proto::ErrorCode::StorageError,
+                    "could not verify target satellite office",
+                ),
+            ));
+        }
+    };
+    if !known {
+        return Some(org_proto::Response::error(
+            request.id,
+            org_proto::ApiError::new(
+                org_proto::ErrorCode::NotFound,
+                format!("unknown satellite office `{target_office}`"),
+            ),
+        ));
+    }
+    match org_office::is_peer_revoked(office, &target_office, None) {
+        Ok(true) => {
+            return Some(org_proto::Response::error(
+                request.id,
+                org_proto::ApiError::new(
+                    org_proto::ErrorCode::NotFound,
+                    format!("satellite office `{target_office}` has been removed"),
+                ),
+            ));
+        }
+        Ok(false) => {}
+        Err(_) => {
+            return Some(org_proto::Response::error(
+                request.id,
+                org_proto::ApiError::new(
+                    org_proto::ErrorCode::Unavailable,
+                    "could not verify satellite office status",
+                ),
+            ));
+        }
+    }
+    let Some(hq_fed) = hq_fed_slot.get() else {
+        return Some(org_proto::Response::error(
+            request.id,
+            org_proto::ApiError::new(
+                org_proto::ErrorCode::Unavailable,
+                format!(
+                    "satellite office `{target_office}` is not reachable (HQ federation listener disabled)"
+                ),
+            ),
+        ));
+    };
+    let resolved_request = if let Some(conn_id) = parsed.start_connection_without_provider {
+        match office.load_provider_connection(&conn_id) {
+            Ok(Some(conn)) => {
+                let mut forwarded = request.clone();
+                if let Some(obj) = forwarded.params.as_object_mut() {
+                    obj.insert(
+                        "provider".to_owned(),
+                        serde_json::Value::String(conn.provider_type),
+                    );
+                }
+                Some(forwarded)
+            }
+            Ok(None) => {
+                return Some(org_proto::Response::error(
+                    request.id,
+                    org_proto::ApiError::new(
+                        org_proto::ErrorCode::NotFound,
+                        "provider connection not found",
+                    ),
+                ));
+            }
+            Err(_) => {
+                return Some(org_proto::Response::error(
+                    request.id,
+                    org_proto::ApiError::new(
+                        org_proto::ErrorCode::StorageError,
+                        "could not read connection",
+                    ),
+                ));
+            }
+        }
+    } else {
+        None
+    };
+    let forwarded = resolved_request.as_ref().unwrap_or(request);
+    // Keep the proxy deadline strictly below `agentic-org-web`'s 5 s `OFFICE_DEADLINE` so a
+    // stalled satellite never times out and evicts the Web BFF's shared multiplexed channel.
+    match hq_fed.proxy_session_rpc(
+        &target_office,
+        caller_id,
+        true,
+        forwarded,
+        std::time::Duration::from_secs(4),
+    ) {
+        Ok(resp) => Some(resp),
+        Err(err) => Some(org_proto::Response::error(request.id, err)),
+    }
+}
+
 fn try_proxy_remote_session_rpc(
     office: &Office,
     hq_fed_slot: &HqFederationSlot,
     member: Option<&str>,
     request: &org_proto::Request,
 ) -> Option<org_proto::Response> {
+    if let Some(resp) = try_proxy_remote_enrollment_rpc(office, hq_fed_slot, member, request) {
+        return Some(resp);
+    }
     if !matches!(office.is_hq(), Ok(true))
         || !federation_stream::is_proxied_session_method(&request.method)
     {
