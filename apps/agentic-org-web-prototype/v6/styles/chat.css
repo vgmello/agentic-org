@@ -797,52 +797,97 @@ html[data-theme="report"] #main .chat > :is(.chmain, .thread) .msgs {
 .chat-needs-chip.is-done :is(a, button) { color: var(--gray-300); background: transparent; box-shadow: inset 0 0 0 1px var(--line2); }
 
 /* ---------------------------------------------------------------- composer and read-only footer */
-.chat .chat-compose { display: grid; gap: 6px; align-items: stretch; padding-block: 10px 12px; }
-.chat .chat-compose-row { display: flex; align-items: flex-end; gap: 8px; }
-.chat .chat-compose-field { position: relative; flex: 1 1 auto; min-width: 0; display: grid; }
-.chat .chat-compose-field > textarea.field { width: 100%; }
-.chat-compose-hint { display: flex; align-items: center; gap: 6px; min-height: 18px; font-size: var(--fs-xs); color: color-mix(in srgb, var(--gray-400) 72%, var(--gray-300)); }
+.chat .chat-compose { display: grid; gap: 6px; align-items: stretch; padding-block: 10px 14px; }
+/* Unified 2-line input box: borderless textarea on line 1, embedded attach + hints (left) and Send (right) on line 2. */
+.chat .chat-compose-box {
+  display: grid;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--gray-900) 78%, var(--gray-800));
+  box-shadow: inset 0 0 0 1px var(--gray-500);
+  transition: box-shadow .14s ease, background-color .14s ease;
+}
+.chat .chat-compose-box:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--tone-accent);
+}
+#main .chat[data-chat-surface="light"] .chat-compose-box,
+html[data-theme="report"] #main .chat .chat-compose-box {
+  background: #F8FAFC;
+  box-shadow: inset 0 0 0 1px #CBD5E1;
+}
+#main .chat[data-chat-surface="light"] .chat-compose-box:focus-within,
+html[data-theme="report"] #main .chat .chat-compose-box:focus-within {
+  background: #FFFFFF;
+  box-shadow: inset 0 0 0 1.5px #1D4ED8;
+}
+#main .chat .chat-compose-box > textarea.field {
+  width: 100%;
+  min-height: 34px;
+  padding: 10px 14px 4px;
+  border: 0 !important;
+  border-radius: 10px 10px 0 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  resize: none;
+}
+.chat .chat-compose-box > .chat-att-tray { padding: 8px 12px 0; }
+.chat .chat-compose-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px 7px 8px;
+  min-width: 0;
+}
+.chat .chat-compose-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+#main .chat .chat-compose-bar .chat-attach-btn {
+  flex: none;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--gray-400);
+}
+#main .chat .chat-compose-bar .chat-attach-btn:hover {
+  color: var(--white);
+  background: var(--hover);
+}
+#main .chat .chat-compose-bar > .btn[type="submit"] {
+  flex: none;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 12px;
+  gap: 6px;
+  border-radius: 7px;
+  font-size: var(--fs-sm);
+}
+#main .chat .chat-compose-bar > .btn[type="submit"] .ic20 { width: 15px; height: 15px; }
+.chat-compose-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 18px; font-size: 11.5px; color: color-mix(in srgb, var(--gray-400) 76%, var(--gray-300)); }
 .chat-compose-hint kbd { font: inherit; font-weight: 600; color: var(--gray-300); }
-/* Idle shortcut hint sits cleanly inside the right edge of the input field, disappearing as soon as you type. */
-.chat .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) {
-  position: absolute;
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  min-height: 0;
-  gap: 4px;
-  font-size: 11.5px;
-  white-space: nowrap;
-  pointer-events: none;
-  color: color-mix(in srgb, var(--gray-400) 76%, transparent);
-  transition: opacity .12s ease;
+#main .chat[data-chat-surface="light"] .chat-compose-bar .chat-compose-hint:not(.is-error, .is-confirm),
+html[data-theme="report"] #main .chat .chat-compose-bar .chat-compose-hint:not(.is-error, .is-confirm) {
+  color: #6E7C8E;
 }
-.chat .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) kbd {
-  font-weight: 600;
-  color: color-mix(in srgb, var(--gray-400) 92%, var(--gray-300));
+#main .chat[data-chat-surface="light"] .chat-compose-bar .chat-compose-hint:not(.is-error, .is-confirm) kbd,
+html[data-theme="report"] #main .chat .chat-compose-bar .chat-compose-hint:not(.is-error, .is-confirm) kbd {
+  color: #3E4C5E;
 }
-#main .chat[data-chat-surface="light"] .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) {
-  color: #7E8B9B;
-}
-#main .chat[data-chat-surface="light"] .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) kbd {
-  color: #526072;
-}
-.chat .chat-compose.has-text .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm),
-.chat .thread-compose .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) {
-  opacity: 0;
-  visibility: hidden;
-}
-.chat .chat-compose-field > .chat-compose-hint:is(.is-error, .is-confirm) {
-  padding-top: 6px;
-}
-@media (max-width: 1020px) {
-  .chat .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) { display: none; }
-}
-/* Narrow composers keep "Review assignment" whole: the field takes the first line, attach and the action the next. */
+/* Narrow composers wrap cleanly without cramping Send. */
 @media (max-width: 479px) {
-  .chat .chat-compose.has-long-submit .chat-compose-row { flex-wrap: wrap; }
-  .chat .chat-compose.has-long-submit .chat-compose-row > :is(.field, .chat-compose-field) { flex: 1 0 100%; order: -1; }
-  .chat .chat-compose.has-long-submit .chat-compose-row > .btn[type="submit"] { margin-inline-start: auto; }
+  #main .chat .chat-compose-bar .chat-attach-btn { width: 36px; min-width: 36px; height: 36px; min-height: 36px; }
+  .chat .chat-compose-bar > .btn[type="submit"] { margin-inline-start: auto; }
 }
 /* "@ Mention · / Commands", quiet, before the send keys while the field is empty. */
 .chat-hint-tools::after { content: "·"; margin-inline: 6px; }
@@ -1008,8 +1053,8 @@ body:has(.chat .chat-compose) .toasts { bottom: 112px; }
 @media (pointer: coarse) { .chat-assist [role="option"] { min-height: 44px; } }
 .chat .chat-here { font-weight: 600; color: var(--tone-accent-ink); }
 /* While an assignment waits for its confirmation, Assign is the only primary action: the submit button steps back. */
-.chat .chat-compose.is-confirming .chat-compose-row > .btn[type="submit"] { color: var(--gray-400); background: transparent; box-shadow: inset 0 0 0 1px var(--line2); }
-.chat .chat-compose.is-confirming .chat-compose-row > .btn[type="submit"]:hover { color: var(--white); background: var(--hover); }
+.chat .chat-compose.is-confirming .chat-compose-bar > .btn[type="submit"] { color: var(--gray-400); background: transparent; box-shadow: inset 0 0 0 1px var(--line2); }
+.chat .chat-compose.is-confirming .chat-compose-bar > .btn[type="submit"]:hover { color: var(--white); background: var(--hover); }
 .chat-ask-line .ic14 { color: var(--tone-accent-ink); }
 
 /* ---------------------------------------------------------------- New message: choosing a recipient
@@ -1022,7 +1067,5 @@ body:has(.chat .chat-compose) .toasts { bottom: 112px; }
 .chat-picking-p { max-width: 36ch; font-size: var(--fs-sm); line-height: 1.5; color: var(--gray-300); }
 .chat-picking-p b { color: var(--white); }
 
-/* The message field's edge reads as a boundary (at least 3:1 against the composer's surface) in every theme:
-   --gray-500 measures 3.0–4.8:1 across the 7 themes, where the line tokens measured 1.2–1.5:1 in Report and Report
-   Dark. Focus keeps each theme's own focus treatment. */
-#main .chat :is(#compose, #thread-compose):not(:focus) { box-shadow: inset 0 0 0 1px var(--gray-500); }
+/* The composer box's edge reads as a clear boundary in every theme; inner textarea is borderless. */
+#main .chat :is(#compose, #thread-compose):not(:focus) { box-shadow: none; }

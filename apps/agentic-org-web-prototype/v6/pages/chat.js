@@ -245,16 +245,18 @@ function composerHtml(o) {
   const long = isLongSubmit(submitLabel(o.draft, o.submit)) ? " has-long-submit" : "";
   return `<form class="compose chat-compose${o.cls || ""}${o.draft ? " has-text" : ""}${long}" data-form="${o.form}" data-id="${esc(o.id)}"${o.ch ? ` data-ch="${esc(o.ch)}"` : ""}>
     ${o.before || ""}${o.note ? `<p class="chat-compose-note" id="${o.field}-note">${o.note}</p>` : ""}
-    ${trayHtml(o.attach)}
-    <div class="chat-compose-row">
-      ${attachButton(o.field)}
-      <div class="chat-compose-field">
-        <label class="sr-only" for="${o.field}">${esc(o.label)}</label>
-        <textarea class="field" id="${o.field}" name="message" rows="1" placeholder="${esc(o.label)}" data-placeholder="${esc(o.label)}" aria-describedby="${o.note ? o.field + "-note " : ""}${o.field}-help" autocomplete="off" enterkeyhint="enter" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false">
+    <div class="chat-compose-box">
+      ${trayHtml(o.attach)}
+      <label class="sr-only" for="${o.field}">${esc(o.label)}</label>
+      <textarea class="field" id="${o.field}" name="message" rows="1" placeholder="${esc(o.label)}" data-placeholder="${esc(o.label)}" aria-describedby="${o.note ? o.field + "-note " : ""}${o.field}-help" autocomplete="off" enterkeyhint="enter" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false">
 ${esc(o.draft || "")}</textarea>
-        <p class="chat-compose-hint" id="${o.field}-help" aria-live="polite">${shortcutHint(o.form === "send")}</p>
+      <div class="chat-compose-bar">
+        <div class="chat-compose-bar-left">
+          ${attachButton(o.field)}
+          <p class="chat-compose-hint" id="${o.field}-help" aria-live="polite">${shortcutHint(o.form === "send")}</p>
+        </div>
+        ${submitButton(o, shortcut)}
       </div>
-      ${submitButton(o, shortcut)}
     </div>
     ${o.after || ""}
   </form>`;
