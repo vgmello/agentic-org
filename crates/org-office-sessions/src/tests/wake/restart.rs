@@ -255,6 +255,7 @@ fn interrupted_dm(sender: &str) -> PendingWakeItem {
         sender_relation: None,
         sender_is_person: false,
         conversation_id: Some("c1".into()),
+        audience: None,
         source_id: "msg-1".into(),
         summary: "Interrupted DM".into(),
         attachment_ids: Vec::new(),

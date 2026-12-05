@@ -352,6 +352,8 @@ pub fn to_wire_header(
         reply_to: msg.reply_to_message_id.clone(),
         from_member_id,
         from_display_name: msg.sender_display_name.clone(),
+        sender_kind: None,
+        audience: None,
         to_member_id,
         to_display_name,
         kind: msg.kind.clone(),

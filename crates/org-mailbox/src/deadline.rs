@@ -32,6 +32,8 @@ mod tests {
             reply_to: None,
             from_member_id: "a".into(),
             from_display_name: "A".into(),
+            sender_kind: None,
+            audience: None,
             to_member_id: "b".into(),
             to_display_name: "B".into(),
             kind: "request".into(),

@@ -390,6 +390,7 @@ done
             sender_relation: None,
             sender_is_person: false,
             conversation_id: Some("conv-1".into()),
+            audience: None,
             source_id: "ask-live2-1".into(),
             summary: "Can we deploy?".into(),
             attachment_ids: Vec::new(),

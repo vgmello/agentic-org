@@ -280,6 +280,8 @@ impl Mailbox {
             reply_to: Some(original.id.clone()),
             from_member_id: OFFICE_SENDER.into(),
             from_display_name: OFFICE_SENDER.into(),
+            sender_kind: None,
+            audience: None,
             to_member_id: sender.id,
             to_display_name: sender.name,
             kind: KIND_DELIVERY_FAILED.into(),

@@ -9,6 +9,23 @@ use std::collections::{HashMap, HashSet};
 
 use org_office::organization_family::records::{Employee, EmployeeKind};
 use org_office::Office;
+use org_proto::msg::MessageAudience;
+
+/// Office-verified conversation audience (`human` vs `agent_only`), failing closed to `human`.
+pub(crate) fn verified_conversation_audience(
+    office: &Office,
+    conversation_id: &str,
+) -> MessageAudience {
+    let Ok(conv) = office.conversation_by_id(conversation_id) else {
+        return MessageAudience::Human;
+    };
+    org_office::messaging::access::conversation_audience(
+        conv.as_ref(),
+        None,
+        &office.effective_owner_member_id(),
+        |id| office.load_employee(id).ok().flatten().map(|e| e.kind),
+    )
+}
 
 /// The relation of `sender_id` to `target`, from office state: `owner`; `reports_to` (in the
 /// target's reporting chain); `team_lead` (leads the target's home team or a team above it);

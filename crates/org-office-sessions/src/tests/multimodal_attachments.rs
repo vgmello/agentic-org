@@ -707,6 +707,7 @@ fn make_wake(
         sender_relation: None,
         sender_is_person: true,
         conversation_id: Some(conv.into()),
+        audience: None,
         source_id: format!("src-{id}"),
         summary: summary.into(),
         attachment_ids,

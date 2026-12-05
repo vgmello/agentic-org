@@ -298,6 +298,8 @@ impl SessionManager {
             snooze_note: None,
             read_at: None,
             expired_waiting_person: false,
+            sender_kind: None,
+            audience: None,
         };
         let input = MailboxCommitInput {
             message: Message {
@@ -358,6 +360,7 @@ impl SessionManager {
             sender_handle: None,
             sender_relation: Some("office_supervisor".into()),
             sender_is_person: false,
+            audience: None,
             conversation_id: None,
             source_id: message_id.to_owned(),
             summary,

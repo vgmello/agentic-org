@@ -666,6 +666,7 @@ fn mailbox_claim_and_due_snooze_p95_with_recipient_history() {
         let claimed = store
             .run(ClaimMailboxReadOp {
                 here: here.clone(),
+                owner: owner.clone(),
                 to_member_id: owner.clone(),
                 id: Some(message.clone()),
                 now_utc: NOW.to_owned(),

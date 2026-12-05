@@ -37,6 +37,8 @@ fn header() -> MessageHeader {
         reply_to: None,
         from_member_id: "01M6WA".into(),
         from_display_name: "ada".into(),
+        sender_kind: None,
+        audience: None,
         to_member_id: "01M6WB".into(),
         to_display_name: "remy".into(),
         kind: KIND_REQUEST.into(),
@@ -1175,6 +1177,8 @@ fn header_at_limits() -> MessageHeader {
         field.clone_from(&id);
     }
     h.from_display_name = max_handle();
+    h.sender_kind = Some(crate::org::MemberKind::Person);
+    h.audience = Some(MessageAudience::AgentOnly);
     h.to_display_name = max_handle();
     h.reply_to = Some(id);
     h.expires_at = Some("2026-11-09T05:03:51.348Z".into());

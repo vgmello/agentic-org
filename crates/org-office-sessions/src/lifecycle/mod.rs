@@ -154,6 +154,15 @@ impl SessionManager {
             }
         }
         item.sender_relation = Some(relation.to_owned());
+        item.audience = if supervisor {
+            None
+        } else if item.sender_is_person {
+            Some(org_proto::msg::MessageAudience::Human)
+        } else {
+            item.conversation_id
+                .as_deref()
+                .map(|id| crate::provenance::verified_conversation_audience(&self.office, id))
+        };
     }
 
     fn notify_live_pump_pending_wakes(&self, employee_id: &str) {
@@ -238,6 +247,7 @@ impl SessionManager {
             sender_relation: None,
             sender_is_person: actor_is_person,
             conversation_id: None,
+            audience: None,
             source_id: task_id.to_owned(),
             summary: format!("Task `{task_id}` assigned to you: {task_title}"),
             attachment_ids,

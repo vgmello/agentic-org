@@ -543,6 +543,7 @@ impl SessionManager {
             sender_relation: Some("office_supervisor".into()),
             sender_is_person: true,
             conversation_id: None,
+            audience: None,
             source_id: notice.task_id.to_owned(),
             summary: format!(
                 "Sandbox grants refreshed for task {} worktree `{}` (branch `{}`). Continue your work; git status, git diff, and git commit are now permitted.",
