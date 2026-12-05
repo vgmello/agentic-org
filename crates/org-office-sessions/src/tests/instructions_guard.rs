@@ -30,13 +30,14 @@ fn the_four_audited_inaccuracies_fail_the_guard() {
         "`agent-os msg ask --prompt <text> --subject <text>`",
         "`to` is required",
     );
-    // `task transition` takes --reason (and aliases --blocked-reason/--note), never --why, and requires --if-match.
+    // `task transition` takes --reason (and aliases --blocked-reason/--note), never --why.
     assert_fails(
         "`agent-os task transition --task <ref> --status blocked --why <text> --if-match <rev>`",
         "--why is not a flag of `task transition`",
     );
+    // Commands with `IfMatch::Required` still require `--if-match`.
     assert_fails(
-        "`agent-os task transition --task <ref> --status <status>`",
+        "`agent-os task assign --task <ref> --assignee-id <id>`",
         "--if-match is required",
     );
     // --dry-run is read only on writes.
@@ -47,8 +48,10 @@ fn the_four_audited_inaccuracies_fail_the_guard() {
     // Their corrections hold.
     for good in [
         "`agent-os channel summarize --channel <ch> --question <text>`",
+        "`agent-os task transition --task <ref> --status done`",
         "`agent-os task transition --task <ref> --status blocked --reason <text> --if-match <rev>`",
         "`agent-os task transition --task <ref> --status blocked --blocked-reason <text> --waiting-on owner --if-match <rev>`",
+        "`agent-os task assign --task <ref> --assignee-id <id> --if-match <rev>`",
         r#"`agent-os msg ask --to @<handle> --input-json '{"questions":[{"id":"q1","question_type":"yes_no","prompt":"Ship?"}]}'`"#,
         "`agent-os msg ask --to @<handle> --prompt <text> --question-type choice --option <id>=<label> --default-value <id>`",
         "`agent-os member set-hiring --member <id> --allow --if-match <rev>`",
@@ -116,14 +119,14 @@ Intro with a reference: `agent-os task transition`.
 
 ```bash
 $ agent-os task inspect --task <task>
-agent-os task transition --task <task> \\
-  --status done
+agent-os task assign --task <task> \\
+  --assignee-id <id>
 agent-os msg inbox --state unread | head -5
 ```
 
 ```text
 {\"command\":\"task inspect\",\"input\":{\"task\":\"T-A1\"}}
-{\"command\":\"task transition\",\"input\":{\"task\":\"T-A1\",\"status\":\"done\"}}
+{\"command\":\"task assign\",\"input\":{\"task\":\"T-A1\",\"assignee_id\":\"<id>\"}}
 {\"command\":\"who\",\"options\":{\"limit\":5}}
 not a command line
 ```
@@ -144,7 +147,7 @@ not a command line
         "{found:#?}"
     );
     assert!(
-        found[0].contains("--status done"),
+        found[0].contains("--assignee-id <id>"),
         "the continuation is joined: {found:#?}"
     );
 }
