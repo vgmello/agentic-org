@@ -8,23 +8,32 @@
 	import { cn } from '$lib/utils.js';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import type { AttachmentMeta } from '$lib/platform/http/attachments';
+	import { useAttachmentOrgId } from './context';
 	import AttachmentImage, { type AttachmentImageStatus } from './AttachmentImage.svelte';
 	import DocumentAttachmentChip from './DocumentAttachmentChip.svelte';
 	import ImageLightbox from './ImageLightbox.svelte';
-	import { isRasterImage } from './model';
+	import { isRasterImage, triggerAttachmentDownload } from './model';
 
 	let {
 		attachments,
 		organizationId,
 		compact = false,
-		lazy = false
+		lazy = false,
+		showRefLabels = false,
+		activeRef = null,
+		onRefHover
 	}: {
 		attachments: readonly AttachmentMeta[];
 		organizationId?: string;
 		compact?: boolean;
 		lazy?: boolean;
+		showRefLabels?: boolean;
+		activeRef?: string | null;
+		onRefHover?: (label: string | null) => void;
 	} = $props();
 
+	const getAmbientOrgId = useAttachmentOrgId();
+	const orgId = $derived(organizationId ?? getAmbientOrgId?.() ?? '');
 	const images = $derived(attachments.filter((item) => isRasterImage(item.mime_type)));
 	const documents = $derived(attachments.filter((item) => !isRasterImage(item.mime_type)));
 
@@ -43,11 +52,23 @@
 	let imageStatuses = $state<Record<string, AttachmentImageStatus>>({});
 	let retryTokens = $state<Record<string, number>>({});
 
-	function openLightbox(index: number, button: HTMLButtonElement) {
+	function openLightbox(index: number, button: HTMLElement) {
 		lightboxIndex = index;
 		lightboxOpener = button;
 		lightboxTile = button.parentElement;
 		lightboxOpen = true;
+	}
+
+	/** Open the lightbox from an inline `[Image N]` chip, returning focus to that chip on close. */
+	export function openImage(index: number, opener: HTMLElement): void {
+		if (index < 0 || index >= images.length) return;
+		openLightbox(index, opener);
+	}
+
+	/** Trigger authenticated download from an inline `[File N]` chip. */
+	export function downloadFile(attachment: AttachmentMeta): void {
+		if (!orgId) return;
+		void triggerAttachmentDownload(orgId, attachment.id, attachment.filename);
 	}
 
 	function lightboxFallbackFocus() {
@@ -69,18 +90,47 @@
 		await tick();
 		tile?.querySelector<HTMLButtonElement>('[data-testid="attachment-image-trigger"]')?.focus();
 	}
+
+	function watchRefHover(label: string, enabled: boolean) {
+		return (node: HTMLElement) => {
+			if (!enabled) return;
+			const enter = () => onRefHover?.(label);
+			const leave = () => onRefHover?.(null);
+			const focusOut = (event: FocusEvent) => {
+				if (!(event.relatedTarget instanceof Node && node.contains(event.relatedTarget))) {
+					onRefHover?.(null);
+				}
+			};
+			node.addEventListener('pointerenter', enter);
+			node.addEventListener('pointerleave', leave);
+			node.addEventListener('focusin', enter);
+			node.addEventListener('focusout', focusOut);
+			return () => {
+				node.removeEventListener('pointerenter', enter);
+				node.removeEventListener('pointerleave', leave);
+				node.removeEventListener('focusin', enter);
+				node.removeEventListener('focusout', focusOut);
+			};
+		};
+	}
 </script>
 
 {#if images.length > 0}
 	<div class="mt-1.5 {gridClass}" data-testid="attachment-image-grid">
 		{#each images as img, idx (img.id)}
 			{@const label = img.title || img.filename}
+			{@const refLabel = `Image ${idx + 1}`}
+			{@const refHit = activeRef === refLabel}
 			{@const status = imageStatuses[img.id]}
 			{@const single = images.length === 1}
 			{@const thumbnailHeight = single ? (compact ? 'h-40' : 'h-64') : 'h-32'}
 			<div
-				class="group relative rounded-md border border-line bg-surface-raised transition-colors hover:border-line-strong motion-reduce:transition-none"
+				{@attach watchRefHover(refLabel, showRefLabels)}
+				class="chat-att-tile group relative rounded-md border border-line bg-surface-raised transition-colors hover:border-line-strong motion-reduce:transition-none {refHit
+					? 'is-ref-hit'
+					: ''}"
 				data-testid="attachment-image-tile"
+				data-ref={showRefLabels ? refLabel : undefined}
 			>
 				<AttachmentImage
 					attachment={img}
@@ -89,7 +139,11 @@
 					{lazy}
 					retryToken={retryTokens[img.id] ?? 0}
 					onStatusChange={(next) => setImageStatus(img.id, next)}
-					class={cn('w-full', lazy && thumbnailHeight, status === 'error' && 'rounded-b-none')}
+					class={cn(
+						'w-full',
+						lazy && thumbnailHeight,
+						(status === 'error' || showRefLabels) && 'rounded-b-none'
+					)}
 					imgClass={cn(
 						'w-full',
 						lazy && 'h-full',
@@ -97,6 +151,18 @@
 						!single && (lazy ? 'object-cover' : 'h-32 object-cover')
 					)}
 				/>
+				{#if showRefLabels}
+					<div
+						class="flex items-center gap-1.5 rounded-b-md border-t border-line bg-surface-sunken/70 px-2 py-1 text-xs/4"
+						aria-hidden="true"
+					>
+						<span
+							class="chat-att-tag shrink-0 rounded px-1.5 text-[11px]/4 font-semibold whitespace-nowrap"
+							data-testid="attachment-ref-tag">{refLabel}</span
+						>
+						<span class="min-w-0 truncate text-fg-secondary">{label}</span>
+					</div>
+				{/if}
 				{#if status === 'error'}
 					<div
 						class="flex items-center justify-center rounded-b-md border-t border-line bg-surface-sunken px-2 py-1"
@@ -116,7 +182,7 @@
 					<button
 						type="button"
 						class="absolute inset-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
-						aria-label="View {label}"
+						aria-label={showRefLabels ? `View ${refLabel}, ${label}` : `View ${label}`}
 						data-testid="attachment-image-trigger"
 						onclick={(event) => openLightbox(idx, event.currentTarget)}
 					></button>
@@ -139,8 +205,27 @@
 		class={compact ? 'mt-1.5 flex flex-wrap gap-2' : 'mt-2 flex flex-wrap gap-2.5'}
 		aria-label="Attachments"
 	>
-		{#each documents as doc (doc.id)}
-			<DocumentAttachmentChip attachment={doc} {organizationId} {compact} />
+		{#each documents as doc, idx (doc.id)}
+			{@const refLabel = showRefLabels ? `File ${idx + 1}` : undefined}
+			<DocumentAttachmentChip
+				attachment={doc}
+				{organizationId}
+				{compact}
+				{refLabel}
+				highlighted={!!refLabel && activeRef === refLabel}
+				{onRefHover}
+			/>
 		{/each}
 	</ul>
 {/if}
+
+<style>
+	.chat-att-tag {
+		color: var(--tone-accent-ink);
+		background: var(--tone-accent-soft);
+	}
+	.chat-att-tile.is-ref-hit {
+		outline: 2px solid var(--tone-accent);
+		outline-offset: 2px;
+	}
+</style>

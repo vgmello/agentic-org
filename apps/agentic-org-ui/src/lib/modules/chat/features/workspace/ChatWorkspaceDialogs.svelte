@@ -12,10 +12,14 @@
 	} from '$lib/modules/messaging';
 	import { ChannelDialog, CommandDialog, NewMessageDialog } from '$lib/modules/messaging/ui';
 	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import type { OrgSnapshot } from '$lib/proto';
 	import { chatApi, type sender } from '../../api';
 	import BrowseChannelsDialog from '../browse-channels/BrowseChannelsDialog.svelte';
+	import { executeLiveChatCommand } from './chat-command-exec';
 
 	let {
+		organizationId,
+		snapshot,
 		ctx,
 		conversation,
 		officeRunning,
@@ -36,6 +40,8 @@
 		onReturnCommandFocus,
 		onSelectConversation
 	}: {
+		organizationId: string;
+		snapshot: OrgSnapshot;
 		ctx: ChatContext;
 		conversation: Conversation | undefined;
 		officeRunning: boolean;
@@ -154,5 +160,17 @@
 	returnFocus={hasCommandOpener ? onReturnCommandFocus : undefined}
 	bind:open={commandOpen}
 	form={command}
+	onexecute={(activeForm, values) =>
+		executeLiveChatCommand({
+			form: activeForm,
+			values,
+			organizationId,
+			officeRunning,
+			conversation,
+			snapshot,
+			ctx,
+			send,
+			load
+		})}
 	ondone={(message) => toast.success(message)}
 />

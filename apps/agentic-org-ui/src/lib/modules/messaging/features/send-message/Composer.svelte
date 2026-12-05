@@ -1,26 +1,16 @@
 <script lang="ts">
-	import HeroIcon from '$lib/components/HeroIcon.svelte';
-	import SendHorizontal from '@lucide/svelte/icons/send-horizontal';
 	import { onDestroy, tick, untrack } from 'svelte';
-	import {
-		markInterruptedUploads,
-		revokeStagedPreviews,
-		stagedToAttachmentMeta,
-		type StagedAttachment
-	} from '$lib/components/attachments/model';
+	import { stagedToAttachmentMeta, type StagedAttachment } from '$lib/components/attachments/model';
 	import { subscribeAttachmentsSessionEnded } from '$lib/platform/http/attachments-runtime';
 	import type { DraftText } from '../../drafts/store';
-	import { Button } from '$lib/components/ui/button';
 	import type { ChatContext } from '$lib/modules/messaging/engine';
 	import {
+		applyChannel,
 		applyMention,
 		cannotRunFor,
 		cannotRunWords,
-		mentionAt,
-		mentionOptions,
 		parseSlash,
-		sendsOnKey,
-		slashSuggestions
+		type SlashCommandDef
 	} from '$lib/modules/messaging/model';
 	import {
 		CHAT_LIMITS,
@@ -29,12 +19,21 @@
 		type Conversation
 	} from '$lib/modules/messaging/types';
 	import AnnouncementOptions from './AnnouncementOptions.svelte';
-	import { composerValidationError } from './composer-helpers';
+	import {
+		applyAddedAttachmentRefs,
+		applyRemovedAttachmentRefs,
+		composerValidationError,
+		computeComposerAssist,
+		createComposerDraftCache,
+		resolveComposerKeyAction
+	} from './composer-helpers';
+	import ComposerAssistPopup from './ComposerAssistPopup.svelte';
 	import ComposerAttachments, { fileDropZone } from './ComposerAttachments.svelte';
+	import ComposerFooter from './ComposerFooter.svelte';
 
 	/**
-	 * The message box (CHAT-14): `@` completes a name to the member's handle, `/` lists commands,
-	 * Enter sends by default (Shift+Enter adds a line; "Enter sends" toggles), and Attach/paste/drop uploads files.
+	 * The message box (CHAT-14 / T-A774): `@` mentions, `#` channels, `/` commands,
+	 * inline `[Image 1]`/`[File 1]` attachment reference tokens, and Enter / ⌘+Enter sending.
 	 */
 	let {
 		placeholder,
@@ -42,11 +41,13 @@
 		note,
 		cannotRun = [],
 		conversation,
+		channels = [],
 		ctx,
 		resetKey,
 		draft,
 		alsoIn,
 		allowAnnouncement = false,
+		allowCommands = true,
 		onsend
 	}: {
 		placeholder: string;
@@ -54,21 +55,20 @@
 		note?: string;
 		cannotRun?: readonly string[];
 		conversation: Conversation;
+		channels?: readonly Conversation[];
 		ctx: ChatContext;
 		resetKey: string;
 		draft?: DraftText;
 		alsoIn?: string;
 		allowAnnouncement?: boolean;
+		allowCommands?: boolean;
 		onsend: (
 			text: string,
 			options: ComposerSendOptions
 		) => Promise<boolean | void> | boolean | void;
 	} = $props();
 
-	const attachmentFocus =
-		'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
-	const drafts: Record<string, string> = {};
-	const draftAttachments: Record<string, StagedAttachment[]> = {};
+	const draftCache = createComposerDraftCache();
 	let attachButton = $state<HTMLButtonElement>();
 	let attachmentsBar = $state<ReturnType<typeof ComposerAttachments> | undefined>();
 	let text = $state('');
@@ -82,10 +82,12 @@
 	let busy = $state(false);
 	let box = $state<HTMLTextAreaElement | undefined>();
 	let enterSends = $state(true);
+	let fieldUsed = false;
 	let lastKey = '';
 	let lastDraft: DraftText | undefined;
 	let error = $state<string | undefined>();
 	let unknownCommand = $state(false);
+	let refAnnouncement = $state('');
 
 	try {
 		enterSends = globalThis.localStorage?.getItem('agentic-org.chat.enterSends') !== '0';
@@ -102,28 +104,15 @@
 	};
 	const clearError = () => ((error = undefined), (unknownCommand = false));
 
-	function clearLocalDraftAttachments() {
-		for (const key of Object.keys(draftAttachments)) {
-			revokeStagedPreviews(draftAttachments[key]);
-			delete draftAttachments[key];
-		}
-		// lastDraft, not the draft prop: during teardown the parent's thread root may already be gone.
-		if (!lastDraft && staged.length) {
-			revokeStagedPreviews(staged);
-			staged = [];
-		}
-	}
-
 	function handleSessionEnded() {
 		attachmentsBar?.clear(true);
-		staged = [];
-		clearLocalDraftAttachments();
+		staged = draftCache.clearAll(lastDraft, []);
 	}
 
 	const unsubscribeSessionEnded = subscribeAttachmentsSessionEnded(handleSessionEnded);
 	onDestroy(() => {
 		unsubscribeSessionEnded();
-		clearLocalDraftAttachments();
+		staged = draftCache.clearAll(lastDraft, staged);
 	});
 
 	// Conversation drafts live here. Thread drafts are supplied by the retained shell.
@@ -133,27 +122,28 @@
 		untrack(() => {
 			if (lastKey === key && lastDraft === nextDraft) return;
 			if (lastKey) {
-				const outgoing = attachmentsBar?.interruptUploads() ?? markInterruptedUploads(staged);
-				if (lastDraft) {
-					if (outgoing.length) lastDraft.writeAttachments?.(outgoing);
-				} else {
-					drafts[lastKey] = text;
-					draftAttachments[lastKey] = outgoing;
-				}
+				draftCache.saveOutgoing(
+					lastKey,
+					lastDraft,
+					text,
+					staged,
+					attachmentsBar?.interruptUploads()
+				);
 			}
 			lastKey = key;
 			lastDraft = nextDraft;
-			text = nextDraft ? nextDraft.read() : (drafts[key] ?? '');
-			staged = nextDraft?.readAttachments
-				? nextDraft.readAttachments()
-				: (draftAttachments[key] ?? []);
+			const restored = draftCache.read(key, nextDraft);
+			text = restored.text;
+			staged = restored.staged;
 			if (nextDraft && text) void restoreCaret(nextDraft, text);
 			alsoInChannel = false;
 			announcement = undefined;
 			dismissed = false;
 			dragging = false;
+			fieldUsed = false;
 			error = undefined;
 			unknownCommand = false;
+			refAnnouncement = '';
 		});
 	});
 
@@ -164,12 +154,19 @@
 		box.setSelectionRange(caret, caret);
 	}
 
-	const at = $derived(mentionAt(text, caret));
-	const mentions = $derived(at && !dismissed ? mentionOptions(ctx, conversation, at.query) : []);
-	const slashes = $derived(
-		!dismissed && !at && announcement === undefined ? slashSuggestions(text) : []
+	const assist = $derived(
+		computeComposerAssist({
+			text,
+			caret,
+			picked,
+			dismissed,
+			allowCommands,
+			announcement,
+			ctx,
+			conversation,
+			channels
+		})
 	);
-	const popup = $derived(mentions.length ? 'mention' : slashes.length ? 'slash' : undefined);
 	const readyIds = $derived(
 		staged.filter((item) => item.status === 'ready' && item.uploadId).map((item) => item.uploadId!)
 	);
@@ -183,33 +180,72 @@
 			(text.trim() !== '' || readyIds.length > 0)
 	);
 
-	function syncStagedDraft(next: StagedAttachment[]) {
-		if (draft?.writeAttachments) draft.writeAttachments(next);
-		else draftAttachments[resetKey] = next;
+	function setTextAndCaret(nextText: string, nextCaret: number, focus = true) {
+		text = nextText;
+		draft?.write(nextText);
+		queueMicrotask(() => {
+			if (focus) box?.focus();
+			box?.setSelectionRange(nextCaret, nextCaret);
+			caret = nextCaret;
+		});
+	}
+
+	function handleAttachmentsAdded(
+		added: readonly StagedAttachment[],
+		all: readonly StagedAttachment[]
+	) {
+		const next = applyAddedAttachmentRefs({
+			text,
+			selectionStart: box?.selectionStart ?? text.length,
+			selectionEnd: box?.selectionEnd ?? text.length,
+			fieldUsed,
+			added,
+			all
+		});
+		if (!next) return;
+		fieldUsed = true;
+		setTextAndCaret(next.text, next.caret);
+	}
+
+	function handleAttachmentRemoved(
+		_removed: StagedAttachment,
+		before: readonly StagedAttachment[],
+		after: readonly StagedAttachment[]
+	) {
+		const nextText = applyRemovedAttachmentRefs(text, before, after);
+		if (nextText === text) return;
+		text = nextText;
+		draft?.write(nextText);
+		caret = Math.min(caret, nextText.length);
 	}
 
 	function pickMention(handle: string) {
-		if (!at) return;
-		const next = applyMention(text, at, caret, handle);
-		text = next.text;
-		draft?.write(text);
-		queueMicrotask(() => {
-			box?.focus();
-			box?.setSelectionRange(next.caret, next.caret);
-			caret = next.caret;
-		});
+		if (!assist.at) return;
+		const next = applyMention(text, assist.at, caret, handle);
+		setTextAndCaret(next.text, next.caret);
 		picked = 0;
 	}
 
-	function pickSlash(name: string) {
-		text = `/${name} `;
-		draft?.write(text);
-		queueMicrotask(() => {
-			box?.focus();
-			box?.setSelectionRange(text.length, text.length);
-			caret = text.length;
-		});
+	function pickChannel(name: string) {
+		if (!assist.hash) return;
+		const next = applyChannel(text, assist.hash, caret, name);
+		setTextAndCaret(next.text, next.caret);
 		picked = 0;
+	}
+
+	function pickSlash(cmd: SlashCommandDef) {
+		picked = 0;
+		const after = text.slice(caret).trim();
+		if (cmd.immediate && after === '') {
+			text = `/${cmd.name}`;
+			draft?.write(text);
+			dismissed = true;
+			void send();
+			return;
+		}
+		const inserted = cmd.insert ?? `/${cmd.name} `;
+		setTextAndCaret(inserted, inserted.length);
+		dismissed = false;
 	}
 
 	async function send(asMessage = false) {
@@ -227,7 +263,8 @@
 			return;
 		}
 		if (validation.empty) return;
-		const slash = asMessage || announcement || body === '' ? undefined : parseSlash(text);
+		const slash =
+			!allowCommands || asMessage || announcement || body === '' ? undefined : parseSlash(text);
 		if (slash && !slash.ok && slash.unknown) {
 			error = slash.message;
 			unknownCommand = true;
@@ -255,56 +292,55 @@
 					attachments: attachmentNames,
 					attachmentIds,
 					attachmentMeta,
-					asMessage: asMessage || !!announcement,
+					asMessage: asMessage || !!announcement || !allowCommands,
 					announcementReason: announcement || undefined
 				})) === false
 			) {
 				return;
 			}
-			if (clearDraft) clearDraft();
-			else {
-				drafts[key] = '';
-				draftAttachments[key] = [];
-				revokeStagedPreviews(submittedStaged);
-			}
+			draftCache.clearSent(key, clearDraft, submittedStaged);
 			if (key === resetKey && sendingDraft === draft && text === submittedText) {
 				text = '';
 				attachmentsBar?.clear(false);
 				staged = [];
 				alsoInChannel = false;
 				announcement = undefined;
+				fieldUsed = false;
 			}
 		} finally {
 			busy = false;
+			const openedCommand = !!slash?.ok;
 			queueMicrotask(() => {
-				if (key === resetKey && sendingDraft === draft) box?.focus();
+				if (key === resetKey && sendingDraft === draft && !openedCommand) box?.focus();
 			});
 		}
 	}
 
 	function onkeydown(e: KeyboardEvent) {
-		// ⌘ or Ctrl+Enter always sends, even with a list open.
-		if (popup && !e.isComposing && !((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
-			const n = popup === 'mention' ? mentions.length : slashes.length;
-			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-				e.preventDefault();
-				picked = (picked + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
-				return;
-			}
-			if (e.key === 'Enter' || e.key === 'Tab') {
-				e.preventDefault();
-				if (popup === 'mention') pickMention(mentions[picked % n].handle);
-				else pickSlash(slashes[picked % n].name);
-				return;
-			}
-			if (e.key === 'Escape') {
-				e.preventDefault();
-				dismissed = true;
-				return;
-			}
-		}
-		if (sendsOnKey(e, enterSends)) {
-			e.preventDefault();
+		const action = resolveComposerKeyAction(e, {
+			text,
+			selectionStart: box?.selectionStart ?? caret,
+			selectionEnd: box?.selectionEnd ?? caret,
+			staged,
+			popup: assist.popup,
+			popupCount: assist.count,
+			picked,
+			enterSends
+		});
+		if (!action) return;
+		e.preventDefault();
+		if (action.kind === 'delete_ref') {
+			setTextAndCaret(action.text, action.caret);
+			refAnnouncement = `${action.deletedLabel} is no longer referenced in your message. It still sends; remove it from the attachments to leave it out.`;
+		} else if (action.kind === 'move_pick') {
+			picked = action.nextPicked;
+		} else if (action.kind === 'pick_active') {
+			if (assist.popup === 'mention') pickMention(assist.mentions[assist.activeIndex].handle);
+			else if (assist.popup === 'channel') pickChannel(assist.channelHits[assist.activeIndex].name);
+			else if (assist.popup === 'slash') pickSlash(assist.slashes[assist.activeIndex]);
+		} else if (action.kind === 'dismiss') {
+			dismissed = true;
+		} else if (action.kind === 'send') {
 			void send();
 		}
 	}
@@ -314,7 +350,6 @@
 		onDragging: (active) => (dragging = active),
 		onFiles: (files) => attachmentsBar?.addFiles(files)
 	});
-
 	const track = () => {
 		caret = box?.selectionStart ?? text.length;
 		dismissed = false;
@@ -344,58 +379,18 @@
 		</p>{/if}
 	{#if canWrite}
 		<div class="relative">
-			{#if popup}
-				<ul
-					id="composer-popup-{resetKey}"
-					role="listbox"
-					aria-label={popup === 'mention' ? 'Mention' : 'Commands'}
-					class="absolute bottom-full z-20 mb-1 max-h-56 w-72 max-w-full overflow-y-auto rounded-md bg-surface-sunken py-1 shadow-lg ring-1 ring-line"
-					data-testid="composer-popup"
-				>
-					{#if popup === 'mention'}
-						{#each mentions as o, i (o.handle)}
-							<li
-								id="composer-opt-{resetKey}-{i}"
-								role="option"
-								aria-selected={i === picked % mentions.length}
-							>
-								<button
-									type="button"
-									class="flex w-full items-baseline gap-x-2 px-3 py-1.5 text-left text-sm/6 {i ===
-									picked % mentions.length
-										? 'bg-surface-overlay'
-										: 'hover:bg-surface-raised'}"
-									onmousedown={(e) => (e.preventDefault(), pickMention(o.handle))}
-								>
-									<span class="font-semibold text-fg">{o.name}</span><span class="text-fg-muted"
-										>@{o.handle}</span
-									>
-								</button>
-							</li>
-						{/each}
-					{:else}
-						{#each slashes as c, i (c.name)}
-							<li
-								id="composer-opt-{resetKey}-{i}"
-								role="option"
-								aria-selected={i === picked % slashes.length}
-							>
-								<button
-									type="button"
-									class="flex w-full flex-col px-3 py-1.5 text-left text-sm/6 {i ===
-									picked % slashes.length
-										? 'bg-surface-overlay'
-										: 'hover:bg-surface-raised'}"
-									onmousedown={(e) => (e.preventDefault(), pickSlash(c.name))}
-								>
-									<span class="font-mono font-semibold text-fg">{c.usage}</span><span
-										class="text-xs/5 text-fg-muted">{c.help}</span
-									>
-								</button>
-							</li>
-						{/each}
-					{/if}
-				</ul>
+			{#if assist.popup}
+				<ComposerAssistPopup
+					{resetKey}
+					kind={assist.popup}
+					mentions={assist.mentions}
+					channels={assist.channelHits}
+					slashes={assist.slashes}
+					activeIndex={assist.activeIndex}
+					onPickMention={pickMention}
+					onPickChannel={pickChannel}
+					onPickSlash={pickSlash}
+				/>
 			{/if}
 			<label class="sr-only" for="composer-{resetKey}">{placeholder}</label>
 			<textarea
@@ -405,25 +400,34 @@
 				aria-invalid={error ? true : undefined}
 				aria-describedby={error ? `composer-error-${resetKey}` : undefined}
 				aria-autocomplete="list"
-				aria-controls={popup ? `composer-popup-${resetKey}` : undefined}
-				aria-activedescendant={popup
-					? `composer-opt-${resetKey}-${picked % (popup === 'mention' ? mentions.length : slashes.length)}`
+				aria-controls={assist.popup ? `composer-popup-${resetKey}` : undefined}
+				aria-activedescendant={assist.popup
+					? `composer-opt-${resetKey}-${assist.activeIndex}`
 					: undefined}
 				{rows}
 				{placeholder}
 				maxlength={CHAT_LIMITS.bodyMax}
 				disabled={busy}
 				{onkeydown}
-				onpaste={(event) => void attachmentsBar?.handlePaste(event)}
+				onpointerdown={() => (fieldUsed = true)}
+				onpaste={(event) => {
+					fieldUsed = true;
+					void attachmentsBar?.handlePaste(event);
+				}}
 				oninput={(event) => {
+					fieldUsed = true;
 					draft?.write(event.currentTarget.value);
 					clearError();
 					track();
 				}}
 				onclick={track}
-				onkeyup={(e) => (e.key.startsWith('Arrow') && popup ? undefined : track())}
+				onkeyup={(e) =>
+					e.key === 'Escape' || (e.key.startsWith('Arrow') && assist.popup) ? undefined : track()}
 				class="w-full resize-none rounded-md bg-surface px-3 py-2 text-sm/6 text-fg outline-1 -outline-offset-1 outline-field-border placeholder:text-fg-subtle focus-visible:outline-2 focus-visible:outline-focus"
 				data-testid="composer"></textarea>
+			<span class="sr-only" aria-live="polite" data-testid="composer-ref-live"
+				>{refAnnouncement}</span
+			>
 		</div>
 		{#if error}<p id="composer-error-{resetKey}" class="mt-2 text-sm/6 text-danger" role="alert">
 				<span>{error}</span>{#if unknownCommand}<button
@@ -439,7 +443,10 @@
 			disabled={busy}
 			{resetKey}
 			{attachButton}
-			onItemsChange={syncStagedDraft}
+			showRefTags={true}
+			onItemsChange={(next) => draftCache.writeStaged(resetKey, draft, next)}
+			onAdded={handleAttachmentsAdded}
+			onRemoved={handleAttachmentRemoved}
 		/>
 		{#if allowAnnouncement && conversation.kind === 'channel'}
 			<AnnouncementOptions
@@ -449,40 +456,17 @@
 				onchange={clearError}
 			/>
 		{/if}
-		<div class="mt-2 flex flex-wrap items-center justify-between gap-2">
-			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs/5 text-fg-muted">
-				<span><kbd class="font-mono">@</kbd> mention · <kbd class="font-mono">/</kbd> command</span>
-				<button
-					type="button"
-					bind:this={attachButton}
-					class="inline-flex items-center gap-x-1 hover:text-fg {attachmentFocus}"
-					onclick={() => attachmentsBar?.openPicker()}
-					><HeroIcon class="text-current" variant="mini" name="paper-clip" /> Attach</button
-				>
-				<label class="inline-flex items-center gap-x-1"
-					><input
-						type="checkbox"
-						checked={enterSends}
-						onchange={(e) => setEnterSends(e.currentTarget.checked)}
-						class="accent-primary"
-					/> Enter sends</label
-				>
-				{#if alsoIn}<label class="inline-flex items-center gap-x-1 text-fg-secondary"
-						><input type="checkbox" bind:checked={alsoInChannel} class="accent-primary" /> Also send
-						to {alsoIn}</label
-					>{/if}
-			</div>
-			<Button
-				type="button"
-				size="sm"
-				class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
-				disabled={!canSend}
-				onclick={() => void send()}
-				><SendHorizontal aria-hidden="true" /> Send<span class="sr-only">
-					({enterSends ? 'Enter' : '⌘ Enter'})</span
-				></Button
-			>
-		</div>
+		<ComposerFooter
+			{allowCommands}
+			{enterSends}
+			{alsoIn}
+			bind:alsoInChannel
+			{canSend}
+			bind:attachButton
+			onAttach={() => attachmentsBar?.openPicker()}
+			onEnterSendsChange={setEnterSends}
+			onSend={() => void send()}
+		/>
 	{/if}
 </div>
 

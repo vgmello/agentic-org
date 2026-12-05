@@ -27,6 +27,7 @@
 		revokeStagedPreviews,
 		type StagedAttachment
 	} from './model';
+	import { attachmentRefLabels } from './ref-tokens';
 
 	let {
 		items = $bindable<StagedAttachment[]>([]),
@@ -37,8 +38,11 @@
 		attachButton,
 		retainPreviewsOnUnmount = false,
 		showVisionNote = true,
+		showRefTags = false,
 		beforeUpload,
-		onItemsChange
+		onItemsChange,
+		onAdded,
+		onRemoved
 	}: {
 		items?: StagedAttachment[];
 		organizationId?: string;
@@ -49,8 +53,16 @@
 		/** Keep preview blob: URLs alive on unmount when a parent DraftStore owns their lifecycle. */
 		retainPreviewsOnUnmount?: boolean;
 		showVisionNote?: boolean;
+		/** Show inline `[Image 1]` / `[File 1]` tray tags numbered per kind in tray order. */
+		showRefTags?: boolean;
 		beforeUpload?: (signal: AbortSignal) => Promise<void>;
 		onItemsChange?: (next: StagedAttachment[]) => void;
+		onAdded?: (added: readonly StagedAttachment[], all: readonly StagedAttachment[]) => void;
+		onRemoved?: (
+			removed: StagedAttachment,
+			before: readonly StagedAttachment[],
+			after: readonly StagedAttachment[]
+		) => void;
 	} = $props();
 
 	const getAmbientOrgId = useAttachmentOrgId();
@@ -81,6 +93,7 @@
 	}
 
 	const hasImages = $derived(items.some((item) => isRasterImage(item.mimeType)));
+	const refLabels = $derived(showRefTags ? attachmentRefLabels(items) : []);
 	const authlessBlocked = $derived(!hasAttachmentSessionPair() && items.length === 0 && !!notice);
 
 	function commit(next: StagedAttachment[]) {
@@ -190,6 +203,7 @@
 		}
 		let current = [...items];
 		const errors: string[] = [];
+		const addedItems: StagedAttachment[] = [];
 		const queued: { localId: string; file: File; filename: string }[] = [];
 
 		for (const file of list) {
@@ -204,7 +218,7 @@
 			}
 			const localId = `att-${Date.now()}-${++seq}`;
 			const previewUrl = isRasterImage(check.mimeType) ? URL.createObjectURL(file) : undefined;
-			current.push({
+			const stagedItem: StagedAttachment = {
 				localId,
 				file,
 				filename: check.filename,
@@ -212,12 +226,15 @@
 				byteCount: file.size,
 				previewUrl,
 				status: 'uploading'
-			});
+			};
+			current.push(stagedItem);
+			addedItems.push(stagedItem);
 			queued.push({ localId, file, filename: check.filename });
 		}
 		if (errors.length) notice = errors[0];
 		if (!queued.length) return;
 		commit(current);
+		onAdded?.(addedItems, current);
 		const targetOrgId = orgId;
 		const uploadScope = resetKey;
 		for (const job of queued) {
@@ -247,13 +264,16 @@
 		const index = items.findIndex((entry) => entry.localId === localId);
 		if (index < 0) return;
 		const key = resetKey;
-		const removed = items[index];
-		const nextId = items[index + 1]?.localId;
-		const prevId = items[index - 1]?.localId;
+		const before = items;
+		const removed = before[index];
+		const nextId = before[index + 1]?.localId;
+		const prevId = before[index - 1]?.localId;
 		controllers[localId]?.abort();
 		delete controllers[localId];
 		if (removed.previewUrl) URL.revokeObjectURL(removed.previewUrl);
-		commit(items.filter((entry) => entry.localId !== localId));
+		const after = before.filter((entry) => entry.localId !== localId);
+		commit(after);
+		onRemoved?.(removed, before, after);
 		await tick();
 		if (key !== resetKey) return;
 		const buttons = [
@@ -304,8 +324,9 @@
 			class="mt-2 flex flex-wrap gap-1.5 max-[640px]:max-h-14 max-[640px]:overflow-y-auto [@media(max-height:32rem)]:max-h-14 [@media(max-height:32rem)]:overflow-y-auto"
 			aria-label="Attached"
 		>
-			{#each items as item (item.localId)}
+			{#each items as item, idx (item.localId)}
 				{@const image = isRasterImage(item.mimeType)}
+				{@const refLabel = showRefTags ? refLabels[idx] : undefined}
 				<li
 					class="flex min-w-0 max-w-full items-center gap-x-1.5 rounded bg-surface-overlay px-2 py-0.5 text-xs/5 text-fg-body {item.status ===
 					'error'
@@ -313,6 +334,7 @@
 						: ''}"
 					data-testid="staged-attachment"
 					data-status={item.status}
+					data-ref={refLabel}
 				>
 					{#if image && item.previewUrl}
 						<img
@@ -322,6 +344,12 @@
 						/>
 					{:else}
 						<HeroIcon variant="micro" name="paper-clip" />
+					{/if}
+					{#if refLabel}
+						<span
+							class="chat-att-tag shrink-0 rounded px-1.5 text-[11px]/5 font-semibold whitespace-nowrap"
+							data-testid="staged-attachment-ref">{refLabel}</span
+						>
 					{/if}
 					<span class="min-w-0 truncate" title={item.filename}>{item.filename}</span>
 					{#if image}
@@ -348,7 +376,9 @@
 							</ModalTooltip>
 						{/if}
 					{/if}
-					<ModalTooltip label="Remove {item.filename}">
+					<ModalTooltip
+						label={refLabel ? `Remove ${item.filename}, ${refLabel}` : `Remove ${item.filename}`}
+					>
 						<button
 							type="button"
 							data-attachment={item.filename}
@@ -371,3 +401,10 @@
 		{/if}
 	{/if}
 </div>
+
+<style>
+	.chat-att-tag {
+		color: var(--tone-accent-ink);
+		background: var(--tone-accent-soft);
+	}
+</style>

@@ -52,6 +52,23 @@ describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 			{ t: 'mention', handle: 'sam-2' }
 		]);
 	});
+	it('T-A774 · #channel references and inline [Image 1]/[File 1] tokens parse and stay plain in plain()', () => {
+		expect(
+			inline('check #release-v1 and (#atlas), not foo#bar').filter((x) => x.t === 'channel')
+		).toEqual([
+			{ t: 'channel', name: 'release-v1' },
+			{ t: 'channel', name: 'atlas' }
+		]);
+		expect(
+			inline('compare [Image 1] with [File 2] and [Image 0]').filter((x) => x.t === 'att_ref')
+		).toEqual([
+			{ t: 'att_ref', kind: 'image', index: 1, label: 'Image 1' },
+			{ t: 'att_ref', kind: 'file', index: 2, label: 'File 2' }
+		]);
+		expect(plain('see #atlas and [Image 1] with [File 1]')).toBe(
+			'see #atlas and [Image 1] with [File 1]'
+		);
+	});
 	it('CHAT-14 · only http and https are links', () => {
 		expect(safeHref('https://example.com/a?b=1')).toBe('https://example.com/a?b=1');
 		for (const bad of [

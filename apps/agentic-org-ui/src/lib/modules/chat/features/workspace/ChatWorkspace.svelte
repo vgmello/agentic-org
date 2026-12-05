@@ -246,6 +246,10 @@
 		onError: (msg) => (loadError = msg)
 	});
 	const load = () => loader.load().then(() => undefined);
+	const retryLoad = () => {
+		loadError = undefined;
+		void load();
+	};
 	onMount(() => {
 		mounted = true;
 		const media = window.matchMedia('(width < 1280px)');
@@ -290,11 +294,9 @@
 	}
 	function showPinnedMessage(m: ChatMessage) {
 		if (compactPanels) ui.showPins = false;
-		if (view.type === 'conversation' && view.id === m.conversation_id) {
-			ui.highlight = m.id;
-			return scrollMessageIntoView(m.id, () => listEl);
-		}
-		openMessage(m);
+		if (view.type !== 'conversation' || view.id !== m.conversation_id) return openMessage(m);
+		ui.highlight = m.id;
+		scrollMessageIntoView(m.id, () => listEl);
 	}
 	const openMessage = (m: ChatMessage) => {
 		const prev = view;
@@ -302,6 +304,7 @@
 		location.write(m.id);
 		if (chatViewChanged(prev, view) && started) void load();
 	};
+	const selectConversation = (id: string) => select({ type: 'conversation', id });
 	const removePending = (key: number) => (pending = pending.filter((x) => x.key !== key));
 	const actions = createChatMessageActions({
 		chatApi,
@@ -334,7 +337,7 @@
 			ui.rowActivity.hold(messageId, opener, 'dialog'),
 			(ui.commandOpener = opener)
 		),
-		onSelectConversation: (id) => select({ type: 'conversation', id })
+		onSelectConversation: selectConversation
 	});
 	$effect(() => {
 		const c = conversation;
@@ -366,15 +369,8 @@
 	{:else if loadError}
 		<div class="m-8 space-y-3">
 			<p class="text-sm/6 text-danger" role="alert">{loadError}</p>
-			<Button
-				type="button"
-				size="sm"
-				variant="outline"
-				data-testid="chat-retry"
-				onclick={() => {
-					loadError = undefined;
-					void load();
-				}}>Retry</Button
+			<Button type="button" size="sm" variant="outline" data-testid="chat-retry" onclick={retryLoad}
+				>Retry</Button
 			>
 		</div>
 	{:else if !chatState || !bar || !rows}
@@ -493,6 +489,8 @@
 
 <ChatWorkspaceDialogs
 	bind:this={dialogs}
+	{organizationId}
+	{snapshot}
 	{ctx}
 	{conversation}
 	{officeRunning}
@@ -511,7 +509,7 @@
 	onBrowseReturn={ui.browseReturn}
 	onBrowseShow={ui.browseShow}
 	onReturnCommandFocus={ui.returnCommandFocus}
-	onSelectConversation={(id) => select({ type: 'conversation', id })}
+	onSelectConversation={selectConversation}
 />
 
 <style>

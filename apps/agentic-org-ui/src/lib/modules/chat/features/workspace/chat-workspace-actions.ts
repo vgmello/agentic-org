@@ -47,6 +47,7 @@ export interface ChatActionDeps {
 	pushPending: (item: PendingMessage) => PendingMessage;
 	removePending: (key: number) => void;
 	openCommandForm: (form: CommandForm | { error: string }) => boolean;
+	onOpenFiles?: () => boolean;
 	onTurnHeld: (messageId: string, opener: HTMLElement) => void;
 	onSelectConversation?: (id: string) => void;
 }
@@ -126,6 +127,11 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 		if (slash) {
 			if (!slash.ok) {
 				toast.error(slash.message);
+				return false;
+			}
+			if (slash.name === 'files') {
+				if (deps.onOpenFiles) return deps.onOpenFiles();
+				toast.error('Files panel is unavailable in this view.');
 				return false;
 			}
 			return deps.openCommandForm(commandForm(slash, deps.getEnv()));
@@ -257,7 +263,8 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 		withdraw,
 		removeMember,
 		archiveChannel,
-		openDm
+		openDm,
+		selectConversation: (id: string) => deps.onSelectConversation?.(id)
 	};
 }
 

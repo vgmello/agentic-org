@@ -17,8 +17,11 @@ import {
 	acceptedWords,
 	activityRows,
 	answerWords,
+	applyChannel,
 	applyMention,
 	appOnly,
+	channelAt,
+	channelOptions,
 	chatContext,
 	chatHref,
 	collapse,
@@ -305,14 +308,23 @@ describe('CHAT-9 · slash commands and Turn into…', () => {
 		});
 	});
 	it('CHAT-9 · a command that is missing something says what', () => {
-		expect(parseSlash('/task')).toMatchObject({
-			ok: false,
-			message: 'Say which agent: /task @agent [title]'
+		expect(parseSlash('/task')).toMatchObject({ ok: true, name: 'task', rest: '' });
+		expect(parseSlash('/task ship header')).toMatchObject({
+			ok: true,
+			name: 'task',
+			rest: 'ship header'
 		});
-		expect(parseSlash('/task @sam')).toMatchObject({
+		expect(parseSlash('/ask')).toMatchObject({
 			ok: false,
-			message: 'Give the task a title: /task @agent [title]'
+			message: 'Say which agent to ask: /ask @agent [question]'
 		});
+		expect(parseSlash('/ask @sam ship it?')).toMatchObject({
+			ok: true,
+			name: 'ask',
+			handle: 'sam',
+			rest: 'ship it?'
+		});
+		expect(parseSlash('/files')).toMatchObject({ ok: true, name: 'files', rest: '' });
 		expect(parseSlash('/wake')).toMatchObject({ ok: false });
 		expect(parseSlash('/bgu the list')).toMatchObject({
 			ok: false,
@@ -365,14 +377,17 @@ describe('CHAT-9 · slash commands and Turn into…', () => {
 	});
 	it('CHAT-9 · commands complete while typing, and a reminder reads its delay', () => {
 		expect(slashSuggestions('/').map((c) => c.name)).toEqual([
+			'task',
+			'ask',
+			'files',
 			'bug',
 			'request',
-			'task',
 			'status',
 			'wake',
 			'remind'
 		]);
 		expect(slashSuggestions('/re').map((c) => c.name)).toEqual(['request', 'remind']);
+		expect(slashSuggestions('/f').map((c) => c.name)).toEqual(['files']);
 		expect(slashSuggestions('/bug x')).toEqual([]);
 		expect(remindDelay('in 30m look at this')).toEqual({ ms: 1_800_000, what: 'look at this' });
 		expect(remindDelay('in 2 h')).toEqual({ ms: 7_200_000, what: '' });
@@ -592,13 +607,34 @@ describe('CHAT-14 · composing and long messages', () => {
 		const at = mentionAt('hi @sa', 6)!;
 		expect(applyMention('hi @sa', at, 6, 'sam')).toEqual({ text: 'hi @sam ', caret: 8 });
 	});
-	it('CHAT-14 · @ completes only to the members of a channel', () => {
+	it('T-A774 · @ lists conversation members first, @here in channels, and agents-only after /ask @', () => {
 		const s = fresh();
-		expect(
-			mentionOptions(ctx, conv(s, 'c-release-v1'), '')
-				.map((o) => o.handle)
-				.sort()
-		).toEqual(['avery-stone', 'here', 'kai', 'sam']);
+		const c = conv(s, 'c-release-v1');
+		const all = mentionOptions(ctx, c, '');
+		expect(all[0]).toMatchObject({ handle: 'here', kind: 'here' });
+		expect(all.slice(1, 4).map((o) => o.handle)).toEqual(['avery-stone', 'kai', 'sam']);
+		expect(all.slice(1, 4).every((o) => o.inConversation)).toBe(true);
+		expect(all.slice(4).every((o) => o.inConversation === false)).toBe(true);
+
+		expect(mentionAt('/ask @', 6)).toEqual({ start: 5, query: '', agentsOnly: true });
+		const askAgents = mentionOptions(ctx, c, '', { agentsOnly: true });
+		expect(askAgents.some((o) => o.handle === 'here')).toBe(false);
+		expect(askAgents.every((o) => o.kind === 'agent')).toBe(true);
+		expect(askAgents.slice(0, 2).map((o) => o.handle)).toEqual(['kai', 'sam']);
+	});
+	it('T-A774 · # completes channels with same project first and prefix matches before substrings', () => {
+		const s = fresh();
+		const atlas = channelNamed(s, 'atlas');
+		expect(channelAt('check #rel', 10)).toEqual({ start: 6, query: 'rel' });
+		expect(channelAt('foo#rel', 7)).toBeUndefined();
+		const hits = channelOptions(s.conversations, atlas, '');
+		expect(hits[0].name).toBe('atlas');
+		const rel = channelOptions(s.conversations, atlas, 'rel');
+		expect(rel.map((c) => c.name)).toEqual(['release-v1']);
+		expect(applyChannel('check #rel', { start: 6, query: 'rel' }, 10, 'release-v1')).toEqual({
+			text: 'check #release-v1 ',
+			caret: 18
+		});
 	});
 	it('CHAT-14 · more than 15 lines collapses behind Show more', () => {
 		const long = Array.from({ length: 20 }, (_, i) => `l${i}`).join('\n');
