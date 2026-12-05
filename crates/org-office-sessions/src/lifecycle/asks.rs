@@ -523,6 +523,15 @@ impl SessionManager {
         source_id: &str,
         refs: &[&str],
     ) -> Result<(), String> {
+        self.prune_pending_wakes(emp_id, refs, |i| i.source_id != source_id)
+    }
+
+    pub(super) fn prune_pending_wakes(
+        &self,
+        emp_id: &str,
+        refs: &[&str],
+        keep: impl Fn(&PendingWakeItem) -> bool,
+    ) -> Result<(), String> {
         let _lock = self.employee_locks.lock(emp_id);
         let Some(mut queue) = self
             .store
@@ -532,7 +541,7 @@ impl SessionManager {
             return Ok(());
         };
         let before = queue.items.len();
-        queue.items.retain(|i| i.source_id != source_id);
+        queue.items.retain(keep);
         if queue.items.len() == before {
             return Ok(());
         }

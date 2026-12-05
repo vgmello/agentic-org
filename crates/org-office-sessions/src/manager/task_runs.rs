@@ -60,9 +60,21 @@ impl SessionManager {
         });
     }
 
-    /// Sets each `tasks.list` row's compact run from live sessions only: no store read per row.
-    /// The blocker kind needs the session-read check, run at most once per serving agent.
+    /// Sets each open `tasks.list` row's compact run from live sessions only: no store read per
+    /// row. Closed tasks (`done` / `cancelled`) never carry a live run (`TASK-401`). The blocker
+    /// kind needs the session-read check, run at most once per serving agent.
     pub fn annotate_task_runs(&self, caller_id: &str, tasks: &mut [TaskView]) {
+        let mut has_open = false;
+        for task in tasks.iter_mut() {
+            if task.status.is_closed() {
+                task.run = None;
+            } else {
+                has_open = true;
+            }
+        }
+        if !has_open {
+            return;
+        }
         let serving: HashMap<String, (String, Option<Blocker>)> = {
             let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
             reg.live
@@ -78,6 +90,9 @@ impl SessionManager {
             return;
         }
         for task in tasks {
+            if task.status.is_closed() {
+                continue;
+            }
             let Some(assignee) = task.assignee_id.as_deref() else {
                 continue;
             };

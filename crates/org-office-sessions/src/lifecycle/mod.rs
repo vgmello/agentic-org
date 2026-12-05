@@ -241,6 +241,17 @@ impl SessionManager {
         self.enqueue_wake(assignee_id, item)
     }
 
+    /// Drops any queued task-assignment wake `employee_id` holds for `task_key` when the task
+    /// closes or cancels (`TASK-401`), updating `meta.waiting_messages` and clearing holds when
+    /// the queue empties.
+    pub fn drop_task_wake(&self, employee_id: &str, task_key: &str) {
+        let tokens = self.bindings.active_tokens();
+        let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+        let _ = self.prune_pending_wakes(employee_id, &refs, |i| {
+            !(i.kind == WakeKind::TaskAssignment && i.source_id == task_key)
+        });
+    }
+
     /// Sets or clears an office-wide budget hold (`ASK-8`, `LIVE-3`). Clearing retries held starts.
     pub fn set_budget_hold(&self, reason: Option<String>) {
         let cleared = reason.is_none();

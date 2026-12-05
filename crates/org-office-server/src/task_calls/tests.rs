@@ -2295,3 +2295,309 @@ fn transition_checks_omitted_and_stale_revisions_for_each_caller() {
         }
     }
 }
+
+#[test]
+fn closed_task_drops_queued_wake_and_reports_no_run_on_inspect_and_list() {
+    use org_office_sessions::wake::{PendingWakeItem, WakeKind};
+    use org_proto::hiring::{
+        HireProposalWire, HrHire, HrHireParams, ProviderConnectionCreate,
+        ProviderConnectionCreateParams,
+    };
+    use org_proto::tasks::TaskRunState;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let conn_req = Request::new::<ProviderConnectionCreate>(
+        1,
+        &ProviderConnectionCreateParams {
+            command_id: uuid(601),
+            key: "claude-task401".into(),
+            name: "Claude TASK-401".into(),
+            provider_type: "anthropic".into(),
+            auth_mode: "api_key".into(),
+            subscription_identity: None,
+            runtime_driver: "claude-code".into(),
+            endpoint_url: None,
+            max_concurrent_turns: 2,
+        },
+    )
+    .unwrap();
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
+
+    let agent_id = uuid(602);
+    let hire_req = Request::new::<HrHire>(
+        2,
+        &HrHireParams {
+            command_id: uuid(603),
+            request_id: uuid(604),
+            employee_id: agent_id.clone(),
+            home_team_id: root_team.clone(),
+            role_id: None,
+            proposal: HireProposalWire {
+                name: "Task401 Bot".into(),
+                handle: "task401-bot".into(),
+                title_in_team: Some("Engineer".into()),
+                reports_to_employee_id: Some(owner.clone()),
+                model_profile_id: Some(prof_id),
+                model_id: Some("claude-sonnet-4-6".into()),
+                permission_preset: Some("workspace_edits".into()),
+                ..HireProposalWire::default()
+            },
+            reason: "TASK-401 closed task run regression test".into(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        office
+            .dispatch_hiring_rpc(Some(&owner), &hire_req)
+            .unwrap()
+            .outcome,
+        Outcome::Result(_)
+    ));
+
+    let sessions = Arc::new(org_office_sessions::SessionManager::new(
+        Arc::clone(&office),
+        org_office_sessions::SessionManagerConfig::with_runtimes(
+            tmp.path().join("office.sock"),
+            org_office_sessions::RuntimeRegistry::empty(),
+        ),
+    ));
+    // Hold wakes durably so assignment deterministically produces a `Queued` run.
+    sessions.set_budget_hold(Some("queue_only_for_test".into()));
+
+    let svc = TaskService::new(
+        Arc::clone(&office),
+        Arc::new(LiveEvents::new(Box::new(|| {}))),
+        Some(Arc::clone(&sessions)),
+    );
+
+    let mut next_id = 610u64;
+    for closed_status in [TaskStatus::Done, TaskStatus::Cancelled] {
+        let task = answer::<TasksCreate>(
+            &svc,
+            &owner,
+            &create_params(next_id, Some(&root_team), None),
+        )
+        .unwrap()
+        .task;
+        next_id += 2;
+
+        let assigned = answer::<TasksAssign>(
+            &svc,
+            &owner,
+            &TasksAssignParams {
+                command_id: uuid(next_id),
+                task: task.key.clone(),
+                expected_revision: task.revision,
+                assigned_team_id: PatchField::Unchanged,
+                assignee_id: PatchField::Set(Some(agent_id.clone())),
+            },
+        )
+        .unwrap()
+        .task;
+        next_id += 1;
+
+        let open_inspect =
+            answer::<TasksInspect>(&svc, &owner, &TasksInspectParams::new(task.key.clone()))
+                .unwrap();
+        assert_eq!(
+            open_inspect.run.as_ref().map(|r| r.state),
+            Some(TaskRunState::Queued)
+        );
+        let wakes = sessions
+            .store()
+            .read_pending_wakes(&agent_id)
+            .unwrap()
+            .expect("assignment must queue a pending wake");
+        assert!(wakes
+            .items
+            .iter()
+            .any(|i| i.kind == WakeKind::TaskAssignment && i.source_id == task.key));
+
+        // Add an unrelated message wake on the first pass to prove closing only drops this task's wake.
+        if closed_status == TaskStatus::Done {
+            let _ = sessions.enqueue_wake(
+                &agent_id,
+                PendingWakeItem {
+                    item_id: "msg:keep-me".into(),
+                    kind: WakeKind::DirectMessage,
+                    sender_id: owner.clone(),
+                    sender_name: "Owner".into(),
+                    sender_handle: None,
+                    sender_relation: None,
+                    sender_is_person: true,
+                    conversation_id: Some("conv-keep".into()),
+                    source_id: "msg-keep".into(),
+                    summary: "Unrelated DM".into(),
+                    enqueued_at_ms: 1,
+                    attachment_ids: vec![],
+                    session_affinity: None,
+                    model_override: None,
+                    effort_override: None,
+                },
+            );
+        }
+
+        let _ = answer::<TasksTransition>(
+            &svc,
+            &owner,
+            &TasksTransitionParams {
+                command_id: uuid(next_id),
+                task: task.key.clone(),
+                expected_revision: Some(assigned.revision),
+                status: closed_status,
+                reason: None,
+                blocked_reason: None,
+                waiting_on_owner: None,
+                resolution: None,
+                note: None,
+                done_anyway_reason: None,
+                final_summary: None,
+            },
+        )
+        .unwrap();
+        next_id += 1;
+
+        let closed_inspect =
+            answer::<TasksInspect>(&svc, &owner, &TasksInspectParams::new(task.key.clone()))
+                .unwrap();
+        assert_eq!(closed_inspect.task.status, closed_status);
+        assert!(
+            closed_inspect.run.is_none(),
+            "closed ({closed_status:?}) task inspect must report no run"
+        );
+
+        let listed = answer::<TasksList>(
+            &svc,
+            &owner,
+            &TasksListParams {
+                status_scope: Some(TaskStatusScope::All),
+                ..TasksListParams::default()
+            },
+        )
+        .unwrap();
+        let row = listed
+            .tasks
+            .iter()
+            .find(|t| t.key == task.key)
+            .expect("closed task must appear in TasksList(All)");
+        assert!(
+            row.run.is_none(),
+            "closed ({closed_status:?}) task list row must report no run"
+        );
+
+        let left = sessions.store().read_pending_wakes(&agent_id).unwrap();
+        assert!(
+            left.as_ref().is_none_or(|q| !q
+                .items
+                .iter()
+                .any(|i| i.kind == WakeKind::TaskAssignment && i.source_id == task.key)),
+            "queued TaskAssignment wake for closed task must be removed"
+        );
+        if closed_status == TaskStatus::Done {
+            assert!(
+                left.as_ref()
+                    .is_some_and(|q| q.items.iter().any(|i| i.item_id == "msg:keep-me")),
+                "unrelated DirectMessage wake must stay queued"
+            );
+            // Clear the unrelated wake so the Cancelled pass checks empty-queue cleanup too.
+            sessions.on_message_seen(&agent_id, "msg-keep");
+        } else {
+            assert!(left.as_ref().is_none_or(|q| q.items.is_empty()));
+            assert!(left.as_ref().is_none_or(|q| q.hold_reason.is_none()));
+        }
+    }
+
+    // Even if a pre-existing stale wake sits on disk for an already-closed task (T-A231 repro),
+    // inspect and list must never surface a live run.
+    let stale_task = answer::<TasksCreate>(
+        &svc,
+        &owner,
+        &create_params(next_id, Some(&root_team), None),
+    )
+    .unwrap()
+    .task;
+    next_id += 2;
+    let stale_assigned = answer::<TasksAssign>(
+        &svc,
+        &owner,
+        &TasksAssignParams {
+            command_id: uuid(next_id),
+            task: stale_task.key.clone(),
+            expected_revision: stale_task.revision,
+            assigned_team_id: PatchField::Unchanged,
+            assignee_id: PatchField::Set(Some(agent_id.clone())),
+        },
+    )
+    .unwrap()
+    .task;
+    next_id += 1;
+    let _ = answer::<TasksTransition>(
+        &svc,
+        &owner,
+        &TasksTransitionParams {
+            command_id: uuid(next_id),
+            task: stale_task.key.clone(),
+            expected_revision: Some(stale_assigned.revision),
+            status: TaskStatus::Done,
+            reason: None,
+            blocked_reason: None,
+            waiting_on_owner: None,
+            resolution: None,
+            note: None,
+            done_anyway_reason: None,
+            final_summary: None,
+        },
+    )
+    .unwrap();
+    let _ = sessions.enqueue_wake(
+        &agent_id,
+        PendingWakeItem {
+            item_id: format!("task:{}:stale", stale_task.key),
+            kind: WakeKind::TaskAssignment,
+            sender_id: owner.clone(),
+            sender_name: "Owner".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: true,
+            conversation_id: None,
+            source_id: stale_task.key.clone(),
+            summary: "Stale assignment wake".into(),
+            enqueued_at_ms: 2,
+            attachment_ids: vec![],
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    let stale_inspect = answer::<TasksInspect>(
+        &svc,
+        &owner,
+        &TasksInspectParams::new(stale_task.key.clone()),
+    )
+    .unwrap();
+    assert!(stale_inspect.run.is_none());
+    let stale_list = answer::<TasksList>(
+        &svc,
+        &owner,
+        &TasksListParams {
+            status_scope: Some(TaskStatusScope::Closed),
+            ..TasksListParams::default()
+        },
+    )
+    .unwrap();
+    let stale_row = stale_list
+        .tasks
+        .iter()
+        .find(|t| t.key == stale_task.key)
+        .unwrap();
+    assert!(stale_row.run.is_none());
+}

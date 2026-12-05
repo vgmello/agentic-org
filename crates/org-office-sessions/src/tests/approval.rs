@@ -897,6 +897,33 @@ read never
         TaskRunState::Running
     );
 
+    // Closed rows (done/cancelled) never receive a live run even while the turn still serves T-A1,
+    // both in an all-closed list and mixed with an open row.
+    let mut closed_rows = vec![
+        task_row_with_status("T-A1", &emp_id, org_proto::tasks::TaskStatus::Done),
+        task_row_with_status("T-A1", &emp_id, org_proto::tasks::TaskStatus::Cancelled),
+    ];
+    closed_rows[0].run = Some(org_proto::tasks::TaskRunSummary {
+        state: TaskRunState::Queued,
+        blocker_kind: None,
+    });
+    manager.annotate_task_runs(&owner_id, &mut closed_rows);
+    assert_eq!(closed_rows[0].run, None);
+    assert_eq!(closed_rows[1].run, None);
+
+    let mut mixed_rows = vec![
+        task_row("T-A1", &emp_id),
+        task_row_with_status("T-A1", &emp_id, org_proto::tasks::TaskStatus::Done),
+        task_row_with_status("T-A1", &emp_id, org_proto::tasks::TaskStatus::Cancelled),
+    ];
+    manager.annotate_task_runs(&owner_id, &mut mixed_rows);
+    assert_eq!(
+        mixed_rows[0].run.as_ref().map(|r| r.state),
+        Some(TaskRunState::Running)
+    );
+    assert_eq!(mixed_rows[1].run, None);
+    assert_eq!(mixed_rows[2].run, None);
+
     let deadline = Instant::now() + Duration::from_secs(6);
     while manager.task_run(&owner_id, &emp_id, "T-A1").is_some() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(25));
@@ -909,9 +936,17 @@ read never
 }
 
 fn task_row(key: &str, assignee: &str) -> org_proto::tasks::TaskView {
+    task_row_with_status(key, assignee, org_proto::tasks::TaskStatus::InProgress)
+}
+
+fn task_row_with_status(
+    key: &str,
+    assignee: &str,
+    status: org_proto::tasks::TaskStatus,
+) -> org_proto::tasks::TaskView {
     serde_json::from_value(serde_json::json!({
         "id": key, "office_code": "A", "number": 1, "key": key, "revision": 1, "team_id": "t",
-        "type": "task", "title": key, "status": "in_progress", "assignee_id": assignee,
+        "type": "task", "title": key, "status": status, "assignee_id": assignee,
         "priority": "normal", "labels": [], "reference_files": [], "modified_files": [],
         "depends_on": [], "dependents": [], "checklist_total": 0, "checklist_done": 0,
         "comment_count": 0, "watcher_count": 0, "created_by_kind": "employee",
