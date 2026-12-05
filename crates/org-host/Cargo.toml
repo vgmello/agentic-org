@@ -14,6 +14,7 @@ test-support = ["org-host-auth/test-support", "org-host-tls/test-support", "org-
 argon2.workspace = true
 org-host-auth = { path = "../org-host-auth" }
 org-host-control = { path = "../../crates/org-host-control" }
+org-host-instance = { path = "../org-host-instance" }
 org-host-release = { path = "../org-host-release" }
 org-host-tls = { path = "../org-host-tls" }
 org-local-ingress = { path = "../org-local-ingress" }
