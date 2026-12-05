@@ -340,10 +340,19 @@ pub(crate) fn follow_session_approvals(
     live: &Arc<LiveEvents>,
     sessions: &org_office_sessions::SessionManager,
 ) {
-    let live = Arc::downgrade(live);
+    let live_approvals = Arc::downgrade(live);
     sessions.set_approval_change_hook(Arc::new(move || {
-        if let Some(live) = live.upgrade() {
+        if let Some(live) = live_approvals.upgrade() {
             live.record_inbox_changed();
+        }
+    }));
+    let live_recovery = Arc::downgrade(live);
+    sessions.set_recovery_change_hook(Arc::new(move |notice_header| {
+        if let Some(live) = live_recovery.upgrade() {
+            live.record_inbox_changed();
+            if let Some(header) = notice_header {
+                live.publish_live(Live::Received(Box::new(MessageReceivedData { header })));
+            }
         }
     }));
 }

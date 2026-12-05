@@ -243,6 +243,12 @@ pub(super) fn notify_approval_changed(ctx: &PumpContext) {
     }
 }
 
+pub(super) fn notify_recovery_required(ctx: &PumpContext, reason: Option<&str>) {
+    if let Some(hook) = ctx.hooks.on_recovery_required.as_ref() {
+        hook(&ctx.employee_id, reason);
+    }
+}
+
 pub(super) fn begin_pump_teardown(ctx: &PumpContext) {
     let had_approvals = {
         let mut guard = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -606,16 +612,25 @@ pub(crate) fn finalize_child(
     let _ = session.on_exit(exit_info, Instant::now());
     // Purge every leftover turn-scoped staged attachment directory on child exit/crash/stop (`TASK-98.3` AC #3).
     crate::turn_attachments::purge_all_stale_turn_dirs(&ctx.attachments_root);
+    const CLEANUP_UNVERIFIED_REASON: &str = "child process cleanup could not be verified";
     settle_finalized_state(ctx, cleanup_verified, suspended);
+    let mut freshly_entered = false;
     persist_turn_update(ctx, |rec| {
         rec.active = false;
         if !cleanup_verified {
+            freshly_entered = !rec.recovery_required;
             rec.recovery_required = true;
+            if rec.recovery_reason.is_none() {
+                rec.recovery_reason = Some(CLEANUP_UNVERIFIED_REASON.to_owned());
+            }
         }
         if rec.accepted_commands.len() < accepted.len() {
             rec.accepted_commands = accepted;
         }
     });
+    if freshly_entered {
+        notify_recovery_required(ctx, Some(CLEANUP_UNVERIFIED_REASON));
+    }
     cleanup_verified
 }
 

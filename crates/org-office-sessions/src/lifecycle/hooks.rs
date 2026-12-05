@@ -119,6 +119,14 @@ impl SessionManager {
             }))
         };
 
+        let recovery_weak = self.weak_self();
+        let on_recovery_required: crate::pump::RecoveryRequiredHook =
+            Arc::new(move |emp_id, reason| {
+                if let Some(mgr) = recovery_weak.as_ref().and_then(|w| w.upgrade()) {
+                    mgr.on_recovery_required_entered(emp_id, reason);
+                }
+            });
+
         PumpHooks {
             has_open_required_asks: Some(has_open),
             on_turn_ended: Some(on_turn_ended),
@@ -134,6 +142,7 @@ impl SessionManager {
             on_mid_turn_delivered: (!partitioned).then_some(on_mid_turn_delivered),
             is_sandbox_topology_stale,
             on_approval_changed: Some(build_approval_changed_hook(&self.approval_change_hook)),
+            on_recovery_required: Some(on_recovery_required),
         }
     }
 }

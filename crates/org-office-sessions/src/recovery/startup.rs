@@ -71,47 +71,98 @@ impl SessionStore {
         session_id: Option<&str>,
         runtime_session_id: Option<&str>,
     ) -> io::Result<()> {
+        self.persist_recovery_required_with_reason(
+            employee_id,
+            run_id,
+            session_id,
+            runtime_session_id,
+            None,
+        )
+        .map(|_| ())
+    }
+
+    /// Like [`Self::persist_recovery_required`], optionally populating `recovery_reason` when
+    /// absent and returning `Ok(true)` iff `recovery_required` freshly transitioned `false -> true`.
+    pub(crate) fn persist_recovery_required_with_reason(
+        &self,
+        employee_id: &str,
+        run_id: Option<&str>,
+        session_id: Option<&str>,
+        runtime_session_id: Option<&str>,
+        reason: Option<&str>,
+    ) -> io::Result<bool> {
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let dir = self.employee_dir(employee_id)?;
         ensure_owner_dirs(&dir)?;
         let path = self.active_turn_path(employee_id)?;
-        let record = match read_optional_json::<ActiveTurnRecord>(&path)? {
+        let (freshly_entered, record) = match read_optional_json::<ActiveTurnRecord>(&path)? {
             Some(mut rec) => {
+                let fresh = !rec.recovery_required;
                 rec.active = false;
                 rec.recovery_required = true;
+                if rec.recovery_reason.is_none() {
+                    rec.recovery_reason = reason.map(str::to_owned);
+                }
                 rec.updated_at = rfc3339_now();
-                rec
+                (fresh, rec)
             }
-            None => ActiveTurnRecord {
-                version: 1,
-                employee_id: employee_id.to_owned(),
-                run_id: run_id.unwrap_or_default().to_owned(),
-                session_id: session_id.unwrap_or_default().to_owned(),
-                runtime_session_id: runtime_session_id.map(str::to_owned),
-                mark: String::new(),
-                pid: None,
-                pgid: None,
-                started_identity: None,
-                boot_identity: None,
-                objective: String::new(),
-                attachment_ids: Vec::new(),
-                accepted_commands: Vec::new(),
-                resume_attempts: 0,
-                consecutive_stalls: 0,
-                stall_locked: false,
-                recovery_required: true,
-                wakes: Vec::new(),
-                recovery_reason: None,
-                active: false,
-                updated_at: rfc3339_now(),
-            },
+            None => (
+                true,
+                ActiveTurnRecord {
+                    version: 1,
+                    employee_id: employee_id.to_owned(),
+                    run_id: run_id.unwrap_or_default().to_owned(),
+                    session_id: session_id.unwrap_or_default().to_owned(),
+                    runtime_session_id: runtime_session_id.map(str::to_owned),
+                    mark: String::new(),
+                    pid: None,
+                    pgid: None,
+                    started_identity: None,
+                    boot_identity: None,
+                    objective: String::new(),
+                    attachment_ids: Vec::new(),
+                    accepted_commands: Vec::new(),
+                    resume_attempts: 0,
+                    consecutive_stalls: 0,
+                    stall_locked: false,
+                    recovery_required: true,
+                    wakes: Vec::new(),
+                    recovery_reason: reason.map(str::to_owned),
+                    active: false,
+                    updated_at: rfc3339_now(),
+                },
+            ),
         };
-        write_atomic_json(&path, &record)
+        write_atomic_json(&path, &record)?;
+        Ok(freshly_entered)
     }
 
     pub fn read_active_turn(&self, employee_id: &str) -> io::Result<Option<ActiveTurnRecord>> {
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         read_optional_json(&self.active_turn_path(employee_id)?)
+    }
+
+    /// Lists all persisted `active-turn.v1.json` records currently flagged `recovery_required`.
+    pub fn list_recovery_required_turns(&self) -> io::Result<Vec<ActiveTurnRecord>> {
+        if !self.sessions_root.exists() {
+            return Ok(Vec::new());
+        }
+        let mut dirs: Vec<String> = fs::read_dir(&self.sessions_root)?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().is_dir())
+            .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+            .filter(|name| is_safe_id(name))
+            .collect();
+        dirs.sort();
+        let mut out = Vec::new();
+        for employee_id in dirs {
+            if let Ok(Some(rec)) = self.read_active_turn(&employee_id) {
+                if rec.recovery_required {
+                    out.push(rec);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Appends one redacted JSON line to `history.jsonl` with mode `0600` (`ENROLL-3`).
@@ -153,7 +204,12 @@ impl SessionStore {
             .collect();
         dirs.sort();
         for employee_id in dirs {
-            let action = self.recover_employee(&employee_id, oracle, &mut report.exited)?;
+            let action = self.recover_employee_with(
+                &employee_id,
+                oracle,
+                &mut report.exited,
+                Some(&mut report.newly_recovery_required),
+            )?;
             if action != RecoveryAction::Clean {
                 report.actions.push(action);
             }
@@ -166,6 +222,16 @@ impl SessionStore {
         employee_id: &str,
         oracle: &dyn ProcessExitOracle,
         exited: &mut Vec<String>,
+    ) -> io::Result<RecoveryAction> {
+        self.recover_employee_with(employee_id, oracle, exited, None)
+    }
+
+    fn recover_employee_with(
+        &self,
+        employee_id: &str,
+        oracle: &dyn ProcessExitOracle,
+        exited: &mut Vec<String>,
+        newly_recovery: Option<&mut Vec<(String, String)>>,
     ) -> io::Result<RecoveryAction> {
         let pending = self.read_pending_start(employee_id)?;
         let active = self.read_active_turn(employee_id)?;
@@ -180,6 +246,7 @@ impl SessionStore {
                     active,
                     Some(&pending),
                     PENDING_NOT_PROVEN_EXITED,
+                    newly_recovery,
                 );
             }
             self.clear_pending_start(employee_id)?;
@@ -236,6 +303,7 @@ impl SessionStore {
                 Some(turn),
                 None,
                 ACTIVE_NOT_PROVEN_EXITED,
+                newly_recovery,
             );
         }
         if turn.resume_attempts >= MAX_RESUME_ATTEMPTS {
@@ -244,6 +312,7 @@ impl SessionStore {
                 Some(turn),
                 None,
                 "maximum automatic restart resume attempts (3) exhausted",
+                newly_recovery,
             );
         }
         turn.resume_attempts += 1;
@@ -264,40 +333,58 @@ impl SessionStore {
         existing: Option<ActiveTurnRecord>,
         pending: Option<&PendingStartRecord>,
         reason: &str,
+        newly_recovery: Option<&mut Vec<(String, String)>>,
     ) -> io::Result<RecoveryAction> {
-        let record = match existing {
-            Some(mut turn) => {
-                turn.active = false;
-                turn.recovery_required = true;
-                turn.recovery_reason = Some(reason.to_owned());
-                turn.updated_at = rfc3339_now();
-                turn
-            }
-            None => ActiveTurnRecord {
-                version: 1,
-                employee_id: employee_id.to_owned(),
-                run_id: pending.map_or_else(String::new, |p| p.run_id.clone()),
-                session_id: pending.map_or_else(String::new, |p| p.session_id.clone()),
-                runtime_session_id: None,
-                mark: pending.map_or_else(String::new, |p| p.mark.clone()),
-                pid: None,
-                pgid: None,
-                started_identity: None,
-                boot_identity: None,
-                objective: String::new(),
-                attachment_ids: Vec::new(),
-                accepted_commands: Vec::new(),
-                resume_attempts: 0,
-                consecutive_stalls: 0,
-                stall_locked: false,
-                recovery_required: true,
-                wakes: Vec::new(),
-                recovery_reason: Some(reason.to_owned()),
-                active: false,
-                updated_at: rfc3339_now(),
-            },
+        let freshly_entered = {
+            let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+            let dir = self.employee_dir(employee_id)?;
+            ensure_owner_dirs(&dir)?;
+            let path = self.active_turn_path(employee_id)?;
+            let on_disk = read_optional_json::<ActiveTurnRecord>(&path)?;
+            let was_recovery = on_disk
+                .as_ref()
+                .or(existing.as_ref())
+                .is_some_and(|t| t.recovery_required);
+            let record = match on_disk.or(existing) {
+                Some(mut turn) => {
+                    turn.active = false;
+                    turn.recovery_required = true;
+                    turn.recovery_reason = Some(reason.to_owned());
+                    turn.updated_at = rfc3339_now();
+                    turn
+                }
+                None => ActiveTurnRecord {
+                    version: 1,
+                    employee_id: employee_id.to_owned(),
+                    run_id: pending.map_or_else(String::new, |p| p.run_id.clone()),
+                    session_id: pending.map_or_else(String::new, |p| p.session_id.clone()),
+                    runtime_session_id: None,
+                    mark: pending.map_or_else(String::new, |p| p.mark.clone()),
+                    pid: None,
+                    pgid: None,
+                    started_identity: None,
+                    boot_identity: None,
+                    objective: String::new(),
+                    attachment_ids: Vec::new(),
+                    accepted_commands: Vec::new(),
+                    resume_attempts: 0,
+                    consecutive_stalls: 0,
+                    stall_locked: false,
+                    recovery_required: true,
+                    wakes: Vec::new(),
+                    recovery_reason: Some(reason.to_owned()),
+                    active: false,
+                    updated_at: rfc3339_now(),
+                },
+            };
+            write_atomic_json(&path, &record)?;
+            !was_recovery
         };
-        self.write_active_turn(&record)?;
+        if freshly_entered {
+            if let Some(list) = newly_recovery {
+                list.push((employee_id.to_owned(), reason.to_owned()));
+            }
+        }
         Ok(RecoveryAction::RecoveryRequired {
             employee_id: employee_id.to_owned(),
             reason: reason.to_owned(),

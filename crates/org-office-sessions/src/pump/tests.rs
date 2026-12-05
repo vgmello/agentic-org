@@ -114,6 +114,7 @@ pub(super) fn test_pump_ctx(
             on_mid_turn_delivered: None,
             is_sandbox_topology_stale: None,
             on_approval_changed: None,
+            on_recovery_required: None,
         },
         stop_epoch: 0,
         partition: None,
