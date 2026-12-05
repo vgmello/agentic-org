@@ -121,14 +121,26 @@ pub struct GitRunner {
 }
 
 impl GitRunner {
-    /// Resolves host `git`, verifies version >= [`MIN_GIT_VERSION`], and prepares an office-owned
-    /// empty `HOME` directory so no user `~/.gitconfig` or `~/.ssh` is ever read.
+    /// Resolves host `git` from validated non-writable fixed system `PATH` directories, verifies
+    /// version >= [`MIN_GIT_VERSION`], and prepares an office-owned empty `HOME` directory so no
+    /// user `~/.gitconfig` or `~/.ssh` is ever read.
     pub fn new(clean_home: impl Into<PathBuf>) -> Result<Self, GitError> {
+        Self::new_with_fixed_dirs(
+            clean_home,
+            org_platform::confinement::fixed_git_path_dirs(),
+            org_platform::confinement::fixed_git_path_policy_for_dir,
+        )
+    }
+
+    fn new_with_fixed_dirs(
+        clean_home: impl Into<PathBuf>,
+        dirs: &[&str],
+        policy_for: impl Fn(&Path) -> org_platform::confinement::FixedGitPathPolicy,
+    ) -> Result<Self, GitError> {
         let clean_home = clean_home.into();
         // The office's empty `HOME` for Git: never shared, owner-only whatever the mask.
         crate::create_git_dirs(&clean_home, false)?;
-        let fixed_path = fixed_system_path();
-        let git_bin = resolve_git_binary(&fixed_path)?;
+        let (git_bin, fixed_path) = crate::guard::resolve_hardened_git_env(dirs, policy_for)?;
         verify_git_version(&git_bin, &clean_home, &fixed_path)?;
         Ok(Self {
             git_bin,
@@ -137,8 +149,21 @@ impl GitRunner {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_fixed_path_dirs(
+        clean_home: impl Into<PathBuf>,
+        dirs: &[&str],
+        policy_for: impl Fn(&Path) -> org_platform::confinement::FixedGitPathPolicy,
+    ) -> Result<Self, GitError> {
+        Self::new_with_fixed_dirs(clean_home, dirs, policy_for)
+    }
+
     pub fn git_bin(&self) -> &Path {
         &self.git_bin
+    }
+
+    pub fn fixed_path(&self) -> &str {
+        &self.fixed_path
     }
 
     /// Runs `git` with a clean environment, mandatory hardening flags, explicit `GIT_DIR` /
@@ -195,8 +220,9 @@ impl GitRunner {
         })
     }
 
-    /// Builds the hardened `git` command: clean environment, mandatory non-disableable config,
-    /// explicit `GIT_DIR` / optional `GIT_WORK_TREE`, one allowed protocol and its credential.
+    /// Builds the hardened `git` command: fail-closed repository config validation, clean
+    /// environment, mandatory non-disableable config, explicit `GIT_DIR` / optional
+    /// `GIT_WORK_TREE`, one allowed protocol and its credential.
     fn command(
         &self,
         git_dir: Option<&Path>,
@@ -205,20 +231,25 @@ impl GitRunner {
         credential: &GitCredential,
         args: &[&str],
     ) -> Result<Command, GitError> {
+        crate::guard::validate_git_dir_for_runner(&self.clean_home, git_dir, work_tree, args)?;
         let mut cmd = Command::new(&self.git_bin);
         cmd.env_clear();
         cmd.env("PATH", &self.fixed_path);
         cmd.env("HOME", &self.clean_home);
         cmd.env("GIT_CONFIG_NOSYSTEM", "1");
+        cmd.env("GIT_CONFIG_SYSTEM", "/dev/null");
         cmd.env("GIT_CONFIG_GLOBAL", "/dev/null");
         cmd.env("GIT_ATTR_NOSYSTEM", "1");
         cmd.env("GIT_TERMINAL_PROMPT", "0");
         cmd.env("GIT_NO_REPLACE_OBJECTS", "1");
+        cmd.env("GIT_ASKPASS", "");
         cmd.env("LC_ALL", "C");
         if let Some(dir) = git_dir {
             cmd.env("GIT_DIR", dir);
             cmd.arg("-c")
                 .arg(format!("safe.directory={}", dir.display()));
+        } else if let Some(parent) = self.clean_home.parent() {
+            cmd.env("GIT_CEILING_DIRECTORIES", parent);
         }
         if let Some(wt) = work_tree {
             cmd.env("GIT_WORK_TREE", wt);
@@ -229,15 +260,24 @@ impl GitRunner {
             cmd.current_dir(&self.clean_home);
         }
 
-        // Mandatory non-disableable hardening config (`doc-35`).
+        // Mandatory non-disableable hardening config (`doc-35`, `TASK-349`).
         for kv in [
             "core.hooksPath=/dev/null",
             "core.fsmonitor=false",
+            "core.sshCommand=false",
+            "core.askPass=",
+            "core.gitProxy=",
+            "core.pager=cat",
+            "core.editor=false",
+            "core.attributesFile=/dev/null",
+            "diff.external=",
+            "extensions.worktreeConfig=false",
             "credential.helper=",
             "gc.auto=0",
             "maintenance.auto=false",
             "submodule.recurse=false",
             "protocol.allow=never",
+            "http.proxy=",
             "http.sslVerify=true",
             "http.followRedirects=false",
         ] {
@@ -278,7 +318,10 @@ fn apply_credential(
     credential: &GitCredential,
 ) -> Result<(), GitError> {
     match (protocol, credential) {
-        (_, GitCredential::None) => Ok(()),
+        (_, GitCredential::None) => {
+            cmd.env("GIT_SSH_COMMAND", "false");
+            Ok(())
+        }
         (
             AllowedProtocol::Ssh,
             GitCredential::Ssh {
@@ -313,6 +356,7 @@ fn apply_credential(
                 ));
             }
             let quoted = shell_quote(helper_program)?;
+            cmd.env("GIT_SSH_COMMAND", "false");
             cmd.arg("-c")
                 .arg(format!("credential.{scope_url}.helper=!{quoted}"));
             Ok(())
@@ -324,7 +368,10 @@ fn apply_credential(
                 token,
                 scope_url,
             },
-        ) => apply_https_token(cmd, username, token, scope_url),
+        ) => {
+            cmd.env("GIT_SSH_COMMAND", "false");
+            apply_https_token(cmd, username, token, scope_url)
+        }
         _ => Err(GitError::SecurityViolation(
             "credential kind does not match allowed Git transport protocol".into(),
         )),
@@ -616,27 +663,15 @@ pub fn validate_local_origin_path(path: &Path) -> Result<PathBuf, GitError> {
     fs::canonicalize(path).map_err(|e| GitError::io(path, e))
 }
 
-fn fixed_system_path() -> String {
-    "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".to_owned()
-}
-
-fn resolve_git_binary(fixed_path: &str) -> Result<PathBuf, GitError> {
-    for dir in fixed_path.split(':') {
-        let candidate = Path::new(dir).join("git");
-        if candidate.is_file() {
-            return fs::canonicalize(&candidate).map_err(|e| GitError::io(candidate, e));
-        }
-    }
-    Err(GitError::UnsupportedGit(
-        "git binary not found in system PATH".into(),
-    ))
-}
-
 fn verify_git_version(git_bin: &Path, clean_home: &Path, fixed_path: &str) -> Result<(), GitError> {
     let out = Command::new(git_bin)
         .env_clear()
         .env("PATH", fixed_path)
         .env("HOME", clean_home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .arg("--version")
         .output()
         .map_err(|e| GitError::io(git_bin, e))?;

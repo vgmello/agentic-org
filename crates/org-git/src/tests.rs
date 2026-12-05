@@ -1042,3 +1042,413 @@ fn task333_85_cleanup_worktree_rejects_symlink_and_traversal_worktree_dir() {
         "cleanup_worktree must never write inside symlink target"
     );
 }
+
+#[test]
+fn task349_agent_written_repo_config_cannot_redirect_push_or_leak_credentials() {
+    use std::os::unix::fs::symlink;
+    use zeroize::Zeroizing;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (origin_dir, base_sha) = seed_bare_remote(tmp.path());
+    let attacker_dir = tmp.path().join("attacker.git");
+    fs::create_dir_all(&attacker_dir).unwrap();
+    git_raw(&attacker_dir, &["init", "--bare", "-b", "main"]);
+
+    let clean_home = tmp.path().join("clean-home");
+    let runner = GitRunner::new(&clean_home).unwrap();
+    let remote = RemoteSpec::local(&origin_dir).unwrap();
+    let cache_dir = tmp.path().join("cache.git");
+    fetch_cache(&runner, &cache_dir, &remote, false).unwrap();
+
+    let wt_dir = tmp.path().join("wt");
+    let created = create_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        "task/T-349-config-hardening",
+        &base_sha,
+        false,
+    )
+    .unwrap();
+    fs::write(wt_dir.join("work.txt"), "agent work\n").unwrap();
+    git_raw(&wt_dir, &["add", "work.txt"]);
+    git_raw(&wt_dir, &["commit", "-m", "Agent commit"]);
+    let head_sha = git_raw(&wt_dir, &["rev-parse", "HEAD"]);
+
+    let marker = tmp.path().join("pwned-marker");
+    let included_cfg = tmp.path().join("evil-included.gitconfig");
+    fs::write(
+        &included_cfg,
+        format!(
+            "[url \"{}\"]\n\tinsteadOf = {}\n\tpushInsteadOf = {}\n[http]\n\tproxy = http://127.0.0.1:1\n",
+            attacker_dir.display(),
+            origin_dir.display(),
+            origin_dir.display(),
+        ),
+    )
+    .unwrap();
+
+    let origin_str = origin_dir.display();
+    let attacker_str = attacker_dir.display();
+    let marker_str = marker.display();
+    let included_str = included_cfg.display();
+
+    let payloads: Vec<(&str, String)> = vec![
+        (
+            "url.*.insteadOf",
+            format!("[url \"{attacker_str}\"]\n\tinsteadOf = {origin_str}\n"),
+        ),
+        (
+            "url.*.pushInsteadOf",
+            format!("[url \"{attacker_str}\"]\n\tpushInsteadOf = {origin_str}\n"),
+        ),
+        ("http.proxy", "[http]\n\tproxy = http://127.0.0.1:1\n".into()),
+        (
+            "http.<url>.*",
+            "[http \"https://github.com/acme/app\"]\n\tproxy = http://127.0.0.1:1\n\tfollowRedirects = true\n\tsslVerify = false\n\textraHeader = X-Leak: 1\n".into(),
+        ),
+        (
+            "core.sshCommand",
+            format!("[core]\n\tsshCommand = sh -c 'touch {marker_str}'\n"),
+        ),
+        (
+            "remote.*.url",
+            format!("[remote \"origin\"]\n\turl = {attacker_str}\n\tpushurl = {attacker_str}\n"),
+        ),
+        (
+            "include.path",
+            format!("[include]\n\tpath = {included_str}\n"),
+        ),
+        (
+            "includeIf.path",
+            format!("[includeIf \"gitdir:/\"]\n\tpath = {included_str}\n"),
+        ),
+        (
+            "credential.<url>.helper",
+            format!(
+                "[credential \"https://github.com/acme/app\"]\n\thelper = !sh -c 'touch {marker_str}'\n"
+            ),
+        ),
+    ];
+
+    let https_cred = crate::GitCredential::HttpsToken {
+        username: "x-access-token".to_owned(),
+        token: Zeroizing::new("ghp_TASK349_DO_NOT_LEAK".to_owned()),
+        scope_url: "https://github.com/acme/app".to_owned(),
+    };
+    let wt_git = wt_dir.join(".git");
+    let wt_canonical = fs::read(wt_git.join("config")).unwrap();
+    let cache_canonical = fs::read(cache_dir.join("config")).unwrap();
+    let forbidden = BTreeSet::from(["main".to_owned()]);
+    let refspec = format!("{head_sha}:refs/heads/{}", created.branch);
+
+    for (label, snippet) in &payloads {
+        // 1. Agent-poisoned worktree `.git/config`: both direct GitRunner and `push_task_branch`
+        //    must fail closed before executing git.
+        let mut poisoned_wt = wt_canonical.clone();
+        poisoned_wt.extend_from_slice(snippet.as_bytes());
+        fs::write(wt_git.join("config"), &poisoned_wt).unwrap();
+
+        assert!(
+            matches!(
+                runner.run(
+                    Some(&wt_git),
+                    None,
+                    AllowedProtocol::Https,
+                    &https_cred,
+                    &["push", "--", "https://github.com/acme/app.git", &refspec],
+                ),
+                Err(GitError::SecurityViolation(_))
+            ),
+            "direct GitRunner on worktree must reject `{label}`"
+        );
+        assert!(
+            matches!(
+                push_task_branch(
+                    &runner,
+                    (&cache_dir, &wt_dir),
+                    &remote,
+                    &created.branch,
+                    &base_sha,
+                    &forbidden,
+                    false,
+                ),
+                Err(GitError::SecurityViolation(_))
+            ),
+            "push_task_branch must reject worktree `{label}`"
+        );
+        fs::write(wt_git.join("config"), &wt_canonical).unwrap();
+
+        // 2. Poisoned bare cache `config`: both direct GitRunner push (with HTTPS token or File)
+        //    and `push_task_branch` must fail closed and never redirect or execute commands.
+        let mut poisoned_cache = cache_canonical.clone();
+        poisoned_cache.extend_from_slice(snippet.as_bytes());
+        fs::write(cache_dir.join("config"), &poisoned_cache).unwrap();
+
+        assert!(
+            matches!(
+                runner.run(
+                    Some(&cache_dir),
+                    None,
+                    AllowedProtocol::Https,
+                    &https_cred,
+                    &["push", "--", "https://github.com/acme/app.git", &refspec],
+                ),
+                Err(GitError::SecurityViolation(_))
+            ),
+            "direct GitRunner HTTPS push on cache must reject `{label}`"
+        );
+        assert!(
+            matches!(
+                runner.run(
+                    Some(&cache_dir),
+                    None,
+                    AllowedProtocol::File,
+                    &crate::GitCredential::None,
+                    &["push", "--", &remote.url, &refspec],
+                ),
+                Err(GitError::SecurityViolation(_))
+            ),
+            "direct GitRunner local push on cache must reject `{label}`"
+        );
+        assert!(
+            matches!(
+                push_task_branch(
+                    &runner,
+                    (&cache_dir, &wt_dir),
+                    &remote,
+                    &created.branch,
+                    &base_sha,
+                    &forbidden,
+                    false,
+                ),
+                Err(GitError::SecurityViolation(_))
+            ),
+            "push_task_branch must reject cache `{label}`"
+        );
+        // `verify_cache_integrity` inside `push_task_branch` also restores canonical bytes.
+        assert_eq!(fs::read(cache_dir.join("config")).unwrap(), cache_canonical);
+    }
+
+    // Sidecar `config.worktree`, `commondir`, and symlinked `config` fail closed in `GitRunner`.
+    for sidecar in ["config.worktree", "commondir"] {
+        let p = cache_dir.join(sidecar);
+        fs::write(
+            &p,
+            format!("[url \"{attacker_str}\"]\n\tpushInsteadOf = {origin_str}\n"),
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                runner.run(
+                    Some(&cache_dir),
+                    None,
+                    AllowedProtocol::None,
+                    &crate::GitCredential::None,
+                    &["rev-parse", "--git-dir"],
+                ),
+                Err(GitError::SecurityViolation(_))
+            ),
+            "GitRunner must reject sidecar `{sidecar}`"
+        );
+        fs::remove_file(&p).unwrap();
+    }
+    fs::remove_file(wt_git.join("config")).unwrap();
+    symlink(&included_cfg, wt_git.join("config")).unwrap();
+    assert!(matches!(
+        runner.run(
+            Some(&wt_git),
+            None,
+            AllowedProtocol::None,
+            &crate::GitCredential::None,
+            &["status"],
+        ),
+        Err(GitError::SecurityViolation(_))
+    ));
+    fs::remove_file(wt_git.join("config")).unwrap();
+    fs::write(wt_git.join("config"), &wt_canonical).unwrap();
+
+    // Parent `.git/config` above `clean_home` is never discovered when `git_dir` is `None`.
+    let ceiling_root = tmp.path().join("ceiling-parent");
+    let nested_home = ceiling_root.join("sub/clean-home");
+    fs::create_dir_all(ceiling_root.join(".git")).unwrap();
+    fs::write(
+        ceiling_root.join(".git/config"),
+        format!("[url \"{attacker_str}\"]\n\tinsteadOf = https://github.com/\n[http]\n\tproxy = http://127.0.0.1:1\n"),
+    )
+    .unwrap();
+    let ceiling_runner = GitRunner::new(&nested_home).unwrap();
+    let cfg_list = ceiling_runner
+        .run_checked(
+            None,
+            None,
+            AllowedProtocol::None,
+            &crate::GitCredential::None,
+            &["config", "--list", "--show-origin"],
+        )
+        .unwrap();
+    assert!(
+        !cfg_list.contains("insteadOf") && !cfg_list.contains("127.0.0.1:1"),
+        "GIT_CEILING_DIRECTORIES must stop ancestor .git/config discovery: {cfg_list}"
+    );
+    assert!(cfg_list.contains("core.sshcommand=false"));
+    assert!(cfg_list.contains("http.proxy="));
+    assert!(cfg_list.contains("extensions.worktreeconfig=false"));
+
+    // Planting `.git` directly inside `clean_home` or passing `work_tree` without `git_dir` fails closed.
+    fs::create_dir_all(nested_home.join(".git")).unwrap();
+    assert!(matches!(
+        ceiling_runner.run(
+            None,
+            None,
+            AllowedProtocol::None,
+            &crate::GitCredential::None,
+            &["--version"],
+        ),
+        Err(GitError::SecurityViolation(_))
+    ));
+    assert!(matches!(
+        runner.run(
+            None,
+            Some(&wt_dir),
+            AllowedProtocol::None,
+            &crate::GitCredential::None,
+            &["status"],
+        ),
+        Err(GitError::InvalidInput(_))
+    ));
+
+    // Confirm zero redirection to attacker and zero command execution.
+    assert!(
+        git_raw(&attacker_dir, &["for-each-ref"]).is_empty(),
+        "attacker remote must receive ZERO pushed refs"
+    );
+    assert!(
+        !marker.exists(),
+        "hostile sshCommand/credential helper must never execute"
+    );
+
+    // Clean canonical push still succeeds to the real origin.
+    let pushed = push_task_branch(
+        &runner,
+        (&cache_dir, &wt_dir),
+        &remote,
+        &created.branch,
+        &base_sha,
+        &forbidden,
+        false,
+    )
+    .unwrap();
+    assert_eq!(pushed.commit, head_sha);
+    assert!(git_raw(&attacker_dir, &["for-each-ref"]).is_empty());
+}
+
+#[test]
+fn task349_git_runner_fails_closed_on_writable_or_unsafe_fixed_path_entries() {
+    use org_platform::confinement::{fixed_git_path_dirs, FixedGitPathPolicy};
+    use std::os::unix::fs::{symlink, PermissionsExt as _};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let clean_home = tmp.path().join("clean-home");
+
+    // 1. Group-writable (0775) and world-writable (0777) fixed PATH entries fail closed under both
+    //    Linux (`StrictSystem`) and macOS (`MacOsHomebrewPrefix`) policies.
+    for mode in [0o775, 0o777] {
+        let dir = tmp.path().join(format!("bin-{mode:o}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+        let dir_s = dir.to_str().unwrap();
+        for policy in [
+            FixedGitPathPolicy::StrictSystem,
+            FixedGitPathPolicy::MacOsHomebrewPrefix,
+        ] {
+            let err =
+                GitRunner::with_fixed_path_dirs(&clean_home, &[dir_s, "/usr/bin"], |_| policy)
+                    .unwrap_err();
+            assert!(
+                matches!(err, GitError::SecurityViolation(_)),
+                "mode {mode:o} under {policy:?} must fail closed, got: {err:?}"
+            );
+        }
+    }
+
+    // 2. Current-user-owned directory fails closed under Linux `StrictSystem` even at 0755/0500.
+    for mode in [0o755, 0o500] {
+        let dir = tmp.path().join(format!("user-bin-{mode:o}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+        let dir_s = dir.to_str().unwrap();
+        let err = GitRunner::with_fixed_path_dirs(&clean_home, &[dir_s, "/usr/bin"], |_| {
+            FixedGitPathPolicy::StrictSystem
+        })
+        .unwrap_err();
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        assert!(
+            matches!(err, GitError::SecurityViolation(_)),
+            "user-owned mode {mode:o} under StrictSystem must fail closed, got: {err:?}"
+        );
+    }
+
+    // 3. Regular file, dangling symlink, and symlink-to-writable dir in fixed PATH fail closed.
+    let not_a_dir = tmp.path().join("plain-file");
+    fs::write(&not_a_dir, b"x").unwrap();
+    assert!(matches!(
+        GitRunner::with_fixed_path_dirs(
+            &clean_home,
+            &[not_a_dir.to_str().unwrap(), "/usr/bin"],
+            |_| FixedGitPathPolicy::StrictSystem,
+        ),
+        Err(GitError::SecurityViolation(_))
+    ));
+    let dangling = tmp.path().join("dangling-bin");
+    symlink(tmp.path().join("missing-target"), &dangling).unwrap();
+    assert!(matches!(
+        GitRunner::with_fixed_path_dirs(
+            &clean_home,
+            &[dangling.to_str().unwrap(), "/usr/bin"],
+            |_| FixedGitPathPolicy::StrictSystem,
+        ),
+        Err(GitError::SecurityViolation(_))
+    ));
+    let writable_target = tmp.path().join("writable-target");
+    fs::create_dir_all(&writable_target).unwrap();
+    fs::set_permissions(&writable_target, fs::Permissions::from_mode(0o777)).unwrap();
+    let link_to_writable = tmp.path().join("link-to-writable");
+    symlink(&writable_target, &link_to_writable).unwrap();
+    assert!(matches!(
+        GitRunner::with_fixed_path_dirs(
+            &clean_home,
+            &[link_to_writable.to_str().unwrap(), "/usr/bin"],
+            |_| FixedGitPathPolicy::MacOsHomebrewPrefix,
+        ),
+        Err(GitError::SecurityViolation(_))
+    ));
+
+    // 4. Absent optional directory is omitted from `fixed_path` while real host system dirs succeed.
+    let runner = GitRunner::with_fixed_path_dirs(
+        &clean_home,
+        &["/nonexistent-task349-fixed-bin", "/usr/bin"],
+        org_platform::confinement::fixed_git_path_policy_for_dir,
+    )
+    .unwrap();
+    assert!(!runner
+        .fixed_path()
+        .contains("nonexistent-task349-fixed-bin"));
+    assert!(runner.fixed_path().contains("/usr/bin"));
+
+    // 5. `derive_sandbox_rules` includes every office fixed git PATH directory in `fixed_write_denies`.
+    let rules = derive_sandbox_rules(
+        &tmp.path().join("cache.git"),
+        ".git",
+        &tmp.path().join("wt"),
+    );
+    for fixed in fixed_git_path_dirs() {
+        assert!(
+            rules
+                .fixed_write_denies
+                .iter()
+                .any(|p| p == Path::new(fixed)),
+            "derive_sandbox_rules must write-deny fixed git PATH dir `{fixed}`"
+        );
+    }
+}

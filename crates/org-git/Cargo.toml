@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 base64.workspace = true
+org-platform = { path = "../org-platform" }
 zeroize = "=1.9.1"
 
 [dev-dependencies]

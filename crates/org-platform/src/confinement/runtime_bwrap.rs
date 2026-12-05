@@ -117,9 +117,22 @@ pub fn build_runtime_bwrap_args(
     // fail or create spurious mountpoints inside the overlay.
     deny_read_files.retain(|f| !is_covered_by_dir(f, &ephemeral_overlays));
 
+    let fixed_git_dirs = super::fixed_git_path_dirs();
+    for wr in &cfg.writable_roots {
+        if super::path_overlaps_fixed_git_dirs(wr, fixed_git_dirs) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "writable root overlaps office fixed git PATH directory",
+            ));
+        }
+    }
     let writable_roots =
         collect_writable_roots(&cfg.writable_roots, &deny_read_dirs, &ephemeral_overlays);
-    let deny_write = collect_deny_write(&cfg.deny_write, &deny_read_dirs, &ephemeral_overlays);
+    let mut raw_deny_write = cfg.deny_write.clone();
+    for fixed in fixed_git_dirs {
+        raw_deny_write.push(PathBuf::from(fixed));
+    }
+    let deny_write = collect_deny_write(&raw_deny_write, &deny_read_dirs, &ephemeral_overlays);
     let overlay_writable_binds = collect_overlay_binds(
         &cfg.overlay_writable_binds,
         &ephemeral_overlays,
