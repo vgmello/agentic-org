@@ -185,4 +185,115 @@ describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 		expect(t('mail me@x.com @ada')).toEqual(['text', 'mention']);
 		expect(t('a\nb')).toEqual(['text', 'text', 'text']);
 	});
+
+	it('CHAT-14 · ATX headings (#-####) trim optional closing #s and parse inline formatting', () => {
+		const blocks = markdown(
+			'# Top\n## **Bold** `code` T-A788 ###\n### C#\n#### Detail @ada\n##### Five hashes\n#general\n## ###'
+		);
+		expect(blocks.slice(0, 4)).toEqual([
+			{ t: 'h', level: 1, inline: [{ t: 'text', text: 'Top' }] },
+			{
+				t: 'h',
+				level: 2,
+				inline: [
+					{ t: 'bold', children: [{ t: 'text', text: 'Bold' }] },
+					{ t: 'text', text: ' ' },
+					{ t: 'code', text: 'code' },
+					{ t: 'text', text: ' ' },
+					{ t: 'chip', ref: 'T-A788', work: true }
+				]
+			},
+			{ t: 'h', level: 3, inline: [{ t: 'text', text: 'C#' }] },
+			{
+				t: 'h',
+				level: 4,
+				inline: [
+					{ t: 'text', text: 'Detail ' },
+					{ t: 'mention', handle: 'ada' }
+				]
+			}
+		]);
+		// 5+ hashes, #channel names without whitespace, and empty headings stay paragraphs.
+		expect(blocks[4]).toMatchObject({ t: 'p' });
+		expect(plain('##### Five hashes\n#general\n## ###')).toBe('##### Five hashes #general ## ###');
+	});
+
+	it('CHAT-14 · ordered lists, horizontal rules and fenced code language tags', () => {
+		const blocks = markdown(
+			[
+				'1. First **step**',
+				'2) Second `step`',
+				'',
+				'- bullet',
+				'- - -',
+				'***',
+				'___',
+				'```Mermaid title="flow"',
+				'graph TD; A-->B;',
+				'```',
+				'```<script>alert(1)</script>',
+				'raw',
+				'```'
+			].join('\n')
+		);
+		expect(blocks.map((b) => b.t)).toEqual(['ol', 'ul', 'hr', 'hr', 'hr', 'code', 'code']);
+		expect(blocks[0]).toEqual({
+			t: 'ol',
+			items: [
+				[
+					{ t: 'text', text: 'First ' },
+					{ t: 'bold', children: [{ t: 'text', text: 'step' }] }
+				],
+				[
+					{ t: 'text', text: 'Second ' },
+					{ t: 'code', text: 'step' }
+				]
+			]
+		});
+		expect(blocks[5]).toEqual({ t: 'code', text: 'graph TD; A-->B;', lang: 'mermaid' });
+		expect(blocks[6]).toEqual({ t: 'code', text: 'raw' });
+		// Non-rules and malformed numbered lines stay paragraphs.
+		expect(markdown('--\n---x\n1.nospace\n1234567890. too-long').map((b) => b.t)).toEqual(['p']);
+	});
+
+	it('CHAT-14 · plain() extracts clean text from headings, ordered lists and horizontal rules', () => {
+		expect(plain('### **Release** plan ###\n\n1. Build\n2. Ship\n\n---\n\nDone')).toBe(
+			'Release plan Build Ship Done'
+		);
+		expect(plain('---')).toBe('');
+		expect(plain('***\n___')).toBe('');
+	});
+
+	it('CHAT-14 · HTML/XSS inside headings, ordered lists and code fences stays inert text', () => {
+		const blocks = markdown(
+			'### <script>alert(1)</script>\n1. <img src=x onerror=alert(1)>\n```js" onclick="alert(1)\n<b>x</b>\n```'
+		);
+		expect(blocks[0]).toEqual({
+			t: 'h',
+			level: 3,
+			inline: [{ t: 'text', text: '<script>alert(1)</script>' }]
+		});
+		expect(blocks[1]).toEqual({
+			t: 'ol',
+			items: [[{ t: 'text', text: '<img src=x onerror=alert(1)>' }]]
+		});
+		expect(blocks[2]).toEqual({ t: 'code', text: '<b>x</b>' });
+	});
+
+	it('CHAT-14 · adversarial block prefixes scale linearly without backtracking', () => {
+		const big = 256 * 1024;
+		const inputs = [
+			`${'#'.repeat(big)} title`,
+			`### ${'#'.repeat(big)}`,
+			`${' '.repeat(big)}1. item`,
+			`${'- '.repeat(big / 2)}x`,
+			`\`\`\`${' '.repeat(big)}ts\nx\n\`\`\``
+		];
+		for (const input of inputs) {
+			const start = performance.now();
+			const blocks = markdown(input);
+			expect(performance.now() - start).toBeLessThan(2000);
+			expect(blocks.length).toBeGreaterThan(0);
+		}
+	});
 });
