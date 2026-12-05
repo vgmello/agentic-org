@@ -15,6 +15,7 @@ import { SET, notFound, pagePreferences, pageSearch, pageSettings } from "../pag
 import { pageMember, pageMembersDir, pageOrgChart, pageTeam, pageTeams } from "../pages/teams.js";
 import { boardPlace, fitTextarea, mountBoard, mountWorkToolbar, pageWork, restoreBoardPlace, setWorkPanelExpanded, settleWorkResults, showSidePanel, workPanelOpener } from "../pages/work.js";
 import { adoptBoardReturn, takeBoardReturnPlace } from "./board-return.js";
+import { renderChatDock } from "./chat-dock.js";
 import { isMacPlatform } from "./cmdk.js";
 import { endNavigationKeys } from "./keyboard.js";
 import { mountHomeProjectHint, renderBanner, renderNav } from "./sidebar.js";
@@ -267,11 +268,13 @@ function render(focus = true) {
   if (sameWorkPage || key === S.lastRoute) restoreBoardInPlace(results, snap.workBoardPlace);
   restoreFocusAfterRender({ main, content, r0, r1, key, focus, workPanel, priorPanel: snap.priorPanel, sameWorkPage, toolbarFocus: snap.toolbarFocus, toolbarCaret: snap.toolbarCaret });
   if (focus && key !== S.lastRoute && !workPanel) restoreReturnedBoard(results);
+  if (r0 !== "chat") S.lastNonChatRoute = key || "#/home";
   S.lastRoute = key; S.focusAfter = null;
   mountHomeProjectHint();
   fitTextarea(document.getElementById("work-comment"));
   fitTextarea(document.getElementById("compose"));
   if (r0 === "chat") mountChat();
+  renderChatDock(r);
   applyShortcuts();
   syncTopbarUtils(r);
   syncAssemblySimulationTimer();

@@ -14,6 +14,7 @@ import { reopenFilterMenu, showFilterPanel, toggleFacetValue } from "../pages/wo
 import { addIdeationComment, boardPlace, clearWorkFilterState, changeWorkCriterion, focusRevealedWork, shownWorkIds, closeWorkPanel, createWorkTask, fitTextarea, jumpToBoardLane, normalizeScopedWorkState, openWorkTask, publishDraftTask, refreshScopedWorkResults, refreshWorkResults, scopedWorkQueries, scopedWorkType, scopedWorkView, selectWorkView, setDoneHistory, setWorkPanelExpanded, toggleWorkGroup, workCommentPrefix, workItemHref, workSelection } from "../pages/work.js";
 import { openSmartTaskComposer } from "../pages/task-composer.js";
 import { CMDK, askInCmdk, closeCmdk, closeNarrowSearch, closeSearch, endSearch, goSearch, narrowSearch, openCmdk, renderCmdk, runCmdkItem, setCmdkMode } from "./cmdk.js";
+import { selectChatDockChannel, toggleChatDock } from "./chat-dock.js";
 import { rememberBoardExit, returnToBoard } from "./board-return.js";
 import { closePopoverMenu, isPopoverMenu, openPopoverMenu, tabOutOfPopoverMenu } from "./popover-menu.js";
 import { closeSheet, openAddTeam, openAssign, openConfirmOffboard, openConfirmRemove, openHealth, openShortcutsHelp, setSheetReturn } from "./dialogs.js";
@@ -386,12 +387,15 @@ const CLICK_ACTIONS = {
   "board-lane": (_e, _t, _id, v) => jumpToBoardLane(v),
   "cozy-contrast": (_e, t) => { S.cozyContrast = !S.cozyContrast; try { localStorage.setItem(COZY_CONTRAST_STORE, S.cozyContrast ? "1" : "0"); } catch (e) {} applyCozyContrast(); t.setAttribute("aria-checked", String(S.cozyContrast)); },
   "work-expand-detail": (_e, t) => { const panel = t.closest("dialog"); setWorkPanelExpanded(panel, !panel.hasAttribute("data-expanded")); },
-  "chat-surface": () => {
+  "chat-surface": (_e, t) => {
+    const inDock = Boolean(t?.closest?.("#chat-dock"));
     S.chatSurface = S.chatSurface === "light" ? "auto" : "light";
     saveChatSurface();
     render(false);
-    document.querySelector('[data-act="chat-surface"]')?.focus();
+    document.querySelector(inDock ? '#chat-dock [data-act="chat-surface"]' : '[data-act="chat-surface"]')?.focus();
   },
+  "chat-dock-toggle": () => toggleChatDock(),
+  "chat-dock-ch": (_e, _t, id) => { closeMenus(); selectChatDockChannel(id); },
   "agent-focus-open": (_e, t, id) => { if (id) openAgentFocus(id, t); },
   "agent-needs-step": (_e, _t, id, v) => {
     const items = IN.filter((it) => !it.handled && it.from === id);
@@ -638,6 +642,7 @@ function toggleInlineSearch(inputId) {
 
 const INPUT_BY_ID = {
   compose: (target) => { chatDrafts.set(target.form.dataset.id, target.value); fitTextarea(target); },
+  "dock-compose": (target) => { chatDrafts.set(target.form.dataset.id, target.value); fitTextarea(target); },
   "projects-search": (target) => { S.projectQuery = target.value; render(false); },
   "triage-search": (target) => { S.inboxQuery = target.value; refreshInboxSearch(); },
   "triage-comment": handleDetailCommentInput,
@@ -730,7 +735,7 @@ document.addEventListener("submit", (e) => {
   if (e.target.dataset.form === "thread-send" && sendThreadReply(e.target)) { render(false); document.getElementById("thread-compose")?.focus(); }
 });
 
-const CHAT_COMPOSERS = new Set(["compose", "thread-compose"]);
+const CHAT_COMPOSERS = new Set(["compose", "thread-compose", "dock-compose"]);
 function isChatSendKey(e) {
   if (!CHAT_COMPOSERS.has(e.target.id) || e.key !== "Enter" || e.altKey || e.shiftKey) return false;
   return (e.ctrlKey && S.chatSend !== "command") || (e.metaKey && S.chatSend !== "control");

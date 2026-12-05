@@ -31,6 +31,22 @@ try {
 function saveChatSurface() {
   try { localStorage.setItem(CHAT_SURFACE_STORE, S.chatSurface === "light" ? "light" : "auto"); } catch (e) {}
 }
+const CHAT_DOCK_STORE = "agentic-org.v6.chatDock";
+const CHAT_DOCK_CH_STORE = "agentic-org.v6.chatDockCh";
+S.chatDock = false;
+S.chatDockCh = "c-v1";
+S.lastNonChatRoute = "#/home";
+try { S.chatDock = localStorage.getItem(CHAT_DOCK_STORE) === "1"; } catch (e) {}
+try {
+  const savedDockCh = localStorage.getItem(CHAT_DOCK_CH_STORE);
+  if (savedDockCh) S.chatDockCh = savedDockCh;
+} catch (e) {}
+function saveChatDock() {
+  try {
+    localStorage.setItem(CHAT_DOCK_STORE, S.chatDock ? "1" : "0");
+    if (S.chatDockCh) localStorage.setItem(CHAT_DOCK_CH_STORE, S.chatDockCh);
+  } catch (e) {}
+}
 const THEME_OPTIONS = [
   ["ocean", "Ocean"], ["classic", "Classic"], ["report", "Report"],
   ["report-dark", "Report Night"], ["graphite", "Graphite"], ["cozy", "Cozy Glass"]
@@ -244,6 +260,7 @@ export {
   inTextField,
   overlayOpen,
   qs,
+  saveChatDock,
   saveChatSurface,
   setOrgName,
   showOrgName,

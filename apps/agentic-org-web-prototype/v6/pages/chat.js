@@ -25,7 +25,7 @@ import { ATTACH_CLICKS, attachButton, attachmentsForSend, bindAttachments, clear
 import { refChipsHtml } from "./chat-attach-refs.js";
 import { VIEW_CLICKS, attachmentNameHit, closeViewer, filesButton, filesPanelHtml, messageAttachmentsHtml, viewerOpen } from "./chat-attach-view.js";
 import { render, route } from "../shell/router.js";
-import { CHAT_SEND_SHORTCUTS, S } from "../state.js";
+import { CHAT_SEND_SHORTCUTS, S, saveChatDock } from "../state.js";
 import {
   av, esc, ic, joinSep, kindWord, mlink, moreMenu, plink, plural, presence, remoteConnectionHtml, remoteTipAttr, statusLine, toast,
 } from "../ui.js";
@@ -287,6 +287,12 @@ const chatComposer = (id, title) => composerHtml({
   form: "send", id, field: "compose", label: "Message " + title, draft: chatDrafts.get(id), button: "primary", submit: "Send", attach: `c:${id}`,
   before: composeSource(id), note: availabilityNote(CH[id]),
 });
+const dockComposerHtml = (id, title) => (CH[id]?.kind === "a2a"
+  ? readOnlyFoot(id, CH[id])
+  : composerHtml({
+    form: "send", id, field: "dock-compose", label: "Message " + title, draft: chatDrafts.get(id), button: "primary", submit: "Send", attach: `c:${id}`,
+    before: composeSource(id), note: availabilityNote(CH[id]),
+  }));
 const threadDraft = (rootId) => threadDrafts.get(rootId) || { text: "", also: false };
 const saveThreadDraft = (rootId, patch) => threadDrafts.set(rootId, { ...threadDraft(rootId), ...patch });
 /* Cross-posting exists only where a thread hangs off a channel; in a DM it would duplicate the same reader's stream.
@@ -754,6 +760,8 @@ function pageChatView(kind) {
 function pageChat(id) {
   if (isChatView(id)) return pageChatView(id);
   id = resolveChatId(id);
+  S.chatDockCh = id;
+  saveChatDock();
   const ch = CH[id];
   reopenDm(id);
   startVisit(id);
@@ -1011,17 +1019,24 @@ function stayInConversation(fromRow) {
   syncOverlayHistory();
 }
 function onChatClick(e) {
-  if (e.target.id === "compose" || e.target.id === "thread-compose") recheckAssist();
+  if (e.target.id === "compose" || e.target.id === "thread-compose" || e.target.id === "dock-compose") recheckAssist();
   const listed = onListClick(e, e.currentTarget);
   if (listed === "handled") return;
   if (listed === "same-conversation") { stayInConversation(Boolean(e.target.closest("#chat-nav a"))); return; }
-  const t = e.target.closest("[data-act]"), fn = t && CLICKS[t.dataset.act];
+  const t = e.target.closest("[data-act]");
+  if (t && e.currentTarget.classList.contains("is-dock") && t.dataset.act === "thread") {
+    local.openThread = { ch: e.currentTarget.dataset.ch, id: t.dataset.id };
+    location.hash = `#/chat/${e.currentTarget.dataset.ch}`;
+    return;
+  }
+  const fn = t && CLICKS[t.dataset.act];
   if (fn) fn(t.dataset.id, t, e.currentTarget.dataset.ch);
 }
 function onChatInput(e) {
   const t = e.target;
-  if (t.id === "compose" || t.id === "thread-compose") updateAssist(t, t.form.dataset.ch || t.form.dataset.id, t.id === "compose");
-  if (t.id === "compose") syncSubmitLabel(t);
+  const isMainCompose = t.id === "compose" || t.id === "dock-compose";
+  if (isMainCompose || t.id === "thread-compose") updateAssist(t, t.form.dataset.ch || t.form.dataset.id, isMainCompose);
+  if (isMainCompose) syncSubmitLabel(t);
   if (t.id === "thread-compose") { saveThreadDraft(t.form.dataset.id, { text: t.value }); fitTextarea(t); }
   else if (t.name === "also" && t.form?.dataset.form === "thread-send") saveThreadDraft(t.form.dataset.id, { also: t.checked });
   else if (t.id.startsWith("ar-")) saveAskDraft(t);
@@ -1032,7 +1047,7 @@ function onChatKeydown(e) {
   const t = e.target;
   if (onAssistKeydown(e)) return;
   if (t.id === "chat-search-input" && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); toggleSearch(local.search.id); return; }
-  if ((t.id === "compose" || t.id === "thread-compose") && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); t.blur(); return; }
+  if ((t.id === "compose" || t.id === "thread-compose" || t.id === "dock-compose") && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); t.blur(); return; }
   if (e.key === "Escape" && t.closest(".chat-assign-ask")) { e.preventDefault(); e.stopPropagation(); cancelAssign(t.closest("form")); return; }
   if (e.key === "Escape" && t.closest(".chat-members-panel")) { e.preventDefault(); e.stopPropagation(); toggleMembers(); return; }
   if (e.key === "Escape" && t.closest(".chat-files-panel")) { e.preventDefault(); e.stopPropagation(); toggleFiles(); return; }
@@ -1194,9 +1209,23 @@ function syncPanelMode() {
 }
 window.matchMedia?.(OVERLAY_THREAD).addEventListener?.("change", syncPanelMode);
 
+function bindChatDock(root) {
+  if (!root) return;
+  root.addEventListener("click", onChatClick);
+  root.addEventListener("input", onChatInput);
+  root.addEventListener("keydown", onChatKeydown);
+  root.addEventListener("focusout", (e) => { if (e.target.id === "dock-compose") closeAssist(); });
+  root.addEventListener("chat-command", (e) => runCommand(e.detail.name, root.dataset.ch, e.target, e.detail.text));
+  bindAttachments(root);
+  fitTextarea(root.querySelector("#dock-compose"));
+}
+
 export {
+  bindChatDock,
   chatDocTitle,
   chatDrafts,
+  chatSurfaceButton,
+  dockComposerHtml,
   findConversation,
   msgHtml,
   openDirectMessage,
