@@ -382,8 +382,12 @@ mod tests {
         assert!(agy.host_profile().needs_explicit_sandbox_ro_dirs);
         assert!(!agy.host_profile().config_credential_files.is_empty());
         assert_eq!(agy.endpoint_env_var(), Some("GOOGLE_GEMINI_BASE_URL"));
-        assert_eq!(agy.auth_env_var(true, "tok"), Some("AGY_AUTH_TOKEN"));
+        assert_eq!(agy.auth_env_var(true, "tok"), None);
         assert_eq!(agy.auth_env_var(false, "AIza"), Some("GEMINI_API_KEY"));
+        assert_eq!(
+            agy.host_profile().vault_config_credential_rel,
+            Some("antigravity-cli/antigravity-oauth-token")
+        );
         assert_eq!(agy.transcript_parser().unwrap().format_id(), "agy");
 
         let gemini = reg.resolve("gemini").unwrap();

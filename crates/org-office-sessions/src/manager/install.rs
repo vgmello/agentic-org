@@ -148,6 +148,8 @@ impl SessionManager {
             turn_override,
             attachments_root,
             binding_file,
+            materialized_credential_file,
+            vault_redaction_secrets,
             objective,
             attachment_ids,
             spawned,
@@ -195,6 +197,8 @@ impl SessionManager {
             stop_plan: lifecycle.stop,
             cleanup_paths: lifecycle.cleanup_after_exit,
             binding_file,
+            materialized_credential_file,
+            vault_redaction_secrets,
             hooks,
             // The epoch at slot reservation: a stop accepted or refused since then abandons any
             // failover of this run (`TASK-190`).

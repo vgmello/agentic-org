@@ -707,3 +707,184 @@ fn refresh_lock_map_gc_enforces_max_entries_bound_and_keeps_active_locks() {
     drop(map);
     drop(held);
 }
+
+#[test]
+fn agy_subscription_cli_resolves_file_backed_vault_credential_without_env_var_and_materializes_owner_only(
+) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = CredentialVault::new(
+        dir.path().to_path_buf(),
+        "org-1",
+        "office-1",
+        Some([0x77u8; 32]),
+    );
+    let agy = org_agent_runtime_acp::AgyRuntime::new();
+    let coord = VaultRefreshCoordinator::noop();
+    let now = 1_700_000_000_000u64;
+
+    // 1. No vault credential enrolled: Agy falls back cleanly to empty auth (host-auth eligible).
+    let none_auth = super::resolve_connection_vault_auth(
+        &vault,
+        &coord,
+        &agy,
+        "conn-agy-empty",
+        "google",
+        ProviderAuthMode::SubscriptionCli,
+        now,
+    )
+    .ok()
+    .expect("missing vault cred on Agy returns empty");
+    assert!(none_auth.auth_env.is_empty());
+    assert!(none_auth.config_credential_file.is_none());
+
+    // 2. Enrolled vault credential: zero env vars (no AGY_AUTH_TOKEN!), returns file-backed secret.
+    let token_json = br#"{"access_token":"ya29.agy-secret-access","refresh_token":"1//agy-secret-refresh","id_token":"eyJ.agy-secret-id"}"#;
+    vault
+        .store_wrapped("conn-agy", "google", token_json, None, None)
+        .unwrap();
+    let resolved = super::resolve_connection_vault_auth(
+        &vault,
+        &coord,
+        &agy,
+        "conn-agy",
+        "google",
+        ProviderAuthMode::SubscriptionCli,
+        now,
+    )
+    .ok()
+    .expect("vault cred resolves for Agy");
+    assert!(
+        resolved.auth_env.is_empty(),
+        "Agy subscription_cli must never emit AGY_AUTH_TOKEN or any env var"
+    );
+    let (cred_rel, secret) = resolved
+        .config_credential_file
+        .expect("file-backed credential returned");
+    assert_eq!(cred_rel, "antigravity-cli/antigravity-oauth-token");
+    assert_eq!(secret.as_slice(), token_json);
+    assert!(resolved.oauth_token_fp.is_some());
+
+    // 3. Redaction collects raw payload plus nested JSON secret fields.
+    let mut redaction = Vec::new();
+    collect_vault_redaction_secrets(&secret, &mut redaction);
+    for needle in [
+        "ya29.agy-secret-access",
+        "1//agy-secret-refresh",
+        "eyJ.agy-secret-id",
+    ] {
+        assert!(
+            redaction.iter().any(|s| s.as_str() == needle),
+            "missing redaction needle `{needle}`"
+        );
+    }
+
+    // 4. Materializes into agent runtime dir with 0700 dirs and 0600 file, and cleans up on Drop.
+    let runtime_dir = dir.path().join("agent-runtime");
+    std::fs::create_dir_all(&runtime_dir).unwrap();
+    std::fs::set_permissions(&runtime_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let materialized =
+        super::materialize_vault_config_credential(&runtime_dir, "gemini", cred_rel, &secret)
+            .unwrap();
+    let file_path = materialized.credential_file().to_path_buf();
+    let cfg_dir = materialized.config_dir().to_path_buf();
+    assert_eq!(
+        std::fs::metadata(&cfg_dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(file_path.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(&file_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(std::fs::read(&file_path).unwrap(), token_json);
+    drop(materialized);
+    assert!(
+        !file_path.exists(),
+        "RAII drop must unlink materialized credential file"
+    );
+
+    // 5. Disarm preserves the file until explicit remove_vault_config_credential.
+    let kept =
+        super::materialize_vault_config_credential(&runtime_dir, "gemini", cred_rel, &secret)
+            .unwrap();
+    let kept_path = kept.disarm();
+    assert!(kept_path.exists());
+    super::remove_vault_config_credential(&runtime_dir, "gemini", cred_rel).unwrap();
+    assert!(!kept_path.exists());
+
+    // 6. Fail-closed adversarial cases: symlinks, traversal, empty/oversized secrets, corrupt vault.
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Symlink at leaf file.
+    std::os::unix::fs::symlink(outside.join("target"), &kept_path).unwrap();
+    assert!(
+        super::materialize_vault_config_credential(&runtime_dir, "gemini", cred_rel, &secret)
+            .is_err(),
+        "leaf symlink must fail closed"
+    );
+    std::fs::remove_file(&kept_path).unwrap();
+
+    // Symlink at intermediate dir (`gemini`).
+    let rt_symlink = dir.path().join("rt-symlink");
+    std::fs::create_dir_all(&rt_symlink).unwrap();
+    std::fs::set_permissions(&rt_symlink, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink(&outside, rt_symlink.join("gemini")).unwrap();
+    assert!(
+        super::materialize_vault_config_credential(&rt_symlink, "gemini", cred_rel, &secret)
+            .is_err(),
+        "intermediate dir symlink must fail closed"
+    );
+
+    // Traversal, empty, and oversized secrets.
+    assert!(super::materialize_vault_config_credential(
+        &runtime_dir,
+        "../escape",
+        cred_rel,
+        &secret
+    )
+    .is_err());
+    assert!(super::materialize_vault_config_credential(
+        &runtime_dir,
+        "gemini",
+        "../escape",
+        &secret
+    )
+    .is_err());
+    assert!(
+        super::materialize_vault_config_credential(&runtime_dir, "gemini", cred_rel, b"").is_err()
+    );
+    let too_big = vec![b'x'; super::MAX_VAULT_CONFIG_CRED_BYTES + 1];
+    assert!(
+        super::materialize_vault_config_credential(&runtime_dir, "gemini", cred_rel, &too_big)
+            .is_err()
+    );
+
+    // Corrupted vault record fails closed.
+    let corrupt_path = vault.credential_path("conn-agy").unwrap();
+    std::fs::write(&corrupt_path, b"not-valid-json").unwrap();
+    assert!(matches!(
+        super::resolve_connection_vault_auth(
+            &vault,
+            &coord,
+            &agy,
+            "conn-agy",
+            "google",
+            ProviderAuthMode::SubscriptionCli,
+            now,
+        ),
+        Err(super::ConnectionAuthError::VaultAuth(
+            VaultAuthError::MalformedCredential(_)
+        ))
+    ));
+}

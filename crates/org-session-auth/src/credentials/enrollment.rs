@@ -10,35 +10,12 @@ use std::time::Duration;
 use org_proto::sessions::{EnrollmentSessionView, EnrollmentState};
 use zeroize::Zeroizing;
 
+use super::agy_pty::{AgyBinarySource, AgyPtyRunner};
 use super::vault::ensure_owner_dirs;
 use super::{
     format_rfc3339_ms, is_safe_id, now_ms, random_hex, validate_pasted_code, CredentialVault,
-    EnrollmentVaultError, DEFAULT_ENROLLMENT_TIMEOUT,
+    EnrollmentOutcome, EnrollmentPrompt, EnrollmentVaultError, DEFAULT_ENROLLMENT_TIMEOUT,
 };
-
-/// Initial prompt returned by an [`EnrollmentDriver`] when a login starts.
-#[derive(Debug, Clone)]
-pub struct EnrollmentPrompt {
-    pub state: EnrollmentState,
-    pub auth_url: Option<String>,
-    pub device_code: Option<String>,
-    pub message: Option<String>,
-}
-
-/// Completion outcome returned by an [`EnrollmentDriver`] after submitting a code or polling.
-#[derive(Clone)]
-pub enum EnrollmentOutcome {
-    Pending {
-        state: EnrollmentState,
-        message: Option<String>,
-    },
-    Completed {
-        secret: Zeroizing<Vec<u8>>,
-        expires_at: Option<String>,
-        account_hint: Option<String>,
-    },
-    Failed(String),
-}
 
 /// Pluggable backend for CLI sign-in flows (`claude setup-token`, `codex login --device-auth`).
 pub trait EnrollmentDriver: Send + Sync {
@@ -60,19 +37,67 @@ pub trait EnrollmentDriver: Send + Sync {
         provider: &str,
         temp_dir: &Path,
     ) -> Result<EnrollmentOutcome, EnrollmentVaultError>;
+
+    /// Stops and reaps any active external login process for `temp_dir` (cancellation or expiry).
+    fn cancel(&self, _provider: &str, _temp_dir: &Path) {}
 }
 
-/// Default CLI enrollment driver (`ADR-0032`): prepares an isolated `0700` temp directory and
-/// validates pasted setup tokens / authorization codes. Interactive PTY execution of external
-/// vendor CLIs (`claude setup-token`, `codex login --device-auth`) plugs into [`EnrollmentDriver`].
+/// Returns `true` when `provider` selects Google Antigravity (`agy`), which authenticates via
+/// interactive PTY `agy acp --login`.
+pub(super) fn is_agy_provider(provider: &str) -> bool {
+    let trimmed = provider.trim();
+    if trimmed.eq_ignore_ascii_case("gemini") || trimmed.eq_ignore_ascii_case("gemini-cli") {
+        return false;
+    }
+    org_office::accounting::canonical_provider_namespace(trimmed) == "google"
+}
+
+/// Default CLI enrollment driver (`ADR-0032`): prepares an isolated `0700` temp directory,
+/// drives `agy acp --login` behind a PTY for Antigravity, and validates pasted setup tokens /
+/// authorization codes for other providers.
 #[derive(Debug, Default)]
-pub struct CliEnrollmentDriver;
+pub struct CliEnrollmentDriver {
+    agy: AgyPtyRunner,
+}
+
+impl CliEnrollmentDriver {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates a driver that resolves runtime executables (such as `agy`) through `runtimes`,
+    /// honoring any explicit binary overrides registered there.
+    pub fn with_runtimes(runtimes: crate::runtime_registry::RuntimeRegistry) -> Self {
+        Self {
+            agy: AgyPtyRunner::new(AgyBinarySource::Registry(runtimes)),
+        }
+    }
+
+    /// Creates a driver pinned to an explicit `agy` executable path.
+    pub fn with_agy_binary(agy_binary: PathBuf) -> Self {
+        Self {
+            agy: AgyPtyRunner::new(AgyBinarySource::Explicit(agy_binary)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_agy_binary_and_timeouts(
+        agy_binary: PathBuf,
+        start_timeout: Duration,
+        submit_timeout: Duration,
+    ) -> Self {
+        Self {
+            agy: AgyPtyRunner::new(AgyBinarySource::Explicit(agy_binary))
+                .with_timeouts(start_timeout, submit_timeout),
+        }
+    }
+}
 
 impl EnrollmentDriver for CliEnrollmentDriver {
     fn start(
         &self,
         provider: &str,
-        _temp_dir: &Path,
+        temp_dir: &Path,
     ) -> Result<EnrollmentPrompt, EnrollmentVaultError> {
         let trimmed = provider.trim();
         let normalized = org_office::accounting::canonical_provider_namespace(trimmed);
@@ -100,24 +125,17 @@ impl EnrollmentDriver for CliEnrollmentDriver {
                 ),
             }),
             "google" | "gemini-cli" => {
-                let is_gemini_cli = trimmed.eq_ignore_ascii_case("gemini")
-                    || trimmed.eq_ignore_ascii_case("gemini-cli");
-                let (auth_url, message) = if is_gemini_cli {
-                    (
-                        "https://aistudio.google.com/app/apikey",
-                        "Authenticate with Gemini CLI in your browser and paste the returned authorization code or API key.",
-                    )
-                } else {
-                    (
-                        "https://antigravity.google/auth",
-                        "Authenticate with Antigravity (agy) in your browser and paste the returned authorization code or API key.",
-                    )
-                };
+                if is_agy_provider(trimmed) {
+                    return self.agy.start(temp_dir);
+                }
                 Ok(EnrollmentPrompt {
                     state: EnrollmentState::AwaitingCode,
-                    auth_url: Some(auth_url.to_owned()),
+                    auth_url: Some("https://aistudio.google.com/app/apikey".to_owned()),
                     device_code: None,
-                    message: Some(message.to_owned()),
+                    message: Some(
+                        "Authenticate with Gemini CLI in your browser and paste the returned authorization code or API key."
+                            .to_owned(),
+                    ),
                 })
             }
             "kimi" | "kimi-cli" | "kimi-code" | "moonshot" => Ok(EnrollmentPrompt {
@@ -147,10 +165,13 @@ impl EnrollmentDriver for CliEnrollmentDriver {
     fn submit_code(
         &self,
         provider: &str,
-        _temp_dir: &Path,
+        temp_dir: &Path,
         code: &str,
     ) -> Result<EnrollmentOutcome, EnrollmentVaultError> {
         let validated = validate_pasted_code(code)?;
+        if is_agy_provider(provider) {
+            return self.agy.submit_code(temp_dir, validated);
+        }
         Ok(EnrollmentOutcome::Completed {
             secret: Zeroizing::new(validated.as_bytes().to_vec()),
             expires_at: None,
@@ -160,13 +181,22 @@ impl EnrollmentDriver for CliEnrollmentDriver {
 
     fn poll(
         &self,
-        _provider: &str,
-        _temp_dir: &Path,
+        provider: &str,
+        temp_dir: &Path,
     ) -> Result<EnrollmentOutcome, EnrollmentVaultError> {
+        if is_agy_provider(provider) {
+            return self.agy.poll(temp_dir);
+        }
         Ok(EnrollmentOutcome::Pending {
             state: EnrollmentState::AwaitingCode,
             message: Some("Waiting for pasted authorization code.".to_owned()),
         })
+    }
+
+    fn cancel(&self, provider: &str, temp_dir: &Path) {
+        if is_agy_provider(provider) {
+            self.agy.cancel(temp_dir);
+        }
     }
 }
 
@@ -206,10 +236,6 @@ impl ActiveEnrollment {
                 | EnrollmentState::Expired
                 | EnrollmentState::Failed
         )
-    }
-
-    fn wipe_temp_dir(&self) {
-        let _ = fs::remove_dir_all(&self.temp_dir);
     }
 }
 
@@ -271,19 +297,25 @@ impl EnrollmentManager {
         let temp_dir = self.temp_root.join(&login_id);
         let now = now_ms();
         let expires_at_ms = now.saturating_add(self.timeout.as_millis() as u64);
-        {
+        let expired_before = {
             let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-            Self::expire_stale_locked(&mut sessions, now);
+            let expired = Self::expire_stale_locked(&mut sessions, now);
             if sessions
                 .values()
                 .any(|s| s.connection_id == connection_id && !s.is_terminal())
             {
+                drop(sessions);
+                self.cleanup_cancelled(expired);
                 return Err(EnrollmentVaultError::Conflict(
                     "an enrollment session is already active for this provider connection"
                         .to_owned(),
                 ));
             }
-            ensure_owner_dirs(&temp_dir)?;
+            if let Err(err) = ensure_owner_dirs(&temp_dir) {
+                drop(sessions);
+                self.cleanup_cancelled(expired);
+                return Err(err);
+            }
             sessions.insert(
                 login_id.clone(),
                 ActiveEnrollment {
@@ -300,37 +332,45 @@ impl EnrollmentManager {
                     expires_at_rfc3339: format_rfc3339_ms(expires_at_ms),
                 },
             );
-        }
+            expired
+        };
+        self.cleanup_cancelled(expired_before);
 
         // Run driver outside the mutex.
         let started = self.driver.start(provider, &temp_dir);
-        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        Self::expire_stale_locked(&mut sessions, now_ms());
-        let Some(entry) = sessions.get_mut(&login_id) else {
-            let _ = fs::remove_dir_all(&temp_dir);
-            return Err(EnrollmentVaultError::NotFound(
-                "enrollment session not found".into(),
-            ));
+        let (result, to_cleanup) = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let mut cleanup = Self::expire_stale_locked(&mut sessions, now_ms());
+            let Some(entry) = sessions.get_mut(&login_id) else {
+                cleanup.push((provider.to_owned(), temp_dir.clone()));
+                drop(sessions);
+                self.cleanup_cancelled(cleanup);
+                return Err(EnrollmentVaultError::NotFound(
+                    "enrollment session not found".into(),
+                ));
+            };
+            if entry.is_terminal() {
+                cleanup.push((entry.provider.clone(), entry.temp_dir.clone()));
+                (Ok(entry.view()), cleanup)
+            } else {
+                match started {
+                    Ok(prompt) => {
+                        entry.state = prompt.state;
+                        entry.auth_url = prompt.auth_url;
+                        entry.device_code = prompt.device_code;
+                        entry.message = prompt.message;
+                        (Ok(entry.view()), cleanup)
+                    }
+                    Err(err) => {
+                        cleanup.push((entry.provider.clone(), entry.temp_dir.clone()));
+                        sessions.remove(&login_id);
+                        (Err(err), cleanup)
+                    }
+                }
+            }
         };
-        if entry.is_terminal() {
-            entry.wipe_temp_dir();
-            let _ = fs::remove_dir_all(&temp_dir);
-            return Ok(entry.view());
-        }
-        match started {
-            Ok(prompt) => {
-                entry.state = prompt.state;
-                entry.auth_url = prompt.auth_url;
-                entry.device_code = prompt.device_code;
-                entry.message = prompt.message;
-                Ok(entry.view())
-            }
-            Err(err) => {
-                entry.wipe_temp_dir();
-                sessions.remove(&login_id);
-                Err(err)
-            }
-        }
+        self.cleanup_cancelled(to_cleanup);
+        result
     }
 
     /// Polls enrollment status for `(owner_member_id, connection_id, login_id)`.
@@ -340,15 +380,22 @@ impl EnrollmentManager {
         connection_id: &str,
         login_id: &str,
     ) -> Result<EnrollmentSessionView, EnrollmentVaultError> {
-        let (provider, temp_dir) = {
+        let (target, expired) = {
             let now = now_ms();
             let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-            Self::expire_stale_locked(&mut sessions, now);
-            let entry = find_owned_mut(&mut sessions, owner_member_id, connection_id, login_id)?;
-            if entry.is_terminal() {
-                return Ok(entry.view());
-            }
-            (entry.provider.clone(), entry.temp_dir.clone())
+            let expired = Self::expire_stale_locked(&mut sessions, now);
+            let target =
+                match find_owned_mut(&mut sessions, owner_member_id, connection_id, login_id) {
+                    Ok(entry) if entry.is_terminal() => Ok(Ok(entry.view())),
+                    Ok(entry) => Ok(Err((entry.provider.clone(), entry.temp_dir.clone()))),
+                    Err(err) => Err(err),
+                };
+            (target, expired)
+        };
+        self.cleanup_cancelled(expired);
+        let (provider, temp_dir) = match target? {
+            Ok(view) => return Ok(view),
+            Err(pair) => pair,
         };
         let polled = self.driver.poll(&provider, &temp_dir);
         self.apply_outcome(owner_member_id, connection_id, login_id, polled, false)
@@ -363,49 +410,70 @@ impl EnrollmentManager {
         code: &str,
     ) -> Result<EnrollmentSessionView, EnrollmentVaultError> {
         let validated = validate_pasted_code(code)?;
-        let (provider, temp_dir) = {
+        let (target, expired) = {
             let now = now_ms();
             let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-            Self::expire_stale_locked(&mut sessions, now);
-            let entry = find_owned_mut(&mut sessions, owner_member_id, connection_id, login_id)?;
-            if entry.state == EnrollmentState::Expired {
-                return Err(EnrollmentVaultError::Expired(
-                    "enrollment session has expired".to_owned(),
-                ));
-            }
-            if entry.is_terminal() {
-                return Err(EnrollmentVaultError::Conflict(
-                    "enrollment session is already finished".to_owned(),
-                ));
-            }
-            (entry.provider.clone(), entry.temp_dir.clone())
+            let expired = Self::expire_stale_locked(&mut sessions, now);
+            let target = find_owned_mut(&mut sessions, owner_member_id, connection_id, login_id)
+                .and_then(|entry| {
+                    if entry.state == EnrollmentState::Expired {
+                        return Err(EnrollmentVaultError::Expired(
+                            "enrollment session has expired".to_owned(),
+                        ));
+                    }
+                    if entry.is_terminal() {
+                        return Err(EnrollmentVaultError::Conflict(
+                            "enrollment session is already finished".to_owned(),
+                        ));
+                    }
+                    Ok((entry.provider.clone(), entry.temp_dir.clone()))
+                });
+            (target, expired)
         };
+        self.cleanup_cancelled(expired);
+        let (provider, temp_dir) = target?;
         let outcome = self.driver.submit_code(&provider, &temp_dir, validated);
         self.apply_outcome(owner_member_id, connection_id, login_id, outcome, true)
     }
 
-    /// Cancels an enrollment and immediately wipes its `0700` temp dir (`ENROLL-4`).
+    /// Cancels an enrollment, terminates any active login subprocess, and immediately wipes its
+    /// `0700` temp dir (`ENROLL-4`).
     pub fn cancel(
         &self,
         owner_member_id: &str,
         connection_id: &str,
         login_id: &str,
     ) -> Result<EnrollmentSessionView, EnrollmentVaultError> {
-        let now = now_ms();
-        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        Self::expire_stale_locked(&mut sessions, now);
-        let entry = find_owned_mut(&mut sessions, owner_member_id, connection_id, login_id)?;
-        entry.wipe_temp_dir();
-        if !entry.is_terminal() {
-            entry.state = EnrollmentState::Cancelled;
-            entry.message = Some("Enrollment cancelled.".to_owned());
-        }
-        Ok(entry.view())
+        let (result, to_cleanup) = {
+            let now = now_ms();
+            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let mut cleanup = Self::expire_stale_locked(&mut sessions, now);
+            let res = find_owned_mut(&mut sessions, owner_member_id, connection_id, login_id).map(
+                |entry| {
+                    cleanup.push((entry.provider.clone(), entry.temp_dir.clone()));
+                    if !entry.is_terminal() {
+                        entry.state = EnrollmentState::Cancelled;
+                        entry.message = Some("Enrollment cancelled.".to_owned());
+                    }
+                    entry.view()
+                },
+            );
+            (res, cleanup)
+        };
+        self.cleanup_cancelled(to_cleanup);
+        result
     }
 
     /// Returns the temp directory path for a login_id (for testing cleanup verification).
     pub fn temp_dir_for(&self, login_id: &str) -> PathBuf {
         self.temp_root.join(login_id)
+    }
+
+    fn cleanup_cancelled(&self, entries: Vec<(String, PathBuf)>) {
+        for (provider, temp_dir) in entries {
+            self.driver.cancel(&provider, &temp_dir);
+            let _ = fs::remove_dir_all(&temp_dir);
+        }
     }
 
     fn apply_outcome(
@@ -416,81 +484,103 @@ impl EnrollmentManager {
         outcome: Result<EnrollmentOutcome, EnrollmentVaultError>,
         reject_if_terminal: bool,
     ) -> Result<EnrollmentSessionView, EnrollmentVaultError> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        Self::expire_stale_locked(&mut sessions, now_ms());
-        let entry = find_owned_mut(&mut sessions, owner_member_id, connection_id, login_id)?;
-        if entry.is_terminal() {
-            entry.wipe_temp_dir();
-            if reject_if_terminal {
-                return if entry.state == EnrollmentState::Expired {
-                    Err(EnrollmentVaultError::Expired(
-                        "enrollment session has expired".to_owned(),
-                    ))
-                } else {
-                    Err(EnrollmentVaultError::Conflict(
-                        "enrollment session is already finished".to_owned(),
-                    ))
+        let (result, to_cleanup) = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let mut cleanup = Self::expire_stale_locked(&mut sessions, now_ms());
+            let entry =
+                match find_owned_mut(&mut sessions, owner_member_id, connection_id, login_id) {
+                    Ok(e) => e,
+                    Err(err) => {
+                        drop(sessions);
+                        self.cleanup_cancelled(cleanup);
+                        return Err(err);
+                    }
                 };
-            }
-            return Ok(entry.view());
-        }
-        match outcome {
-            Ok(EnrollmentOutcome::Completed {
-                secret,
-                expires_at,
-                account_hint,
-            }) => {
-                let stored = self.vault.store_wrapped(
-                    &entry.connection_id,
-                    &entry.provider,
-                    &secret,
-                    expires_at,
-                    account_hint,
-                );
-                entry.wipe_temp_dir();
-                match stored {
-                    Ok(_) => {
-                        entry.state = EnrollmentState::Completed;
-                        entry.message = Some("Credential enrolled and wrapped.".to_owned());
+            if entry.is_terminal() {
+                cleanup.push((entry.provider.clone(), entry.temp_dir.clone()));
+                let res = if reject_if_terminal {
+                    if entry.state == EnrollmentState::Expired {
+                        Err(EnrollmentVaultError::Expired(
+                            "enrollment session has expired".to_owned(),
+                        ))
+                    } else {
+                        Err(EnrollmentVaultError::Conflict(
+                            "enrollment session is already finished".to_owned(),
+                        ))
+                    }
+                } else {
+                    Ok(entry.view())
+                };
+                (res, cleanup)
+            } else {
+                let res = match outcome {
+                    Ok(EnrollmentOutcome::Completed {
+                        secret,
+                        expires_at,
+                        account_hint,
+                    }) => {
+                        let stored = self.vault.store_wrapped(
+                            &entry.connection_id,
+                            &entry.provider,
+                            &secret,
+                            expires_at,
+                            account_hint,
+                        );
+                        cleanup.push((entry.provider.clone(), entry.temp_dir.clone()));
+                        match stored {
+                            Ok(_) => {
+                                entry.state = EnrollmentState::Completed;
+                                entry.message = Some("Credential enrolled and wrapped.".to_owned());
+                                Ok(entry.view())
+                            }
+                            Err(err) => {
+                                entry.state = EnrollmentState::Failed;
+                                entry.message =
+                                    Some("Failed to store wrapped credential.".to_owned());
+                                Err(err)
+                            }
+                        }
+                    }
+                    Ok(EnrollmentOutcome::Pending { state, message }) => {
+                        entry.state = state;
+                        if message.is_some() {
+                            entry.message = message;
+                        }
+                        Ok(entry.view())
+                    }
+                    Ok(EnrollmentOutcome::Failed(msg)) => {
+                        cleanup.push((entry.provider.clone(), entry.temp_dir.clone()));
+                        entry.state = EnrollmentState::Failed;
+                        entry.message = Some(msg);
                         Ok(entry.view())
                     }
                     Err(err) => {
+                        cleanup.push((entry.provider.clone(), entry.temp_dir.clone()));
                         entry.state = EnrollmentState::Failed;
-                        entry.message = Some("Failed to store wrapped credential.".to_owned());
+                        entry.message = Some(err.to_string());
                         Err(err)
                     }
-                }
+                };
+                (res, cleanup)
             }
-            Ok(EnrollmentOutcome::Pending { state, message }) => {
-                entry.state = state;
-                if message.is_some() {
-                    entry.message = message;
-                }
-                Ok(entry.view())
-            }
-            Ok(EnrollmentOutcome::Failed(msg)) => {
-                entry.wipe_temp_dir();
-                entry.state = EnrollmentState::Failed;
-                entry.message = Some(msg);
-                Ok(entry.view())
-            }
-            Err(err) => {
-                entry.wipe_temp_dir();
-                entry.state = EnrollmentState::Failed;
-                entry.message = Some(err.to_string());
-                Err(err)
-            }
-        }
+        };
+        self.cleanup_cancelled(to_cleanup);
+        result
     }
 
-    fn expire_stale_locked(sessions: &mut HashMap<String, ActiveEnrollment>, now: u64) {
+    fn expire_stale_locked(
+        sessions: &mut HashMap<String, ActiveEnrollment>,
+        now: u64,
+    ) -> Vec<(String, PathBuf)> {
+        let mut expired = Vec::new();
         for entry in sessions.values_mut() {
             if !entry.is_terminal() && now >= entry.expires_at_ms {
-                entry.wipe_temp_dir();
+                expired.push((entry.provider.clone(), entry.temp_dir.clone()));
                 entry.state = EnrollmentState::Expired;
                 entry.message = Some("Enrollment session expired.".to_owned());
             }
         }
+        expired
     }
 }
 
@@ -518,12 +608,24 @@ mod tests {
 
     #[test]
     fn cli_enrollment_driver_matches_gemini_aliases_untrimmed_inputs_and_all_acp_vendors() {
-        let driver = CliEnrollmentDriver;
-        let tmp = Path::new("/tmp/enroll-test");
+        let dir = tempfile::tempdir().unwrap();
+        let fake_agy = dir.path().join("fake-agy");
+        std::fs::write(
+            &fake_agy,
+            "#!/bin/sh\necho 'Open this link:'\necho '  https://accounts.google.com/o/oauth2/auth?client_id=test&state=xyz'\necho 'Then paste:'\nread -r code\nmkdir -p \"$5/antigravity-cli\"\nprintf '%s' '{\"access_token\":\"ya29.fake\"}' > \"$5/antigravity-cli/antigravity-oauth-token\"\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&fake_agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let driver = CliEnrollmentDriver::with_agy_binary(fake_agy);
+        let tmp = dir.path().join("enroll-test");
+        std::fs::create_dir_all(&tmp).unwrap();
 
         for gemini in ["gemini", "gemini-cli", " gemini ", " GEMINI-CLI "] {
             let prompt = driver
-                .start(gemini, tmp)
+                .start(gemini, &tmp)
                 .unwrap_or_else(|e| panic!("provider `{gemini}` failed: {e}"));
             assert_eq!(prompt.state, EnrollmentState::AwaitingCode);
             assert_eq!(
@@ -534,17 +636,20 @@ mod tests {
         }
 
         for agy in ["agy", " agy ", "google", "antigravity"] {
-            let prompt = driver.start(agy, tmp).unwrap();
+            let agy_tmp = dir.path().join(format!("enroll-{}", agy.trim()));
+            std::fs::create_dir_all(&agy_tmp).unwrap();
+            let prompt = driver.start(agy, &agy_tmp).unwrap();
             assert_eq!(prompt.state, EnrollmentState::AwaitingCode);
             assert_eq!(
                 prompt.auth_url.as_deref(),
-                Some("https://antigravity.google/auth"),
-                "provider `{agy}` must route to Antigravity auth URL"
+                Some("https://accounts.google.com/o/oauth2/auth?client_id=test&state=xyz"),
+                "provider `{agy}` must route to live PTY Google OAuth URL (never 404 antigravity.google/auth)"
             );
+            driver.cancel(agy, &agy_tmp);
         }
 
         for kimi in ["kimi", " kimi ", "kimi-cli", "kimi-code", "moonshot"] {
-            let prompt = driver.start(kimi, tmp).unwrap();
+            let prompt = driver.start(kimi, &tmp).unwrap();
             assert_eq!(prompt.state, EnrollmentState::AwaitingCode);
             assert_eq!(
                 prompt.auth_url.as_deref(),
@@ -554,14 +659,14 @@ mod tests {
         }
 
         for pi in ["pi", " pi ", "pi-acp", "pi-coding-agent"] {
-            let prompt = driver.start(pi, tmp).unwrap();
+            let prompt = driver.start(pi, &tmp).unwrap();
             assert_eq!(prompt.state, EnrollmentState::AwaitingCode);
             assert!(prompt.auth_url.is_none());
             assert!(prompt.message.as_deref().unwrap_or("").contains("Pi ACP"));
         }
 
         assert!(matches!(
-            driver.start("unknown-provider", tmp),
+            driver.start("unknown-provider", &tmp),
             Err(EnrollmentVaultError::InvalidInput(_))
         ));
     }

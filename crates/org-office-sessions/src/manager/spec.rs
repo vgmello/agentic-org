@@ -75,6 +75,10 @@ pub(super) fn compute_launch_spec_hash(
     Ok(hash)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "launch context combines binary, run/tmp dirs, session/resume ids, and config dir selection"
+)]
 pub(super) fn build_launch_context(
     runtime_path: PathBuf,
     runtime_dir: &Path,
@@ -83,6 +87,7 @@ pub(super) fn build_launch_context(
     resume_runtime_session_id: Option<&str>,
     host_config_subdir: Option<&str>,
     allow_host_auth: bool,
+    materialized_config_dir: Option<&Path>,
 ) -> Result<LaunchContext, ApiError> {
     let resume = resume_runtime_session_id.and_then(|raw| SessionId::try_from(raw).ok());
     // Claude Code (`--session-id`), Codex, and Agy accept canonical lowercase UUIDs;
@@ -92,6 +97,10 @@ pub(super) fn build_launch_context(
     } else {
         SessionId::try_from(session_id).ok()
     };
+    let config_dir = match materialized_config_dir {
+        Some(dir) => Some(canonical_or_spec(dir)?),
+        None => crate::host_auth::host_config_dir_for(host_config_subdir, allow_host_auth),
+    };
     Ok(LaunchContext {
         runtime_path,
         runtime_version: None,
@@ -100,7 +109,7 @@ pub(super) fn build_launch_context(
         office_env_names: office_env_names(),
         new_session_id,
         resume,
-        config_dir: crate::host_auth::host_config_dir_for(host_config_subdir, allow_host_auth),
+        config_dir,
     })
 }
 
@@ -388,21 +397,74 @@ impl super::SessionManager {
     ) -> Result<RuntimeInvocationPlan, ApiError> {
         let emp_id = employee.id.as_str();
         let host_profile = admitted.adapter.host_profile();
-        let allow_host_auth = crate::host_auth::allows_host_subscription_auth(
-            &admitted.auth_env,
-            admitted.auth_mode,
-            host_profile.uses_host_oauth_token_injection,
-        );
+        let has_vault_config_cred = admitted.config_credential_file.is_some();
+        let allow_host_auth = !has_vault_config_cred
+            && crate::host_auth::allows_host_subscription_auth(
+                &admitted.auth_env,
+                admitted.auth_mode,
+                host_profile.uses_host_oauth_token_injection,
+            );
         let active_host_config_subdir = allow_host_auth
             .then_some(host_profile.host_config_subdir)
             .flatten();
-        let dirs = self.prepare_launch_runtime_dirs(
+        let mut dirs = self.prepare_launch_runtime_dirs(
             employee,
             admitted.preset,
             admitted.sandbox_enabled,
             &workspace.workspace_spec,
             active_host_config_subdir,
         )?;
+        let mut vault_redaction_secrets = Vec::new();
+        for (_, val) in &admitted.auth_env {
+            if let Some(s) = val.to_str() {
+                crate::host_auth::collect_vault_redaction_secrets(
+                    s.as_bytes(),
+                    &mut vault_redaction_secrets,
+                );
+            }
+        }
+        let materialized_credential = if let Some((cred_rel, secret)) =
+            admitted.config_credential_file.take()
+        {
+            crate::host_auth::collect_vault_redaction_secrets(
+                &secret,
+                &mut vault_redaction_secrets,
+            );
+            let isolated_rel = host_profile
+                .outer_sandbox_isolated_state_rel
+                .ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::Unavailable,
+                        "agent runtime does not declare an isolated config directory",
+                    )
+                })?;
+            let mat = crate::host_auth::materialize_vault_config_credential(
+                &dirs.runtime_dir,
+                isolated_rel,
+                cred_rel,
+                &secret,
+            )
+            .map_err(|_| {
+                ApiError::new(
+                    ErrorCode::StorageError,
+                    "could not materialize provider credential",
+                )
+            })?;
+            append_materialized_credential_denies(&mut dirs.preset_cfg, mat.credential_file());
+            Some(mat)
+        } else {
+            if let (Some(isolated_rel), Some(cred_rel)) = (
+                host_profile.outer_sandbox_isolated_state_rel,
+                host_profile.vault_config_credential_rel,
+            ) {
+                let _ = crate::host_auth::remove_vault_config_credential(
+                    &dirs.runtime_dir,
+                    isolated_rel,
+                    cred_rel,
+                );
+            }
+            None
+        };
         let model_token = admitted.model_token.take();
         let effort_token = admitted.effort.take();
         let active_model = model_token.as_ref().map(|t| t.as_str().to_owned());
@@ -453,6 +515,7 @@ impl super::SessionManager {
             resume_plan.effective_resume.as_deref(),
             host_profile.host_config_subdir,
             allow_host_auth,
+            materialized_credential.as_ref().map(|m| m.config_dir()),
         )?;
         let (mut plan, session) = admitted
             .adapter
@@ -492,6 +555,8 @@ impl super::SessionManager {
             fallback_notice: resume_plan.fallback_notice,
             auto_projection: resume_plan.auto_projection,
             auth_env: launch_env,
+            materialized_credential,
+            vault_redaction_secrets,
             ctx,
             plan,
             session,
@@ -528,6 +593,8 @@ pub(super) struct RuntimeInvocationPlan {
     fallback_notice: Option<String>,
     auto_projection: Option<super::affinity::AutoProjectionRequest>,
     auth_env: Vec<(OsString, OsString)>,
+    materialized_credential: Option<crate::host_auth::MaterializedCredential>,
+    vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     ctx: LaunchContext,
     plan: LaunchPlan,
     session: Box<dyn Session>,
@@ -595,8 +662,36 @@ pub(super) fn assemble_planned_session_launch(
         fallback_notice: invocation.fallback_notice,
         auto_projection: invocation.auto_projection,
         auth_env: invocation.auth_env,
+        materialized_credential: invocation.materialized_credential,
+        vault_redaction_secrets: invocation.vault_redaction_secrets,
         ctx: invocation.ctx,
         plan: invocation.plan,
         session: invocation.session,
+    }
+}
+
+/// Denies tool-level read/search/edit access to a materialized per-agent vault credential file
+/// while keeping it readable by the runtime process itself for provider authentication.
+fn append_materialized_credential_denies(preset_cfg: &mut PresetConfig, cred_file: &Path) {
+    let Ok(pat) =
+        org_agent_runtime::PathPattern::try_from(cred_file.display().to_string().as_str())
+    else {
+        return;
+    };
+    if !preset_cfg.sandbox.deny_write.contains(&pat) {
+        preset_cfg.sandbox.deny_write.push(pat.clone());
+    }
+    for cap in [
+        org_agent_runtime::ToolCapability::Read,
+        org_agent_runtime::ToolCapability::Search,
+        org_agent_runtime::ToolCapability::Edit,
+    ] {
+        let rule = org_agent_runtime::Rule {
+            tool: cap.to_rule_tool(),
+            scope: org_agent_runtime::RuleScope::Path(pat.clone()),
+        };
+        if !preset_cfg.policy.deny.contains(&rule) {
+            preset_cfg.policy.deny.push(rule);
+        }
     }
 }
