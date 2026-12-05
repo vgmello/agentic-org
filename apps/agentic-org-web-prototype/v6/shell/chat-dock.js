@@ -56,6 +56,23 @@ function bindDockResize(dock) {
   });
 }
 
+let focusDockCompose = false;
+
+function closeOpenWorkPanel() {
+  const wp = document.getElementById("work-panel");
+  if (!wp?.open) return false;
+  wp.close();
+  const [path, query = ""] = location.hash.split("?");
+  const params = new URLSearchParams(query);
+  if (params.has("item")) {
+    params.delete("item");
+    const next = params.toString();
+    location.hash = next ? `${path}?${next}` : path;
+    return true;
+  }
+  return false;
+}
+
 function dockChannelId() {
   if (S.chatDockCh && CH[S.chatDockCh]) return S.chatDockCh;
   const shown = shownConversations();
@@ -172,6 +189,10 @@ function renderChatDock(currentRoute = route()) {
     if (sameCh && !wasAtBottom && prevScroll !== null) stream.scrollTop = prevScroll;
     else stream.scrollTop = stream.scrollHeight;
   }
+  if (focusDockCompose) {
+    focusDockCompose = false;
+    document.getElementById("dock-compose")?.focus({ preventScroll: true });
+  }
 }
 
 function minimizeChatToDock() {
@@ -214,10 +235,11 @@ function openChatDockDm(memberId, src) {
   S.chatDock = true;
   S.chatDockCh = chId;
   saveChatDock();
+  focusDockCompose = true;
+  if (closeOpenWorkPanel()) return;
   renderNav(r);
   renderChatDock(r);
   window.dispatchEvent(new Event("resize"));
-  document.getElementById("dock-compose")?.focus({ preventScroll: true });
 }
 
 export {
