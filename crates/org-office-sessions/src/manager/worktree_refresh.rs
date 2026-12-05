@@ -503,6 +503,7 @@ impl SessionManager {
             None,
             host_profile.host_config_subdir,
             input.allow_host_auth,
+            None,
         ) else {
             return false;
         };

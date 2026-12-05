@@ -16,8 +16,8 @@ use super::{
     directory::{Directory, FileLock},
     Error, Name,
 };
-use crate::release::ReleasePin;
 use org_host_control::listen::ListenConfig;
+use org_host_release::ReleasePin;
 use org_platform_host::credentials::ProtectedStore;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -175,7 +175,7 @@ pub struct Input {
 /// The two files of a TLS pair the operator supplies for an `https` listener (`"tls":
 /// {"cert", "key"}` in the configuration): absolute, normalized paths of a PEM certificate
 /// chain, leaf first, and its unencrypted key. Setup reads and verifies the pair before it
-/// saves anything, and the host imports it at its first start (`crate::web_tls`); only the
+/// saves anything, and the host imports it at its first start (`org_host::web_tls`); only the
 /// paths are recorded. Without one, an `https` instance makes its own certificate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -640,7 +640,7 @@ impl Journal {
             input,
             offline,
             release,
-            setup_operation: crate::ids::uuid_v7()?,
+            setup_operation: org_host_auth::uuid_v7()?,
             instance_id: None,
             credentials: None,
             tls,

@@ -167,3 +167,33 @@ export interface RoleEdit {
 	roleId: string | null;
 	expectedRevision: number;
 }
+
+/** One local CLI runtime probed on an office host (`GET /cli-runtimes`, TASK-418). */
+export interface DetectedCliRuntime {
+	runtimeId: string;
+	displayName: string;
+	binaryName: string;
+	protocol: string;
+	providerType: string;
+	installed: boolean;
+	binaryPath?: string;
+}
+
+/** Detected local CLI runtimes returned by `GET /api/v1/organizations/{org}/cli-runtimes`. */
+export interface CliRuntimesResult {
+	officeId: string;
+	runtimes: DetectedCliRuntime[];
+}
+
+/** Query and cancellation options for listing provider connections. */
+export interface ListConnectionsOptions {
+	includeArchived?: boolean;
+	signal?: AbortSignal;
+}
+
+/** Query and cancellation options for listing detected CLI runtimes. */
+export interface ListCliRuntimesOptions {
+	officeId?: string;
+	installed?: boolean;
+	signal?: AbortSignal;
+}

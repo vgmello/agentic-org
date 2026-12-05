@@ -135,6 +135,19 @@ pub trait ControlPlaneTransport: Send + Sync {
         params_json: Zeroizing<Vec<u8>>,
         hook: Option<RawReplyHook>,
     ) -> BoxFuture<'_, Result<ControlPayload, Failure>>;
+    /// Sends one non-blocking async control-plane call with an explicit finite deadline
+    /// (`TASK-345`: host operations that spawn Git/office subprocesses such as
+    /// `organization.open_preview` and `organization.open` exceed the default 5 s RPC bound).
+    fn call_raw_async_with_timeout(
+        &self,
+        method: &'static str,
+        params_json: Zeroizing<Vec<u8>>,
+        timeout: Duration,
+        hook: Option<RawReplyHook>,
+    ) -> BoxFuture<'_, Result<ControlPayload, Failure>> {
+        let _ = timeout;
+        self.call_raw_async(method, params_json, hook)
+    }
 }
 
 impl dyn ControlPlaneTransport + '_ {
@@ -169,6 +182,22 @@ impl dyn ControlPlaneTransport + '_ {
         C::Result: 'static,
     {
         self.request_then_async::<C>(params, None).await
+    }
+
+    /// Sends one typed non-blocking async host call with an explicit finite timeout.
+    pub async fn request_async_with_timeout<C: Call>(
+        &self,
+        params: &C::Params,
+        timeout: Duration,
+    ) -> Result<C::Result, Failure>
+    where
+        C::Result: 'static,
+    {
+        let encoded = encode_control_params(params)?;
+        let payload = self
+            .call_raw_async_with_timeout(C::METHOD, encoded, timeout, None)
+            .await?;
+        payload.decode(&|| self.close())
     }
 
     /// Sends one typed non-blocking async host call with an optional reader-thread reply hook.

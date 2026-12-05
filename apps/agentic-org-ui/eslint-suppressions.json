@@ -34,11 +34,6 @@
       "count": 1
     }
   },
-  "src/lib/modules/messaging/features/run-command/CommandDialog.svelte": {
-    "svelte/no-useless-mustaches": {
-      "count": 1
-    }
-  },
   "src/lib/modules/messaging/row-activity.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 12

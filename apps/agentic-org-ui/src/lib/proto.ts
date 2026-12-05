@@ -375,3 +375,4 @@ export function toAppError(e: unknown): AppError {
 }
 
 export * from './proto-work';
+export * from './proto-work-calls';

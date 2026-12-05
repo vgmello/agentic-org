@@ -66,6 +66,11 @@ pub struct RuntimeHostProfile {
     /// `<home>/<host_config_subdir>/` on writable presets (e.g. `brain`, `conversations`) so
     /// per-agent resume and transcript export work without ever writing to the host config dir.
     pub outer_sandbox_persist_subdirs: &'static [&'static str],
+    /// Relative path inside the runtime's isolated config directory where a `subscription_cli`
+    /// vault credential is materialized as an owner-only `0600` file (with `0700` parent dirs)
+    /// when the runtime reads its OAuth token from disk rather than an environment variable
+    /// (e.g. `Some("antigravity-cli/antigravity-oauth-token")` for Agy).
+    pub vault_config_credential_rel: Option<&'static str>,
 }
 
 /// Workspace-relative operator execpolicy folder managed by a runtime adapter (`TASK-80.1`).

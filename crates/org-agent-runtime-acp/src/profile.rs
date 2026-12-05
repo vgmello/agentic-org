@@ -192,8 +192,9 @@ pub struct AcpProfile {
     pub secret_env_names: &'static [&'static str],
     /// Optional custom base-URL environment variable name.
     pub endpoint_env_var: Option<&'static str>,
-    /// Auth env var selected for subscription CLI credentials.
-    pub subscription_auth_env_var: &'static str,
+    /// Auth env var selected for subscription CLI credentials, or `None` when the runtime reads
+    /// its subscription credential from a materialized config file instead of an env var.
+    pub subscription_auth_env_var: Option<&'static str>,
     /// Auth env var selected for API-key credentials.
     pub api_key_auth_env_var: &'static str,
     /// Host config directory, credential deny files, and sandbox hints.

@@ -25,3 +25,31 @@ export function connectionStatus(c: ProfileConnectionDisplay): ConnectionStatusK
 export function readyCountText(ready: number, total: number): string {
 	return `${ready} of ${total} ${total === 1 ? 'connection' : 'connections'} ready`;
 }
+
+const PROVIDER_LABELS: Readonly<Record<string, string>> = {
+	anthropic: 'Anthropic',
+	openai: 'OpenAI',
+	google: 'Google',
+	moonshot: 'Moonshot',
+	pi: 'Pi'
+};
+
+const PROTOCOL_LABELS: Readonly<Record<string, string>> = {
+	stream_json: 'Stream JSON',
+	app_server: 'App Server',
+	acp: 'ACP'
+};
+
+export function providerTypeLabel(providerType: string): string {
+	const key = providerType.trim().toLowerCase();
+	return PROVIDER_LABELS[key] ?? providerType;
+}
+
+export function protocolLabel(protocol: string): string {
+	const key = protocol.trim().toLowerCase();
+	return PROTOCOL_LABELS[key] ?? protocol;
+}
+
+export function installedCountText(installed: number, total: number): string {
+	return `${installed} of ${total} ${total === 1 ? 'runtime' : 'runtimes'} installed`;
+}

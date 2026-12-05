@@ -10,7 +10,7 @@ export function testComposition(): Plugin {
 	const fakes = resolve(app, 'e2e/fakes');
 	const replacements = new Map(
 		[
-			['platform/shell/capabilities', 'capabilities'],
+			['platform/workspace/capabilities', 'capabilities'],
 			['platform/http/attachments-runtime', 'attachments-runtime'],
 			['platform/auth/presence-api', 'presence-api'],
 			['platform/auth/viewer-member', 'viewer-member'],

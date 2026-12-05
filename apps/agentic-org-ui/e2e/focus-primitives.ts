@@ -326,7 +326,7 @@ export async function consumerFocus(page: Page, width: number, scale: number, ro
 	await page.getByRole('tab', { name: /^Requests/ }).click();
 	await probe(page.getByTestId('new-request'), 'work-requests');
 	await go('/chat?c=c-general');
-	await probe(page.getByRole('button', { name: 'Members', exact: true }), 'chat');
+	await probe(page.getByTestId('members-button'), 'chat');
 	await go('/offices');
 	await page.getByTestId('office-row').first().getByRole('button').click();
 	const officeClose = page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true });

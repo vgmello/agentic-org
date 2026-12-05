@@ -403,15 +403,7 @@ impl OfficeBridge {
         params: &Value,
         deadline: Duration,
     ) -> Result<Value, OfficeFailure> {
-        let channel = self.get_or_open(auth, office_id).await?;
-        let principal = match self.grant(auth, office_id, &channel.channel_id).await {
-            Ok(principal) => principal,
-            Err(Failure::Unavailable) => {
-                self.evict(office_id, &channel.channel_id);
-                return Err(OfficeFailure::Transport);
-            }
-            Err(error) => return Err(OfficeFailure::BeforeDispatch(error)),
-        };
+        let (channel, principal) = self.channel_and_grant(auth, office_id).await?;
         let rpc_id = self.next_rpc_id();
         let request = build_request(rpc_id, method, params.clone(), &principal)?;
         let raw = match channel

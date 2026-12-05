@@ -39,7 +39,7 @@ pub use parse::{
     MAX_YAML_INPUT_BYTES, OUTPUT_FORMAT_ENV,
 };
 pub use row::{Ack, Command, Example, Field, IfMatch, Kind, MutationPolicy, Type};
-pub use table::{Alias, CommandTable, PolicyOverride, TableError};
+pub use table::{Alias, CommandTable, PolicyOverride, RevisionSource, TableError};
 
 /// Validates a JSON input object against a [`Command`]'s declared input schema (required fields,
 /// types, enum values, and unknown-field rejection). Used by server-side `suggestion.create`

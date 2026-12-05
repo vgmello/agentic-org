@@ -3,7 +3,7 @@
  * `poc/v6.html` can be compared side by side without modifying production builds or default Northwind/Atlas fixtures.
  */
 import type { OrgSnapshot } from '../../src/lib/proto';
-import type { ItemStatus, WorkEvent, WorkItem, WorkItemSummary } from '../../src/lib/proto-work';
+import type { ItemStatus, WorkEvent, WorkItem, WorkItemSummary } from '../../src/lib/proto';
 import type { ActivityRow } from '../../src/lib/modules/activity/types';
 import type {
 	AgentBudgets,

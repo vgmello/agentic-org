@@ -53,6 +53,18 @@ export function providerLabel(runtimeDriver: string): string {
 	return PROVIDER_KINDS.find((k) => k.runtime === runtimeDriver)?.label ?? runtimeDriver;
 }
 
+const AUTH_MODE_LABELS: Readonly<Record<string, string>> = {
+	subscription_cli: 'Subscription CLI',
+	api_key: 'API key',
+	oauth: 'OAuth'
+};
+
+/** Readable label for a connection's server-reported auth mode. */
+export function authModeLabel(authMode: string): string {
+	if (!authMode) return 'Not reported';
+	return AUTH_MODE_LABELS[authMode] ?? authMode;
+}
+
 /** A–Z by name, so a reload never reshuffles rows. */
 export const sortConnections = (list: readonly ConnectionDisplay[]): ConnectionDisplay[] =>
 	[...list].sort((a, b) => a.displayName.localeCompare(b.displayName) || a.id.localeCompare(b.id));

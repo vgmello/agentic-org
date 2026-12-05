@@ -10,6 +10,7 @@ use org_office::organization_family::records::ProviderAuthMode;
 use zeroize::Zeroizing;
 
 mod detect;
+mod materialize;
 #[cfg(test)]
 mod tests;
 mod token;
@@ -17,6 +18,11 @@ mod token;
 pub use detect::{
     detect_installed_runtimes, detect_installed_runtimes_from, require_installed_runtime,
     DetectedRuntime,
+};
+pub use materialize::{
+    is_plain_relative_path, materialize_vault_config_credential, remove_vault_config_credential,
+    MaterializeError, MaterializedCredential, MaterializedCredentialCleanup,
+    MAX_VAULT_CONFIG_CRED_BYTES,
 };
 
 use crate::credentials::{
@@ -286,9 +292,13 @@ impl VaultRefreshCoordinator {
     }
 }
 
-/// Resolved vault-native auth environment and OAuth expiry metadata for an admitted connection.
+/// Resolved vault-native auth environment, optional file-backed config credential, and OAuth
+/// expiry metadata for an admitted connection.
 pub struct ConnectionVaultAuth {
     pub auth_env: Vec<(OsString, OsString)>,
+    /// File-backed `subscription_cli` vault credential `(relative_path, secret_bytes)` to
+    /// materialize into the agent's isolated config directory at launch (`0700`/`0600`).
+    pub config_credential_file: Option<(&'static str, Zeroizing<Vec<u8>>)>,
     pub oauth_expires_at_ms: Option<u64>,
     pub oauth_token_fp: Option<String>,
 }
@@ -352,6 +362,7 @@ pub fn resolve_connection_vault_auth(
     }
     Ok(ConnectionVaultAuth {
         auth_env,
+        config_credential_file: None,
         oauth_expires_at_ms: None,
         oauth_token_fp: None,
     })
@@ -365,13 +376,24 @@ fn resolve_subscription_cli_vault_auth(
     provider_type: &str,
     now_ms: u64,
 ) -> Result<ConnectionVaultAuth, VaultAuthError> {
-    let requires_vault_token = adapter.host_profile().uses_host_oauth_token_injection;
+    let host_profile = adapter.host_profile();
+    if let Some(cred_rel) = host_profile.vault_config_credential_rel {
+        return resolve_file_backed_subscription_vault_auth(
+            vault,
+            connection_id,
+            cred_rel,
+            host_profile.uses_host_oauth_token_injection,
+            now_ms,
+        );
+    }
+    let requires_vault_token = host_profile.uses_host_oauth_token_injection;
     let resolved = match coordinator.resolve_for_launch(vault, connection_id, provider_type, now_ms)
     {
         Ok(cred) => cred,
         Err(VaultAuthError::MissingCredential) if !requires_vault_token => {
             return Ok(ConnectionVaultAuth {
                 auth_env: Vec::new(),
+                config_credential_file: None,
                 oauth_expires_at_ms: None,
                 oauth_token_fp: None,
             });
@@ -388,8 +410,59 @@ fn resolve_subscription_cli_vault_auth(
             OsString::from(var_name),
             OsString::from(resolved.access_token.as_str()),
         )],
+        config_credential_file: None,
         oauth_expires_at_ms: resolved.expires_at_ms,
         oauth_token_fp: Some(resolved.token_fp),
+    })
+}
+
+fn resolve_file_backed_subscription_vault_auth(
+    vault: &CredentialVault,
+    connection_id: &str,
+    cred_rel: &'static str,
+    requires_vault_token: bool,
+    now_ms: u64,
+) -> Result<ConnectionVaultAuth, VaultAuthError> {
+    let Some(unwrapped) = vault
+        .load_unwrapped_with_meta(connection_id)
+        .map_err(map_unwrap_error)?
+    else {
+        if !requires_vault_token {
+            return Ok(ConnectionVaultAuth {
+                auth_env: Vec::new(),
+                config_credential_file: None,
+                oauth_expires_at_ms: None,
+                oauth_token_fp: None,
+            });
+        }
+        return Err(VaultAuthError::MissingCredential);
+    };
+    if unwrapped.secret.is_empty() || unwrapped.secret.len() > MAX_VAULT_CONFIG_CRED_BYTES {
+        return Err(VaultAuthError::MalformedCredential(
+            "vault config credential is empty or oversized",
+        ));
+    }
+    let expires_at_ms = match unwrapped.expires_at.as_deref() {
+        Some(raw) => {
+            let ms = org_proto::parse_rfc3339_ms(raw).ok_or(
+                VaultAuthError::MalformedCredential("vault credential has invalid expires_at"),
+            )?;
+            if now_ms >= ms {
+                return Err(VaultAuthError::ReauthRequired {
+                    reason: "vault_oauth_expired",
+                    detail: "vault credential has expired".to_owned(),
+                });
+            }
+            Some(ms)
+        }
+        None => None,
+    };
+    let token_fp = hex_short_sha256(&unwrapped.secret);
+    Ok(ConnectionVaultAuth {
+        auth_env: Vec::new(),
+        config_credential_file: Some((cred_rel, unwrapped.secret)),
+        oauth_expires_at_ms: expires_at_ms,
+        oauth_token_fp: Some(token_fp),
     })
 }
 

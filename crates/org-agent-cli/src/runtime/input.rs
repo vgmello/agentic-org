@@ -153,10 +153,15 @@ pub(crate) fn copy_opt_bool(
 /// The `--if-match` revision of an update, refused when missing.
 pub(crate) fn require_if_match(request: &Request) -> Result<u64, Refusal> {
     request.if_match.ok_or_else(|| {
+        let hint = org_command_catalogue::runtime_table()
+            .if_match_read_hint(None, request.command)
+            .unwrap_or_else(|| {
+                "Inspect the current record and pass its revision with --if-match.".to_owned()
+            });
         Refusal::new(
             ErrorCode::InvalidRequest,
             "This update requires --if-match <revision>.",
-            "Inspect the current record and pass its revision with --if-match.",
+            hint,
         )
     })
 }
