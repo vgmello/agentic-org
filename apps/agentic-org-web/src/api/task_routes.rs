@@ -575,6 +575,9 @@ async fn run_office<C: org_proto::Call>(
         Ok(res) => result(res),
         Err(OfficeFailure::Transport) if !is_read => dispatched_unknown(params),
         Err(OfficeFailure::Refused(error)) => {
+            if !is_read && is_unknown_write_outcome(error.code) {
+                return dispatched_unknown(params);
+            }
             match task_attachment_refusal(C::METHOD, params, &error) {
                 Some(reply) => reply,
                 None => map_office_failure(OfficeFailure::Refused(error)),
@@ -582,6 +585,42 @@ async fn run_office<C: org_proto::Call>(
         }
         Err(err) => map_office_failure(err),
     }
+}
+
+/// Office error codes returned after a write was dispatched that cannot prove the write did
+/// not commit (e.g., server timeout, post-commit storage/read/framing fault, or unknown code).
+/// These answer HTTP 504 `unknown` under the write's `command_id` instead of 503 (`TASK-333.26`).
+fn is_unknown_write_outcome(code: org_proto::ErrorCode) -> bool {
+    !matches!(
+        code,
+        org_proto::ErrorCode::InvalidRequest
+            | org_proto::ErrorCode::UnknownMethod
+            | org_proto::ErrorCode::InvalidName
+            | org_proto::ErrorCode::AlreadyExists
+            | org_proto::ErrorCode::Cycle
+            | org_proto::ErrorCode::NotEmpty
+            | org_proto::ErrorCode::NotAMember
+            | org_proto::ErrorCode::OwnerProtected
+            | org_proto::ErrorCode::NotFound
+            | org_proto::ErrorCode::Conflict
+            | org_proto::ErrorCode::SnapshotRequired
+            | org_proto::ErrorCode::Expired
+            | org_proto::ErrorCode::ClockSkew
+            | org_proto::ErrorCode::UnknownRecipient
+            | org_proto::ErrorCode::NotAuthorized
+            | org_proto::ErrorCode::NotBound
+            | org_proto::ErrorCode::TooLarge
+            | org_proto::ErrorCode::ChecklistIncomplete
+            | org_proto::ErrorCode::UnsupportedVersion
+            | org_proto::ErrorCode::OperationReused
+            | org_proto::ErrorCode::Cancelled
+            | org_proto::ErrorCode::RateLimited
+            | org_proto::ErrorCode::Unsupported
+            | org_proto::ErrorCode::PolicyViolation
+            | org_proto::ErrorCode::CopilotBusy
+            | org_proto::ErrorCode::Unavailable
+            | org_proto::ErrorCode::NotReady
+    )
 }
 
 fn task_attachment_refusal(
