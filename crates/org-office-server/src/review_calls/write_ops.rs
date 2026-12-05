@@ -626,12 +626,10 @@ fn precheck_verdict_authz_and_blockers(
             "only an assigned reviewer may submit a verdict",
         ));
     }
-    if inspected.review.independent
-        && (member == inspected.review.created_by || member == round.submitted_by)
-    {
+    if member == inspected.review.created_by || member == round.submitted_by {
         return Err(ApiError::new(
             ErrorCode::NotAuthorized,
-            "author or round submitter cannot submit a verdict on an independent review",
+            "author or round submitter cannot submit a verdict on their own review",
         ));
     }
     let has_blocker = inspected

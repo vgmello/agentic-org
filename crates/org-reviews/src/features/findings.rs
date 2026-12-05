@@ -291,11 +291,9 @@ fn check_verdict_guards(
                 && r.reviewer_id == *caller_id
         })
         .ok_or_else(|| unauth("only an assigned reviewer may submit a verdict"))?;
-    if loaded.review.independent
-        && (*caller_id == loaded.review.created_by || *caller_id == round.submitted_by)
-    {
+    if *caller_id == loaded.review.created_by || *caller_id == round.submitted_by {
         return Err(unauth(
-            "author or round submitter cannot submit a verdict on an independent review",
+            "author or round submitter cannot submit a verdict on their own review",
         ));
     }
     let blocker = has_open_blocker(&loaded.findings)
