@@ -427,7 +427,7 @@ fn make_manager(
             id: "agy",
             scope: NativeResumeScope::SameConnectionOnly,
             rejects_effort: true,
-            auth_env_sub: "AGY_AUTH_TOKEN",
+            auth_env_sub: "GEMINI_API_KEY",
             auth_env_key: "GEMINI_API_KEY",
             endpoint_env: "GOOGLE_GEMINI_BASE_URL",
             parser_owner: agy_owner,

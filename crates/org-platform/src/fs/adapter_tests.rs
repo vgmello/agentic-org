@@ -1037,3 +1037,47 @@ fn safe_dir_handle_handles_wide_sibling_trees_with_bounded_open_fds() {
         "all 350 sibling subdirectories must be removed without EMFILE"
     );
 }
+
+#[test]
+fn owner_only_dir_remove_regular_file_unlinks_regular_and_refuses_symlinks_and_dirs() {
+    let uid = super::effective_uid().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("owner");
+    super::create_owner_only_dir(&base).unwrap();
+    let outside = temp.path().join("outside.txt");
+    fs::write(&outside, b"keep-me").unwrap();
+
+    let dir = super::OwnerOnlyDir::open(&base, uid).unwrap();
+    assert!(!dir
+        .remove_regular_file(std::ffi::OsStr::new("missing"))
+        .unwrap());
+
+    fs::write(base.join("secret"), b"token").unwrap();
+    assert!(dir
+        .remove_regular_file(std::ffi::OsStr::new("secret"))
+        .unwrap());
+    assert!(!base.join("secret").exists());
+
+    std::os::unix::fs::symlink(&outside, base.join("link")).unwrap();
+    let err = dir
+        .remove_regular_file(std::ffi::OsStr::new("link"))
+        .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(fs::symlink_metadata(base.join("link")).is_ok());
+    assert_eq!(fs::read(&outside).unwrap(), b"keep-me");
+
+    fs::create_dir(base.join("subdir")).unwrap();
+    let err = dir
+        .remove_regular_file(std::ffi::OsStr::new("subdir"))
+        .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(base.join("subdir").is_dir());
+
+    assert_eq!(
+        dir.remove_regular_file(std::ffi::OsStr::new("../outside.txt"))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert_eq!(fs::read(&outside).unwrap(), b"keep-me");
+}
