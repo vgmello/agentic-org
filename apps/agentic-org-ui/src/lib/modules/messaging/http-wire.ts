@@ -283,6 +283,9 @@ export function mapConversation(
 	const auto = normalizeAutoChannel(r);
 	const projectId = asStr(r.project_id) ?? (auto?.type === 'project' ? auto.project_id : undefined);
 	const teamId = asStr(r.team_id) ?? (auto?.type === 'team' ? auto.team_id : undefined);
+	const lastSeq = asNum(r.last_seq);
+	const lastMessageId = asStr(r.last_message_id);
+	const lastMessageAt = asStr(r.last_message_at);
 	const conversation: Conversation = {
 		id,
 		kind: resolveConvKind(asStr(r.kind), fallbackKind),
@@ -291,6 +294,10 @@ export function mapConversation(
 		...optField('access', access),
 		members,
 		...optField('archived', r.archived === true ? true : undefined),
+		...optField('is_member', typeof r.is_member === 'boolean' ? r.is_member : undefined),
+		...optField('last_seq', lastSeq !== undefined && lastSeq >= 0 ? lastSeq : undefined),
+		...optField('last_message_id', lastMessageId || undefined),
+		...optField('last_message_at', lastMessageAt || undefined),
 		...optField('auto', auto),
 		created_at: asIso(r.created_at ?? r.created_at_ms)
 	};
@@ -300,8 +307,8 @@ export function mapConversation(
 		...optField('lastReadMessageId', asStr(r.last_read_message_id)),
 		pinIds: extractPinIds(r.pins),
 		memberDirectory,
-		lastMessageAt: asStr(r.last_message_at) ?? '',
-		hasMessages: Boolean(asStr(r.last_message_id)),
+		lastMessageAt: lastMessageAt ?? '',
+		hasMessages: Boolean(lastMessageId),
 		...(typeof r.is_member === 'boolean' ? { isMember: r.is_member } : {}),
 		...(projectId ? { projectId } : {}),
 		...(teamId ? { teamId } : {})

@@ -1226,9 +1226,9 @@ describe('selector', () => {
 					spec === 'attachments.spec.ts' || spec === 'chat.spec.ts' || spec.startsWith('chat-')
 			)
 			.map((spec) => `e2e/${spec.replace(/\./g, '\\.')}$`);
-		expect(chat).toHaveLength(18);
+		expect(chat).toHaveLength(19);
 		const cspChat = chat.filter((file) => !file.includes('chat-followups-default-font'));
-		expect(cspChat).toHaveLength(17);
+		expect(cspChat).toHaveLength(18);
 		const csp = [...pw, '--config', 'playwright.csp.config.ts'];
 		expect(list).toEqual([
 			{

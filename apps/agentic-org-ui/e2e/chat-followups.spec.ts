@@ -772,18 +772,18 @@ test(
 		const nav = await navigation(page);
 		await creationGeometry(nav);
 		for (const name of ['Add channel', 'New message']) {
-			const column = nav.getByRole('button', { name, exact: true }).locator(':scope > span');
-			const style = await column.getAttribute('style');
-			await column.evaluate((e) =>
+			const button = nav.getByRole('button', { name, exact: true });
+			const style = await button.getAttribute('style');
+			await button.evaluate((e) =>
 				Object.assign((e as HTMLElement).style, {
-					flex: '0 0 0px',
 					width: '0px',
+					minWidth: '0px',
 					overflow: 'hidden'
 				})
 			);
 			await expect(creationGeometry(nav)).rejects.toThrow(/GreaterThan/);
-			if (style === null) await column.evaluate((e) => e.removeAttribute('style'));
-			else await column.evaluate((e, value) => e.setAttribute('style', value), style);
+			if (style === null) await button.evaluate((e) => e.removeAttribute('style'));
+			else await button.evaluate((e, value) => e.setAttribute('style', value), style);
 			await creationGeometry(nav);
 		}
 	}
