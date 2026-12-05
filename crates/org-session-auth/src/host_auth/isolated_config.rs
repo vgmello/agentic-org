@@ -84,7 +84,7 @@ pub fn prepare_isolated_private_config_dir(
     let private_cfg_dir = home_dir.open_or_create_child(OsStr::new(host_config_subdir), uid)?;
     let private_cfg_canon = canon_home.join(host_config_subdir);
 
-    verify_no_direct_symlinks(&private_cfg_canon)?;
+    verify_no_symlinks_recursive(&private_cfg_canon)?;
     let _sessions_dir = private_cfg_dir.open_or_create_child(OsStr::new("sessions"), uid)?;
     verify_optional_child_dir(&private_cfg_dir, OsStr::new("archived_sessions"), uid)?;
 
@@ -143,7 +143,7 @@ pub fn cleanup_isolated_private_credentials(
         Err(err) => return Err(err),
     };
     let private_cfg_canon = canon_home.join(host_config_subdir);
-    verify_no_direct_symlinks(&private_cfg_canon)?;
+    verify_no_symlinks_recursive(&private_cfg_canon)?;
     verify_optional_child_dir(&private_cfg_dir, OsStr::new("sessions"), uid)?;
     verify_optional_child_dir(&private_cfg_dir, OsStr::new("archived_sessions"), uid)?;
 
@@ -331,11 +331,41 @@ fn verify_optional_child_dir(parent: &OwnerOnlyDir, name: &OsStr, uid: u32) -> i
     }
 }
 
-fn verify_no_direct_symlinks(dir: &Path) -> io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_symlink() {
-            return Err(io::Error::from_raw_os_error(ELOOP));
+/// Bounded recursive traversal limits for `<agent_home>/<host_config_subdir>` symlink checks.
+const MAX_CONFIG_WALK_DEPTH: usize = 16;
+const MAX_CONFIG_WALK_ENTRIES: usize = 16_384;
+
+fn verify_no_symlinks_recursive(root: &Path) -> io::Result<()> {
+    let root_meta = std::fs::symlink_metadata(root)?;
+    if root_meta.file_type().is_symlink() {
+        return Err(io::Error::from_raw_os_error(ELOOP));
+    }
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    let mut visited_entries: usize = 0;
+    while let Some((dir, depth)) = stack.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            visited_entries += 1;
+            if visited_entries > MAX_CONFIG_WALK_ENTRIES {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "private runtime config directory exceeds symlink verification entry limit",
+                ));
+            }
+            let entry = entry?;
+            let path = entry.path();
+            let ft = std::fs::symlink_metadata(&path)?.file_type();
+            if ft.is_symlink() {
+                return Err(io::Error::from_raw_os_error(ELOOP));
+            }
+            if ft.is_dir() {
+                if depth >= MAX_CONFIG_WALK_DEPTH {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidData,
+                        "private runtime config directory exceeds symlink verification depth limit",
+                    ));
+                }
+                stack.push((path, depth + 1));
+            }
         }
     }
     Ok(())

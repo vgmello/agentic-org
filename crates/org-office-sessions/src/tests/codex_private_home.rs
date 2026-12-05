@@ -458,3 +458,36 @@ fn task456_host_auth_codex_sub_refuses_symlink_escapes_and_cleans_up_on_runtime_
     assert!(!private_auth.exists());
     assert!(private_transcript.is_file());
 }
+
+#[test]
+fn task456_private_credential_denies_canonicalize_symlinked_agent_home_ancestor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let real_parent = root.join("private/var/folders/office/agents");
+    let real_home = real_parent.join("agent-1/home");
+    make_private_dir(&real_home);
+
+    // Simulate a macOS `/var -> /private/var` ancestor alias pointing at `real_parent`.
+    let alias_parent = root.join("var-alias");
+    org_platform::fs::create_symlink(&real_parent, &alias_parent).unwrap();
+    let uncanonical_home = alias_parent.join("agent-1/home");
+
+    let runtimes = RuntimeRegistry::production();
+    let mut denies = Vec::new();
+    append_private_runtime_credential_denies(&runtimes, &uncanonical_home, &mut denies);
+
+    let canonical_auth = real_home.join(".codex/auth.json");
+    let alias_auth = uncanonical_home.join(".codex/auth.json");
+    assert!(
+        denies
+            .iter()
+            .any(|p| p.as_str() == canonical_auth.to_str().unwrap()),
+        "canonical private auth.json must be denied: {denies:?}"
+    );
+    assert!(
+        !denies
+            .iter()
+            .any(|p| p.as_str() == alias_auth.to_str().unwrap()),
+        "uncanonical alias path must NOT be emitted alongside canonical writable root: {denies:?}"
+    );
+}

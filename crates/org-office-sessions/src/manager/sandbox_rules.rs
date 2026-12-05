@@ -418,6 +418,10 @@ pub(crate) fn append_private_runtime_credential_denies(
     if !agent_home.is_absolute() {
         return;
     }
+    // Canonicalize `agent_home` before emitting exact credential denies so macOS symlink-alias
+    // ancestors (e.g. `/var/...` vs `/private/var/...`) never emit a raw alias alongside the
+    // canonicalized writable root (`paths_overlap_via_alias_only` in `CodexRuntime::plan_session`).
+    let canon_home = canonicalize_with_tail(agent_home);
     for adapter in runtimes.adapters() {
         let profile = adapter.host_profile();
         if !profile.isolates_host_config_in_private_home {
@@ -428,7 +432,7 @@ pub(crate) fn append_private_runtime_credential_denies(
             .filter(|s| is_plain_relative_path(s))
         {
             push_relative_credential_denies(
-                &agent_home.join(subdir),
+                &canon_home.join(subdir),
                 profile.config_credential_files,
                 None,
                 out,

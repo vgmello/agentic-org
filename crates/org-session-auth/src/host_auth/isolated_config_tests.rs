@@ -355,3 +355,75 @@ fn refuses_unsafe_permissions_oversized_auth_non_regular_files_overlap_and_trave
         .is_err());
     }
 }
+
+#[test]
+fn refuses_nested_symlinks_inside_sessions_and_archived_sessions_and_excessive_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let host_home = root.join("host-home");
+    let host_sessions_year = host_home.join(".codex/sessions/2026");
+    make_private_dir(&host_sessions_year);
+    fs::write(host_home.join(".codex/auth.json"), b"{}").unwrap();
+
+    // 1. Nested directory symlink `<agent_home>/.codex/sessions/2026 -> host ~/.codex/sessions/2026`
+    //    fails closed with ELOOP in both host-auth enabled and cleanup modes.
+    let agent_nested = root.join("agent-nested");
+    make_private_dir(&agent_nested.join(".codex/sessions"));
+    create_symlink(
+        &host_sessions_year,
+        &agent_nested.join(".codex/sessions/2026"),
+    )
+    .unwrap();
+    for allow_host_auth in [true, false] {
+        let err = prepare_isolated_private_config_dir(
+            &agent_nested,
+            Some(&host_home),
+            ".codex",
+            &["auth.json"],
+            allow_host_auth,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.raw_os_error(),
+            Some(ELOOP),
+            "nested sessions symlink must fail with ELOOP (allow_host_auth={allow_host_auth}): {err:?}"
+        );
+    }
+
+    // 2. Nested file symlink inside `archived_sessions/` also fails closed with ELOOP.
+    let agent_archived = root.join("agent-archived");
+    make_private_dir(&agent_archived.join(".codex/archived_sessions/2026"));
+    let victim = root.join("victim.jsonl");
+    fs::write(&victim, b"{}").unwrap();
+    create_symlink(
+        &victim,
+        &agent_archived.join(".codex/archived_sessions/2026/rollout.jsonl"),
+    )
+    .unwrap();
+    let err = prepare_isolated_private_config_dir(
+        &agent_archived,
+        Some(&host_home),
+        ".codex",
+        &["auth.json"],
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(ELOOP));
+
+    // 3. Directory nesting beyond MAX_CONFIG_WALK_DEPTH fails closed with InvalidData.
+    let agent_deep = root.join("agent-deep");
+    let mut deep_path = agent_deep.join(".codex/sessions");
+    for i in 0..=MAX_CONFIG_WALK_DEPTH {
+        deep_path = deep_path.join(format!("d{i}"));
+    }
+    make_private_dir(&deep_path);
+    let err = prepare_isolated_private_config_dir(
+        &agent_deep,
+        Some(&host_home),
+        ".codex",
+        &["auth.json"],
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidData);
+}
