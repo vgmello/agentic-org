@@ -216,6 +216,7 @@ impl AgentRuntime for RecordingRuntime {
             session_id_known_up_front: false,
             resume_ignores_cwd: false,
             resume_applies_instructions: false,
+            native_resume_scope: org_agent_runtime::NativeResumeScope::SameHarnessApiKey,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: false,
             take_over: false,
@@ -420,7 +421,7 @@ impl LiveOfficeNode {
             Some(Arc::clone(&sessions)),
         )
         .unwrap();
-        let ports = build_office_ports(
+        let (ports, _git_svc) = build_office_ports(
             Arc::clone(&office),
             Arc::clone(&sessions),
             channel_watcher,
@@ -720,7 +721,7 @@ pub(super) fn sat_custody(org_id: &str, sat_office_id: &str, inc_suffix: u8) -> 
     }
 }
 
-pub(super) fn enroll_satellite(
+pub(crate) fn enroll_satellite(
     hq: &Arc<Office>,
     owner: &str,
     hq_addr: &str,

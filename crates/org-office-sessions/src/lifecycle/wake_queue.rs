@@ -159,8 +159,9 @@ impl SessionManager {
                 .cloned()
                 .collect();
             if matching.is_empty() {
-                queue.set_hold(WakeHoldReason::Suspended, ts, None);
-                let _ = self.write_wakes_redacted(&queue);
+                if queue.set_hold(WakeHoldReason::Suspended, ts, None) {
+                    let _ = self.write_wakes_redacted(&queue);
+                }
                 return WakeOutcome::Queued {
                     reason: WakeHoldReason::Suspended,
                 };
@@ -169,9 +170,13 @@ impl SessionManager {
                 Ok(claimed) => claimed,
                 Err(hold) => {
                     let (reason, retry_after, first) = *hold;
-                    queue.set_hold(reason, ts, retry_after);
-                    let _ = self.write_wakes_redacted(&queue);
-                    self.record_wake_held(emp_id, &first, reason, retry_after, None);
+                    let changed = queue.hold_reason != Some(reason);
+                    if queue.set_hold(reason, ts, retry_after) {
+                        let _ = self.write_wakes_redacted(&queue);
+                    }
+                    if changed {
+                        self.record_wake_held(emp_id, &first, reason, retry_after, None);
+                    }
                     return WakeOutcome::Queued { reason };
                 }
             };
@@ -278,8 +283,9 @@ impl SessionManager {
                 return WakeOutcome::Queued { reason };
             };
             let changed = queue.hold_reason != Some(reason);
-            queue.set_hold(reason, ts, None);
-            let _ = self.write_wakes_redacted(&queue);
+            if queue.set_hold(reason, ts, None) {
+                let _ = self.write_wakes_redacted(&queue);
+            }
             changed
         };
         if changed {
@@ -327,8 +333,9 @@ impl SessionManager {
                     let has_mid_turn_eligible =
                         queue.items.iter().any(|i| i.kind.is_mid_turn_eligible());
                     let changed = queue.hold_reason != Some(reason);
-                    queue.set_hold(reason, ts, retry_after);
-                    let _ = self.write_wakes_redacted(&queue);
+                    if queue.set_hold(reason, ts, retry_after) {
+                        let _ = self.write_wakes_redacted(&queue);
+                    }
                     if changed {
                         self.record_wake_held(emp_id, &first, reason, retry_after, None);
                     }

@@ -204,11 +204,11 @@ test('CHAT-1/3 BUG-49: the narrow conversation list is modal and restores select
 		includeHidden: true
 	});
 	expect(await conversation.evaluate((element) => element.inert)).toBe(true);
-	await side(page).getByTestId('inbox-link').focus();
+	await side(page).getByTestId('chat-find').focus();
 	await page.keyboard.press('Shift+Tab');
 	await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
 	await page.keyboard.press('Tab');
-	await expect(side(page).getByTestId('inbox-link')).toBeFocused();
+	await expect(side(page).getByTestId('chat-find')).toBeFocused();
 	const ines = side(page).locator('[data-conversation="c-dm-ines"]');
 	await ines.focus();
 	await ines.press('Enter');

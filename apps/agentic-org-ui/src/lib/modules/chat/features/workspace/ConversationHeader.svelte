@@ -15,7 +15,7 @@
 	import type { Conversation } from '$lib/modules/messaging';
 	import { ChatAvatar } from '$lib/modules/messaging/ui';
 	import { singleKeyShortcutsOn } from '$lib/platform/workspace/shortcuts';
-	import { createSlashSearchAttachment, createTitleWrapAttachment } from './chat-header-dom';
+	import { createTitleWrapAttachment } from './chat-header-dom';
 	import type { ConversationHeaderMeta } from './chat-header-model';
 	import ConversationDetailsDrawer from './ConversationDetailsDrawer.svelte';
 	import ConversationHeaderActions from './ConversationHeaderActions.svelte';
@@ -42,13 +42,15 @@
 		heading = $bindable<HTMLHeadingElement | undefined>(),
 		sidebarToggle = $bindable<HTMLButtonElement | HTMLAnchorElement | null>(null),
 		detailsToggle = $bindable<HTMLButtonElement | null>(null),
+		searchOpen = $bindable(false),
 		onopensidebar,
 		ontogglepins,
 		ontogglemembers,
 		ontogglefiles,
 		ontoggledetails,
 		onjumptomessage,
-		onquerychange
+		onquerychange,
+		onclosedm
 	}: {
 		viewTitle: string;
 		meta: ConversationHeaderMeta;
@@ -70,6 +72,7 @@
 		heading?: HTMLHeadingElement;
 		sidebarToggle?: HTMLButtonElement | HTMLAnchorElement | null;
 		detailsToggle?: HTMLButtonElement | null;
+		searchOpen?: boolean;
 		onopensidebar: () => void;
 		ontogglepins: (opener: HTMLElement) => void;
 		ontogglemembers: (opener: HTMLElement) => void;
@@ -77,6 +80,7 @@
 		ontoggledetails: () => void;
 		onjumptomessage: (messageId: string) => void;
 		onquerychange: (value: string) => void;
+		onclosedm?: (conversationId: string, source: 'row' | 'header') => void;
 	} = $props();
 
 	const uid = $props.id();
@@ -84,7 +88,6 @@
 	const searchRowId = `${uid}-search-row`;
 	const shortcutsEnabled = $derived(singleKeyShortcutsOn());
 
-	let searchOpen = $state(false);
 	let searchInputEl = $state<HTMLInputElement | null>(null);
 	let searchToggleEl = $state<HTMLButtonElement | null>(null);
 	let descBelow = $state(false);
@@ -143,17 +146,9 @@
 		},
 		() => titleWrapLayoutKey
 	);
-	const attachSlashShortcut = createSlashSearchAttachment({
-		isEnabled: () => shortcutsEnabled,
-		onOpen: () => void openSearch()
-	});
 </script>
 
-<div
-	class={['chat-conv-head', descBelow && 'is-desc-below']}
-	{@attach watchTitleWrap}
-	{@attach attachSlashShortcut}
->
+<div class={['chat-conv-head', descBelow && 'is-desc-below']} {@attach watchTitleWrap}>
 	<div class="chat-head-main">
 		{#if !sidebarInline}
 			<Button
@@ -228,7 +223,6 @@
 				<p class="chat-desc" data-testid="conversation-description">{meta.description}</p>
 			{/if}
 		</div>
-
 		{#if meta.readingAsOwner && !searching && !showDetails}
 			<span class="chat-readas-tag" data-testid="reading-as-owner-tag">
 				<Eye class="size-3.5 shrink-0" aria-hidden="true" />
@@ -285,6 +279,7 @@
 		onToggleDetails={ontoggledetails}
 		onToggleSearch={toggleSearch}
 		onJumpToMessage={onjumptomessage}
+		onCloseDm={onclosedm}
 	/>
 
 	{#if showDetails && conversation && !searching}

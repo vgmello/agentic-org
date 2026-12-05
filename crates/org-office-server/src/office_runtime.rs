@@ -90,6 +90,7 @@ struct PreparedOfficeRuntime {
     session_manager: Arc<org_office_sessions::SessionManager>,
     channel_watcher: Arc<watcher::ChannelWatcher>,
     chat_svc: Arc<crate::chat_calls::ChatService>,
+    git_svc: Arc<crate::git_calls::GitService>,
     federation_rt: FederationRuntime,
     host_gone: Arc<AtomicBool>,
 }
@@ -198,7 +199,7 @@ fn prepare_office_runtime(
         let _ = hq_fed_slot.set(handle);
     }
     let chat_svc = Arc::clone(&messaging.chat_svc);
-    let ports = build_office_ports(
+    let (ports, git_svc) = build_office_ports(
         Arc::clone(office),
         Arc::clone(&session_manager),
         Arc::clone(&channel_watcher),
@@ -242,6 +243,7 @@ fn prepare_office_runtime(
         session_manager,
         channel_watcher,
         chat_svc,
+        git_svc,
         federation_rt,
         host_gone,
     })
@@ -356,6 +358,7 @@ pub(crate) fn serve_office_with_runtimes(req: ServeOfficeRequest<'_>) -> i32 {
         &prepared.session_manager,
         &prepared.channel_watcher,
         &prepared.chat_svc,
+        &prepared.git_svc,
         &stop,
     );
     prepared.federation_rt.stop();
@@ -363,6 +366,7 @@ pub(crate) fn serve_office_with_runtimes(req: ServeOfficeRequest<'_>) -> i32 {
     drop(listener);
     let _ = std::fs::remove_file(&socket);
     drop(shared);
+    drop(prepared.git_svc);
     drop(prepared.chat_svc);
     drop(prepared.channel_watcher);
     drop(prepared.session_manager);
@@ -374,6 +378,10 @@ pub(crate) fn serve_office_with_runtimes(req: ServeOfficeRequest<'_>) -> i32 {
 
 /// The orderly stop: the store closes (flushed, confirmed, written) and leaves its clean-stop
 /// marker. An office something still holds is dropped instead: a stop without the marker.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "serve loop coordinates office socket, session manager, watcher, chat, git cleanup sweeper, and stop signal"
+)]
 fn run_serve_loop(
     office: &Arc<Office>,
     listener: &std::os::unix::net::UnixListener,
@@ -381,6 +389,7 @@ fn run_serve_loop(
     session_manager: &Arc<org_office_sessions::SessionManager>,
     channel_watcher: &Arc<watcher::ChannelWatcher>,
     chat_svc: &Arc<crate::chat_calls::ChatService>,
+    git_svc: &Arc<crate::git_calls::GitService>,
     stop: &dyn Fn() -> bool,
 ) {
     let wake_stop = Arc::new(AtomicBool::new(false));
@@ -431,8 +440,31 @@ fn run_serve_loop(
             })
             .ok()
     };
+    let worktree_cleanup_thread = crate::git_calls::spawn_worktree_cleanup_loop(
+        Arc::clone(git_svc),
+        Arc::clone(&wake_stop),
+        crate::git_calls::DEFAULT_WORKTREE_CLEANUP_INTERVAL,
+    );
+    let build_cache_guard = Arc::new(crate::build_cache::BuildCacheGuard::new(
+        Arc::clone(office),
+        Arc::clone(session_manager),
+        Arc::clone(chat_svc),
+    ));
+    let build_cache_thread = crate::build_cache::spawn_build_cache_loop(
+        Arc::clone(&build_cache_guard),
+        Arc::clone(&wake_stop),
+        crate::build_cache::DEFAULT_BUILD_CACHE_SWEEP_INTERVAL,
+    );
     serve::run(listener, shared, stop);
     wake_stop.store(true, Ordering::SeqCst);
+    git_svc.notify_cleanup_needed();
+    build_cache_guard.notify_stop();
+    if let Some(t) = build_cache_thread {
+        let _ = t.join();
+    }
+    if let Some(t) = worktree_cleanup_thread {
+        let _ = t.join();
+    }
     if let Some(t) = wake_thread {
         t.thread().unpark();
         let _ = t.join();

@@ -451,7 +451,7 @@ function seedExtraDmMessages(add: AddFn, owner: string, at: (m: number) => strin
 		}
 	);
 	const flag = add('c-dm-sam', owner, 'reply', 60 * 3 - 8, 'Behind a flag');
-	// Agents answer a DM in its thread; the DM still shows the answer inline (TASK-371).
+	// Thread reply stays inside the thread panel unless also_in_channel is set (T-A683).
 	add('c-dm-sam', 'sam', 'reply', 60 * 3 - 9, 'Flag is in. Rolling out to staff first.', {
 		thread_root_id: flag
 	});

@@ -481,6 +481,14 @@ impl TaskService {
                     self.live.record_mailbox_change();
                     self.notify_sync();
                     self.maybe_wake_assigned_agent(actor, &outcome);
+                    if matches!(
+                        outcome.task.status,
+                        TaskStatus::Done | TaskStatus::Cancelled
+                    ) {
+                        if let Some(git) = self.git.as_ref() {
+                            git.notify_cleanup_needed();
+                        }
+                    }
                 }
                 ok_reply::<C>(request.id, &TasksMutationResult { task: outcome.task })
             }

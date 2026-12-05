@@ -1933,4 +1933,67 @@ describe('createHttpChatApi lazy history, 1-RTT parallel fetch, and SWR cache (T
 		});
 		expect(snap.state.messages[1].delivered_because).toBeUndefined();
 	});
+
+	it('skips eager history prefetch for !is_member A2A DMs while preserving direct active navigation', async () => {
+		const fetched: string[] = [];
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({
+								conversations: [
+									{
+										id: 'c-general',
+										kind: 'channel',
+										name: 'general',
+										auto_scope: 'organization',
+										is_member: true,
+										members: [{ employee_id: 'owner' }, { employee_id: 'sam' }]
+									},
+									{
+										id: 'c-a2a',
+										kind: 'dm',
+										is_member: false,
+										last_seq: 9,
+										members: [{ employee_id: 'sam' }, { employee_id: 'noor' }]
+									}
+								]
+							})
+						: ok({ channels: [] }),
+				submit: async (_path, body) => {
+					const conv = (body as { conversation: string }).conversation;
+					fetched.push(conv);
+					return ok({
+						messages: [
+							{
+								id: `m-${conv}`,
+								conversation_id: conv,
+								sender_employee_id: 'sam',
+								body: `msg in ${conv}`
+							}
+						]
+					});
+				}
+			}
+		});
+
+		// Full-scope read (Mentions/Threads/Search) skips !is_member A2A DMs.
+		const allSnap = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			historyScope: 'all'
+		});
+		expect(fetched).toEqual(['c-general']);
+		expect(allSnap.state.conversations.find((c) => c.id === 'c-a2a')).toMatchObject({
+			is_member: false,
+			last_seq: 9
+		});
+
+		// Direct navigation (/chat?c=c-a2a) explicitly fetches the A2A DM on demand.
+		fetched.length = 0;
+		const directSnap = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-a2a',
+			historyScope: 'active'
+		});
+		expect(fetched).toEqual(['c-a2a']);
+		expect(directSnap.state.messages.some((m) => m.conversation_id === 'c-a2a')).toBe(true);
+	});
 });

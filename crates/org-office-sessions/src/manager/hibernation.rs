@@ -12,8 +12,7 @@ use org_proto::sessions::SessionState;
 use crate::credentials::rfc3339_now;
 
 use super::environment::{clamp_build_concurrency_jobs, default_build_concurrency_jobs};
-use crate::pump::SessionRuntimeState;
-
+pub(crate) use super::reap::SavedResume;
 use super::{reap_live_handle, LiveSessionHandle, ReapMode, SessionManager, StartSlotGuard};
 
 pub const DEFAULT_IDLE_HIBERNATION_TTL: Duration = Duration::from_secs(15 * 60);
@@ -105,91 +104,6 @@ pub struct OfficeRssSnapshot {
 /// `(run_id, root_pid, last_used_at, idle_since)`
 #[derive(Clone)]
 struct LiveMeta(Option<String>, Option<u32>, Instant, Option<Instant>);
-
-/// The conversation a reaped idle session leaves for its partition's next cold start.
-pub(crate) struct SavedResume {
-    partition: String,
-    entry: crate::recovery::SessionAffinityEntry,
-    stop_epoch: u64,
-    reset_epoch: u64,
-}
-
-impl SavedResume {
-    fn from_snapshot(
-        reg: &super::SessionRegistry,
-        emp: &str,
-        partition: String,
-        entry: crate::recovery::SessionAffinityEntry,
-    ) -> Self {
-        Self {
-            stop_epoch: reg.stop_epoch(emp),
-            reset_epoch: reg.partition_reset_epoch(emp, &partition),
-            partition,
-            entry,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn snapshot_for_test(
-        reg: &super::SessionRegistry,
-        emp: &str,
-        partition: &str,
-        entry: crate::recovery::SessionAffinityEntry,
-    ) -> Self {
-        Self::from_snapshot(reg, emp, partition.to_owned(), entry)
-    }
-
-    /// What an idle `handle` leaves to resume; `None` when its runtime is unknown.
-    pub(super) fn of(
-        handle: &LiveSessionHandle,
-        st: &SessionRuntimeState,
-        reg: &super::SessionRegistry,
-        emp: &str,
-    ) -> Option<Self> {
-        let partition = handle
-            .partition
-            .as_ref()
-            .map(|k| k.as_str().to_owned())
-            .unwrap_or_default();
-        Some(Self::from_snapshot(
-            reg,
-            emp,
-            partition,
-            crate::recovery::SessionAffinityEntry {
-                runtime_session_id: st.runtime_session_id.clone().unwrap_or_default(),
-                runtime_id: st.runtime_id.clone()?,
-                workspace: st.workspace_spec.clone(),
-                spec_hash: st.spec_hash.clone(),
-                recorded_at: rfc3339_now(),
-            },
-        ))
-    }
-
-    /// Persists the conversation of `emp` unless it has no ID or an explicit stop came after
-    /// the reap began. Returns whether it was saved.
-    pub(crate) fn save(
-        mut self,
-        mgr: &SessionManager,
-        emp: &str,
-        reaped_rsid: Option<String>,
-    ) -> bool {
-        if self.entry.runtime_session_id.is_empty() {
-            self.entry.runtime_session_id = reaped_rsid.unwrap_or_default();
-        }
-        if self.entry.runtime_session_id.is_empty() {
-            return false;
-        }
-        // Check and write under the registry lock: a stop or partition reset takes it to bump
-        // its epoch before clearing the store, so it cannot land between the two.
-        let reg = lock(&mgr.registry);
-        reg.stop_epoch(emp) == self.stop_epoch
-            && reg.partition_reset_epoch(emp, &self.partition) == self.reset_epoch
-            && mgr
-                .store
-                .save_resumable_session(emp, &self.partition, self.entry)
-                .is_ok()
-    }
-}
 
 /// `(rss_entry, run_id, last_used_at, idle_since)`
 struct Sample(SessionRssEntry, Option<String>, Instant, Option<Instant>);

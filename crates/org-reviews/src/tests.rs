@@ -206,7 +206,7 @@ fn memory_projector_rejects_round_submitter_as_reviewer_and_approved_with_blocke
         reviewers: vec![ReviewReviewerRecord::assigned(
             rid.clone(),
             2,
-            submitter,
+            submitter.clone(),
             RoutingMode::Explicit,
             ReviewSessionMode::Fresh,
             author.clone(),
@@ -220,6 +220,32 @@ fn memory_projector_rejects_round_submitter_as_reviewer_and_approved_with_blocke
         &mut tx,
         &review_path(&rid),
         Some(&encode_review_doc(&doc_bad_indep)),
+    )
+    .unwrap();
+    assert!(<ReviewFiles as Projector<MemoryEngine>>::validate(&proj, &tx).is_err());
+
+    // Case 1b: Non-independent review also forbids author/submitter as active reviewer (TASK-333.29).
+    let mut non_ind_review = base_review.clone();
+    non_ind_review.independent = false;
+    let doc_bad_non_ind = ReviewDocument {
+        review: non_ind_review,
+        reviewers: vec![ReviewReviewerRecord::assigned(
+            rid.clone(),
+            2,
+            submitter,
+            RoutingMode::Explicit,
+            ReviewSessionMode::Fresh,
+            author.clone(),
+            ts.into(),
+        )],
+        findings: Vec::new(),
+        replies: Vec::new(),
+    };
+    <ReviewFiles as Projector<MemoryEngine>>::apply(
+        &proj,
+        &mut tx,
+        &review_path(&rid),
+        Some(&encode_review_doc(&doc_bad_non_ind)),
     )
     .unwrap();
     assert!(<ReviewFiles as Projector<MemoryEngine>>::validate(&proj, &tx).is_err());

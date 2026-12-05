@@ -1,13 +1,24 @@
 import { tick } from 'svelte';
-import { RowActivity, type ChatMessage, type CommandForm } from '$lib/modules/messaging';
+import {
+	RowActivity,
+	type ChatMessage,
+	type ChatView,
+	type CommandForm
+} from '$lib/modules/messaging';
+import { isEditableTarget, singleKeyShortcutsOn } from '$lib/platform/workspace/shortcuts';
 import { isTextInputTarget } from '../../helpers';
 import type { ChatPanelKind } from '../../types';
 import { focusVisible as focusChatTarget, revealFocus } from './chat-focus';
+
+const BLOCKING_OVERLAY_SELECTOR =
+	'[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="menu"], [role="listbox"], dialog[open]';
 
 export interface ChatOverlayDeps {
 	getCompactPanels: () => boolean;
 	getPanelKind: () => ChatPanelKind | undefined;
 	getOfficeRunning: () => boolean;
+	getView?: () => ChatView;
+	getSearching?: () => boolean;
 	getConversationEl: () => HTMLElement | undefined;
 	getListEl: () => HTMLElement | undefined;
 	getHeading: () => HTMLHeadingElement | undefined;
@@ -15,7 +26,8 @@ export interface ChatOverlayDeps {
 	getDetailsToggle?: () => HTMLButtonElement | null;
 	getPanel: () => { focusClose: () => void } | undefined;
 	getDialogs: () => { dismissOpenDialogs: () => void } | undefined;
-	getNavigation: () => { focusSelected: (preferred?: HTMLElement) => void } | undefined;
+	getNavigation: () =>
+		{ focusSelected: (preferred?: HTMLElement) => void; focusFind?: () => void } | undefined;
 	onWritePlace: () => void;
 	onSelectConversation: (id: string, navigate?: boolean) => void;
 	onResetSearchForThread: (conversationId: string) => void;
@@ -31,6 +43,7 @@ export class ChatOverlayController {
 	showPins = $state(false);
 	showFiles = $state(false);
 	showDetails = $state(false);
+	searchOpen = $state(false);
 	highlight = $state<string | undefined>();
 	sidebarInline = $state(true);
 	sidebarOpen = $state(false);
@@ -150,6 +163,7 @@ export class ChatOverlayController {
 		this.showFiles = false;
 		this.filesOpener = undefined;
 		this.showDetails = false;
+		this.searchOpen = false;
 		this.highlight = undefined;
 	};
 
@@ -342,8 +356,88 @@ export class ChatOverlayController {
 		void tick().then(() => this.focusVisible(this.deps.getHeading()));
 	};
 
+	focusConversationSearch = () => {
+		const input = this.deps
+			.getConversationEl()
+			?.querySelector<HTMLInputElement>('[data-testid="chat-search"]');
+		if (input) {
+			input.focus();
+			return;
+		}
+		this.searchOpen = true;
+		void tick().then(() => {
+			this.deps
+				.getConversationEl()
+				?.querySelector<HTMLInputElement>('[data-testid="chat-search"]')
+				?.focus();
+		});
+	};
+
+	focusAfterDmToggle = (id: string, focusHeading: boolean, rootEl?: HTMLElement) => {
+		void tick().then(() => {
+			if (focusHeading) this.focusVisible(this.deps.getHeading());
+			else
+				this.deps
+					.getNavigation()
+					?.focusSelected(
+						rootEl?.querySelector<HTMLElement>(`[data-conversation="${CSS.escape(id)}"]`) ??
+							undefined
+					);
+		});
+	};
+
+	syncSidebarInlineFocus = () => {
+		const origin = this.deps.getSidebarToggle();
+		if (!origin || document.activeElement !== origin) return;
+		void tick().then(() => {
+			if (
+				this.sidebarInline &&
+				(document.activeElement === origin || document.activeElement === document.body)
+			)
+				this.deps.getNavigation()?.focusSelected();
+		});
+	};
+
+	syncCompactPanelFocus = (target: { focusClose: () => void }) => {
+		const origin = document.activeElement;
+		if (origin !== document.body && !this.deps.getConversationEl()?.contains(origin)) return;
+		void tick().then(() => {
+			if (
+				this.deps.getPanel() === target &&
+				this.deps.getCompactPanels() &&
+				this.deps.getPanelKind() &&
+				(document.activeElement === document.body || document.activeElement === origin)
+			)
+				target.focusClose();
+		});
+	};
+
 	handleWindowKeydown = (event: KeyboardEvent) => {
-		if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+		if (
+			event.key === '/' &&
+			!event.shiftKey &&
+			!event.metaKey &&
+			!event.ctrlKey &&
+			!event.altKey &&
+			!event.repeat
+		) {
+			if (
+				!singleKeyShortcutsOn() ||
+				this.hasModalOverlay() ||
+				isEditableTarget(event.target) ||
+				(typeof document !== 'undefined' && document.querySelector(BLOCKING_OVERLAY_SELECTOR))
+			) {
+				return;
+			}
+			event.preventDefault();
+			const view = this.deps.getView?.();
+			const searching = this.deps.getSearching?.() ?? false;
+			if (searching || view?.type === 'conversation') this.focusConversationSearch();
+			else this.deps.getNavigation()?.focusFind?.();
+			return;
+		}
+		if (event.key !== 'Escape') return;
 		if (typeof document !== 'undefined' && document.querySelector('[role="tooltip"]')) return;
 		if (this.hasModalOverlay() || isTextInputTarget(event.target)) return;
 		const kind = this.deps.getPanelKind();

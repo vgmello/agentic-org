@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { ChatView } from '$lib/modules/messaging';
 import type { ChatPanelKind } from '../../types';
 import { ChatOverlayController } from './chat-overlays.svelte';
 
-function makeController(detailsToggleVisible = true) {
+function makeController(opts?: {
+	view?: ChatView;
+	searching?: boolean;
+	detailsToggleVisible?: boolean;
+	searchMounted?: boolean;
+}) {
 	const dismissOpenDialogs = vi.fn();
 	const onWritePlace = vi.fn();
+	const focusFind = vi.fn();
+	const focusSearch = vi.fn();
+	const detailsToggleVisible = opts?.detailsToggleVisible ?? true;
+	const searchMounted = opts?.searchMounted ?? true;
 	const detailsToggle = {
 		focus: vi.fn(),
 		isConnected: true,
@@ -24,19 +34,27 @@ function makeController(detailsToggleVisible = true) {
 		getPanelKind: (): ChatPanelKind | undefined =>
 			ctrl.showMembers ? 'members' : ctrl.showFiles ? 'files' : ctrl.showPins ? 'pins' : undefined,
 		getOfficeRunning: () => true,
-		getConversationEl: () => undefined,
+		getView: () => opts?.view ?? { type: 'conversation', id: 'c-general' },
+		getSearching: () => opts?.searching ?? false,
+		getConversationEl: () =>
+			({
+				querySelector: (selector: string) =>
+					selector === '[data-testid="chat-search"]' && (searchMounted || ctrl.searchOpen)
+						? { focus: focusSearch }
+						: null
+			}) as unknown as HTMLElement,
 		getListEl: () => undefined,
 		getHeading: () => heading,
 		getSidebarToggle: () => null,
 		getDetailsToggle: () => detailsToggle,
 		getPanel: () => undefined,
 		getDialogs: () => ({ dismissOpenDialogs }),
-		getNavigation: () => undefined,
+		getNavigation: () => ({ focusSelected: vi.fn(), focusFind }),
 		onWritePlace,
 		onSelectConversation: vi.fn(),
 		onResetSearchForThread: vi.fn()
 	});
-	return { ctrl, dismissOpenDialogs, onWritePlace, detailsToggle, heading };
+	return { ctrl, dismissOpenDialogs, onWritePlace, detailsToggle, heading, focusFind, focusSearch };
 }
 
 describe('ChatOverlayController', () => {
@@ -103,18 +121,20 @@ describe('ChatOverlayController', () => {
 		ctrl.dispose();
 	});
 
-	it('resets Files and Details state on view change', () => {
+	it('resets Files, Details, and searchOpen state on view change', () => {
 		const { ctrl } = makeController();
 		ctrl.showFiles = true;
 		ctrl.showDetails = true;
+		ctrl.searchOpen = true;
 		ctrl.resetForViewChange();
 		expect(ctrl.showFiles).toBe(false);
 		expect(ctrl.showDetails).toBe(false);
+		expect(ctrl.searchOpen).toBe(false);
 		ctrl.dispose();
 	});
 
 	it('falls back to heading when Details closes after detailsToggle becomes hidden (>=1000px)', async () => {
-		const hidden = makeController(false);
+		const hidden = makeController({ detailsToggleVisible: false });
 		hidden.ctrl.showDetails = true;
 		hidden.ctrl.closeDetails();
 		await Promise.resolve();
@@ -122,12 +142,122 @@ describe('ChatOverlayController', () => {
 		expect(hidden.heading.focus).toHaveBeenCalledOnce();
 		hidden.ctrl.dispose();
 
-		const visible = makeController(true);
+		const visible = makeController({ detailsToggleVisible: true });
 		visible.ctrl.showDetails = true;
 		visible.ctrl.closeDetails();
 		await Promise.resolve();
 		expect(visible.detailsToggle.focus).toHaveBeenCalledOnce();
 		expect(visible.heading.focus).not.toHaveBeenCalled();
 		visible.ctrl.dispose();
+	});
+
+	it('opens collapsed conversation search on / and focuses chat-search after tick', async () => {
+		const collapsed = makeController({
+			view: { type: 'conversation', id: 'c-general' },
+			searchMounted: false
+		});
+		const preventCollapsed = vi.fn();
+		collapsed.ctrl.handleWindowKeydown({
+			key: '/',
+			defaultPrevented: false,
+			isComposing: false,
+			shiftKey: false,
+			metaKey: false,
+			ctrlKey: false,
+			altKey: false,
+			repeat: false,
+			target: null,
+			preventDefault: preventCollapsed
+		} as unknown as KeyboardEvent);
+		expect(preventCollapsed).toHaveBeenCalledOnce();
+		expect(collapsed.ctrl.searchOpen).toBe(true);
+		await Promise.resolve();
+		expect(collapsed.focusSearch).toHaveBeenCalledOnce();
+		collapsed.ctrl.dispose();
+	});
+
+	it('focuses conversation search on / in channels/DMs and rail Find on / in Threads/Mentions', () => {
+		const conv = makeController({ view: { type: 'conversation', id: 'c-general' } });
+		const preventConv = vi.fn();
+		conv.ctrl.handleWindowKeydown({
+			key: '/',
+			defaultPrevented: false,
+			isComposing: false,
+			shiftKey: false,
+			metaKey: false,
+			ctrlKey: false,
+			altKey: false,
+			repeat: false,
+			target: null,
+			preventDefault: preventConv
+		} as unknown as KeyboardEvent);
+		expect(preventConv).toHaveBeenCalledOnce();
+		expect(conv.focusSearch).toHaveBeenCalledOnce();
+		expect(conv.focusFind).not.toHaveBeenCalled();
+
+		const threads = makeController({ view: { type: 'threads' } });
+		const preventThreads = vi.fn();
+		threads.ctrl.handleWindowKeydown({
+			key: '/',
+			defaultPrevented: false,
+			isComposing: false,
+			shiftKey: false,
+			metaKey: false,
+			ctrlKey: false,
+			altKey: false,
+			repeat: false,
+			target: null,
+			preventDefault: preventThreads
+		} as unknown as KeyboardEvent);
+		expect(preventThreads).toHaveBeenCalledOnce();
+		expect(threads.focusFind).toHaveBeenCalledOnce();
+		expect(threads.focusSearch).not.toHaveBeenCalled();
+
+		// Never hijacks editable targets or open modal overlays.
+		conv.focusSearch.mockClear();
+		conv.ctrl.channelOpen = true;
+		const preventModal = vi.fn();
+		conv.ctrl.handleWindowKeydown({
+			key: '/',
+			defaultPrevented: false,
+			isComposing: false,
+			shiftKey: false,
+			metaKey: false,
+			ctrlKey: false,
+			altKey: false,
+			repeat: false,
+			target: null,
+			preventDefault: preventModal
+		} as unknown as KeyboardEvent);
+		expect(preventModal).not.toHaveBeenCalled();
+		expect(conv.focusSearch).not.toHaveBeenCalled();
+
+		// Never hijacks contenteditable / editable targets.
+		conv.ctrl.channelOpen = false;
+		class FakeEl {
+			isContentEditable = true;
+		}
+		vi.stubGlobal('HTMLElement', FakeEl);
+		try {
+			const preventEditable = vi.fn();
+			conv.ctrl.handleWindowKeydown({
+				key: '/',
+				defaultPrevented: false,
+				isComposing: false,
+				shiftKey: false,
+				metaKey: false,
+				ctrlKey: false,
+				altKey: false,
+				repeat: false,
+				target: new FakeEl(),
+				preventDefault: preventEditable
+			} as unknown as KeyboardEvent);
+			expect(preventEditable).not.toHaveBeenCalled();
+			expect(conv.focusSearch).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+		conv.ctrl.dispose();
+		threads.ctrl.dispose();
 	});
 });

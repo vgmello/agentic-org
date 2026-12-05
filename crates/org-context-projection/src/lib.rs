@@ -31,7 +31,10 @@ use org_office::format_rfc3339_ms;
 mod discover;
 mod export;
 
-pub use export::{render_agent_conversation, ExportSnapshotCache, RenderedConversation};
+pub use export::{
+    export_context_projection, render_agent_conversation, sha256_hex, ExportSnapshotCache,
+    RenderedConversation,
+};
 
 use discover::{discover_sessions, read_bounded_utf8_with_limit, read_prefix_utf8};
 

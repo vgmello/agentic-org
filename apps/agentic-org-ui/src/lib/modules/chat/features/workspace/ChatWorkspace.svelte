@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { onMount, tick, untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
 	import { shellApi } from '$lib/modules/shell/api';
 	import { memberPresence as presence } from '$lib/platform/auth/presence-api';
 	import {
@@ -15,13 +14,17 @@
 		messageRows,
 		pinsIn,
 		parseSearch,
+		readClosedDms,
+		reconcileClosedDms,
 		searchMessages,
 		sidebar,
 		typingWords,
 		unreadIn,
 		type ChatMessage,
 		type ChatSnapshot,
-		type ChatView
+		type ChatState,
+		type ChatView,
+		type ClosedDmMap
 	} from '$lib/modules/messaging';
 	import { ChatSidebar } from '$lib/modules/messaging/ui';
 	import type { OrgSnapshot } from '$lib/proto';
@@ -29,7 +32,7 @@
 	import { copyFreshness, linkedThreadIn } from '../../helpers';
 	import type { PendingMessage } from '../../types';
 	import { ChatLocationController } from './chat-location.svelte';
-	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
+	import ChatWorkspaceLoadState from './ChatWorkspaceLoadState.svelte';
 	import { createChatSnapshotLoader } from './chat-loader';
 	import { ChatOverlayController } from './chat-overlays.svelte';
 	import { createChatMessageActions } from './chat-workspace-actions';
@@ -46,6 +49,7 @@
 		viewerChatContext
 	} from './chat-snapshot';
 	import {
+		activeClosedDmIds,
 		chatCommandEnv,
 		chatViewChanged,
 		chatViewTitle,
@@ -94,10 +98,14 @@
 	let detailsToggle = $state<HTMLButtonElement | null>(null);
 	let conversationNavigation = $state<ReturnType<typeof ChatSidebar>>();
 	let pending = $state<PendingMessage[]>([]);
+	let closedDms = $state.raw<ClosedDmMap>({});
+	const closedDmIds = $derived(activeClosedDmIds(closedDms, chatState));
 	const ui: ChatOverlayController = new ChatOverlayController({
 		getCompactPanels: () => compactPanels,
 		getPanelKind: () => panelKind,
 		getOfficeRunning: () => officeRunning,
+		getView: () => view,
+		getSearching: () => searching,
 		getConversationEl: () => conversationEl,
 		getListEl: () => listEl,
 		getHeading: () => heading,
@@ -115,18 +123,7 @@
 	});
 
 	$effect.pre(() => {
-		if (!ui.sidebarInline) return;
-		untrack(() => {
-			const origin = sidebarToggle;
-			if (!origin || document.activeElement !== origin) return;
-			void tick().then(() => {
-				if (
-					ui.sidebarInline &&
-					(document.activeElement === origin || document.activeElement === document.body)
-				)
-					conversationNavigation?.focusSelected();
-			});
-		});
+		if (ui.sidebarInline) untrack(ui.syncSidebarInlineFocus);
 	});
 
 	const bridgePreview = $derived(page.url.searchParams.get('surface') === 'bridge');
@@ -174,20 +171,7 @@
 	);
 	$effect(() => {
 		const target = panel;
-		if (!compactPanels || !panelKind || !target) return;
-		untrack(() => {
-			const origin = document.activeElement;
-			if (origin !== document.body && !conversationEl?.contains(origin)) return;
-			void tick().then(() => {
-				if (
-					panel === target &&
-					compactPanels &&
-					panelKind &&
-					(document.activeElement === document.body || document.activeElement === origin)
-				)
-					target.focusClose();
-			});
-		});
+		if (compactPanels && panelKind && target) untrack(() => ui.syncCompactPanelFocus(target));
 	});
 	const compose = $derived(
 		conversation && chatState
@@ -218,6 +202,10 @@
 		location.changeQuery(value);
 		if (enteringSearch && started) void load();
 	};
+	const syncClosedDms = (s?: ChatState) =>
+		(closedDms = s
+			? reconcileClosedDms(organizationId, ctx.actor, s.conversations, s.messages)
+			: readClosedDms(organizationId, ctx.actor));
 	const loader = createChatSnapshotLoader({
 		chatApi,
 		getOrganizationId: () => organizationId,
@@ -233,6 +221,7 @@
 		onSnapshot: (snap, nowIso) => {
 			now = nowIso;
 			chat = acceptedBuffer.merge(snap);
+			syncClosedDms(chat.state);
 			pending = settlePending(pending, chat.state.messages);
 			loadError = undefined;
 			if (mounted && !started && snap.state) {
@@ -253,6 +242,7 @@
 		const syncCompactPanels = () => (compactPanels = media.matches);
 		syncCompactPanels();
 		media.addEventListener('change', syncCompactPanels);
+		syncClosedDms(chat?.state);
 		location.openFromUrl();
 		if (chat?.state && !started) {
 			started = true;
@@ -277,6 +267,7 @@
 	});
 	function select(next: ChatView, navigate = true) {
 		const changed = chatViewChanged(view, next);
+		if (next.type === 'conversation' && closedDms[next.id]) actions.reopenDm(next.id);
 		if (navigate) location.cancel();
 		ui.resetForViewChange();
 		query = '';
@@ -342,7 +333,12 @@
 			ui.rowActivity.hold(messageId, opener, 'dialog'),
 			(ui.commandOpener = opener)
 		),
-		onSelectConversation: (id) => select({ type: 'conversation', id })
+		onSelectConversation: (id) => select({ type: 'conversation', id }),
+		getBar: () => bar,
+		getView: () => view,
+		onClosedDmsChanged: (next) => (closedDms = next),
+		onSelectView: (next) => select(next),
+		onFocusAfterDmToggle: (id, focusHeading) => ui.focusAfterDmToggle(id, focusHeading, chatEl)
 	});
 	$effect(() => {
 		const c = conversation;
@@ -369,24 +365,16 @@
 	onfocusin={ui.revealChatFocus}
 	class="chat-frame relative flex min-h-0 min-w-0"
 >
-	{#if !chatState && location.status}
-		<ChatMessageLinkNotice status={location.status} onRetry={location.retry} />
-	{:else if loadError}
-		<div class="m-8 space-y-3">
-			<p class="text-sm/6 text-danger" role="alert">{loadError}</p>
-			<Button
-				type="button"
-				size="sm"
-				variant="outline"
-				data-testid="chat-retry"
-				onclick={() => {
-					loadError = undefined;
-					void load();
-				}}>Retry</Button
-			>
-		</div>
-	{:else if !chatState || !bar || !rows}
-		<p class="m-8 text-sm/6 text-fg-muted" role="status">Loading chat…</p>
+	{#if (!chatState && location.status) || loadError || !chatState || !bar || !rows}
+		<ChatWorkspaceLoadState
+			linkStatus={!chatState ? location.status : undefined}
+			{loadError}
+			onRetryLink={location.retry}
+			onRetryLoad={() => {
+				loadError = undefined;
+				void load();
+			}}
+		/>
 	{:else}
 		<ChatSidebar
 			bind:this={conversationNavigation}
@@ -395,6 +383,7 @@
 			{view}
 			{ctx}
 			{officeRunning}
+			{closedDmIds}
 			container={chatEl}
 			id={conversationsId}
 			bind:inline={ui.sidebarInline}
@@ -405,6 +394,7 @@
 			onnewmessage={(opener) => ui.startSidebarDialog('dm', opener)}
 			onbrowse={ui.openBrowse}
 			onopendm={actions.openDm}
+			onclosedm={actions.closeDm}
 		/>
 
 		<ChatConversationColumn
@@ -456,6 +446,7 @@
 			{dialogs}
 			onOpenMessage={openMessage}
 			onRemovePending={removePending}
+			onCloseDm={actions.closeDm}
 		/>
 
 		<ChatSidePanels

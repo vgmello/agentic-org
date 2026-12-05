@@ -8,7 +8,8 @@ use std::process::Command;
 use crate::{
     canonical_cache_config, cleanup_worktree, create_checkpoint_bundle, create_worktree,
     derive_sandbox_rules, fetch_cache, init_bare_cache, ls_remote_heads, push_task_branch,
-    validate_remote_url, AllowedProtocol, GitError, GitRunner, RemoteSpec, RepoLocks,
+    validate_remote_url, AllowedProtocol, CleanupOptions, GitError, GitRunner, RemoteSpec,
+    RepoLocks,
 };
 
 fn git_raw(dir: &Path, args: &[&str]) -> String {
@@ -385,8 +386,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
             &remote,
             &created.branch,
             "main",
-            &head_sha,
-            false,
+            CleanupOptions {
+                approved_head: Some(&head_sha),
+                base_commit: Some(&base_sha),
+                shared_group: false,
+            },
         ),
         Err(GitError::Conflict(_))
     ));
@@ -401,8 +405,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
             &remote,
             &created.branch,
             "main",
-            &base_sha,
-            false
+            CleanupOptions {
+                approved_head: Some(&base_sha),
+                base_commit: Some(&base_sha),
+                shared_group: false,
+            },
         ),
         Err(GitError::Conflict(_))
     ));
@@ -428,8 +435,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(
@@ -451,8 +461,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(matches!(err, GitError::Conflict(message) if message.contains("stash")));
@@ -471,8 +484,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(matches!(err, GitError::Conflict(message) if message.contains("refs/notes/commits")));
@@ -495,8 +511,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(matches!(err, GitError::Conflict(message) if message.contains("secondary worktrees")));
@@ -516,8 +535,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(
@@ -547,12 +569,20 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap();
     assert_eq!(cleaned.tag_name, "archive/task/T-A1-fix-login");
     assert!(!cleaned.merged);
+    assert!(
+        cleaned.freed_bytes >= 64 * 1024,
+        "freed_bytes must account for reclaimed Cargo target: {}",
+        cleaned.freed_bytes
+    );
     assert!(
         !wt_dir.join("target").exists(),
         "teardown leaves no Cargo target"
@@ -580,8 +610,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &unpushed.branch,
         "main",
-        &base_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&base_sha),
+            base_commit: None,
+            shared_group: false,
+        },
     )
     .unwrap();
     assert!(cleaned_unpushed.merged);
@@ -866,4 +899,146 @@ fn task135_canonical_https_repo_scope_rejects_widening_traversal_and_bad_ports()
             &["--version"]
         )
         .is_err());
+}
+
+#[test]
+fn task333_85_dir_size_bytes_ignores_symlink_roots_loops_and_external_targets() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.bin"), vec![1u8; 4096]).unwrap();
+
+    let wt = tmp.path().join("wt");
+    fs::create_dir_all(&wt).unwrap();
+    fs::write(wt.join("real.bin"), vec![2u8; 1024]).unwrap();
+    symlink(&outside, wt.join("escape_link")).unwrap();
+    symlink(&wt, wt.join("self_loop")).unwrap();
+
+    // Must count only real.bin (1024), never follow escape_link or hang on self_loop.
+    assert_eq!(crate::worktree::dir_size_bytes(&wt), 1024);
+
+    // Symlink root (with or without trailing slash) must return 0 and never follow.
+    let link_root = tmp.path().join("wt_link");
+    symlink(&wt, &link_root).unwrap();
+    assert_eq!(crate::worktree::dir_size_bytes(&link_root), 0);
+    let link_root_slash = Path::new(&format!("{}/", link_root.display())).to_path_buf();
+    assert_eq!(crate::worktree::dir_size_bytes(&link_root_slash), 0);
+}
+
+#[test]
+fn task333_85_cleanup_worktree_rejects_malformed_branch_and_integration_refs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runner = GitRunner::new(tmp.path().join("clean-home")).unwrap();
+    let remote = RemoteSpec {
+        url: tmp.path().join("origin.git").to_str().unwrap().to_owned(),
+        protocol: AllowedProtocol::File,
+        credential: crate::GitCredential::None,
+    };
+    let cache = tmp.path().join("cache.git");
+    let wt = tmp.path().join("wt");
+
+    for bad_branch in [
+        "main",
+        "-flag",
+        "task/x:refs/heads/main",
+        "task/a..b",
+        "task/bad space",
+        "task/foo@{0}",
+        "task/foo.lock",
+    ] {
+        let err = cleanup_worktree(
+            &runner,
+            &cache,
+            &wt,
+            "wt-admin",
+            &remote,
+            bad_branch,
+            "main",
+            CleanupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                GitError::SecurityViolation(_) | GitError::InvalidInput(_)
+            ),
+            "expected ref rejection for branch `{bad_branch}`, got: {err:?}"
+        );
+    }
+
+    for bad_integration in [
+        "main:refs/heads/other",
+        "../main",
+        "main..evil",
+        "bad space",
+    ] {
+        let err = cleanup_worktree(
+            &runner,
+            &cache,
+            &wt,
+            "wt-admin",
+            &remote,
+            "task/T-A1-good",
+            bad_integration,
+            CleanupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, GitError::InvalidInput(_)),
+            "expected ref rejection for integration `{bad_integration}`, got: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn task333_85_cleanup_worktree_rejects_symlink_and_traversal_worktree_dir() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let runner = GitRunner::new(tmp.path().join("clean-home")).unwrap();
+    let remote = RemoteSpec {
+        url: tmp.path().join("origin.git").to_str().unwrap().to_owned(),
+        protocol: AllowedProtocol::File,
+        credential: crate::GitCredential::None,
+    };
+    let cache = tmp.path().join("cache.git");
+    let target = tmp.path().join("decoy-target");
+    fs::create_dir_all(&target).unwrap();
+    let sentinel = target.join("keep.txt");
+    fs::write(&sentinel, "do not touch").unwrap();
+
+    let sym_wt = tmp.path().join("sym-wt");
+    symlink(&target, &sym_wt).unwrap();
+    let sym_wt_slash = std::path::PathBuf::from(format!("{}/", sym_wt.display()));
+    let traversal_wt = tmp.path().join("sub/../decoy-target");
+
+    for bad_wt in [&sym_wt, &sym_wt_slash, &traversal_wt] {
+        let err = cleanup_worktree(
+            &runner,
+            &cache,
+            bad_wt,
+            ".git",
+            &remote,
+            "task/T-A1-good",
+            "main",
+            CleanupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, GitError::SecurityViolation(_)),
+            "expected SecurityViolation for `{}` , got: {err:?}",
+            bad_wt.display()
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(&sentinel).unwrap(),
+        "do not touch",
+        "symlink target must remain completely untouched"
+    );
+    assert!(
+        !target.join(".git").exists(),
+        "cleanup_worktree must never write inside symlink target"
+    );
 }

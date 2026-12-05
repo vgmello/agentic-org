@@ -127,7 +127,7 @@ impl LiveOfficeFixture {
             Arc::clone(&sync_wake),
         );
         let chat = Arc::clone(&messaging.chat_svc);
-        let ports = build_office_ports(
+        let (ports, _git_svc) = build_office_ports(
             Arc::clone(&office),
             Arc::clone(&sessions),
             channel_watcher,

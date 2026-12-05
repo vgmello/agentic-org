@@ -2,7 +2,7 @@
 
 use org_proto::providers::{
     AgentReadinessCode, AgentReadinessGetParams, AgentReadinessResult, ConnectionCandidateStatus,
-    ConnectionReadinessStatus, DiscoveredModelEntitlement, TurnPermitState,
+    ConnectionReadinessStatus, TurnPermitState,
 };
 use org_proto::{ApiError, ErrorCode};
 
@@ -129,10 +129,19 @@ fn evaluate_pool_candidates(
     let mut any_unverified = false;
     let mut any_exhausted = false;
 
+    let primary_driver = office.primary_pool_driver(profile)?;
     for (idx, cid) in super::pool_connection_ids(profile).into_iter().enumerate() {
         let priority = (idx as u64) + 1;
-        let cand =
-            evaluate_single_candidate(office, cid, priority, target_model, snapshot, now_ms)?;
+        let cand = evaluate_single_candidate(
+            office,
+            cid,
+            priority,
+            primary_driver.as_deref(),
+            idx > 0,
+            target_model,
+            snapshot,
+            now_ms,
+        )?;
         if cand.eligible {
             any_ready = true;
         } else {
@@ -158,10 +167,16 @@ fn evaluate_pool_candidates(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "candidate evaluation checks office state, pool rank, cross-harness fallback driver, target model, permit snapshot, and clock"
+)]
 fn evaluate_single_candidate(
     office: &Office,
     cid: &str,
     priority: u64,
+    primary_driver: Option<&str>,
+    allow_cross_harness_fallback: bool,
     target_model: &str,
     snapshot: &crate::providers::PermitSnapshot,
     now_ms: u64,
@@ -189,13 +204,14 @@ fn evaluate_single_candidate(
         };
         return Ok(skip_cand(cid, priority, &code, None));
     }
-    let models = office.load_connection_models(cid)?;
-    let matched = models.into_iter().find(|m| {
-        m.model_id == target_model
-            && m.entitlement == DiscoveredModelEntitlement::Confirmed
-            && !m.is_stale(now_ms)
-    });
-    let Some(model) = matched else {
+    let Some(model) = office.resolve_candidate_model(
+        &conn,
+        primary_driver,
+        target_model,
+        allow_cross_harness_fallback,
+        now_ms,
+    )?
+    else {
         return Ok(skip_cand(cid, priority, "MODEL_UNVERIFIED", None));
     };
     let cd = snapshot
@@ -203,7 +219,7 @@ fn evaluate_single_candidate(
         .iter()
         .filter(|q| {
             q.connection_id == cid
-                && (q.model_id.is_none() || q.model_id.as_deref() == Some(target_model))
+                && (q.model_id.is_none() || q.model_id.as_deref() == Some(model.model_id.as_str()))
                 && q.is_cooling_down(now_ms)
         })
         .filter_map(|q| q.cooldown_until.clone())

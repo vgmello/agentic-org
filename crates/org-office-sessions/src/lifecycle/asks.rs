@@ -386,10 +386,10 @@ impl SessionManager {
             if let Some(reason) = hold {
                 if susp.hold_reason != Some(reason) {
                     susp.held_since_ms = Some(ts);
+                    susp.hold_reason = Some(reason);
+                    susp.updated_at = rfc3339_now();
+                    self.write_suspended_redacted(&susp);
                 }
-                susp.hold_reason = Some(reason);
-                susp.updated_at = rfc3339_now();
-                self.write_suspended_redacted(&susp);
                 return WakeOutcome::Queued { reason };
             }
             for open in &susp.asks {
@@ -474,10 +474,14 @@ impl SessionManager {
             Err(_) => {
                 let _lock = self.employee_locks.lock(emp_id);
                 if let Ok(Some(mut latest)) = self.store.read_suspended_state(emp_id) {
-                    latest.hold_reason = Some(WakeHoldReason::AdmissionRefused);
-                    latest.held_since_ms.get_or_insert(ts);
-                    latest.updated_at = rfc3339_now();
-                    self.write_suspended_redacted(&latest);
+                    if latest.hold_reason != Some(WakeHoldReason::AdmissionRefused)
+                        || latest.held_since_ms.is_none()
+                    {
+                        latest.hold_reason = Some(WakeHoldReason::AdmissionRefused);
+                        latest.held_since_ms.get_or_insert(ts);
+                        latest.updated_at = rfc3339_now();
+                        self.write_suspended_redacted(&latest);
+                    }
                 }
                 WakeOutcome::Queued {
                     reason: WakeHoldReason::AdmissionRefused,

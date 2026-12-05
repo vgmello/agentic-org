@@ -90,7 +90,8 @@
 		onQueryChange,
 		dialogs,
 		onOpenMessage,
-		onRemovePending
+		onRemovePending,
+		onCloseDm
 	}: {
 		conversationEl: HTMLElement | undefined;
 		listEl: HTMLElement | undefined;
@@ -142,6 +143,7 @@
 			| undefined;
 		onOpenMessage: (m: ChatMessage) => void;
 		onRemovePending: (key: number) => void;
+		onCloseDm?: (conversationId: string, source: 'row' | 'header') => void;
 	} = $props();
 
 	const draftStore = useOptionalDraftStore();
@@ -263,6 +265,7 @@
 		bind:heading
 		bind:sidebarToggle
 		bind:detailsToggle
+		bind:searchOpen={ui.searchOpen}
 		onopensidebar={ui.openSidebar}
 		ontogglepins={ui.togglePins}
 		ontogglemembers={ui.toggleMembers}
@@ -270,6 +273,7 @@
 		ontoggledetails={ui.toggleDetails}
 		onjumptomessage={onJumpToMessage}
 		onquerychange={onQueryChange}
+		onclosedm={onCloseDm}
 	/>
 
 	{#if bridgePreview}

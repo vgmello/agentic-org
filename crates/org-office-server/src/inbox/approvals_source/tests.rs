@@ -201,6 +201,7 @@ impl AgentRuntime for FakeApprovalRuntime {
             session_id_known_up_front: false,
             resume_ignores_cwd: false,
             resume_applies_instructions: false,
+            native_resume_scope: org_agent_runtime::NativeResumeScope::SameHarnessApiKey,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: false,
             take_over: false,
@@ -366,7 +367,7 @@ impl ApprovalInboxFixture {
             &watcher,
             Arc::clone(&sync_wake),
         );
-        let ports = build_office_ports(
+        let (ports, _git_svc) = build_office_ports(
             Arc::clone(&office),
             Arc::clone(&sessions),
             watcher,
