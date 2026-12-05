@@ -1508,4 +1508,17 @@ fn task349_git_runner_fails_closed_on_writable_or_unsafe_fixed_path_entries() {
             "derive_sandbox_rules must write-deny fixed git PATH dir `{fixed}`"
         );
     }
+
+    // 6. Relative or root `clean_home` fails closed so `GIT_CEILING_DIRECTORIES` is always absolute.
+    for bad_home in [
+        Path::new("relative-clean-home"),
+        Path::new("./relative-clean-home"),
+        Path::new("/"),
+    ] {
+        assert!(
+            matches!(GitRunner::new(bad_home), Err(GitError::InvalidInput(_))),
+            "expected InvalidInput for non-absolute/root clean_home `{}`",
+            bad_home.display()
+        );
+    }
 }

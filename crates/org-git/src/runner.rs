@@ -138,6 +138,12 @@ impl GitRunner {
         policy_for: impl Fn(&Path) -> org_platform::confinement::FixedGitPathPolicy,
     ) -> Result<Self, GitError> {
         let clean_home = clean_home.into();
+        if !clean_home.is_absolute() || clean_home.parent().is_none() {
+            return Err(GitError::InvalidInput(format!(
+                "clean_home must be an absolute non-root path: {}",
+                clean_home.display()
+            )));
+        }
         // The office's empty `HOME` for Git: never shared, owner-only whatever the mask.
         crate::create_git_dirs(&clean_home, false)?;
         let (git_bin, fixed_path) = crate::guard::resolve_hardened_git_env(dirs, policy_for)?;
@@ -248,7 +254,19 @@ impl GitRunner {
             cmd.env("GIT_DIR", dir);
             cmd.arg("-c")
                 .arg(format!("safe.directory={}", dir.display()));
-        } else if let Some(parent) = self.clean_home.parent() {
+        } else {
+            if !self.clean_home.is_absolute() {
+                return Err(GitError::SecurityViolation(format!(
+                    "clean_home must be absolute for GIT_CEILING_DIRECTORIES: {}",
+                    self.clean_home.display()
+                )));
+            }
+            let parent = self.clean_home.parent().ok_or_else(|| {
+                GitError::SecurityViolation(format!(
+                    "clean_home has no parent for GIT_CEILING_DIRECTORIES: {}",
+                    self.clean_home.display()
+                ))
+            })?;
             cmd.env("GIT_CEILING_DIRECTORIES", parent);
         }
         if let Some(wt) = work_tree {

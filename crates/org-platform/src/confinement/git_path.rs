@@ -36,8 +36,9 @@ pub enum FixedGitPathPolicy {
     /// (`euid != 0`), must neither be owned by nor writable by the current user.
     StrictSystem,
     /// macOS Homebrew prefix (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/homebrew/Cellar/...`):
-    /// owned by `root` or the current user with `mode & 0o022 == 0` (never group/world-writable or
-    /// owned by a third user). Agent writes are blocked by the OS sandbox write-deny profile.
+    /// owned by `root` or the current user, never world-writable (`mode & 0o002 == 0`), and
+    /// group-writable (`0o020`) only for the macOS `admin` group (`gid == 80`, standard Homebrew
+    /// install layout). Agent writes are blocked by the OS sandbox write-deny profile.
     MacOsHomebrewPrefix,
 }
 
@@ -239,6 +240,7 @@ pub fn validate_fixed_git_executable(
     if !is_safe_fixed_git_entry_meta(
         meta.file_type().is_file(),
         meta.uid(),
+        meta.gid(),
         euid,
         meta.permissions().mode(),
         writable_by_proc,
@@ -247,8 +249,11 @@ pub fn validate_fixed_git_executable(
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!(
-                "git binary {} failed fixed-PATH ownership/writability check",
-                canon.display()
+                "git binary {} failed fixed-PATH ownership/writability check (uid={}, gid={}, mode={:04o})",
+                canon.display(),
+                meta.uid(),
+                meta.gid(),
+                meta.permissions().mode() & 0o7777
             ),
         ));
     }
@@ -301,6 +306,7 @@ fn check_ancestor_chain(
         if !is_safe_fixed_git_entry_meta(
             meta.file_type().is_dir(),
             meta.uid(),
+            meta.gid(),
             euid,
             meta.permissions().mode(),
             writable_by_proc,
@@ -309,10 +315,11 @@ fn check_ancestor_chain(
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
-                    "fixed git PATH directory {} (via {}) is writable or untrusted (uid={}, mode={:04o})",
+                    "fixed git PATH directory {} (via {}) is writable or untrusted (uid={}, gid={}, mode={:04o})",
                     ancestor.display(),
                     dir.display(),
                     meta.uid(),
+                    meta.gid(),
                     meta.permissions().mode() & 0o7777
                 ),
             ));
@@ -323,22 +330,28 @@ fn check_ancestor_chain(
 
 /// Linux user-namespace overflow UID (mapped from host `root` inside unprivileged containers).
 const OVERFLOW_UID: u32 = 65_534;
+/// Standard macOS `admin` group GID (`chgrp admin` on `/opt/homebrew` & `/usr/local`).
+const MACOS_ADMIN_GID: u32 = 80;
 
 /// Pure metadata decision shared by directory and binary checks (unit-tested for both macOS and
 /// Linux policies on every OS).
 pub(crate) fn is_safe_fixed_git_entry_meta(
     expected_kind: bool,
     uid: u32,
+    gid: u32,
     euid: u32,
     mode: u32,
     writable_by_process: bool,
     policy: FixedGitPathPolicy,
 ) -> bool {
-    if !expected_kind || (mode & 0o022) != 0 {
+    if !expected_kind || (mode & 0o002) != 0 {
         return false;
     }
     match policy {
         FixedGitPathPolicy::StrictSystem => {
+            if (mode & 0o020) != 0 {
+                return false;
+            }
             if euid == 0 {
                 uid == 0
             } else {
@@ -346,8 +359,12 @@ pub(crate) fn is_safe_fixed_git_entry_meta(
             }
         }
         FixedGitPathPolicy::MacOsHomebrewPrefix => {
+            let group_writable = (mode & 0o020) != 0;
+            if group_writable && gid != MACOS_ADMIN_GID {
+                return false;
+            }
             if uid == 0 {
-                euid == 0 || !writable_by_process
+                euid == 0 || !writable_by_process || group_writable
             } else {
                 uid == euid
             }
@@ -372,9 +389,10 @@ mod tests {
 
     #[test]
     fn metadata_policy_rejects_group_world_writable_and_linux_user_writable() {
-        // StrictSystem (Linux / macOS system dirs): rejects 0o022, user-owned, and W_OK.
+        // StrictSystem (Linux / macOS system dirs): rejects 0o022 (even gid=80), user-owned, and W_OK.
         assert!(is_safe_fixed_git_entry_meta(
             true,
+            0,
             0,
             1001,
             0o755,
@@ -385,6 +403,7 @@ mod tests {
         assert!(is_safe_fixed_git_entry_meta(
             true,
             65534,
+            65534,
             1001,
             0o755,
             false,
@@ -394,12 +413,14 @@ mod tests {
             true,
             1001,
             1001,
+            1001,
             0o755,
             true,
             FixedGitPathPolicy::StrictSystem
         ));
         assert!(!is_safe_fixed_git_entry_meta(
             true,
+            1001,
             1001,
             1001,
             0o555,
@@ -409,6 +430,7 @@ mod tests {
         assert!(!is_safe_fixed_git_entry_meta(
             true,
             0,
+            MACOS_ADMIN_GID,
             1001,
             0o775,
             false,
@@ -416,6 +438,7 @@ mod tests {
         ));
         assert!(!is_safe_fixed_git_entry_meta(
             true,
+            0,
             0,
             1001,
             0o777,
@@ -426,6 +449,7 @@ mod tests {
         assert!(!is_safe_fixed_git_entry_meta(
             true,
             1002,
+            1002,
             1001,
             0o755,
             false,
@@ -435,17 +459,20 @@ mod tests {
         assert!(!is_safe_fixed_git_entry_meta(
             true,
             0,
+            0,
             1001,
             0o755,
             true,
             FixedGitPathPolicy::StrictSystem
         ));
 
-        // MacOsHomebrewPrefix: allows root (when not writable by unprivileged euid) or euid when
-        // (mode & 0o022) == 0; rejects 0o022, third-party uids, and ACL-writable root dirs.
+        // MacOsHomebrewPrefix: allows root or euid with 0o755, AND standard Apple Silicon Homebrew
+        // 0o775 owned by root/euid with gid == admin (80); rejects 0o002 (0777), non-admin 0o775,
+        // third-party uids, and ACL-writable root 0o755 dirs.
         assert!(is_safe_fixed_git_entry_meta(
             true,
             501,
+            20,
             501,
             0o755,
             true,
@@ -453,6 +480,25 @@ mod tests {
         ));
         assert!(is_safe_fixed_git_entry_meta(
             true,
+            501,
+            MACOS_ADMIN_GID,
+            501,
+            0o775,
+            true,
+            FixedGitPathPolicy::MacOsHomebrewPrefix
+        ));
+        assert!(is_safe_fixed_git_entry_meta(
+            true,
+            0,
+            MACOS_ADMIN_GID,
+            501,
+            0o775,
+            true,
+            FixedGitPathPolicy::MacOsHomebrewPrefix
+        ));
+        assert!(is_safe_fixed_git_entry_meta(
+            true,
+            0,
             0,
             501,
             0o755,
@@ -462,14 +508,17 @@ mod tests {
         assert!(!is_safe_fixed_git_entry_meta(
             true,
             0,
+            0,
             501,
             0o755,
             true,
             FixedGitPathPolicy::MacOsHomebrewPrefix
         ));
+        // Non-admin group-writable (e.g. staff=20 or wheel=0) must be rejected.
         assert!(!is_safe_fixed_git_entry_meta(
             true,
             501,
+            20,
             501,
             0o775,
             true,
@@ -477,7 +526,37 @@ mod tests {
         ));
         assert!(!is_safe_fixed_git_entry_meta(
             true,
+            0,
+            0,
+            501,
+            0o775,
+            false,
+            FixedGitPathPolicy::MacOsHomebrewPrefix
+        ));
+        // World-writable 0777 must ALWAYS be rejected, even with owner + admin gid.
+        assert!(!is_safe_fixed_git_entry_meta(
+            true,
+            501,
+            MACOS_ADMIN_GID,
+            501,
+            0o777,
+            true,
+            FixedGitPathPolicy::MacOsHomebrewPrefix
+        ));
+        // Third-party owner must be rejected even with admin gid and 0775/0755.
+        assert!(!is_safe_fixed_git_entry_meta(
+            true,
             502,
+            MACOS_ADMIN_GID,
+            501,
+            0o775,
+            false,
+            FixedGitPathPolicy::MacOsHomebrewPrefix
+        ));
+        assert!(!is_safe_fixed_git_entry_meta(
+            true,
+            502,
+            MACOS_ADMIN_GID,
             501,
             0o755,
             false,
