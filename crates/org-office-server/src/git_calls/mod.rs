@@ -10,6 +10,9 @@
 //!   `task_repositories` + runtime state, never targeting integration branches, `main`, or `master`).
 
 mod cache;
+mod cleanup;
+#[cfg(test)]
+mod cleanup_tests;
 mod credentials;
 mod fetch;
 mod merge;
@@ -19,7 +22,10 @@ mod redaction;
 mod vault;
 mod worktree;
 
-use std::sync::{Arc, Mutex, Weak};
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex, Weak};
+
+pub(crate) use self::cleanup::{spawn_worktree_cleanup_loop, DEFAULT_WORKTREE_CLEANUP_INTERVAL};
 
 use crate::live::LiveEvents;
 use org_git::{ls_remote_heads, GitRunner, RepoLocks};
@@ -72,6 +78,10 @@ pub(crate) struct GitService {
     /// Weak breaks any reference cycle when `SessionManager` holds `Arc<GitService>` as its
     /// [`org_office_sessions::TaskWorktreePreparer`].
     sessions: Option<Weak<org_office_sessions::SessionManager>>,
+    /// On-demand wake signal for the background closed-task worktree cleanup loop (`TASK-333.85`).
+    cleanup_wake: Arc<(Mutex<bool>, Condvar)>,
+    /// Tracks the last logged skip reason per workspace key so periodic sweeps do not spam stderr.
+    cleanup_skip_logged: Mutex<HashMap<String, &'static str>>,
 }
 
 impl GitService {
@@ -98,6 +108,8 @@ impl GitService {
             runner: Mutex::new(None),
             fetch_gate: FetchGate::new(FETCH_COOLDOWN),
             sessions: None,
+            cleanup_wake: Arc::new((Mutex::new(false), Condvar::new())),
+            cleanup_skip_logged: Mutex::new(HashMap::new()),
         }
     }
 

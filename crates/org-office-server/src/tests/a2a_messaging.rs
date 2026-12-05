@@ -420,7 +420,7 @@ impl LiveOfficeNode {
             Some(Arc::clone(&sessions)),
         )
         .unwrap();
-        let ports = build_office_ports(
+        let (ports, _git_svc) = build_office_ports(
             Arc::clone(&office),
             Arc::clone(&sessions),
             channel_watcher,

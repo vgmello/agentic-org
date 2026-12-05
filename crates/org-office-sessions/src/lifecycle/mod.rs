@@ -460,6 +460,12 @@ impl SessionManager {
         reg.has_active_managed_turn(&self.bindings, employee_id)
     }
 
+    /// Returns `true` when `employee_id` has a starting/running/approval-waiting managed turn, an
+    /// unmanaged socket binding, or an active external BYOA lease (`TASK-333.85`).
+    pub fn has_active_turn_or_lease(&self, employee_id: &str) -> bool {
+        self.has_active_managed_turn(employee_id) || self.has_active_external_lease(employee_id)
+    }
+
     fn live_pump_presence(&self, employee_id: &str) -> Option<MemberRuntime> {
         let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         let handle = reg.live.get(employee_id)?;
