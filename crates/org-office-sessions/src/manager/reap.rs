@@ -7,9 +7,97 @@ use std::sync::{Arc, Mutex};
 use org_proto::sessions::SessionState;
 use org_proto::{ApiError, ErrorCode};
 
-use crate::pump::PumpCommand;
+use crate::credentials::rfc3339_now;
+use crate::pump::{PumpCommand, SessionRuntimeState};
 
 use super::{spawn_bg_worker_reserved, LiveSessionHandle, SessionManager, StartSlotGuard};
+
+/// The conversation a reaped idle session leaves for its partition's next cold start.
+pub(crate) struct SavedResume {
+    partition: String,
+    entry: crate::recovery::SessionAffinityEntry,
+    stop_epoch: u64,
+    reset_epoch: u64,
+}
+
+impl SavedResume {
+    fn from_snapshot(
+        reg: &super::SessionRegistry,
+        emp: &str,
+        partition: String,
+        entry: crate::recovery::SessionAffinityEntry,
+    ) -> Self {
+        Self {
+            stop_epoch: reg.stop_epoch(emp),
+            reset_epoch: reg.partition_reset_epoch(emp, &partition),
+            partition,
+            entry,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_for_test(
+        reg: &super::SessionRegistry,
+        emp: &str,
+        partition: &str,
+        entry: crate::recovery::SessionAffinityEntry,
+    ) -> Self {
+        Self::from_snapshot(reg, emp, partition.to_owned(), entry)
+    }
+
+    /// What an idle `handle` leaves to resume; `None` when its runtime is unknown.
+    pub(super) fn of(
+        handle: &LiveSessionHandle,
+        st: &SessionRuntimeState,
+        reg: &super::SessionRegistry,
+        emp: &str,
+    ) -> Option<Self> {
+        let partition = handle
+            .partition
+            .as_ref()
+            .map(|k| k.as_str().to_owned())
+            .unwrap_or_default();
+        Some(Self::from_snapshot(
+            reg,
+            emp,
+            partition,
+            crate::recovery::SessionAffinityEntry {
+                runtime_session_id: st.runtime_session_id.clone().unwrap_or_default(),
+                runtime_id: st.runtime_id.clone()?,
+                connection_id: handle.connection_id.clone(),
+                auth_mode: handle.auth_mode,
+                workspace: st.workspace_spec.clone(),
+                spec_hash: st.spec_hash.clone(),
+                recorded_at: rfc3339_now(),
+            },
+        ))
+    }
+
+    /// Persists the conversation of `emp` unless it has no ID or an explicit stop came after
+    /// the reap began. Returns whether it was saved.
+    pub(crate) fn save(
+        mut self,
+        mgr: &SessionManager,
+        emp: &str,
+        reaped_rsid: Option<String>,
+    ) -> bool {
+        if self.entry.runtime_session_id.is_empty() {
+            self.entry.runtime_session_id = reaped_rsid.unwrap_or_default();
+        }
+        if self.entry.runtime_session_id.is_empty() {
+            return false;
+        }
+        // Check and write under the registry lock: a stop or partition reset takes it to bump
+        // its epoch before clearing the store, so it cannot land between the two.
+        let reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
+        reg.stop_epoch(emp) == self.stop_epoch
+            && reg.partition_reset_epoch(emp, &self.partition) == self.reset_epoch
+            && mgr
+                .store
+                .save_resumable_session(emp, &self.partition, self.entry)
+                .is_ok()
+    }
+}
 
 pub(crate) struct ReapedHandle {
     pub(crate) view: org_proto::sessions::SessionView,
@@ -164,7 +252,7 @@ fn take_recyclable_idle_handle(
     expected_run_id: &str,
     reason: &str,
     reserve_bg_spawn: bool,
-) -> Option<LiveSessionHandle> {
+) -> Option<(LiveSessionHandle, Option<SavedResume>)> {
     let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
     if reg.draining || reg.shutting_down || reg.starting.contains(employee_id) {
         return None;
@@ -185,6 +273,15 @@ fn take_recyclable_idle_handle(
         return None;
     }
     let handle = reg.live.remove(employee_id)?;
+    let saved_resume = matches!(
+        reason,
+        "model_or_effort_changed" | "oauth_token_expiring" | "warm_route_stale"
+    )
+    .then(|| {
+        let st = handle.state.lock().unwrap_or_else(|p| p.into_inner());
+        SavedResume::of(&handle, &st, &reg, employee_id)
+    })
+    .flatten();
     reg.starting.insert(employee_id.to_owned());
     if reserve_bg_spawn {
         reg.bg_workers.retain(|h| !h.is_finished());
@@ -193,7 +290,7 @@ fn take_recyclable_idle_handle(
     let _ = handle.tx.send(PumpCommand::Stop {
         reason: reason.to_owned(),
     });
-    Some(handle)
+    Some((handle, saved_resume))
 }
 
 /// Synchronously removes and reaps an idle, permit-free, matching-`run_id` warm handle under
@@ -205,12 +302,13 @@ pub(crate) fn recycle_stale_warm_handle_sync(
     expected_run_id: &str,
     reason: &str,
 ) -> bool {
-    let Some(old) = take_recyclable_idle_handle(mgr, employee_id, expected_run_id, reason, false)
+    let Some((old, saved_resume)) =
+        take_recyclable_idle_handle(mgr, employee_id, expected_run_id, reason, false)
     else {
         return false;
     };
     let _start_guard = StartSlotGuard::new(&mgr.registry, employee_id.to_owned());
-    reap_live_handle(
+    let reaped = reap_live_handle(
         mgr,
         employee_id,
         old,
@@ -220,8 +318,16 @@ pub(crate) fn recycle_stale_warm_handle_sync(
                 "could not verify teardown of recycled warm session `{employee_id}`; resolve recovery first"
             ),
         },
-    )
-    .is_ok()
+    );
+    match reaped {
+        Ok(reaped) => {
+            if let Some(saved) = saved_resume {
+                saved.save(mgr, employee_id, reaped.view.runtime_session_id);
+            }
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// Removes an idle, permit-free, matching-`run_id` warm handle from `mgr.registry`, stops its
@@ -233,20 +339,22 @@ pub(crate) fn recycle_stale_warm_handle_in(
     expected_run_id: &str,
     reason: &str,
 ) -> bool {
-    let Some(removed) =
+    let Some((removed, saved_resume)) =
         take_recyclable_idle_handle(mgr, employee_id, expected_run_id, reason, true)
     else {
         return false;
     };
     let emp = employee_id.to_owned();
-    let slot = Arc::new(Mutex::new(Some(removed)));
+    let slot = Arc::new(Mutex::new(Some((removed, saved_resume))));
     let worker_slot = Arc::clone(&slot);
     let spawned = spawn_bg_worker_reserved(mgr, "org-warm-recycle", move |m| {
         let mut reaped_cleanly = true;
         {
             let _start_guard = StartSlotGuard::new(&m.registry, emp.clone());
-            if let Some(old) = worker_slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
-                reaped_cleanly = reap_live_handle(
+            if let Some((old, saved_resume)) =
+                worker_slot.lock().unwrap_or_else(|p| p.into_inner()).take()
+            {
+                match reap_live_handle(
                     &m,
                     &emp,
                     old,
@@ -256,8 +364,16 @@ pub(crate) fn recycle_stale_warm_handle_in(
                             "could not verify teardown of recycled warm session `{emp}`; resolve recovery first"
                         ),
                     },
-                )
-                .is_ok();
+                ) {
+                    Ok(reaped) => {
+                        if let Some(saved) = saved_resume {
+                            saved.save(&m, &emp, reaped.view.runtime_session_id);
+                        }
+                    }
+                    Err(_) => {
+                        reaped_cleanly = false;
+                    }
+                }
             }
         }
         if reaped_cleanly && !super::is_admissions_closed(&m) {
@@ -266,7 +382,7 @@ pub(crate) fn recycle_stale_warm_handle_in(
     });
     if !spawned {
         let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(old) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        if let Some((old, _)) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
             reg.live.insert(employee_id.to_owned(), old);
         }
         reg.starting.remove(employee_id);

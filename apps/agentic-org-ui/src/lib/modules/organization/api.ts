@@ -3,6 +3,7 @@ import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgCommand, OrgCommandInput } from './commands';
 import { createHttpOrgApi } from './http-api';
+import { shownPosition } from './live';
 
 /** What the org chart needs from an office: `org.snapshot`, and the commands that change the structure. */
 export interface OrgApi {
@@ -34,6 +35,36 @@ const gatewayOrgApi = createHttpOrgApi({
 	newId: () => appSession.newOperationId()
 });
 
+type GatewayOrgFeed = ReturnType<typeof import('./feed-subscription').createGatewayOrgFeed>;
+let gatewayOrgFeedPromise: Promise<GatewayOrgFeed> | undefined;
+
+/** Loads the organization SSE feed adapter lazily so first-paint shell chunks carry zero feed bytes. */
+function loadGatewayOrgFeed(): Promise<GatewayOrgFeed> {
+	gatewayOrgFeedPromise ??= import('./feed-subscription')
+		.then(({ createGatewayOrgFeed }) =>
+			createGatewayOrgFeed({
+				getSession: signedInSession,
+				subscribeEvents: (subscriptions, handlers) =>
+					appSession.controller().subscribeEvents(subscriptions, handlers),
+				onStateChanged: (listener) =>
+					appSession.onStateChanged?.((state) =>
+						listener(
+							state.kind === 'signed-in'
+								? { kind: state.kind, reauth: state.reauth, session: state.session }
+								: { kind: state.kind }
+						)
+					) ?? (() => {}),
+				onSessionEnded: (listener) => appSession.onSessionEnded?.(() => listener()) ?? (() => {}),
+				shownPosition
+			})
+		)
+		.catch((error) => {
+			gatewayOrgFeedPromise = undefined;
+			throw error;
+		});
+	return gatewayOrgFeedPromise;
+}
+
 /**
  * Production organization API backed by the browser gateway (`/api/v1/organizations/{org}/...`).
  * Fails closed when no signed-in gateway session exists and never falls back to a browser reducer.
@@ -43,7 +74,31 @@ export const orgApi: OrgApi = Object.freeze<OrgApi>({
 		signedInSession() ? gatewayOrgApi.view(organizationId, signal) : unavailableCall(),
 	command: (organizationId: string, input: OrgCommandInput | OrgCommand) =>
 		signedInSession() ? gatewayOrgApi.command(organizationId, input) : unavailableCall(),
-	onFeed: () => (signedInSession() ? Promise.resolve(() => {}) : unavailableCall()),
-	retryFeed: () => (signedInSession() ? Promise.resolve() : unavailableCall()),
-	feedLive: () => (signedInSession() ? Promise.resolve(true) : unavailableCall())
+	onFeed: (listener) => {
+		if (!signedInSession()) return unavailableCall();
+		const generation = appSession.sessionGeneration;
+		return loadGatewayOrgFeed().then((feed) =>
+			appSession.sessionGeneration === generation && signedInSession()
+				? feed.onFeed(listener)
+				: unavailableCall()
+		);
+	},
+	retryFeed: (organizationId) => {
+		if (!signedInSession()) return unavailableCall();
+		const generation = appSession.sessionGeneration;
+		return loadGatewayOrgFeed().then((feed) =>
+			appSession.sessionGeneration === generation && signedInSession()
+				? feed.retryFeed(organizationId)
+				: unavailableCall()
+		);
+	},
+	feedLive: (organizationId) => {
+		if (!signedInSession()) return unavailableCall();
+		const generation = appSession.sessionGeneration;
+		return loadGatewayOrgFeed().then((feed) =>
+			appSession.sessionGeneration === generation && signedInSession()
+				? feed.feedLive(organizationId)
+				: unavailableCall()
+		);
+	}
 });

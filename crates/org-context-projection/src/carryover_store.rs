@@ -9,9 +9,16 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use org_agent_runtime::carryover::{
+    ContextProjectionPacket, ProjectionMode, CONTEXT_PROJECTION_PACKET_VERSION,
+};
 use org_proto::conversation::MAX_CARRYOVER_BYTES;
 use serde::{Deserialize, Serialize};
 
+use super::airlock::{
+    map_storage_error, merge_projection_delta as validate_projection_delta,
+    AirlockDeltaMergeRequest, AirlockProjectionError, ValidatedAirlockDelta,
+};
 use super::export::sha256_hex;
 use org_office::private_fs::{private_dir, private_dir_synced, sync_dir, write_private_atomic};
 
@@ -22,27 +29,28 @@ const STAGED_PART_TTL: std::time::Duration = std::time::Duration::from_secs(10 *
 
 const MAX_RECORD_BYTES: u64 = 2 * MAX_CARRYOVER_BYTES as u64 + 64 * 1024;
 
-/// A redacted, sanitized document and the office-verified sender who imported it.
+/// A canonical signed [`ContextProjectionPacket`] v1 and the office-verified provenance of who
+/// staged it (`ADR-0048`, `TASK-433.2`; replaces `CarryoverRecord` in place).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CarryoverRecord {
-    pub version: u32,
+#[serde(deny_unknown_fields)]
+pub struct ContextProjectionRecord {
     pub employee_id: String,
     pub imported_by_name: String,
     pub imported_by_handle: Option<String>,
     pub imported_by_relation: String,
     pub imported_at: String,
-    pub document: String,
+    pub packet: ContextProjectionPacket,
 }
 
 /// On-disk record with its committed import generation identity.
 #[derive(Serialize, Deserialize)]
-struct StoredCarryover {
-    #[serde(flatten)]
-    record: CarryoverRecord,
+#[serde(deny_unknown_fields)]
+struct StoredProjection {
+    record: ContextProjectionRecord,
     generation: String,
 }
 
-impl StoredCarryover {
+impl StoredProjection {
     fn delivery_id(&self) -> String {
         self.generation.clone()
     }
@@ -163,15 +171,19 @@ impl CarryoverStore {
             .is_ok_and(|path| fs::symlink_metadata(path).is_ok())
     }
 
-    /// Atomically replaces `record.employee_id`'s pending carry-over, with nothing delivered.
-    pub fn write_carryover(&self, record: &CarryoverRecord) -> io::Result<()> {
+    /// Atomically replaces `record.employee_id`'s pending projection, with nothing delivered.
+    pub fn write_carryover(&self, record: &ContextProjectionRecord) -> io::Result<()> {
+        record
+            .packet
+            .validate(&sha256_hex)
+            .map_err(|msg| io::Error::new(io::ErrorKind::InvalidInput, msg))?;
         let mut delivered = self.delivered();
         let dir = self.employee_dir(&record.employee_id)?;
         ensure_owner_dirs_synced(&self.sessions_root, &dir)?;
         let mut nonce = [0u8; 32];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
             .map_err(|_| io::Error::other("cannot generate carry-over identity"))?;
-        let stored = StoredCarryover {
+        let stored = StoredProjection {
             record: record.clone(),
             generation: format!("import:{}", sha256_hex(&nonce)),
         };
@@ -181,13 +193,102 @@ impl CarryoverStore {
         Ok(())
     }
 
-    /// `employee_id`'s undelivered carry-over, its generation identity and how much of it was
+    /// Atomically validates `req` (schema version, canonical SHA-256 digest, expected digest,
+    /// provenance consistency, and byte bounds) and stages the redacted Airlock delta into
+    /// `carryover.v1.json` under the delivery lock (`ADR-0048`, `TASK-433.3` AC #3).
+    ///
+    /// If any validation check or combined `MAX_CARRYOVER_BYTES` bound fails, neither the
+    /// on-disk `carryover.v1.json` nor the in-memory delivery table is modified.
+    pub fn merge_projection_delta(
+        &self,
+        req: &AirlockDeltaMergeRequest,
+        active_secrets: &[&str],
+        imported_at: &str,
+    ) -> Result<ValidatedAirlockDelta, AirlockProjectionError> {
+        let mut delivered = self.delivered();
+        let validated = validate_projection_delta(req, active_secrets)?;
+        let emp_id = validated.employee_id.as_str();
+        let existing = match self.read_stored(emp_id) {
+            Ok(Some(stored))
+                if !matches!(
+                    delivered.get(&(emp_id.to_owned(), stored.delivery_id())),
+                    Some(Delivered::All)
+                ) =>
+            {
+                Some(stored.record)
+            }
+            Ok(_) => None,
+            Err(err) => return Err(map_storage_error(err)),
+        };
+
+        let mut merged_record = match existing {
+            Some(mut record) => {
+                record.packet.delta = Some(validated.delta.clone());
+                record.packet.seal(&sha256_hex);
+                record
+            }
+            None => {
+                let mut packet = ContextProjectionPacket {
+                    version: CONTEXT_PROJECTION_PACKET_VERSION,
+                    source_runtime: req.packet.source_runtime.clone(),
+                    source_session_id: req.packet.source_session_id.clone(),
+                    projection_mode: req.packet.projection_mode,
+                    objective: String::new(),
+                    compaction_summary: None,
+                    turns: Vec::new(),
+                    dropped_turns: 0,
+                    delta: Some(validated.delta.clone()),
+                    digest_sha256: String::new(),
+                };
+                packet.seal(&sha256_hex);
+                ContextProjectionRecord {
+                    employee_id: emp_id.to_owned(),
+                    imported_by_name: "Office Airlock".to_owned(),
+                    imported_by_handle: None,
+                    imported_by_relation: "office_supervisor".to_owned(),
+                    imported_at: imported_at.to_owned(),
+                    packet,
+                }
+            }
+        };
+
+        let rendered_bytes = merged_record.packet.render_document().len();
+        if rendered_bytes > MAX_CARRYOVER_BYTES {
+            return Err(AirlockProjectionError::ByteBoundExceeded(format!(
+                "merged projection document ({rendered_bytes} bytes) exceeds MAX_CARRYOVER_BYTES ({MAX_CARRYOVER_BYTES})"
+            )));
+        }
+        merged_record
+            .packet
+            .validate(&sha256_hex)
+            .map_err(|msg| AirlockProjectionError::DigestMismatch(msg.to_owned()))?;
+        let dir = self.employee_dir(emp_id).map_err(map_storage_error)?;
+        ensure_owner_dirs_synced(&self.sessions_root, &dir).map_err(map_storage_error)?;
+        let mut nonce = [0u8; 32];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).map_err(
+            |_| AirlockProjectionError::Storage("cannot generate delta identity".into()),
+        )?;
+        let stored = StoredProjection {
+            record: {
+                merged_record.imported_at = imported_at.to_owned();
+                merged_record
+            },
+            generation: format!("airlock-delta:{}", sha256_hex(&nonce)),
+        };
+        let path = self.carryover_path(emp_id).map_err(map_storage_error)?;
+        write_atomic_json(&path, &stored).map_err(map_storage_error)?;
+        delivered.retain(|(employee, _), _| employee != emp_id);
+        self.prune_generation_progress(emp_id, None);
+        Ok(validated)
+    }
+
+    /// `employee_id`'s undelivered projection, its generation identity and how much of it was
     /// already delivered. A record fully delivered whose delete failed is deleted now and never
     /// returned again.
     pub fn pending_carryover(
         &self,
         employee_id: &str,
-    ) -> io::Result<Option<(CarryoverRecord, String, CarryoverProgress)>> {
+    ) -> io::Result<Option<(ContextProjectionRecord, String, CarryoverProgress)>> {
         let mut delivered = self.delivered();
         self.discard_abandoned_carryover_part(employee_id);
         let Some(stored) = self.read_stored(employee_id)? else {
@@ -212,7 +313,8 @@ impl CarryoverStore {
             }
             _ => self.read_progress(employee_id, &digest),
         };
-        if record.document.is_empty() || progress.bytes == record.document.len() as u64 {
+        let rendered_len = record.packet.render_document().len() as u64;
+        if record.packet.is_empty() || rendered_len == 0 || progress.bytes == rendered_len {
             if self.remove_carryover(employee_id).is_ok() {
                 delivered.remove(&key);
             } else {
@@ -221,6 +323,31 @@ impl CarryoverStore {
             return Ok(None);
         }
         Ok(Some((record, digest, progress)))
+    }
+
+    /// Returns `true` when an undelivered explicit manual import is pending (so automatic
+    /// failover projection never overwrites an operator-staged import).
+    pub fn has_pending_manual_import(&self, employee_id: &str) -> bool {
+        self.read_stored(employee_id)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.record.packet.projection_mode == ProjectionMode::ManualImport)
+    }
+
+    /// Removes any pending automatic (non-manual) projection for `employee_id`, leaving an
+    /// explicit `ManualImport` untouched (used on explicit `fresh = true` starts).
+    pub fn clear_auto_projection(&self, employee_id: &str) {
+        let mut delivered = self.delivered();
+        if let Ok(Some(stored)) = self.read_stored(employee_id) {
+            if stored.record.packet.projection_mode != ProjectionMode::ManualImport {
+                let digest = stored.delivery_id();
+                if self.remove_carryover(employee_id).is_ok() {
+                    delivered.remove(&(employee_id.to_owned(), digest));
+                } else {
+                    delivered.insert((employee_id.to_owned(), digest), Delivered::All);
+                }
+            }
+        }
     }
 
     /// Records that `progress` of the carry-over identified by `digest` is delivered, so a later
@@ -294,13 +421,13 @@ impl CarryoverStore {
             .unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Reads `employee_id`'s pending carry-over, refusing a link, a non-file, an oversized file
-    /// and a record naming another agent.
-    pub fn read_carryover(&self, employee_id: &str) -> io::Result<Option<CarryoverRecord>> {
+    /// Reads `employee_id`'s pending projection, refusing a link, a non-file, an oversized file,
+    /// unknown fields, a bad version/digest, and a record naming another agent.
+    pub fn read_carryover(&self, employee_id: &str) -> io::Result<Option<ContextProjectionRecord>> {
         Ok(self.read_stored(employee_id)?.map(|stored| stored.record))
     }
 
-    fn read_stored(&self, employee_id: &str) -> io::Result<Option<StoredCarryover>> {
+    fn read_stored(&self, employee_id: &str) -> io::Result<Option<StoredProjection>> {
         let path = self.carryover_path(employee_id)?;
         let file = match org_platform::fs::open_nofollow_ro(&path) {
             Ok(file) => file,
@@ -315,15 +442,15 @@ impl CarryoverStore {
                 "carry-over file is too large",
             ));
         }
-        let stored: StoredCarryover = serde_json::from_slice(&bytes)
+        let stored: StoredProjection = serde_json::from_slice(&bytes)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if stored.record.version != 1
-            || stored.record.employee_id != employee_id
+        if stored.record.employee_id != employee_id
             || stored.generation.trim().is_empty()
+            || stored.record.packet.validate(&sha256_hex).is_err()
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "carry-over file is not this agent's or lacks a valid generation",
+                "context projection file is not this agent's or failed version/digest validation",
             ));
         }
         Ok(Some(stored))
@@ -424,19 +551,22 @@ fn write_atomic_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn unreadable_replacement_survives_old_delivery() {
-        let root = tempfile::tempdir().unwrap();
-        let store = CarryoverStore::new(root.path().join("sessions"));
-        let record = CarryoverRecord {
-            version: 1,
+    fn test_record(doc: &str) -> ContextProjectionRecord {
+        ContextProjectionRecord {
             employee_id: "emp-1".into(),
             imported_by_name: "Owner".into(),
             imported_by_handle: None,
             imported_by_relation: "owner".into(),
             imported_at: "2026-12-03T00:00:00Z".into(),
-            document: "replacement".into(),
-        };
+            packet: ContextProjectionPacket::from_manual_document(doc.into(), &sha256_hex),
+        }
+    }
+
+    #[test]
+    fn unreadable_replacement_survives_old_delivery() {
+        let root = tempfile::tempdir().unwrap();
+        let store = CarryoverStore::new(root.path().join("sessions"));
+        let record = test_record("replacement");
         store.write_carryover(&record).unwrap();
         let (_, generation, _) = store.pending_carryover("emp-1").unwrap().unwrap();
         let path = store.carryover_path("emp-1").unwrap();
@@ -456,31 +586,48 @@ mod tests {
     }
 
     #[test]
-    fn missing_or_empty_generation_is_refused() {
+    fn missing_generation_unknown_fields_bad_version_or_tampered_digest_are_refused() {
         let root = tempfile::tempdir().unwrap();
         let store = CarryoverStore::new(root.path().join("sessions"));
-        let record = CarryoverRecord {
-            version: 1,
-            employee_id: "emp-1".into(),
-            imported_by_name: "Owner".into(),
-            imported_by_handle: None,
-            imported_by_relation: "owner".into(),
-            imported_at: "2026-12-03T00:00:00Z".into(),
-            document: "body".into(),
-        };
+        let record = test_record("body");
         store.write_carryover(&record).unwrap();
         let path = store.carryover_path("emp-1").unwrap();
 
-        let without_generation = serde_json::to_vec(&record).unwrap();
-        fs::write(&path, without_generation).unwrap();
+        let without_generation = serde_json::json!({ "record": record });
+        fs::write(&path, serde_json::to_vec(&without_generation).unwrap()).unwrap();
         assert!(store.read_carryover("emp-1").is_err());
         assert!(store.pending_carryover("emp-1").is_err());
 
-        let mut empty_generation = serde_json::to_value(&record).unwrap();
-        empty_generation["generation"] = serde_json::Value::String("   ".into());
+        let empty_generation = serde_json::json!({ "record": record, "generation": "   " });
         fs::write(&path, serde_json::to_vec(&empty_generation).unwrap()).unwrap();
         assert!(store.read_carryover("emp-1").is_err());
-        assert!(store.pending_carryover("emp-1").is_err());
+
+        let unknown_field = serde_json::json!({
+            "record": record,
+            "generation": "import:abc",
+            "legacy_extra": true,
+        });
+        fs::write(&path, serde_json::to_vec(&unknown_field).unwrap()).unwrap();
+        assert!(store.read_carryover("emp-1").is_err());
+
+        let mut bad_version = record.clone();
+        bad_version.packet.version = 2;
+        bad_version.packet.seal(&sha256_hex);
+        let bad_version_stored = serde_json::json!({
+            "record": bad_version,
+            "generation": "import:abc",
+        });
+        fs::write(&path, serde_json::to_vec(&bad_version_stored).unwrap()).unwrap();
+        assert!(store.read_carryover("emp-1").is_err());
+
+        let mut tampered = record;
+        tampered.packet.turns[0].text = "tampered".into();
+        let tampered_stored = serde_json::json!({
+            "record": tampered,
+            "generation": "import:abc",
+        });
+        fs::write(&path, serde_json::to_vec(&tampered_stored).unwrap()).unwrap();
+        assert!(store.read_carryover("emp-1").is_err());
     }
 
     #[test]
@@ -488,15 +635,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let sessions = root.path().join("sessions");
         let store = CarryoverStore::new(sessions.clone());
-        let record = CarryoverRecord {
-            version: 1,
-            employee_id: "emp-1".into(),
-            imported_by_name: "Owner".into(),
-            imported_by_handle: None,
-            imported_by_relation: "owner".into(),
-            imported_at: "2026-12-03T00:00:00Z".into(),
-            document: "some text".into(),
-        };
+        let record = test_record("some text");
         store.write_carryover(&record).unwrap();
         let (_, old, _) = store.pending_carryover("emp-1").unwrap().unwrap();
         store.write_carryover(&record).unwrap();
@@ -528,15 +667,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let sessions = root.path().join("sessions");
         let store = CarryoverStore::new(sessions.clone());
-        let mut record = CarryoverRecord {
-            version: 1,
-            employee_id: "emp-1".into(),
-            imported_by_name: "Owner".into(),
-            imported_by_handle: None,
-            imported_by_relation: "owner".into(),
-            imported_at: "2026-12-03T00:00:00Z".into(),
-            document: "same text".into(),
-        };
+        let mut record = test_record("same text");
         store.write_carryover(&record).unwrap();
         let (_, old, _) = store.pending_carryover("emp-1").unwrap().unwrap();
         record.imported_by_name = "Another sender".into();
@@ -589,5 +720,48 @@ mod tests {
             .unwrap();
         assert!(store.pending_carryover("emp-1").unwrap().is_none());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn store_rejects_legacy_carryover_record_and_distinguishes_manual_from_auto_projection() {
+        let root = tempfile::tempdir().unwrap();
+        let store = CarryoverStore::new(root.path().join("sessions"));
+        let path = store.carryover_path("emp-1").unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Legacy flat CarryoverRecord JSON must fail closed (Rule #7: no legacy shims).
+        let legacy = serde_json::json!({
+            "version": 1,
+            "employee_id": "emp-1",
+            "imported_by_name": "Owner",
+            "imported_by_handle": null,
+            "imported_by_relation": "owner",
+            "imported_at": "2026-12-03T00:00:00Z",
+            "document": "legacy text",
+            "generation": "import:old",
+        });
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(store.read_carryover("emp-1").is_err());
+
+        // Automatic projection packet is NOT a manual import.
+        let mut auto_packet =
+            ContextProjectionPacket::from_manual_document("auto body".into(), &sha256_hex);
+        auto_packet.projection_mode = ProjectionMode::CrossHarnessSwitch;
+        auto_packet.seal(&sha256_hex);
+        let auto_rec = ContextProjectionRecord {
+            employee_id: "emp-1".into(),
+            imported_by_name: "Office Supervisor".into(),
+            imported_by_handle: None,
+            imported_by_relation: "office_supervisor".into(),
+            imported_at: "2026-12-04T00:00:00Z".into(),
+            packet: auto_packet,
+        };
+        store.write_carryover(&auto_rec).unwrap();
+        assert!(store.has_carryover("emp-1"));
+        assert!(!store.has_pending_manual_import("emp-1"));
+
+        // Explicit manual import IS recognized so auto-projection never overwrites it.
+        let manual = test_record("manual body");
+        store.write_carryover(&manual).unwrap();
+        assert!(store.has_pending_manual_import("emp-1"));
     }
 }

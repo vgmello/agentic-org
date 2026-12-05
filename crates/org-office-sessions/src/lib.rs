@@ -83,8 +83,9 @@ pub use host_auth::{
 };
 pub use lifecycle::spawn_wake_retry_loop;
 pub use manager::{
-    ApprovalChangeHook, LocalOsSandbox, PendingToolApproval, PreparedWorktreeNotice,
-    RecoveryChangeHook, RecoveryRequiredSession, SandboxConfinementMode, SandboxPlan,
+    AirlockDeltaDeliveryMode, ApprovalChangeHook, LocalOsSandbox, MergedAirlockDeltaDelivery,
+    PendingToolApproval, PreparedWorktreeNotice, RecoveryChangeHook, RecoveryRequiredSession,
+    SandboxConfinementMode, SandboxPlan,
     SandboxPrepareContext, SandboxRunner, SandboxVerifyContext, SessionManager,
     SessionManagerConfig, TaskWorktreePreparer, WorktreeSandboxRefreshOutcome,
     MID_TURN_SANDBOX_REFRESH_HINT,

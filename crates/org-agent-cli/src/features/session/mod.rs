@@ -64,11 +64,7 @@ fn dispatch(
         ),
         ("session", "inspect") => Some(inspect::read_session_inspect(transport, request)),
         ("session", "list") => Some(inspect::read_session_list(transport, request)),
-        ("session", "context") => Some(context::read_session_context(
-            transport,
-            request,
-            &table.catalogue(),
-        )),
+        ("session", "context") => Some(context::read_session_context(transport, request, table)),
         ("session", "resume") => Some(resume::read_session_resume(transport, request)),
         ("grant", "list") => Some(inspect::read_grant_list(transport, request)),
         _ => None,

@@ -305,7 +305,7 @@ fn attach_relayed_recipient_states(
     use crate::messaging::records::RecipientStateRecord;
     use crate::organization::records::EmployeeKind;
 
-    let sender_id = ctx.msg.sender_employee_id.as_ref().unwrap_or(ctx.owner);
+    let sender_id = ctx.msg.sender_employee_id.as_ref();
     let candidates = build_mention_candidates(ctx.employees, ctx.active_members, ctx.owner);
     let scan = extract_mentions(&ctx.msg.body_markdown, &candidates);
     let reasons = collect_recipient_reasons(

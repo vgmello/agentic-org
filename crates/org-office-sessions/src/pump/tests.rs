@@ -86,6 +86,8 @@ pub(super) fn test_pump_ctx(
         runtime: Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()),
         supports_mid_turn: false,
         connection_id,
+        auth_mode: None,
+        requested_resume_session_id: None,
         active_permit: Arc::new(Mutex::new(None)),
         workspace: None,
         task_ref: None,
@@ -232,7 +234,7 @@ fn evaluate_turn_failover_coalesces_queued_pending_turns() {
         &org_agent_runtime::TurnOutcome::Completed,
         &[],
     );
-    assert!(!blocked);
+    assert!(blocked.is_none());
     assert!(loop_state.stop_requested);
     assert!(loop_state.pending_turns.is_empty());
     let req = loop_state
@@ -454,8 +456,13 @@ fn a_partitioned_run_records_its_conversation_usage_and_partition_on_failover() 
     let req = loop_state.failover_pending.as_ref().expect("a failover");
     assert_eq!(req.partition, Some(key));
     assert_eq!(req.acting_for_caller_id(), Some("owner-1"));
-    let stale =
-        super::build_stale_failover_request(&ctx, "queued".into(), Vec::new(), "warm_route_stale");
+    let stale = super::build_stale_failover_request(
+        &ctx,
+        None,
+        "queued".into(),
+        Vec::new(),
+        "warm_route_stale",
+    );
     assert_eq!(stale.acting_for_caller_id(), Some("owner-1"));
 }
 
@@ -1034,14 +1041,16 @@ fn carryover_failover_preserves_folded_launch_and_uncommitted_progress() {
     use org_agent_runtime::{SessionEvent, StartFailure, TurnOutcome};
     let dir = tempfile::tempdir().unwrap();
     let ctx = test_pump_ctx(dir.path(), Some("conn-1".into()), None);
-    let record = crate::recovery::CarryoverRecord {
-        version: 1,
+    let record = crate::recovery::ContextProjectionRecord {
         employee_id: "emp-1".into(),
         imported_by_name: "Owner".into(),
         imported_by_handle: None,
         imported_by_relation: "owner".into(),
         imported_at: "2026-12-03T00:00:00Z".into(),
-        document: "### summary\nprior".into(),
+        packet: org_agent_runtime::carryover::ContextProjectionPacket::from_manual_document(
+            "### summary\nprior".into(),
+            &org_context_projection::sha256_hex,
+        ),
     };
     ctx.store.carryover().write_carryover(&record).unwrap();
     let (_, digest, _) = ctx
@@ -1059,7 +1068,7 @@ fn carryover_failover_preserves_folded_launch_and_uncommitted_progress() {
             task_id: None,
             progress: crate::recovery::CarryoverProgress {
                 parts: 2,
-                bytes: record.document.len() as u64,
+                bytes: record.packet.render_document().len() as u64,
             },
             last: true,
         }]

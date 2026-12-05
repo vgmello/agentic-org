@@ -408,3 +408,104 @@ fn agent_inspect_includes_next_action_on_recovery_required_and_omits_when_health
     assert_eq!(envelope(&out)["data"]["id"], AGENT_ID);
     assert!(envelope(&out)["data"].get("next_action").is_none());
 }
+
+#[test]
+fn agent_inspect_returns_revision_and_missing_if_match_names_read_command() {
+    // 1. `agent inspect --json` exposes the integer `revision` required by `offboard`/`update`.
+    let mut stub = StubOffice::new();
+    stub.agent_presence = "available".into();
+    let mut office = TransportOffice(stub);
+    let out = crate::execute_with_office(
+        "agentic-org",
+        &words(&["agent", "inspect", "--member", "@ui-eng", "--json"]),
+        &mut office,
+    );
+    assert_eq!(out.exit_code, 0, "{}", out.stdout);
+    let env = envelope(&out);
+    assert_eq!(env["data"]["revision"], 3, "{env}");
+
+    // 2. Omitting `--if-match` on `agent offboard` / `agent update` / `member rename` / `team decide-limit`
+    // refuses with exit code 2 and names the exact read command for that program.
+    for (program, line, expected_read) in [
+        (
+            "agentic-org",
+            &["agent", "offboard", "--member", AGENT_ID][..],
+            "`agentic-org agent inspect`",
+        ),
+        (
+            "agentic-org",
+            &["agent", "update", "--member", AGENT_ID, "--name", "Renamed"][..],
+            "`agentic-org agent inspect`",
+        ),
+        (
+            "agent-os",
+            &["agent", "offboard", "--member", AGENT_ID][..],
+            "`agent-os agent inspect`",
+        ),
+        (
+            "agentic-org",
+            &["member", "rename", "--member", AGENT_ID, "--handle", "vega"][..],
+            "`agentic-org agent inspect` or `agentic-org person inspect`",
+        ),
+        (
+            "agentic-org",
+            &["team", "decide-limit", "--request", AGENT_ID, "--approve"][..],
+            "`agentic-org team limit-requests`",
+        ),
+    ] {
+        let mut office = TransportOffice(StubOffice::new());
+        let out = crate::execute_with_office(program, &words(line), &mut office);
+        assert_eq!(out.exit_code, 2, "{program} {line:?}: {}", out.stdout);
+        assert!(
+            office.0.calls.is_empty(),
+            "{program} {line:?} called office"
+        );
+        let env = envelope(&out);
+        assert_eq!(env["error"]["code"], "invalid_request");
+        let hint = env["error"]["hint"].as_str().unwrap();
+        assert!(
+            hint.contains(expected_read),
+            "{program} {line:?}: expected `{expected_read}` in hint: {hint}"
+        );
+    }
+
+    // 3. Runtime `require_if_match` on `IfMatch::Optional` commands (`hr hire --id ...` and
+    // `checklist check --section ... --index ...`) names the matching read command without
+    // hardcoding the wrong binary name.
+    let mut office = TransportOffice(StubOffice::new());
+    let out = crate::execute_with_office(
+        "agentic-org",
+        &words(&["hr", "hire", "--id", AGENT_ID]),
+        &mut office,
+    );
+    assert_eq!(out.exit_code, 1, "{}", out.stdout);
+    assert!(office.0.calls.is_empty());
+    let hint = envelope(&out)["error"]["hint"].as_str().unwrap().to_owned();
+    assert!(
+        hint.contains("`hr inspect`") && !hint.contains("agent-os"),
+        "agentic-org hr hire --id without --if-match must name `hr inspect` without agent-os: {hint}"
+    );
+
+    let mut office = TransportOffice(StubOffice::new());
+    let out = crate::execute_with_office(
+        "agent-os",
+        &words(&[
+            "checklist",
+            "check",
+            "--task",
+            "T-A1",
+            "--section",
+            "work",
+            "--index",
+            "1",
+        ]),
+        &mut office,
+    );
+    assert_eq!(out.exit_code, 1, "{}", out.stdout);
+    assert!(office.0.calls.is_empty());
+    let hint = envelope(&out)["error"]["hint"].as_str().unwrap().to_owned();
+    assert!(
+        hint.contains("`checklist list`"),
+        "checklist check --section --index without --if-match must name `checklist list`: {hint}"
+    );
+}

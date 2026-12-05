@@ -184,7 +184,7 @@ pub(crate) fn parse(
             .map(|text| shape::field_paths(command, text))
             .transpose()?;
         let roots = field_roots(fields.as_deref());
-        let request = build(command, &scanned, sources, roots)?;
+        let request = build(table, program, command, &scanned, sources, roots)?;
         Ok(Parsed::Call(Box::new(Invocation {
             request,
             format,
@@ -577,6 +577,8 @@ fn field_roots(paths: Option<&[FieldPath]>) -> Option<Vec<String>> {
 }
 
 fn build(
+    table: &CommandTable,
+    program: &str,
     command: &'static Command,
     scanned: &Scanned,
     sources: &mut dyn Sources,
@@ -692,9 +694,10 @@ fn build(
                 .map_err(|_| format!("--if-match is a revision number, not `{text}`."))?,
         ),
         None if command.if_match() == IfMatch::Required => {
-            return Err(Problem::from(
-                "--if-match is required: give the revision you last read.".to_owned(),
-            ))
+            return Err(Problem {
+                message: "--if-match is required: give the revision you last read.".to_owned(),
+                meant: table.if_match_read_hint(Some(program), command),
+            })
         }
         None => None,
     };

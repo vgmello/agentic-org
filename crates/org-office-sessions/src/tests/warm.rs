@@ -486,6 +486,7 @@ fn task126_recycle_stale_warm_handle_atomicity_and_stale_failover_non_drop() {
                 tx,
                 thread: Some(worker),
                 connection_id: Some("conn-1".into()),
+                auth_mode: None,
                 route_digest: "old".into(),
                 oauth_expires_at_ms: None,
                 workspace: None,
@@ -564,7 +565,10 @@ fn task126_recycle_stale_warm_handle_atomicity_and_stale_failover_non_drop() {
         crate::pump::FailoverRequest {
             employee_id: emp_id.into(),
             failed_run_id: "run-old".into(),
+            failed_runtime_id: "claude".into(),
+            failed_runtime_session_id: None,
             failed_connection_id: "conn-1".into(),
+            failed_auth_mode: None,
             objective: "do-not-drop-stale-turn".into(),
             attachment_ids: Vec::new(),
             workspace: None,

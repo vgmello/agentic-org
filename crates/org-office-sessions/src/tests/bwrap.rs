@@ -588,6 +588,7 @@ fn task166_unrecovered_pre_pump_abort_persists_and_blocks_sibling_isolation() {
             tx: handle.tx,
             state: handle.state,
             connection_id: None,
+            auth_mode: None,
             route_digest: String::new(),
             oauth_expires_at_ms: None,
             workspace: None,
