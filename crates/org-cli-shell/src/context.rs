@@ -219,7 +219,8 @@ impl ExecutionContext {
 
     /// Writes sanitized multi-line `text` to standard error even under `--json` or `--quiet`
     /// (for out-of-band interactive prompts such as device-flow sign-in instructions when stdout
-    /// is reserved for a machine-readable result). Best effort.
+    /// is reserved for a machine-readable result). Adds no trailing newline. Best effort.
+    /// Like `warn`, a deliberate exception to `prose_off`; never use it for ordinary notes.
     pub fn err_lines(&mut self, text: &str) {
         self.err_raw(&sanitize_lines(text));
     }

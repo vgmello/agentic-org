@@ -575,7 +575,9 @@ fn read_bounded_stdout(child: &mut Child) -> Result<Zeroizing<Vec<u8>>, GitHubEr
         ));
     };
     let cap = MAX_GITHUB_HTTP_RESPONSE_BYTES + 64;
-    let mut buf = Zeroizing::new(Vec::new());
+    // Token-bearing responses are small; starting at 4 KiB keeps them from reallocating, which
+    // would free an unzeroized copy.
+    let mut buf = Zeroizing::new(Vec::with_capacity(4096));
     if stdout.take((cap + 1) as u64).read_to_end(&mut buf).is_err() {
         kill_and_reap(child);
         return Err(GitHubError::Transport(
