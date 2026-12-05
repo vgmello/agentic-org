@@ -408,7 +408,7 @@ html[data-theme="report"] #main .chat > :is(.chmain, .thread) .msgs {
 
 /* ---------------------------------------------------------------- stream */
 /* Short histories start at the top; --chat-spacer lets a long history open on a message boundary. */
-.chat .chmain .msgs { --chat-sticky-bg: var(--ocean-canvas, var(--graphite-canvas, var(--card-surface, var(--gray-800)))); gap: 10px; padding-block: 16px calc(20px + var(--chat-spacer, 0px)); }
+.chat .chmain .msgs { --chat-sticky-bg: var(--ocean-canvas, var(--graphite-canvas, var(--card-surface, var(--gray-800)))); gap: 6px; padding-block: 14px calc(18px + var(--chat-spacer, 0px)); }
 /* Day divider. Anchored as a quiet chapter pill along the vertical timeline. */
 .chat-day-rule { flex: none; height: 0; margin-block-end: -10px; }
 .chat-day { position: sticky; top: -16px; z-index: 3; display: flex; align-items: center; gap: 10px; margin: 4px -8px 2px; padding: 4px 8px 4px 44px; font-size: 11px; font-weight: 600; letter-spacing: 0.03em; line-height: 1.4; color: var(--tl-time, var(--gray-400)); }
@@ -468,7 +468,7 @@ html[data-theme="report"] #main .chat > :is(.chmain, .thread) .msgs {
   display: flex;
   align-items: flex-start;
   gap: 30px;
-  padding-block: 6px;
+  padding-block: 5px;
   border-radius: 8px;
   transition: background-color .14s ease;
 }
@@ -476,8 +476,8 @@ html[data-theme="report"] #main .chat > :is(.chmain, .thread) .msgs {
   content: "";
   position: absolute;
   left: 63px;
-  top: -6px;
-  bottom: -6px;
+  top: -4px;
+  bottom: -4px;
   width: 1px;
   background: var(--tl-line);
   pointer-events: none;
@@ -490,7 +490,7 @@ html[data-theme="report"] #main .chat > :is(.chmain, .thread) .msgs {
   content: "";
   position: absolute;
   left: 62px;
-  top: 16px;
+  top: 15px;
   width: 3px;
   height: 3px;
   border-radius: 999px;
@@ -506,7 +506,7 @@ html[data-theme="report"] #main .chat > :is(.chmain, .thread) .msgs {
 /* Important message (open Needs you / approval / ask): warm amber ball with gentle halo */
 .chat .msg.msg-tl[data-needs="open"]:not(.cont)::after {
   left: 60px;
-  top: 14px;
+  top: 13px;
   width: 7px;
   height: 7px;
   background: rgba(217, 119, 6, 0.80);
@@ -908,7 +908,7 @@ html[data-theme="report"] #main .chat .chat-compose-bar .chat-compose-hint:not(.
 .chat .readfoot { flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
 .chat .readfoot p { display: inline-flex; align-items: center; gap: 8px; }
 .chat .readfoot .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.chat .thread .msgs { gap: 12px; }
+.chat .thread .msgs { gap: 6px; }
 
 /* Toasts sit above the composer so they never cover Send. */
 body:has(.chat .chat-compose) .toasts { bottom: 112px; }
