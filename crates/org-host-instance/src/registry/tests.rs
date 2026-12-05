@@ -2,6 +2,7 @@ use super::*;
 use std::fs;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -206,7 +207,7 @@ fn rebind_rechecks_both_locator_binding_and_phase_after_confirmation() {
             let lock = fixture.registry.directory.lock_file(LOCK).unwrap();
             let (mut locator, previous) = fixture.registry.load().unwrap();
             if binding_change {
-                locator.entries[0].binding.id = crate::ids::uuid_v7().unwrap();
+                locator.entries[0].binding.id = org_host_auth::uuid_v7().unwrap();
             } else {
                 locator.entries[0].phase = Phase::Reserved;
             }
@@ -1104,7 +1105,8 @@ fn every_owned_temp_level_is_revalidated_before_allocating() {
 
 // Child-only environment is set on Command; tests never mutate the parent's environment.
 const CHILD: &str = "ORG_INSTANCE_TEST_CHILD";
-const CHILD_TEST: &str = "instance::registry::tests::reservation_child";
+const CHILD_TEST: &str = "registry::tests::reservation_child";
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
 struct Process(Child);
 impl Drop for Process {
@@ -1118,7 +1120,7 @@ impl Drop for Process {
 
 fn child(fixture: &Fixture, mode: &str, output: &Path) -> Process {
     // Match the host's macOS two-step pipe/socket close-on-exec discipline.
-    let _spawn = crate::cloexec::SPAWN_LOCK.lock().unwrap();
+    let _spawn = SPAWN_LOCK.lock().unwrap();
     Process(
         Command::new(std::env::current_exe().unwrap())
             .args(["--exact", CHILD_TEST, "--nocapture"])
@@ -1253,7 +1255,7 @@ fn a_crashed_owner_releases_its_lock_without_losing_identity() {
 /// ULID (the earlier form), uppercase UUIDv7 and another UUID version are refused.
 #[test]
 fn instance_ids_are_canonical_lowercase_uuid_v7() {
-    let minted = crate::ids::uuid_v7().unwrap();
+    let minted = org_host_auth::uuid_v7().unwrap();
     assert!(super::valid_instance_id(&minted));
     assert!(super::valid_instance_id(
         "0190a5d2-7c3e-7a01-8b2c-3d4e5f607182"

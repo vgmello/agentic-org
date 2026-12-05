@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayReply } from '$lib/platform/http/gateway-errors';
-import { ProviderWizard, type ProviderWizardDeps } from './provider-wizard.svelte';
+import {
+	INVALID_SLUG_ERROR,
+	ProviderWizard,
+	SECRET_SLUG_ERROR,
+	looksLikeSecret,
+	validateConnectionSlug,
+	type ProviderWizardDeps
+} from './provider-wizard.svelte';
 
 const sessionEnded = vi.hoisted(() => new Set<() => void>());
 vi.mock('$lib/platform/auth/app-session.svelte', () => ({
@@ -130,6 +137,80 @@ describe('ProviderWizard steps', () => {
 		expect(await wizard.submit()).toBe(false);
 		expect(calls).toHaveLength(0);
 		expect(wizard.step).toBe('details');
+	});
+});
+
+describe('connection slug & secret-shape validation', () => {
+	it('accepts valid 2–48 char lowercase alphanumeric/hyphen slugs', () => {
+		for (const valid of ['claude-api', 'a1', '0-prod', 'a' + 'b'.repeat(47), '  claude-api  ']) {
+			expect(looksLikeSecret(valid), valid).toBe(false);
+			expect(validateConnectionSlug(valid), valid).toBeUndefined();
+		}
+	});
+
+	it('rejects slugs failing the canonical backend regex', () => {
+		expect(validateConnectionSlug('')).toBe('Enter a connection slug.');
+		expect(validateConnectionSlug('   ')).toBe('Enter a connection slug.');
+		for (const invalid of [
+			'a',
+			'Claude-Api',
+			'claude_api',
+			'a' + 'b'.repeat(48),
+			'-claude',
+			'claude api',
+			'two\nlines'
+		]) {
+			expect(looksLikeSecret(invalid), invalid).toBe(false);
+			expect(validateConnectionSlug(invalid), invalid).toBe(INVALID_SLUG_ERROR);
+		}
+	});
+
+	it('detects all 5 secret-shaped prefixes without echoing the input in errors', () => {
+		const syntheticSecrets = [
+			'sk-test-dummy-not-a-real-key',
+			'  sk-test-dummy-not-a-real-key  ',
+			'ghp_dummy',
+			'AIzaDummy',
+			'xoxb-dummy',
+			'Bearer dummy-header',
+			'bearer dummy-header'
+		];
+		for (const value of syntheticSecrets) {
+			expect(looksLikeSecret(value), value).toBe(true);
+			const message = validateConnectionSlug(value);
+			expect(message, value).toBe(SECRET_SLUG_ERROR);
+			expect(message).not.toContain(value.trim());
+		}
+	});
+
+	it('flags wizard.keyLooksLikeSecret immediately and blocks Next and Submit with zero HTTP calls', async () => {
+		const { wizard, calls } = setup(() => Promise.resolve(ok()));
+		fill(wizard);
+		wizard.next();
+		expect(wizard.step).toBe('details');
+		expect(wizard.keyLooksLikeSecret).toBe(false);
+
+		const syntheticSecret = 'sk-test-dummy-not-a-real-key';
+		wizard.key = syntheticSecret;
+		// Immediate reactive signal before clicking Next.
+		expect(wizard.keyLooksLikeSecret).toBe(true);
+		expect(wizard.next()).toBe(false);
+		expect(wizard.step).toBe('details');
+		expect(wizard.fieldErrors.key).toBe(SECRET_SLUG_ERROR);
+		expect(wizard.fieldErrors.key).not.toContain(syntheticSecret);
+
+		// Even direct submit() is blocked with zero network requests.
+		expect(await wizard.submit()).toBe(false);
+		expect(calls).toHaveLength(0);
+		expect(wizard.step).toBe('details');
+
+		// Replacing with a valid slug immediately clears the secret signal and allows Next.
+		wizard.key = 'claude-api';
+		wizard.clearFieldError('key');
+		expect(wizard.keyLooksLikeSecret).toBe(false);
+		expect(wizard.fieldErrors.key).toBeUndefined();
+		expect(wizard.next()).toBe(true);
+		expect(wizard.step).toBe('review');
 	});
 });
 

@@ -137,6 +137,20 @@
 	{#each blocks as b, k (k)}
 		{#if b.t === 'p'}
 			<p class="whitespace-pre-wrap">{@render inl(b.inline)}</p>
+		{:else if b.t === 'h'}
+			<svelte:element
+				this={`h${b.level + 2}`}
+				data-md-heading={b.level}
+				class={b.level === 1
+					? 'pt-1 text-base/6 font-semibold tracking-tight text-fg first:pt-0'
+					: b.level === 2
+						? 'pt-1 text-[0.9375rem]/6 font-semibold text-fg first:pt-0'
+						: b.level === 3
+							? 'pt-0.5 text-sm/5 font-semibold text-fg first:pt-0'
+							: 'pt-0.5 text-xs/5 font-semibold text-fg-secondary first:pt-0'}
+			>
+				{@render inl(b.inline)}
+			</svelte:element>
 		{:else if b.t === 'quote'}
 			<blockquote class="border-l-2 border-line-strong pl-3 whitespace-pre-wrap text-fg-secondary">
 				{@render inl(b.inline)}
@@ -145,8 +159,15 @@
 			<ul class="list-disc space-y-0.5 pl-5">
 				{#each b.items as item, j (j)}<li>{@render inl(item)}</li>{/each}
 			</ul>
+		{:else if b.t === 'ol'}
+			<ol class="list-decimal space-y-0.5 pl-5">
+				{#each b.items as item, j (j)}<li>{@render inl(item)}</li>{/each}
+			</ol>
+		{:else if b.t === 'hr'}
+			<hr class="border-line-subtle" />
 		{:else}
 			<pre
+				data-lang={b.lang}
 				class="overflow-x-auto rounded-md bg-shade/30 p-3 font-mono text-xs/5 text-fg-bright">{b.text}</pre>
 		{/if}
 	{/each}

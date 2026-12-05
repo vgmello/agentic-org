@@ -143,6 +143,15 @@ test('T-A774: live /task creation and live /ask structured flow (zero Sample dat
 	await expect(askCard).toBeVisible();
 	await expect(askCard).toContainText('Ask: Alex Kim asks Sam Okafor');
 	await expect(askCard).toContainText("Waiting for Sam Okafor's answer");
+
+	// Live /files opens the conversation Files panel cleanly (and Escape closes it, returning focus to composer).
+	await box.focus();
+	await box.fill('/files');
+	await box.press('Enter');
+	await expect(page.locator('#chat-files-panel')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.locator('#chat-files-panel')).toHaveCount(0);
+	await expect(box).toBeFocused();
 });
 
 test('T-A774: inline [Image 1]/[File 1] tokens insert at caret, renumber on remove, delete atomically on Backspace, and render interactive ref chips', async ({

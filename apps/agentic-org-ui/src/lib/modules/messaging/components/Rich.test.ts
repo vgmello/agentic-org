@@ -81,3 +81,43 @@ it('T-A774 · matching [Image 1]/[File 1] render interactive ref chips while unm
 	expect(body).toContain('[Image 9]');
 	expect(body).not.toContain('data-ref="Image 9"');
 });
+
+it('CHAT-14 · renders ATX headings (#-####), ordered lists, hr and fenced code data-lang safely', () => {
+	const md = [
+		'# Overview',
+		'## Section **Two**',
+		'### Status for T-A788',
+		'#### Footnote @ui-lead',
+		'1. First item',
+		'2) Second `code`',
+		'---',
+		'```ts',
+		'const ok = true;',
+		'```',
+		'```',
+		'plain',
+		'```'
+	].join('\n');
+	const html = render(Rich, { props: { body: md, members } }).body.replace(/<!--[\s\S]*?-->/g, '');
+	expect(html).toMatch(/<h3[^>]*data-md-heading="1"[^>]*>Overview<\/h3>/);
+	expect(html).toMatch(/<h4[^>]*data-md-heading="2"[^>]*>Section <strong[^>]*>Two<\/strong><\/h4>/);
+	expect(html).toMatch(/<h5[^>]*data-md-heading="3"[^>]*>Status for <a[^>]*>T-A788<\/a><\/h5>/);
+	expect(html).toMatch(/<h6[^>]*data-md-heading="4"[^>]*>Footnote <a[^>]*>@ui-lead<\/a><\/h6>/);
+	expect(html).not.toContain('### Status');
+	expect(html).toMatch(/<ol[^>]*list-decimal[^>]*><li>First item<\/li><li>Second <code/);
+	expect(html).toMatch(/<hr[^>]*border-line-subtle/);
+	expect(html).toMatch(/<pre[^>]*data-lang="ts"[^>]*>const ok = true;<\/pre>/);
+	expect(html).toMatch(/<pre(?![^>]*data-lang=)[^>]*>plain<\/pre>/);
+});
+
+it('CHAT-14 · escapes HTML inside headings, ordered lists and code fences', () => {
+	const md =
+		'### <script>alert(1)</script>\n1. <img src=x onerror=alert(1)>\n```bad"x\n<b>hi</b>\n```';
+	const html = render(Rich, { props: { body: md, members } }).body.replace(/<!--[\s\S]*?-->/g, '');
+	expect(html).not.toContain('<script>');
+	expect(html).not.toContain('<img');
+	expect(html).not.toContain('data-lang=');
+	expect(html).toContain('&lt;script>alert(1)&lt;/script>');
+	expect(html).toContain('&lt;img src=x onerror=alert(1)>');
+	expect(html).toContain('&lt;b>hi&lt;/b>');
+});

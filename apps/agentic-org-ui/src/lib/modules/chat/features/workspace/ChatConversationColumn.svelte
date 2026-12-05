@@ -11,6 +11,8 @@
 	import { Button } from '$lib/components/ui/button';
 	import { useAttachmentOrgId } from '$lib/components/attachments/context';
 	import { subscribeAttachmentsSessionEnded } from '$lib/platform/http/attachments-runtime';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
+	import type { OrgSnapshot } from '$lib/proto';
 	import {
 		titleOf,
 		useOptionalDraftStore,
@@ -30,6 +32,8 @@
 	import { pendingToMessage } from '../../helpers';
 	import type { PendingMessage } from '../../types';
 	import { jumpToLatestMessage, type FeedScrollState } from './chat-scroll';
+	import { collectConversationFiles, resolveConversationHeaderMeta } from './chat-header-model';
+	import type { ChatOverlayController } from './chat-overlays.svelte';
 	import type { ChatMessageActions } from './chat-workspace-actions';
 	import type { MessageLinkStatus } from './chat-location.svelte';
 	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
@@ -43,21 +47,19 @@
 		listEl = $bindable<HTMLElement | undefined>(),
 		heading = $bindable<HTMLHeadingElement | undefined>(),
 		sidebarToggle = $bindable<HTMLButtonElement | HTMLAnchorElement | null>(null),
+		detailsToggle = $bindable<HTMLButtonElement | null>(null),
 		showMuted = $bindable(false),
 		openDigest = $bindable<string | undefined>(),
 		inert,
+		ui,
 		viewTitle,
-		subtitle,
+		snapshot,
 		conversation,
 		searching,
 		sample,
-		sidebarInline,
-		sidebarOpen,
 		conversationsId,
 		inboxCount,
 		pinCount,
-		showPins,
-		showMembers,
 		query,
 		bridgePreview,
 		officeRunning,
@@ -71,7 +73,6 @@
 		rows,
 		now,
 		newAt,
-		highlight,
 		typing,
 		compose,
 		leaveMissingThread,
@@ -84,14 +85,9 @@
 		cannotRun,
 		pendingHere,
 		actions,
-		rowIsActive,
-		onmenu,
 		channelRowLive,
-		onOpenSidebar,
-		onTogglePins,
-		onToggleMembers,
+		onJumpToMessage,
 		onQueryChange,
-		onOpenThread,
 		dialogs,
 		onOpenMessage,
 		onRemovePending,
@@ -101,21 +97,19 @@
 		listEl: HTMLElement | undefined;
 		heading: HTMLHeadingElement | undefined;
 		sidebarToggle: HTMLButtonElement | HTMLAnchorElement | null;
+		detailsToggle: HTMLButtonElement | null;
 		showMuted: boolean;
 		openDigest: string | undefined;
 		inert: boolean;
+		ui: ChatOverlayController;
 		viewTitle: string;
-		subtitle: string;
+		snapshot: OrgSnapshot;
 		conversation: Conversation | undefined;
 		searching: boolean;
 		sample: boolean;
-		sidebarInline: boolean;
-		sidebarOpen: boolean;
 		conversationsId: string;
 		inboxCount: number | undefined;
 		pinCount: number;
-		showPins: boolean;
-		showMembers: boolean;
 		query: string;
 		bridgePreview: boolean;
 		officeRunning: boolean;
@@ -129,7 +123,6 @@
 		rows: MessageRows;
 		now: string;
 		newAt: string | undefined;
-		highlight: string | undefined;
 		typing: string | undefined;
 		compose: ComposerState | undefined;
 		leaveMissingThread?: () => void;
@@ -142,14 +135,9 @@
 		cannotRun: readonly string[];
 		pendingHere: PendingMessage[];
 		actions: ChatMessageActions;
-		rowIsActive: (m: ChatMessage) => boolean;
-		onmenu: (message: ChatMessage, open: boolean, opener: HTMLElement) => void;
 		channelRowLive: (m: ChatMessage) => 'off' | undefined;
-		onOpenSidebar: () => void;
-		onTogglePins: (opener: HTMLElement) => void;
-		onToggleMembers: (opener: HTMLElement) => void;
+		onJumpToMessage: (messageId: string) => void;
 		onQueryChange: (value: string) => void;
-		onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
 		dialogs:
 			| { browseJoin: (id: string) => Promise<void>; browseRequest: (id: string) => Promise<void> }
 			| undefined;
@@ -159,6 +147,7 @@
 	} = $props();
 
 	const draftStore = useOptionalDraftStore();
+	const shellData = maybeShellData();
 	const getAmbientOrgId = useAttachmentOrgId();
 	const activeOrgId = $derived(getAmbientOrgId?.() ?? '');
 	let draftEpoch = $state(0);
@@ -192,17 +181,25 @@
 	}
 	const convDrafts = $derived(draftsForConversation(conversationId, activeOrgId, draftEpoch));
 	const composerResetKey = $derived(conversationId ? `conversation:${conversationId}` : '');
-	const dmPeer = $derived.by(() => {
-		if (!conversation || conversation.kind !== 'dm') return undefined;
-		const otherId = conversation.members.find((id) => id !== ctx.actor);
-		const member = otherId ? ctx.members.find((m) => m.id === otherId) : undefined;
-		if (!member) return undefined;
-		return {
-			member,
-			presence: member.kind === 'agent' ? chatState.presence[member.id] : undefined,
-			remote: chatState.external_sessions?.[member.id]?.lease_state
-		};
-	});
+	const inboxItems = $derived(
+		shellData && (!activeOrgId || shellData.inboxLoadedOrganizationId === activeOrgId)
+			? shellData.inboxItems
+			: []
+	);
+	const headerMeta = $derived(
+		resolveConversationHeaderMeta({
+			view,
+			searching,
+			conversation,
+			chatState,
+			ctx,
+			snapshot,
+			inboxItems
+		})
+	);
+	const fileCount = $derived(
+		conversation ? collectConversationFiles(chatState.messages, conversation.id).length : 0
+	);
 	let feedScroll = $state<FeedScrollState>({ hasNewer: false, unseenCount: 0 });
 	const jumpLabel = $derived(
 		feedScroll.unseenCount > 0
@@ -225,12 +222,12 @@
 		{now}
 		readOnly={bridgePreview}
 		{officeRunning}
-		active={rowIsActive(m)}
+		active={ui.rowIsActive(m)}
 		askDraftFor={draftsForConversation(m.conversation_id, activeOrgId, draftEpoch)?.ask}
-		{onmenu}
+		onmenu={ui.menuChanged}
 		where={extra.where}
 		onreact={actions.react}
-		onthread={onOpenThread}
+		onthread={ui.openThread}
 		onturn={actions.turn}
 		onmute={actions.mute}
 		onpin={chatOps.pin ? actions.pin : undefined}
@@ -251,24 +248,32 @@
 >
 	<ConversationHeader
 		{viewTitle}
-		{subtitle}
+		meta={headerMeta}
 		{conversation}
-		{dmPeer}
 		{searching}
 		{sample}
-		{sidebarInline}
-		{sidebarOpen}
+		sidebarInline={ui.sidebarInline}
+		sidebarOpen={ui.sidebarOpen}
 		{conversationsId}
 		{inboxCount}
 		{pinCount}
-		{showPins}
-		{showMembers}
+		{fileCount}
+		showPins={ui.showPins}
+		showMembers={ui.showMembers}
+		showFiles={ui.showFiles}
+		showDetails={ui.showDetails}
 		{query}
+		resultCount={results.length}
 		bind:heading
 		bind:sidebarToggle
-		onopensidebar={onOpenSidebar}
-		ontogglepins={onTogglePins}
-		ontogglemembers={onToggleMembers}
+		bind:detailsToggle
+		bind:searchOpen={ui.searchOpen}
+		onopensidebar={ui.openSidebar}
+		ontogglepins={ui.togglePins}
+		ontogglemembers={ui.toggleMembers}
+		ontogglefiles={ui.toggleFiles}
+		ontoggledetails={ui.toggleDetails}
+		onjumptomessage={onJumpToMessage}
 		onquerychange={onQueryChange}
 		onclosedm={onCloseDm}
 	/>
@@ -315,14 +320,14 @@
 		{rows}
 		{now}
 		{newAt}
-		{highlight}
+		highlight={ui.highlight}
 		pendingCount={pendingHere.length}
 		latestPendingKey={pendingHere.at(-1)?.key ?? 0}
 		bind:showMuted
 		bind:openDigest
 		{channelRowLive}
 		{rowFor}
-		onopenthread={onOpenThread}
+		onopenthread={ui.openThread}
 		{officeRunning}
 		onjoin={() => dialogs?.browseJoin(conversation!.id) ?? Promise.resolve()}
 		onrequest={chatOps.requestInvitation

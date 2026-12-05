@@ -23,6 +23,7 @@ export interface ChatOverlayDeps {
 	getListEl: () => HTMLElement | undefined;
 	getHeading: () => HTMLHeadingElement | undefined;
 	getSidebarToggle: () => HTMLButtonElement | HTMLAnchorElement | null;
+	getDetailsToggle?: () => HTMLButtonElement | null;
 	getPanel: () => { focusClose: () => void } | undefined;
 	getDialogs: () => { dismissOpenDialogs: () => void } | undefined;
 	getNavigation: () =>
@@ -40,6 +41,9 @@ export class ChatOverlayController {
 	threadRoot = $state<string | undefined>();
 	showMembers = $state(false);
 	showPins = $state(false);
+	showFiles = $state(false);
+	showDetails = $state(false);
+	searchOpen = $state(false);
 	highlight = $state<string | undefined>();
 	sidebarInline = $state(true);
 	sidebarOpen = $state(false);
@@ -55,6 +59,7 @@ export class ChatOverlayController {
 	private threadOpener: HTMLElement | undefined;
 	private membersOpener: HTMLElement | undefined;
 	private pinsOpener: HTMLElement | undefined;
+	private filesOpener: HTMLElement | undefined;
 	private browseOpener: HTMLElement | undefined;
 	private sidebarReturn: 'toggle' | 'selection' | 'dialog' = 'toggle';
 	private sidebarDialogSelected = false;
@@ -103,7 +108,12 @@ export class ChatOverlayController {
 			Boolean
 		);
 
-	hasOpenOverlay = () => this.hasModalOverlay() || this.showMembers || this.showPins;
+	hasOpenOverlay = () =>
+		this.hasModalOverlay() ||
+		this.showMembers ||
+		this.showPins ||
+		this.showFiles ||
+		this.showDetails;
 
 	dismissAllOverlays = () => {
 		if (this.commandOpen || this.browseOpen || this.channelOpen || this.dmOpen) {
@@ -119,8 +129,16 @@ export class ChatOverlayController {
 			this.closeMembers();
 			return;
 		}
+		if (this.showFiles) {
+			this.closeFiles();
+			return;
+		}
 		if (this.showPins) {
 			this.closePins();
+			return;
+		}
+		if (this.showDetails) {
+			this.closeDetails();
 		}
 	};
 
@@ -142,6 +160,10 @@ export class ChatOverlayController {
 		this.membersOpener = undefined;
 		this.showPins = false;
 		this.pinsOpener = undefined;
+		this.showFiles = false;
+		this.filesOpener = undefined;
+		this.showDetails = false;
+		this.searchOpen = false;
 		this.highlight = undefined;
 	};
 
@@ -230,11 +252,38 @@ export class ChatOverlayController {
 			);
 	};
 
+	closeFiles = (restore = true) => {
+		this.showFiles = false;
+		if (restore)
+			void tick().then(() =>
+				this.focusVisible(this.filesOpener?.isConnected ? this.filesOpener : this.deps.getListEl())
+			);
+	};
+
+	closeDetails = (restore = true) => {
+		this.showDetails = false;
+		if (restore)
+			void tick().then(() => {
+				const toggle = this.deps.getDetailsToggle?.();
+				const target =
+					toggle && toggle.isConnected && toggle.getClientRects().length > 0
+						? toggle
+						: this.deps.getHeading();
+				this.focusVisible(target);
+			});
+	};
+
+	toggleDetails = () => {
+		if (this.showDetails) return this.closeDetails();
+		this.showDetails = true;
+	};
+
 	toggleMembers = (opener: HTMLElement) => {
 		if (this.showMembers) return this.closeMembers();
 		this.membersOpener = opener;
 		this.showMembers = true;
 		this.showPins = false;
+		this.showFiles = false;
 		this.closeThread(false);
 	};
 
@@ -243,7 +292,35 @@ export class ChatOverlayController {
 		this.pinsOpener = opener;
 		this.showPins = true;
 		this.showMembers = false;
+		this.showFiles = false;
 		this.closeThread(false);
+	};
+
+	toggleFiles = (opener: HTMLElement) => {
+		if (this.showFiles) return this.closeFiles();
+		this.openFiles(opener);
+	};
+
+	openFiles = (opener?: HTMLElement) => {
+		if (opener) this.filesOpener = opener;
+		this.showFiles = true;
+		this.showMembers = false;
+		this.showPins = false;
+		this.closeThread(false);
+	};
+
+	closeCompactPanels = () => {
+		this.showPins = false;
+		this.showFiles = false;
+	};
+
+	openFilesFromCommand = (): boolean => {
+		const active =
+			typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: undefined;
+		this.openFiles(active);
+		return true;
 	};
 
 	openThread = (m: ChatMessage, opener: HTMLElement) => {
@@ -254,6 +331,7 @@ export class ChatOverlayController {
 		this.threadRoot = m.thread_root_id ?? m.id;
 		this.showMembers = false;
 		this.showPins = false;
+		this.showFiles = false;
 		this.deps.onWritePlace();
 	};
 
@@ -297,10 +375,20 @@ export class ChatOverlayController {
 	};
 
 	focusConversationSearch = () => {
-		this.deps
+		const input = this.deps
 			.getConversationEl()
-			?.querySelector<HTMLInputElement>('[data-testid="chat-search"]')
-			?.focus();
+			?.querySelector<HTMLInputElement>('[data-testid="chat-search"]');
+		if (input) {
+			input.focus();
+			return;
+		}
+		this.searchOpen = true;
+		void tick().then(() => {
+			this.deps
+				.getConversationEl()
+				?.querySelector<HTMLInputElement>('[data-testid="chat-search"]')
+				?.focus();
+		});
 	};
 
 	focusAfterDmToggle = (id: string, focusHeading: boolean, rootEl?: HTMLElement) => {
@@ -367,13 +455,21 @@ export class ChatOverlayController {
 			else this.deps.getNavigation()?.focusFind?.();
 			return;
 		}
-		const kind = this.deps.getPanelKind();
 		if (event.key !== 'Escape') return;
 		if (typeof document !== 'undefined' && document.querySelector('[role="tooltip"]')) return;
-		if (!kind || this.hasModalOverlay() || isTextInputTarget(event.target)) return;
-		event.preventDefault();
-		if (kind === 'thread') this.closeThread();
-		else if (kind === 'members') this.closeMembers();
-		else this.closePins();
+		if (this.hasModalOverlay() || isTextInputTarget(event.target)) return;
+		const kind = this.deps.getPanelKind();
+		if (kind) {
+			event.preventDefault();
+			if (kind === 'thread') this.closeThread();
+			else if (kind === 'members') this.closeMembers();
+			else if (kind === 'files') this.closeFiles();
+			else this.closePins();
+			return;
+		}
+		if (this.showDetails) {
+			event.preventDefault();
+			this.closeDetails();
+		}
 	};
 }

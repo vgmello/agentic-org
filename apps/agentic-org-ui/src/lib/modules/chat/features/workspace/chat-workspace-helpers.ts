@@ -106,11 +106,13 @@ export function resolveChatPanelKind(
 	conversation: Conversation | undefined,
 	shownRoot: ChatMessage | undefined,
 	showMembers: boolean,
-	showPins: boolean
+	showPins: boolean,
+	showFiles = false
 ): ChatPanelKind | undefined {
 	if (!conversation) return undefined;
 	if (shownRoot) return 'thread';
 	if (showMembers) return 'members';
+	if (showFiles) return 'files';
 	return showPins ? 'pins' : undefined;
 }
 

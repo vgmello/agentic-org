@@ -1,9 +1,9 @@
 //! Contract tests for the pure declarative `agent-os` command catalogue (`TASK-254`).
 
-use org_command::{MutationPolicy, Type, CATALOGUE_LIMIT};
+use org_command::{Field, IfMatch, MutationPolicy, Type, CATALOGUE_LIMIT};
 
 use crate::shared::DIRECTORY_CARD_FIELDS;
-use crate::{catalogue_table, rows, runtime_table, table, POLICY_OVERRIDES};
+use crate::{catalogue_table, rows, runtime_table, table, POLICY_OVERRIDES, REVISION_SOURCES};
 
 #[test]
 fn command_table_passes_all_org_command_contract_checks() {
@@ -284,4 +284,108 @@ fn clear_stall_and_recovery_next_action_schema_invariants() {
             .all(|f| f.name != "next_action"),
         "person inspect must not expose agent recovery next_action"
     );
+}
+
+fn type_exposes_revision(ty: &Type) -> bool {
+    match ty {
+        Type::Object(nested) => fields_expose_revision(nested),
+        Type::List(inner) => type_exposes_revision(inner),
+        _ => false,
+    }
+}
+
+fn fields_expose_revision(fields: &[Field]) -> bool {
+    fields.iter().any(|field| {
+        (matches!(field.name, "revision" | "version") && matches!(field.ty, Type::Integer))
+            || type_exposes_revision(&field.ty)
+    })
+}
+
+#[test]
+fn every_if_match_command_names_a_real_read_that_returns_its_revision() {
+    let live = table();
+    let mut revisioned_count = 0usize;
+
+    for row in live.rows() {
+        if row.if_match() == IfMatch::No {
+            continue;
+        }
+        revisioned_count += 1;
+        let reads = live.revision_reads(row);
+        assert!(
+            !reads.is_empty(),
+            "`{} {}` accepts/requires --if-match but has no revision read command",
+            row.resource,
+            row.verb
+        );
+        for (read_resource, read_verb) in &reads {
+            let read_cmd = live.find(read_resource, read_verb).unwrap_or_else(|| {
+                panic!(
+                    "`{} {}` revision read `{read_resource} {read_verb}` does not exist in table",
+                    row.resource, row.verb
+                )
+            });
+            assert!(
+                fields_expose_revision(read_cmd.output),
+                "`{} {}` revision read `{read_resource} {read_verb}` output schema exposes no integer revision/version field",
+                row.resource,
+                row.verb
+            );
+        }
+        let with_prog = live
+            .if_match_read_hint(Some("agentic-org"), row)
+            .expect("hint present");
+        let without_prog = live.if_match_read_hint(None, row).expect("hint present");
+        for (read_resource, read_verb) in &reads {
+            assert!(
+                with_prog.contains(&format!("`agentic-org {read_resource} {read_verb}`")),
+                "hint for `{} {}` missing read command: {with_prog}",
+                row.resource,
+                row.verb
+            );
+            assert!(
+                without_prog.contains(&format!("`{read_resource} {read_verb}`")),
+                "programless hint for `{} {}` missing read command: {without_prog}",
+                row.resource,
+                row.verb
+            );
+        }
+    }
+    assert!(
+        revisioned_count >= 30,
+        "expected >= 30 revisioned rows, got {revisioned_count}"
+    );
+
+    // Every explicit override must target a live revisioned row and every declared read must exist
+    // and expose an integer revision/version (no silent drops).
+    for source in REVISION_SOURCES {
+        let cmd = live.find(source.resource, source.verb).unwrap_or_else(|| {
+            panic!(
+                "override `{}` `{}` not in table",
+                source.resource, source.verb
+            )
+        });
+        assert_ne!(
+            cmd.if_match(),
+            IfMatch::No,
+            "override `{}` `{}` must target a command with IfMatch::Required or IfMatch::Optional",
+            source.resource,
+            source.verb
+        );
+        assert!(!source.reads.is_empty());
+        for (read_resource, read_verb) in source.reads {
+            let read_cmd = live.find(read_resource, read_verb).unwrap_or_else(|| {
+                panic!(
+                    "override `{}` `{}` names missing read `{read_resource} {read_verb}`",
+                    source.resource, source.verb
+                )
+            });
+            assert!(
+                fields_expose_revision(read_cmd.output),
+                "override `{}` `{}` read `{read_resource} {read_verb}` exposes no revision/version",
+                source.resource,
+                source.verb
+            );
+        }
+    }
 }
