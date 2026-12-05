@@ -452,6 +452,25 @@ impl WakeFixture {
         cfg.suspend_grace = suspend_grace;
         SessionManager::new(Arc::clone(&self.office), cfg)
     }
+
+    fn make_arc_manager_with_coalesce(&self, coalesce_window: Duration) -> Arc<SessionManager> {
+        let mut reg = RuntimeRegistry::empty();
+        reg.register(
+            Arc::new(WakeScriptedRuntime {
+                recorded: self.recorded.clone(),
+            }),
+            Some(self.script_path.clone()),
+        );
+        let mut cfg = SessionManagerConfig::production(self._sock_dir.path().join("office.sock"));
+        cfg.runtimes = reg;
+        cfg.hourly_wake_limit = 12;
+        cfg.wake_window = Duration::from_secs(3600);
+        cfg.suspend_grace = Duration::from_secs(2);
+        cfg.wake_coalesce_window = coalesce_window;
+        let mgr = Arc::new(SessionManager::new(Arc::clone(&self.office), cfg));
+        SessionManager::attach_self(&mgr);
+        mgr
+    }
 }
 
 fn wait_until(pred: impl Fn() -> bool, timeout: Duration) -> bool {

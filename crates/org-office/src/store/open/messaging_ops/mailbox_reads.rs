@@ -8,18 +8,26 @@ use crate::messaging::ports::{MailboxHeaderQuery, MailboxMessage};
 use crate::store::open::ReadOp;
 use crate::tasks::ports::TasksRead;
 
-use super::mailbox_commit::{stored_from_records, MailboxStored};
+use super::mailbox_commit::{stored_from_records, stored_with_audience, MailboxStored};
 
 fn mailbox_stored(row: MailboxMessage) -> MailboxStored {
     stored_from_records(&row.message, row.first_recipient.as_ref(), row.local_seq)
 }
 
-pub struct GetMailboxMessageRead(pub String);
+pub struct GetMailboxMessageRead(pub String, pub Id);
 
 impl ReadOp for GetMailboxMessageRead {
     type Out = Option<MailboxStored>;
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        Ok(snapshot.mailbox_message(&self.0)?.map(mailbox_stored))
+        Ok(snapshot.mailbox_message(&self.0)?.map(|r| {
+            stored_with_audience(
+                snapshot,
+                &self.1,
+                &r.message,
+                r.first_recipient.as_ref(),
+                r.local_seq,
+            )
+        }))
     }
 }
 

@@ -20,10 +20,19 @@
 #main .chat .chhead .chat-head-menu { display: inline-flex; }
 #main .chat .chhead .chat-head-menu .menu { inset-inline-end: 0; inset-inline-start: auto; }
 
-/* ---------------------------------------------------------------- new channel entry points */
-#main .chat .chlist .chat-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 16px 0 4px 8px; }
-#main .chat .chlist .chat-group-head > h2 { padding: 0; }
-#main .chat .chlist .chat-group-add { width: 24px; min-width: 24px; height: 24px; min-height: 24px; padding: 0; justify-content: center; color: var(--gray-400); }
+/* ---------------------------------------------------------------- collapsible section headings & new channel entry points */
+#main .chat .chlist .chat-group-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 14px 0 4px 2px; }
+#main .chat .chlist .chat-group-head > h2 { flex: 1 1 auto; min-width: 0; padding: 0; }
+#main .chat .chlist .chat-sec-toggle {
+  display: flex; align-items: center; gap: 5px; width: 100%; min-height: 24px; padding: 2px 6px;
+  border-radius: 6px; font: inherit; color: inherit; text-align: left;
+  transition: background-color .12s ease, color .12s ease;
+}
+#main .chat .chlist .chat-sec-toggle:hover { background: var(--hover); color: var(--white); }
+#main .chat .chlist .chat-sec-toggle .chat-sec-chev { width: 12px; height: 12px; flex: none; opacity: .75; transition: rotate .15s ease; }
+#main .chat .chlist .chat-sec-toggle[aria-expanded="true"] .chat-sec-chev { rotate: 90deg; }
+#main .chat .chlist .chat-sec-trail { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+#main .chat .chlist .chat-group-add { width: 24px; min-width: 24px; height: 24px; min-height: 24px; padding: 0; justify-content: center; color: var(--gray-400); flex: none; }
 #main .chat .chlist .chat-group-add:hover { color: var(--white); background: var(--hover); }
 #main .chat .chlist .chat-create-channel { margin-block-end: 4px; }
 #main .chat .chlist .chat-create-ic { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: var(--radius-md); background: var(--hover); color: var(--gray-300); }

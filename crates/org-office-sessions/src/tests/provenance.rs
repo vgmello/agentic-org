@@ -229,6 +229,7 @@ fn a_queued_wake_badges_every_sender_as_a_direct_instruction_does() {
             sender_relation: Some("owner".into()),
             sender_is_person: true,
             conversation_id: Some("dm-1".into()),
+            audience: None,
             source_id: format!("msg-{n}"),
             summary: "Hello".into(),
             attachment_ids: Vec::new(),
@@ -331,5 +332,119 @@ fn a_satellite_badges_the_hq_replicated_owner_and_never_its_own_office_id() {
     assert!(attested.contains("[verified: owner]"), "{attested}");
     let unattested = mgr.objective_text_attested(&target, &fx.stranger, false, "Ship it.");
     assert!(unattested.contains("[verified: unknown]"), "{unattested}");
+    mgr.stop_all("done");
+}
+
+#[test]
+fn queued_wakes_enrich_verified_sender_kind_and_audience_from_real_conversations() {
+    use org_proto::chat::{ChatChannelsParams, DmOpenParams};
+    use org_proto::msg::MessageAudience;
+
+    let fx = senders();
+    let mgr = fx.manager();
+    mgr.set_budget_hold(Some("hold".into()));
+
+    let agent_dm = fx
+        .office
+        .dm_open(
+            &fx.peer,
+            DmOpenParams {
+                participants: vec![fx.target.id.as_str().to_owned()],
+                name: None,
+                conversation_id: None,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .conversation
+        .id;
+    let person_dm = fx
+        .office
+        .dm_open(
+            &fx.person,
+            DmOpenParams {
+                participants: vec![fx.target.id.as_str().to_owned()],
+                name: None,
+                conversation_id: None,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .conversation
+        .id;
+    let general_id = fx
+        .office
+        .list_channels(&fx.peer, ChatChannelsParams::default())
+        .unwrap()
+        .unwrap()
+        .channels
+        .into_iter()
+        .find(|c| c.name.as_deref() == Some("general"))
+        .expect("#general channel")
+        .id;
+
+    let cases = [
+        (
+            "agent-dm",
+            WakeKind::DirectMessage,
+            fx.peer.as_str(),
+            agent_dm,
+            MessageAudience::AgentOnly,
+            "sender_kind=\"agent\" audience=\"agent_only\"",
+        ),
+        (
+            "person-dm",
+            WakeKind::DirectMessage,
+            fx.person.as_str(),
+            person_dm,
+            MessageAudience::Human,
+            "sender_kind=\"person\" audience=\"human\"",
+        ),
+        (
+            "mixed-channel",
+            WakeKind::Mention,
+            fx.peer.as_str(),
+            general_id,
+            MessageAudience::Human,
+            "sender_kind=\"agent\" audience=\"human\"",
+        ),
+    ];
+
+    for (item_id, kind, sender, conv_id, expected_audience, expected_fence) in cases {
+        let item = PendingWakeItem {
+            item_id: item_id.to_owned(),
+            kind,
+            sender_id: sender.to_owned(),
+            sender_name: "Spoof".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: false,
+            conversation_id: Some(conv_id),
+            // Caller tries to spoof agent_only on human-visible conversations; office must overwrite.
+            audience: Some(MessageAudience::AgentOnly),
+            source_id: format!("src-{item_id}"),
+            summary: "Hello".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        };
+        let _ = mgr.enqueue_wake(fx.target.id.as_str(), item);
+        let queue = mgr
+            .store()
+            .read_pending_wakes(fx.target.id.as_str())
+            .unwrap()
+            .unwrap();
+        let queued = queue
+            .items
+            .iter()
+            .find(|i| i.item_id == item_id)
+            .expect("queued wake");
+        assert_eq!(queued.audience, Some(expected_audience), "{item_id}");
+        let rendered =
+            crate::wake::compose_coalesced_wake_objective(std::slice::from_ref(queued), &[]);
+        assert!(rendered.contains(expected_fence), "{item_id}: {rendered}");
+    }
     mgr.stop_all("done");
 }

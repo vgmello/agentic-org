@@ -1121,6 +1121,7 @@ fn task160_sandbox_refresh_wake_respects_task_budget_hold_pause_offboard_and_shu
         sender_relation: Some("office_supervisor".into()),
         sender_is_person: true,
         conversation_id: None,
+        audience: None,
         source_id: task_id.clone(),
         summary: "Sandbox grants refreshed.".into(),
         attachment_ids: Vec::new(),

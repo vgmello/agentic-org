@@ -115,6 +115,7 @@ fn wake_item(sender: &str, id: &str) -> PendingWakeItem {
         sender_relation: None,
         sender_is_person: true,
         conversation_id: Some("conv-ext".into()),
+        audience: None,
         source_id: id.into(),
         summary: "please look".into(),
         attachment_ids: Vec::new(),

@@ -339,6 +339,7 @@ pub(super) fn wake_confident_person_matches(
             sender_relation: None,
             sender_is_person: true,
             conversation_id: Some(conversation_id.to_owned()),
+            audience: None,
             source_id: msg_id.clone(),
             summary: msg.body_markdown.clone(),
             attachment_ids: msg.attachments.iter().map(|a| a.id.clone()).collect(),

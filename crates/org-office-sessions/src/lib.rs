@@ -84,10 +84,10 @@ pub use host_auth::{
 pub use lifecycle::spawn_wake_retry_loop;
 pub use manager::{
     AirlockDeltaDeliveryMode, ApprovalChangeHook, LocalOsSandbox, MergedAirlockDeltaDelivery,
-    PendingToolApproval, PreparedWorktreeNotice, SandboxConfinementMode, SandboxPlan,
-    SandboxPrepareContext, SandboxRunner, SandboxVerifyContext, SessionManager,
-    SessionManagerConfig, TaskWorktreePreparer, WorktreeSandboxRefreshOutcome,
-    MID_TURN_SANDBOX_REFRESH_HINT,
+    PendingToolApproval, PreparedWorktreeNotice, RecoveryChangeHook, RecoveryRequiredSession,
+    SandboxConfinementMode, SandboxPlan, SandboxPrepareContext, SandboxRunner,
+    SandboxVerifyContext, SessionManager, SessionManagerConfig, TaskWorktreePreparer,
+    WorktreeSandboxRefreshOutcome, MID_TURN_SANDBOX_REFRESH_HINT,
 };
 pub use pump::{is_allow_always_eligible, DEFAULT_APPROVAL_TIMEOUT};
 pub use recovery::{
@@ -126,7 +126,8 @@ pub use wake::{
     DEFAULT_MID_TURN_COALESCE_AGENT, DEFAULT_MID_TURN_COALESCE_PERSON,
     DEFAULT_MID_TURN_HOURLY_AGENT_CAP, DEFAULT_MID_TURN_PER_TURN_AGENT_CAP,
     DEFAULT_MID_TURN_PER_TURN_HARD_CAP, DEFAULT_MID_TURN_SENDER_COOLDOWN, DEFAULT_SUSPEND_GRACE,
-    DEFAULT_WAKE_WINDOW, MAX_MID_TURN_BATCH_BYTES, MAX_WAKE_ITEM_BODY_BYTES,
+    DEFAULT_WAKE_COALESCE_WINDOW, DEFAULT_WAKE_WINDOW, MAX_MID_TURN_BATCH_BYTES,
+    MAX_WAKE_ITEM_BODY_BYTES,
 };
 
 #[cfg(test)]

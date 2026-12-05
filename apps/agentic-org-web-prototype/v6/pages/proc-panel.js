@@ -35,6 +35,8 @@ function panelHtml({ eyebrow, title, badges = "", actions = "" }, body) {
     <div class="proc-panel-body">${body}</div>`;
 }
 
+const wantsProcDockMode = () => document.body.classList.contains("has-chat-dock") && matchMedia("(min-width: 1080px)").matches;
+
 function openProcPanel(head, body, from, wide = false) {
   const el = element();
   if (from) trigger = from;
@@ -42,9 +44,35 @@ function openProcPanel(head, body, from, wide = false) {
   el.toggleAttribute("data-wide", wide);
   delete el.dataset.doc; delete el.dataset.dev;
   el.innerHTML = panelHtml(head, body);
-  if (!el.open) { el.classList.add("is-opening"); el.showModal(); el.scrollTop = 0; } else el.scrollTop = scroll;
+  const docked = wantsProcDockMode();
+  el.classList.toggle("is-docked", docked);
+  if (!el.open) {
+    el.classList.add("is-opening");
+    if (docked) el.show(); else el.showModal();
+    el.scrollTop = 0;
+  } else {
+    syncProcPanelMode();
+    el.scrollTop = scroll;
+  }
   el.querySelector("#proc-panel-title")?.focus({ preventScroll: true });
 }
+
+function syncProcPanelMode() {
+  if (!panel?.open) return;
+  const wantDock = wantsProcDockMode();
+  const isModal = panel.matches(":modal");
+  panel.classList.toggle("is-docked", wantDock);
+  if (wantDock && isModal) {
+    panel.classList.remove("is-opening");
+    panel.close();
+    panel.show();
+  } else if (!wantDock && !isModal) {
+    panel.classList.remove("is-opening");
+    panel.close();
+    panel.showModal();
+  }
+}
+window.matchMedia?.("(min-width: 1080px)").addEventListener?.("change", syncProcPanelMode);
 
 function closeProcPanel(restore = true) {
   if (!panel?.open) return;
@@ -61,4 +89,4 @@ const factList = (rows) => `<dl class="proc-facts">${rows.filter(Boolean).map(([
 
 addEventListener("hashchange", () => closeProcPanel(false));
 
-export { closeProcPanel, element as procPanelElement, factList, openProcPanel, panelSection, procPanelData, procPanelOpen };
+export { closeProcPanel, element as procPanelElement, factList, openProcPanel, panelSection, procPanelData, procPanelOpen, syncProcPanelMode };

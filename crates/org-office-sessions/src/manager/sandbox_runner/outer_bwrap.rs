@@ -80,9 +80,9 @@ pub(super) fn plan(
                 }
             }
         }
-        if allow_host_auth {
-            if let Some(cfg_dir) = &ctx.config_dir {
-                let base = Path::new(cfg_dir.as_str());
+        if let Some(cfg_dir) = &ctx.config_dir {
+            let base = Path::new(cfg_dir.as_str());
+            if allow_host_auth || base == state_dir.as_path() {
                 for &rel in host_profile.outer_sandbox_required_config_files {
                     if !is_plain_relative(rel) {
                         continue;
@@ -91,7 +91,8 @@ pub(super) fn plan(
                     if std::fs::symlink_metadata(&tok_path)
                         .is_ok_and(|meta| meta.file_type().is_file())
                     {
-                        overlay_readonly_files.push((tok_path.clone(), tok_path));
+                        let dst = state_dir.join(rel);
+                        overlay_readonly_files.push((tok_path, dst));
                     }
                 }
             }
@@ -521,5 +522,105 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::StorageError);
+    }
+
+    #[test]
+    fn vault_materialized_config_dir_overlays_runtime_state_and_binds_token_readonly_without_host_gemini(
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let ws = root.join("ws");
+        let agent_home = root.join("agent_home");
+        let rt = root.join("runtime");
+        let tmpdir = root.join("tmp");
+        let host_gemini = root.join(".gemini");
+        let isolated_gemini = rt.join("gemini");
+        let vault_tok = isolated_gemini.join("antigravity-cli/antigravity-oauth-token");
+        for d in [
+            &ws,
+            &agent_home,
+            &rt,
+            &tmpdir,
+            &host_gemini,
+            vault_tok.parent().unwrap(),
+        ] {
+            make_private_dir(d);
+        }
+        std::fs::write(&vault_tok, b"{\"access_token\":\"ya29.vault\"}").unwrap();
+
+        let ctx = LaunchContext {
+            runtime_path: PathBuf::from("/usr/local/bin/agy"),
+            runtime_version: None,
+            runtime_dir: SpecPath::try_from(rt.to_str().unwrap()).unwrap(),
+            tmpdir: SpecPath::try_from(tmpdir.to_str().unwrap()).unwrap(),
+            office_env_names: Vec::new(),
+            new_session_id: None,
+            resume: None,
+            config_dir: Some(SpecPath::try_from(isolated_gemini.to_str().unwrap()).unwrap()),
+        };
+        let (spec, mut launch) = sample_spec_and_launch(
+            &root,
+            vec![SpecPath::try_from(ws.to_str().unwrap()).unwrap()],
+            Vec::new(),
+            vec![PathPattern::try_from(format!("{}/**", host_gemini.display()).as_str()).unwrap()],
+        );
+        let cfg = plan(
+            sample_profile(),
+            &spec,
+            &ctx,
+            &agent_home,
+            false,
+            &mut launch,
+        )
+        .unwrap();
+        assert!(!cfg.writable_roots.contains(&rt));
+        assert_eq!(cfg.ephemeral_overlays, vec![isolated_gemini.clone()]);
+        assert_eq!(
+            cfg.overlay_readonly_files,
+            vec![(vault_tok.clone(), vault_tok)]
+        );
+        assert_eq!(
+            cfg.overlay_writable_binds,
+            vec![
+                (
+                    agent_home.join(".gemini/antigravity-cli/brain"),
+                    isolated_gemini.join("antigravity-cli/brain"),
+                ),
+                (
+                    agent_home.join(".gemini/antigravity-cli/conversations"),
+                    isolated_gemini.join("antigravity-cli/conversations"),
+                ),
+            ]
+        );
+        assert!(cfg.deny_read.contains(&host_gemini));
+
+        // Defense-in-depth: if `!allow_host_auth` and `ctx.config_dir` points to host `.gemini`
+        // (mismatching `state_dir`), host token files must never be bound into the overlay.
+        let host_tok = host_gemini.join("antigravity-cli/antigravity-oauth-token");
+        make_private_dir(host_tok.parent().unwrap());
+        std::fs::write(&host_tok, b"{\"access_token\":\"ya29.host-secret\"}").unwrap();
+        let leaked_ctx = LaunchContext {
+            config_dir: Some(SpecPath::try_from(host_gemini.to_str().unwrap()).unwrap()),
+            ..ctx
+        };
+        let (spec2, mut launch2) = sample_spec_and_launch(
+            &root,
+            vec![SpecPath::try_from(ws.to_str().unwrap()).unwrap()],
+            Vec::new(),
+            vec![PathPattern::try_from(format!("{}/**", host_gemini.display()).as_str()).unwrap()],
+        );
+        let cfg2 = plan(
+            sample_profile(),
+            &spec2,
+            &leaked_ctx,
+            &agent_home,
+            false,
+            &mut launch2,
+        )
+        .unwrap();
+        assert!(
+            cfg2.overlay_readonly_files.is_empty(),
+            "host config_dir must never be bound when allow_host_auth is false"
+        );
     }
 }

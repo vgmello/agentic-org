@@ -45,7 +45,7 @@ function inboxTabLabel(key) {
   return KIND[key].plural;
 }
 function inboxTabCount(key) {
-  return key === "notifications" ? getRunningJobs().length + filteredNotifications().length : inboxItems(key).length;
+  return key === "notifications" ? getRunningJobs().length + filteredNotifications().filter((n) => !n.read).length : inboxItems(key).length;
 }
 function inboxViewControls() {
   if (S.inboxKind === "notifications") {
@@ -118,10 +118,18 @@ function inboxQueue(items, selected) {
   }).join("");
 }
 function notifQueueRow(n, selected) {
+  const kindTag = n.kind === "announcement"
+    ? `<span class="notif-ann-badge">Announcement</span>`
+    : n.kind === "mention"
+      ? `<span class="notif-mention-badge">@Mention</span>`
+      : "";
+  const lead = n.kind === "mention" && n.senderId && M[n.senderId]
+    ? av(n.senderId, 24)
+    : `<span class="notif-row-ic tone-${esc(n.tone || "accent")}" aria-hidden="true">${ic(n.icon || "check-circle", "ic14")}</span>`;
   return `<li><a class="triage-item notif-inbox-item${n.read ? "" : " is-unread"}" href="#/inbox/notifications/${esc(n.id)}" ${selected?.id === n.id ? 'aria-current="true"' : ""}>
     <span class="triage-person">
-      <span class="notif-row-ic tone-${esc(n.tone || "accent")}" aria-hidden="true">${ic(n.icon || "check-circle", "ic14")}</span>
-      <span class="triage-sender"><strong>${esc(n.source || "System")}</strong></span>
+      ${lead}
+      <span class="triage-sender"><strong>${esc(n.source || "System")}</strong>${kindTag}</span>
       <span class="triage-stamp">${n.read ? "" : '<span class="notif-unread-dot" aria-hidden="true"></span>'}<time>${esc(n.time)}</time></span>
     </span>
     <span class="triage-title">${esc(n.title)}</span>
@@ -144,32 +152,43 @@ function notifRunningGroupHtml() {
 function inboxNotificationsQueue(list, selected) {
   const runningHtml = notifRunningGroupHtml();
   if (!list.length && !runningHtml) {
-    return `<div class="triage-empty">${ic("bell", "ic20")}<h2>${S.inboxQuery.trim() ? "No matching notifications" : "All caught up"}</h2><p>${S.inboxQuery.trim() ? "Try another search." : "Background jobs and completions will appear here."}</p></div>`;
+    return `<div class="triage-empty">${ic("bell", "ic20")}<h2>${S.inboxQuery.trim() ? "No matching notifications" : "All caught up"}</h2><p>${S.inboxQuery.trim() ? "Try another search." : "Announcements, explicit channel @mentions, and system alerts appear here. Plain chat stays in Chat."}</p></div>`;
   }
   const unread = list.filter((n) => !n.read);
   const read = list.filter((n) => n.read);
-  const unreadHtml = unread.length ? `<section class="triage-group"><h2>Unread</h2><ul class="triage-list">${unread.map((n) => notifQueueRow(n, selected)).join("")}</ul></section>` : "";
+  const unreadHtml = unread.length ? `<section class="triage-group"><div class="notif-grp-hd"><h2>Unread FYIs</h2><span class="notif-grp-note">Announcements, @mentions &amp; alerts</span></div><ul class="triage-list">${unread.map((n) => notifQueueRow(n, selected)).join("")}</ul></section>` : "";
   const readHtml = read.length ? `<section class="triage-group"><h2>Earlier</h2><ul class="triage-list">${read.map((n) => notifQueueRow(n, selected)).join("")}</ul></section>` : "";
   return runningHtml + unreadHtml + readHtml;
 }
 function inboxNotificationDetail(n) {
   if (!n) return `<div class="triage-empty">${ic("bell", "ic20")}<h2>No notification selected</h2><p>Select a notification on the left to inspect or jump to its source.</p></div>`;
+  const kindTag = n.kind === "announcement"
+    ? `<span class="notif-ann-badge">Announcement</span>`
+    : n.kind === "mention"
+      ? `<span class="notif-mention-badge">@Mention</span>`
+      : "";
+  const durableCopy = n.kind === "mention"
+    ? "Explicit channel @mention — clears automatically when read in Chat or dismissed here. Plain chat stays in Chat."
+    : "Durable FYI — stays here until dismissed or cleared, separate from your blocking Inbox decisions.";
   return `<article class="triage-document" aria-labelledby="triage-detail-title">
     <a class="triage-back btn ghost sm" href="#/inbox/notifications">${ic("chev-left", "ic16")}Back to Notifications</a>
     <header class="triage-intro">
       <p class="triage-from">
         <span class="notif-row-ic tone-${esc(n.tone || "accent")}" aria-hidden="true">${ic(n.icon || "check-circle", "ic14")}</span>
         <span>${esc(n.source || "System notification")}</span>
+        ${kindTag}
         <span aria-hidden="true">·</span>
         <span class="triage-from-time">${esc(n.time)}</span>
       </p>
       <h2 tabindex="-1" id="triage-detail-title">${esc(n.title)}</h2>
     </header>
     <p class="triage-description">${esc(n.summary)}</p>
+    <p class="notif-durable-note">${ic("check-circle", "ic14")}<span>${durableCopy}</span></p>
     <div class="triage-decision">
       <div class="triage-actions">
-        ${n.href ? `<a class="btn primary sm" href="${esc(n.href)}">${ic("open", "ic16")}${esc(n.hrefLabel || "Open item")}</a>` : ""}
+        ${n.href ? `<a class="btn primary sm" href="${esc(n.href)}">${ic(n.kind === "mention" ? "chat" : "open", "ic16")}${esc(n.hrefLabel || "Open item")}</a>` : ""}
         <button class="btn outline sm" type="button" data-act="notif-toggle-read" data-id="${esc(n.id)}">${n.read ? "Mark as unread" : "Mark as read"}</button>
+        <button class="btn ghost sm" type="button" data-act="notif-dismiss" data-id="${esc(n.id)}">Dismiss</button>
       </div>
     </div>
   </article>`;

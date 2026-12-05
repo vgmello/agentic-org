@@ -640,6 +640,22 @@ pub(super) fn remove_symlink_at(dir: &File, name: &OsStr) -> io::Result<bool> {
     }
 }
 
+pub(super) fn remove_regular_file_at(dir: &File, name: &OsStr) -> io::Result<bool> {
+    let cname = entry_name(name)?;
+    match entry_kind_at(dir, &cname)? {
+        EntryKind::Regular => match unlink_at(dir, &cname) {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(err),
+        },
+        EntryKind::Missing => Ok(false),
+        EntryKind::Symlink | EntryKind::Directory | EntryKind::Other => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the entry is not a regular file",
+        )),
+    }
+}
+
 pub(super) fn resolve_safe_executable_file(path: &Path) -> Option<PathBuf> {
     if path.as_os_str().is_empty() {
         return None;

@@ -17,6 +17,7 @@ impl SessionManager {
     /// run binding immediately (called on pause, offboard, or explicit stop; `SUB-5`, `B2 Q9`).
     /// Refuses evicting handles already in `RecoveryRequired` and fails closed on unverified teardown.
     pub fn stop_session(&self, employee_id: &str, reason: &str) -> Result<SessionView, ApiError> {
+        self.clear_pending_coalesce(employee_id);
         stop_session_impl(self, employee_id, reason)
     }
 
@@ -129,12 +130,14 @@ pub(super) fn clear_persisted_recovery_state(
     if clear_recovery {
         let _ = mgr.store.clear_pending_start(employee_id);
     }
+    let mut cleared_recovery = false;
     let _ = mgr.store.update_active_turn(employee_id, |persisted| {
         if clear_stalls {
             persisted.consecutive_stalls = 0;
             persisted.stall_locked = false;
         }
         if clear_recovery {
+            cleared_recovery = persisted.recovery_required;
             persisted.recovery_required = false;
             persisted.recovery_reason = None;
         }
@@ -144,6 +147,9 @@ pub(super) fn clear_persisted_recovery_state(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(employee_id);
+    if cleared_recovery {
+        mgr.notify_recovery_changed(None);
+    }
 }
 
 pub(super) fn clear_stall_lock_impl(
@@ -182,6 +188,9 @@ pub(super) fn clear_stall_lock_impl(
             }
             clear_persisted_recovery_state(mgr, employee_id, true, !live_handle_remains);
             drop(slot_guard);
+            if !live_handle_remains {
+                mgr.notify_recovery_changed(None);
+            }
         }
     }
     let _ = mgr.process_due_wakes_for(employee_id);

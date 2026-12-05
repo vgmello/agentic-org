@@ -114,6 +114,10 @@ pub(crate) fn hq_inbox_with_sessions(
     if let Some(sessions) = sessions {
         sources.push(Arc::new(inbox::PendingApprovalsInboxSource::new(
             Arc::clone(&office),
+            Arc::clone(&sessions),
+        )));
+        sources.push(Arc::new(inbox::RecoveryInboxSource::new(
+            Arc::clone(&office),
             sessions,
         )));
     }
@@ -621,6 +625,7 @@ pub(crate) fn start_session_manager_with_runtimes(
     org_observability::install_stderr_lines();
     let mut cfg =
         org_office_sessions::SessionManagerConfig::with_runtimes(socket.to_path_buf(), runtimes);
+    cfg.wake_coalesce_window = org_office_sessions::DEFAULT_WAKE_COALESCE_WINDOW;
     if office.info().role == org_office::OfficeRole::Satellite {
         cfg.hq_permits = Some(Arc::new(federation::SatelliteHqPermitCoordinator::new(
             Arc::clone(&office),

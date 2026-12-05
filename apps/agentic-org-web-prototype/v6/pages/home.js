@@ -269,14 +269,12 @@ function answerOrgQuestion(rawQ) {
 const homeSkelCards = (n, label) => `<div class="hb-skel-grid" aria-busy="true"><span class="sr-only">${esc(label)}</span>${Array.from({ length: n }, () => `<div class="hb-skel-card" aria-hidden="true"><span class="skel-b" style="width:38%;height:11px"></span><span class="skel-b" style="width:62%;height:22px"></span><span class="skel-b" style="width:100%;height:6px"></span><span class="skel-b" style="width:74%;height:11px"></span></div>`).join("")}</div>`;
 
 function homeHeadline(st, openUrgentCount, openCount) {
-  const hour = new Date().getHours();
-  const greet = hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
-  if (st === "loading") return `${greet} Preparing your briefing…`;
-  if (st === "error") return greet;
-  if (st === "empty") return `${greet} <em class="calm">Welcome</em> to Agentic Org.`;
-  if (openUrgentCount) return `${greet} <em>${plural(openUrgentCount, "time-sensitive decision", "time-sensitive decisions")}</em> ${openUrgentCount === 1 ? "needs" : "need"} you.`;
-  if (openCount) return `${greet} <em class="calm">${plural(openCount, "item", "items")}</em> waiting when you're ready.`;
-  return `${greet} <em class="ok">All clear</em> across your organization.`;
+  if (st === "loading") return `Preparing your briefing…`;
+  if (st === "error") return `HQ office is unreachable`;
+  if (st === "empty") return `Set up Agentic Org`;
+  if (openUrgentCount) return `<em>${plural(openUrgentCount, "time-sensitive decision", "time-sensitive decisions")}</em> ${openUrgentCount === 1 ? "needs" : "need"} you`;
+  if (openCount) return `<em class="calm">${plural(openCount, "item", "items")}</em> waiting when you're ready`;
+  return `<em class="ok">All clear</em> across your organization`;
 }
 
 const signed = (n, unit = "") => `${n > 0 ? "+" : n < 0 ? "−" : "±"}${Math.abs(n)}${unit}`;
@@ -293,7 +291,7 @@ function financialsPillarHtml(emptyMode) {
   const perItem = f.perItem == null ? "—" : `$${(f.perItem / 100).toFixed(2)}${f.perItemDelta == null ? "" : `<span class="hb-sub-meta ${f.perItemDelta <= 0 ? "ok" : "warn"}">${signed(f.perItemDelta, "%")}</span>`}`;
   return `<article class="hb-pillar" aria-labelledby="hb-pil-fin">
         <div class="hb-pillar-hd">
-          <a class="hb-pillar-name" id="hb-pil-fin" href="#/settings">${ic("currency", "ic14 c-amber")}<span>Financials</span></a>
+          <a class="hb-pillar-name" id="hb-pil-fin" href="#/settings">${ic("currency", "ic14")}<span>Financials</span></a>
           <a class="hb-pillar-pill ${emptyMode ? "ok" : "warn"}" href="${emptyMode ? "#/settings" : "#/settings/agents/jules"}">${emptyMode ? "No spend yet" : "Jules at cap"}</a>
         </div>
         <a class="hb-pillar-hero" href="#/settings">
@@ -332,8 +330,8 @@ function teamPillarHtml(emptyMode, fleet) {
   const offlineTag = off.offlineN ? `<span class="hb-sub-sep" aria-hidden="true">·</span><span class="hb-sub-bad">${off.offlineN} off</span>` : "";
   return `<article class="hb-pillar" aria-labelledby="hb-pil-team">
         <div class="hb-pillar-hd">
-          <a class="hb-pillar-name" id="hb-pil-team" href="#/teams/members">${ic("user-group", "ic14 c-indigo")}<span>Team</span></a>
-          <a class="hb-pillar-pill ${off.pillCls}" href="#/settings/offices" title="${off.pillTitle}">${off.pillText}</a>
+          <a class="hb-pillar-name" id="hb-pil-team" href="#/teams/members">${ic("user-group", "ic14")}<span>Team</span></a>
+          <a class="hb-pillar-pill ${off.pillCls}" href="#/organization/offices" title="${off.pillTitle}">${off.pillText}</a>
         </div>
         <a class="hb-pillar-hero" href="#/teams/members" title="Share of work completed autonomously without needing your input (last 7 days)">
           <div class="hb-pillar-valrow">
@@ -347,7 +345,7 @@ function teamPillarHtml(emptyMode, fleet) {
             <span class="hb-sub-lbl">${emptyMode ? "Team capacity" : `${fleet.leadsN + fleet.specsN} agents`}</span>
             <span class="hb-sub-val">${capVal}</span>
           </a>
-          <a class="hb-sub-item" href="#/settings/offices" title="${off.rowTitle}">
+          <a class="hb-sub-item" href="#/organization/offices" title="${off.rowTitle}">
             <span class="hb-sub-lbl">Offices</span>
             <span class="hb-sub-val is-offices"><span class="hb-sub-ok">${off.onlineN} on</span>${offlineTag}</span>
           </a>
@@ -393,7 +391,7 @@ function projectsPillarHtml(emptyMode, projs, offTrackProjs, atRiskProjs) {
   const d = projectsPillarData(emptyMode, projs, offTrackProjs, atRiskProjs);
   return `<article class="hb-pillar" aria-labelledby="hb-pil-projects">
         <div class="hb-pillar-hd">
-          <a class="hb-pillar-name" id="hb-pil-projects" href="#/projects">${ic("folder", "ic14 c-indigo")}<span>Projects</span></a>
+          <a class="hb-pillar-name" id="hb-pil-projects" href="#/projects">${ic("folder", "ic14")}<span>Projects</span></a>
           <a class="hb-pillar-pill ${badge.cls}" href="#/projects">${badge.text}</a>
         </div>
         <a class="hb-pillar-hero" href="#/projects" title="${d.total} active projects: ${d.onTrack} on track, ${atRiskProjs} at risk, ${offTrackProjs} off track">
@@ -424,7 +422,7 @@ function deliveryPillarHtml(emptyMode) {
   const d = deliveryFigures(emptyMode);
   return `<article class="hb-pillar" aria-labelledby="hb-pil-proj">
         <div class="hb-pillar-hd">
-          <a class="hb-pillar-name" id="hb-pil-proj" href="#/insights">${ic("check-circle", "ic14 c-green")}<span>Delivery</span></a>
+          <a class="hb-pillar-name" id="hb-pil-proj" href="#/insights">${ic("check-circle", "ic14")}<span>Delivery</span></a>
           <a class="hb-pillar-pill ${d.cls}" href="#/insights">${d.pill}</a>
         </div>
         <a class="hb-pillar-hero" href="#/insights" title="Share of completed items approved on the first try (last 7 days)">
@@ -460,7 +458,7 @@ function spotlightErrorHtml() {
               <span class="h4-cta-fill" aria-hidden="true"></span><span class="h4-cta-sheen" aria-hidden="true"></span>
               <span class="h4-cta-inner"><span class="h4-cta-lbl"><span class="h4-cta-ico">${ic("refresh", "ic16")}</span><span>Try again</span></span></span>
             </button>
-            <a class="btn ghost sm" href="#/settings/offices">Check offices${ic("chev-right", "ic14")}</a>
+            <a class="btn ghost sm" href="#/organization/offices">Check offices${ic("chev-right", "ic14")}</a>
           </div>
         </div>
       </section>`;
@@ -479,7 +477,7 @@ function spotlightClearedHtml(st, queue, open, allQueueCleared) {
   const reviewBtn = allQueueCleared ? `<button class="btn ghost sm" type="button" data-act="v4-acc" data-id="spot-review">Review handled</button>` : "";
   return `<section class="hb-spot is-done${isFreshEmpty ? " is-empty-hero" : ""}" aria-label="${isFreshEmpty ? "Get started" : "Decision spotlight"}">
         <div class="hb-cleared">
-          <span class="hb-cleared-ring">${ic(isFreshEmpty ? "sparkle" : "check-circle", "ic20")}</span>
+          <span class="hb-cleared-ring">${ic(isFreshEmpty ? "folder" : "check-circle", "ic20")}</span>
           <h2>${heading}</h2><p>${body}</p>
           <div class="hb-cleared-acts">${emptyCtas}${inboxCta}${reviewBtn}</div>
         </div>
@@ -510,7 +508,7 @@ function spotlightBodyHtml(it, ctxKey, ctxOpen) {
   /* Same toned recommendation callout as Inbox and the project page (green = low risk, amber = investigate, red = caution) */
   const rec = it.rec && !it.handled ? recommendationCallout(it) : "";
   const impact = it.impact?.length && !it.handled ? `<div class="hb-spot-meta" role="group" aria-label="Decision risk and impact">${it.impact.map(([ico, tone, title, sub]) => `<div class="hb-spot-cell"><span class="hb-spot-well${tone ? " " + tone : ""}">${ic(ico, "ic16")}</span><div class="hb-spot-cell-txt"><span class="hb-spot-cell-val">${esc(title)}</span><span class="hb-spot-cell-sub">${esc(sub)}</span></div></div>`).join("")}</div>` : "";
-  const askBtn = !it.handled ? `<button class="hb-spot-ai-ask" type="button" data-act="brief-ai-ask" data-v="Explain the risk, impact, and recommendation for: ${esc(it.what)}">${ic("sparkle", "ic14")}<span>Ask about this</span></button>` : "";
+  const askBtn = !it.handled ? `<button class="hb-spot-ai-ask" type="button" data-act="brief-ai-ask" data-v="Explain the risk, impact, and recommendation for: ${esc(it.what)}">${ic("chat", "ic14")}<span>Ask about this</span></button>` : "";
   const audit = it.audit?.length ? `<div class="hb-ctx-checks" role="list" aria-label="Audit checks and reviewer notes">${it.audit.map((a) => `<span class="hb-ctx-check" role="listitem">${ic("check-circle", "ic14")}<span>${esc(a)}</span></span>`).join("")}</div>` : "";
   const ctxPanel = ctxOpen ? `<div class="h4-ctx-body" id="panel-${ctxKey}"><p>${esc(it.why)}</p>${audit}</div>` : "";
   return `<div class="hb-spot-main">
@@ -595,7 +593,7 @@ function briefSectionsHtml(lens, recentDoneN, tessApplied, liveWorkingN) {
           ${digestItem("ok", "check-circle", "Release checks passed", "All 412 CI checks are green; Ada &amp; Maya drafted the v1.0 notes.")}
           ${digestItem("bad", "offline", "Build box office offline for 2h", "Office federation is 5 days behind. Sage’s reconnect fix is staged.")}
           ${digestItem(tessApplied ? "ok" : "warn", "currency", tessApplied ? "Jules’s tasks rerouted" : "Jules reached its $210 cap", tessApplied ? "3 tasks moved to Maya &amp; Rowan at $0 added spend." : "3 tasks are stalled. A zero-cost reroute is queued for you.")}
-          ${digestItem("accent", "sparkle", "Queued for you", `${cleared}Kai’s v1.0 sync sign-off is first in your queue.`)}
+          ${digestItem("accent", "inbox", "Queued for you", `${cleared}Kai’s v1.0 sync sign-off is first in your queue.`)}
         </ul>`;
 }
 
@@ -636,7 +634,7 @@ function renderHomeCatchup(st, liveWorkingN) {
         </button>
         <div class="hb-cos-sig">
           <a class="hb-cos-sig-who" href="#/members/tess" title="Open Tess's profile">
-            <span class="hb-cos-mark" aria-hidden="true">${ic("sparkle", "ic14")}</span>
+            <span class="hb-cos-mark" aria-hidden="true">${ic("file-text", "ic14")}</span>
             <div class="hb-cos-sig-txt"><span class="hb-cos-sig-name">Tess</span><span class="hb-cos-sig-role">Chief of Staff</span></div>
           </a>
           <div class="hb-cos-sig-r">
@@ -667,7 +665,7 @@ function resolveProjectBlocker(p, pr) {
   };
   if (p === "agency-v1") return resolveAgencyV1Blocker(base);
   if (p === "office-federation" && IN.find((i) => i.id === "in2")?.handled) {
-    return { ...base, text: "Build box office offline · file-access choice decided", label: "Check office", spotId: "", href: "#/settings/offices" };
+    return { ...base, text: "Build box office offline · file-access choice decided", label: "Check office", spotId: "", href: "#/organization/offices" };
   }
   if (p === "look-feel" && !IN.find((i) => i.id === "in17")?.handled) {
     return { ...base, text: "Final design polish ready for your sign-off", tone: "sky", ico: "flag", icoCls: "c-indigo", label: "Sign off", spotId: "in17", href: "#/inbox/in17" };
@@ -722,7 +720,7 @@ function renderTaskTimeSection(st, openCount, idleSpecsN) {
     : humanPct >= 25 ? "Your decisions are the main wait right now. Clearing the Spotlight queue will unblock downstream work."
       : "Work is flowing smoothly across agents, automated checks, and your approvals.";
   const actions = queuedPct >= 40
-    ? `<a class="hb-inline-act" href="#/settings/offices">Check Build box office${ic("chev-right", "ic14")}</a><a class="hb-inline-act" href="#/teams/members">Review ${idleSpecsN} idle agents${ic("chev-right", "ic14")}</a>`
+    ? `<a class="hb-inline-act" href="#/organization/offices">Check Build box office${ic("chev-right", "ic14")}</a><a class="hb-inline-act" href="#/teams/members">Review ${idleSpecsN} idle agents${ic("chev-right", "ic14")}</a>`
     : humanPct >= 25 ? `<a class="hb-inline-act" href="#/inbox">Review pending decisions${ic("chev-right", "ic14")}</a>`
       : `<a class="hb-inline-act" href="#/activity">Open activity log${ic("chev-right", "ic14")}</a>`;
   /* Same section pattern as Projects/Upcoming: shared header above, card below */

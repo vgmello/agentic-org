@@ -34,6 +34,54 @@ it('CHAT-14 · the keys Rich links are exactly the ones the parser marks as work
 	expect(marked).toEqual(['T-A293', 'T-AB7']);
 });
 
+it('T-A774 · known #channel renders a clickable channel link and unknown #channel stays plain', () => {
+	const channels = [{ id: 'c-release-v1', name: 'release-v1' }];
+	const { body } = render(Rich, {
+		props: { body: 'check #release-v1 and #unknown-chan', members, channels }
+	});
+	expect(body).toMatch(
+		/<a[^>]*href="[^"]*\/chat\?c=c-release-v1"[^>]*data-testid="channel-link"[^>]*>#release-v1<\/a>/
+	);
+	expect(body).toContain('#unknown-chan');
+	expect(body).not.toContain('data-channel-id="unknown-chan"');
+});
+
+it('T-A774 · matching [Image 1]/[File 1] render interactive ref chips while unmatched stay plain text', () => {
+	const attachments = [
+		{
+			id: 'att-img-1',
+			filename: 'shot.png',
+			title: 'shot.png',
+			artifact_status: 'final' as const,
+			mime_type: 'image/png',
+			byte_count: 512,
+			uploaded_by_employee_id: 'you',
+			created_at: '2026-12-05T00:00:00Z'
+		},
+		{
+			id: 'att-file-1',
+			filename: 'spec.pdf',
+			title: 'spec.pdf',
+			artifact_status: 'final' as const,
+			mime_type: 'application/pdf',
+			byte_count: 1024,
+			uploaded_by_employee_id: 'you',
+			created_at: '2026-12-05T00:00:00Z'
+		}
+	];
+	const { body } = render(Rich, {
+		props: { body: 'See [Image 1], [File 1], and [Image 9]', members, attachments }
+	});
+	expect(body).toMatch(
+		/<button[^>]*data-testid="attachment-ref-chip"[^>]*data-ref="Image 1"[^>]*data-ref-kind="image"/
+	);
+	expect(body).toMatch(
+		/<button[^>]*data-testid="attachment-ref-chip"[^>]*data-ref="File 1"[^>]*data-ref-kind="file"/
+	);
+	expect(body).toContain('[Image 9]');
+	expect(body).not.toContain('data-ref="Image 9"');
+});
+
 it('CHAT-14 · renders ATX headings (#-####), ordered lists, hr and fenced code data-lang safely', () => {
 	const md = [
 		'# Overview',

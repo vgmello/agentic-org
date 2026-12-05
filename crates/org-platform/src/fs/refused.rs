@@ -117,6 +117,10 @@ pub(super) fn write_regular_beneath(
     refused()
 }
 
+pub(super) fn remove_regular_beneath(_root: &Path, _relative: &Path) -> io::Result<bool> {
+    refused()
+}
+
 pub(super) fn create_symlink(_original: &Path, _link: &Path) -> io::Result<()> {
     refused()
 }
@@ -174,6 +178,10 @@ pub(super) fn ensure_symlink_at(
 }
 
 pub(super) fn remove_symlink_at(_dir: &File, _name: &std::ffi::OsStr) -> io::Result<bool> {
+    refused()
+}
+
+pub(super) fn remove_regular_file_at(_dir: &File, _name: &std::ffi::OsStr) -> io::Result<bool> {
     refused()
 }
 
@@ -351,6 +359,7 @@ mod tests {
             Path::new("f"),
             b"x",
         ));
+        assert_refused(super::remove_regular_beneath(dir.path(), Path::new("f")));
         assert_refused(super::create_symlink(dir.path(), &dir.path().join("l")));
         assert_refused(super::effective_uid());
         assert_refused(super::verify_owner_only_dir(dir.path(), 0));
@@ -429,6 +438,15 @@ mod tests {
         assert!(
             fs::symlink_metadata(dir.path().join("kept")).is_ok(),
             "an existing symlink is never removed"
+        );
+        fs::write(dir.path().join("regular"), b"data").unwrap();
+        assert_refused(super::remove_regular_file_at(
+            &held,
+            std::ffi::OsStr::new("regular"),
+        ));
+        assert!(
+            dir.path().join("regular").exists(),
+            "an existing regular file is never removed"
         );
     }
 }

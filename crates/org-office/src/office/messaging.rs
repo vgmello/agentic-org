@@ -582,6 +582,8 @@ impl Office {
             snooze_note: None,
             read_at: None,
             expired_waiting_person: false,
+            sender_kind: None,
+            audience: None,
         };
         let out = self.mailbox_commit(MailboxCommitInput {
             message: Message {
@@ -615,6 +617,7 @@ impl Office {
         self.store
             .run(ClaimMailboxReadOp {
                 here: self.identity.clone(),
+                owner: self.effective_owner_for_ops(),
                 to_member_id: emp,
                 id: id.map(str::to_owned),
                 now_utc: now_utc.to_owned(),
@@ -653,7 +656,10 @@ impl Office {
     pub fn mailbox_get(&self, id: &str) -> Result<Option<MailboxStored>, OfficeError> {
         let (out, _) = self
             .store
-            .read(GetMailboxMessageRead(id.to_owned()))
+            .read(GetMailboxMessageRead(
+                id.to_owned(),
+                self.effective_owner_for_ops(),
+            ))
             .map_err(storage)?;
         Ok(out)
     }

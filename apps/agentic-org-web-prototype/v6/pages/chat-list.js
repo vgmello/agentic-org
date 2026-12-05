@@ -2,7 +2,7 @@
    drawer stays the one overlay), and "New message" with a recipient picker. */
 import { CH, M } from "../data.js";
 import { S } from "../state.js";
-import { av, esc, ic, kindWord, plural, presence } from "../ui.js";
+import { av, esc, ic, isRemoteMember, kindWord, plural, presence, remoteTipAttr } from "../ui.js";
 import { chatTitle, findConversations, isClosedDm, matchReason, openAsks, openDirectMessage, recipients, shownConversations } from "./chat-model.js";
 import { closeButton, closeConversation, neighbourFocus } from "./chat-dm-close.js";
 import { openNewChannel } from "./chat-channel-new.js";
@@ -12,7 +12,7 @@ import { viewLinks } from "./chat-views.js";
    agents"); a link to one still opens it in Chat, read-only. */
 const GROUPS = [["channel", "Channels"], ["dm", "Direct messages"]];
 const PRESENCE_WORD = { needs: "Waiting on you", withyou: "With you", working: "Working", paused: "Paused", available: "Available", asleep: "Asleep", offline: "Offline" };
-const list = { q: "", picker: false, to: "", focusAfter: "" };
+const list = { q: "", findOpen: false, picker: false, to: "", focusAfter: "" };
 
 /* "Needs you" is an amber bell count; unread is a dot plus bold name. Neither relies on the theme's badge style. */
 const needsCount = (n, text = "waiting on you") => `<span class="chat-attn">${ic("bell", "ic14")}${n}<span class="sr-only"> ${text}</span></span>`;
@@ -39,14 +39,34 @@ function rowTrail(ch, unread) {
 function chatLinkHtml(k, activeId, why = "", closable = false) {
   const ch = CH[k], unread = ch.unread && k !== activeId, close = closable && ch.kind === "dm" && !isClosedDm(k);
   const attrs = (k === activeId ? ' aria-current="page"' : "") + (unread ? ' class="is-unread"' : "");
+  const nameTip = ch.kind === "dm" ? remoteTipAttr(ch.with) : "";
   const unreadText = unread ? `<span class="sr-only">, ${plural(ch.unread, "unread message", "unread messages")}</span>` : "";
+  const remoteSr = ch.kind === "dm" && isRemoteMember(ch.with) ? `<span class="sr-only">, External hybrid harness</span>` : "";
   const reason = why ? `<span class="chat-row-why"><span class="sr-only">, </span>${esc(why)}</span>` : "";
-  return `<li${close ? ' class="chat-dm-row"' : ""}><a href="#/chat/${k}"${attrs}>${rowLead(ch)}<span class="chat-row-main"><span class="chat-row-name">${esc(ch.kind === "channel" ? ch.name : chatTitle(ch))}${reason}</span>${rowWord(ch)}</span>${unreadText}${rowTrail(ch, unread)}</a>${close ? closeButton(k) : ""}</li>`;
+  return `<li${close ? ' class="chat-dm-row"' : ""}><a href="#/chat/${k}"${attrs}>${rowLead(ch)}<span class="chat-row-main"><span class="chat-row-name"${nameTip}>${esc(ch.kind === "channel" ? ch.name : chatTitle(ch))}${reason}</span>${rowWord(ch)}</span>${remoteSr}${unreadText}${rowTrail(ch, unread)}</a>${close ? closeButton(k) : ""}</li>`;
 }
-/* Outside Find, the Channels heading carries New channel. */
-function groupHead(kind, label, q) {
-  if (kind !== "channel" || q) return `<h2>${label}</h2>`;
-  return `<div class="chat-group-head"><h2>${label}</h2><button class="btn ghost icon chat-group-add" type="button" data-act="chat-channel-new" aria-label="New channel" title="New channel">${ic("plus", "ic16")}</button></div>`;
+/* Collapsible Channels and Direct messages sections, persisted per browser. */
+const CHAT_SEC_STORE = "agentic-org.v6.chatSecClosed";
+const sectionsClosed = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem(CHAT_SEC_STORE) || "[]");
+  if (Array.isArray(saved)) saved.forEach((k) => { if (k === "channel" || k === "dm") sectionsClosed.add(k); });
+} catch (e) {}
+function saveSectionsClosed() {
+  try { localStorage.setItem(CHAT_SEC_STORE, JSON.stringify([...sectionsClosed])); } catch (e) {}
+}
+function sectionCollapsedTrail(rows, activeId) {
+  const needs = rows.reduce((sum, k) => sum + openAsks(CH[k]).length, 0);
+  const unread = rows.some((k) => CH[k].unread && k !== activeId);
+  return `${needs ? needsCount(needs) : ""}${unread ? unreadDot : ""}`;
+}
+/* Outside Find, both Channels and Direct messages collapse/expand; Channels also carries New channel. */
+function groupHead(kind, label, q, open, rows, activeId) {
+  if (q) return `<h2>${label}</h2>`;
+  const trail = open ? "" : sectionCollapsedTrail(rows, activeId);
+  const toggle = `<button class="chat-sec-toggle" type="button" data-act="chat-sec-fold" data-id="${kind}" aria-expanded="${open}" aria-controls="chat-sec-${kind}">${ic("chev-right", "ic14 chat-sec-chev")}<span>${label}</span>${trail ? `<span class="chat-sec-trail">${trail}</span>` : ""}</button>`;
+  const add = kind === "channel" ? `<button class="btn ghost icon chat-group-add" type="button" data-act="chat-channel-new" aria-label="New channel" title="New channel">${ic("plus", "ic16")}</button>` : "";
+  return `<div class="chat-group-head"><h2>${toggle}</h2>${add}</div>`;
 }
 /* A channel whose name extends another channel's name ("agentic-org-v1-tech" after "agentic-org-v1") nests under it,
    one level only (owner): its parent is the shortest channel name it extends. The parent row keeps its link and gets
@@ -74,9 +94,19 @@ function channelNode({ k, kids }, activeId) {
 }
 function groupHtml(kind, label, rows, activeId, q) {
   if (!rows.length) return "";
+  const open = Boolean(q) || !sectionsClosed.has(kind);
+  const head = groupHead(kind, label, q, open, rows, activeId);
+  if (!open) return head;
   const html = kind === "channel" && !q ? channelTree(rows).map((n) => channelNode(n, activeId)).join("")
     : rows.map((k) => chatLinkHtml(k, activeId, q ? matchReason(CH[k], q) : "", !q)).join("");
-  return `${groupHead(kind, label, q)}<ul>${html}</ul>`;
+  return `${head}<ul id="chat-sec-${kind}">${html}</ul>`;
+}
+function toggleSectionFold(root, kind) {
+  if (sectionsClosed.has(kind)) sectionsClosed.delete(kind); else sectionsClosed.add(kind);
+  saveSectionsClosed();
+  root.querySelector("#chat-nav").innerHTML = navInner(root.dataset.ch);
+  root.querySelector(`[data-act="chat-sec-fold"][data-id="${CSS.escape(kind)}"]`)?.focus();
+  return "handled";
 }
 function toggleFold(root, id) {
   if (foldsClosed.has(id)) foldsClosed.delete(id); else foldsClosed.add(id);
@@ -85,7 +115,7 @@ function toggleFold(root, id) {
   return "handled";
 }
 function recipientButton(k, act = "chat-to") {
-  return `<li><button class="chat-person" type="button" data-act="${act}" data-id="${esc(k)}">${av(k, 24)}<span class="chat-row-name">${esc(M[k].name)}</span><span class="chat-row-word">${esc(kindWord(k))}</span></button></li>`;
+  return `<li><button class="chat-person" type="button" data-act="${act}" data-id="${esc(k)}">${av(k, 24)}<span class="chat-row-name"${remoteTipAttr(k)}>${esc(M[k].name)}</span><span class="chat-row-word">${esc(kindWord(k))}</span></button></li>`;
 }
 /* With no conversation match, people and agents matching the text can be messaged straight away. */
 function noConversation(q) {
@@ -102,11 +132,24 @@ function navInner(activeId) {
 const findStatus = () => (list.q.trim() ? plural(findConversations(list.q.trim().toLowerCase()).length, "conversation", "conversations") : "");
 
 function findHtml() {
+  const expanded = list.findOpen || Boolean(list.q);
+  if (!expanded) {
+    return `<div class="chlist-tools">
+      <div class="chat-rail-bar">
+        <span class="chat-rail-title">Chat</span>
+        <div class="chat-rail-acts">
+          <button class="btn ghost icon chat-find-toggle" id="chat-find-toggle" type="button" data-act="chat-find-open" aria-label="Find a conversation" title="Find a conversation${S.singleKey ? " (#)" : ""}"${S.singleKey ? ' aria-keyshortcuts="#"' : ""}>${ic("search", "ic16")}</button>
+          <button class="btn ghost icon chat-new" id="chat-new" type="button" data-act="chat-new" aria-label="New message" title="New message">${ic("compose", "ic16")}</button>
+        </div>
+      </div>
+      <p class="sr-only" id="chat-find-status" role="status">${findStatus()}</p>
+    </div>`;
+  }
   return `<div class="chlist-tools">
       <div class="chat-find-row">
         <div class="chat-find">${ic("search", "ic16")}<label class="sr-only" for="chat-find">Find a conversation</label>
-          <input class="field" id="chat-find" type="search" placeholder="Find" title="Find a conversation${S.singleKey ? " (#)" : ""}" value="${esc(list.q)}" autocomplete="off" aria-controls="chat-nav" aria-describedby="chat-find-status"${S.singleKey ? ' aria-keyshortcuts="#"' : ""}>
-          <button class="btn ghost icon chat-new" id="chat-new" type="button" data-act="chat-new" aria-label="New message" title="New message">${ic("pencil", "ic16")}</button></div>
+          <input class="field" id="chat-find" type="search" placeholder="Find…" title="Find a conversation${S.singleKey ? " (#)" : ""}" value="${esc(list.q)}" autocomplete="off" aria-controls="chat-nav" aria-describedby="chat-find-status"${S.singleKey ? ' aria-keyshortcuts="#"' : ""}>
+          <button class="btn ghost icon chat-find-close" id="chat-find-close" type="button" data-act="chat-find-close" aria-label="Close find" title="Close find (Esc)">${ic("x", "ic14")}</button></div>
       </div>
       <p class="sr-only" id="chat-find-status" role="status">${findStatus()}</p>
     </div>`;
@@ -153,21 +196,26 @@ function syncPicking(root) {
   if (!on) return;
   const from = chatTitle(CH[root.dataset.ch]);
   main.insertAdjacentHTML("afterbegin", `<div class="chat-picking" role="status">
-      <span class="chat-picking-ic">${ic("pencil", "ic20")}</span>
+      <span class="chat-picking-ic">${ic("compose", "ic20")}</span>
       <h2 class="chat-picking-t">Choose a recipient</h2>
       <p class="chat-picking-p">Pick a person or agent under <b>To</b> to start a direct message. Messages to ${esc(from)} are paused until you choose or cancel.</p>
       <button class="btn ghost sm" type="button" data-act="chat-new-cancel">Cancel new message</button>
     </div>`);
 }
+function setFindOpen(root, on) {
+  Object.assign(list, { findOpen: on, q: on ? list.q : "" });
+  rerenderList(root, on ? "chat-find" : "chat-find-toggle");
+  return "handled";
+}
 function setPicker(root, on) {
-  Object.assign(list, { picker: on, to: "" });
+  Object.assign(list, { picker: on, findOpen: false, to: "" });
   rerenderList(root, on ? "chat-to" : "chat-new");
   syncPicking(root);
 }
 /* Opens the DM with the composer focused. When that DM is already open the hash would not change, so the
    caller closes the picker and drawer in place ("same-conversation"). */
 function startMessage(root, who) {
-  Object.assign(list, { picker: false, to: "", q: "", focusAfter: "compose" });
+  Object.assign(list, { picker: false, findOpen: false, to: "", q: "", focusAfter: "compose" });
   const hash = openDirectMessage(who);
   if (hash === "#/chat/" + root.dataset.ch) return "same-conversation";
   S.chatList = null;
@@ -176,13 +224,16 @@ function startMessage(root, who) {
 }
 /* A new channel opens with its composer focused; the picker and drawer close. */
 function openCreatedChannel(id) {
-  Object.assign(list, { picker: false, to: "", q: "", focusAfter: "compose" });
+  Object.assign(list, { picker: false, findOpen: false, to: "", q: "", focusAfter: "compose" });
   S.chatList = null;
   location.hash = "#/chat/" + id;
 }
 const queueListFocus = (target) => { list.focusAfter = target; };
 const LIST_CLICKS = {
   "chat-fold": (root, id) => toggleFold(root, id),
+  "chat-sec-fold": (root, id) => toggleSectionFold(root, id),
+  "chat-find-open": (root) => setFindOpen(root, true),
+  "chat-find-close": (root) => setFindOpen(root, false),
   "chat-new": (root) => setPicker(root, true),
   "chat-channel-new": (_root, _id, t) => { openNewChannel(t, openCreatedChannel); return "handled"; },
   /* From a row (focus moves to the neighbouring row) or from the open DM's header menu (to the next conversation's
@@ -195,6 +246,7 @@ const LIST_CLICKS = {
    closes the drawer in place and focuses the conversation's heading ("same-conversation"). */
 function chooseConversation(e, link) {
   list.q = "";
+  list.findOpen = false;
   S.chatList = null;
   if (link.getAttribute("href") !== location.hash) return "";
   e.preventDefault();
@@ -223,7 +275,13 @@ function onListInput(e, root) {
 function onListKeydown(e, root) {
   const t = e.target;
   if (e.key === "Escape" && t.id === "chat-to") { e.preventDefault(); e.stopPropagation(); setPicker(root, false); return; }
-  if (e.key === "Escape" && t.id === "chat-find" && list.q) { e.preventDefault(); e.stopPropagation(); list.q = ""; rerenderList(root, "chat-find"); return; }
+  if (e.key === "Escape" && t.id === "chat-find") {
+    e.preventDefault();
+    e.stopPropagation();
+    if (list.q) { list.q = ""; rerenderList(root, "chat-find"); }
+    else setFindOpen(root, false);
+    return;
+  }
   if (e.key === "Enter" && (t.id === "chat-find" || t.id === "chat-to")) {
     e.preventDefault();
     root.querySelector(t.id === "chat-find" ? "#chat-nav a, #chat-nav button" : "#chat-to-list button")?.click();
@@ -242,7 +300,7 @@ function takeListFocus() {
 }
 /* Prepares the list for the next render: the recipient picker, or the conversation filter. */
 function prepareList(mode) {
-  Object.assign(list, mode === "new" ? { picker: true, to: "", focusAfter: "chat-to" } : { picker: false, focusAfter: "chat-find" });
+  Object.assign(list, mode === "new" ? { picker: true, findOpen: false, to: "", focusAfter: "chat-to" } : { picker: false, findOpen: true, focusAfter: "chat-find" });
 }
 
 export {

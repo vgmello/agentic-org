@@ -202,6 +202,10 @@ pub struct ChatInboxItem {
     pub reply_to: Option<String>,
     pub from_member_id: String,
     pub from_display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_kind: Option<crate::org::MemberKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<crate::msg::MessageAudience>,
     pub kind: String,
     pub priority: MessagePriority,
     pub urgent: bool,

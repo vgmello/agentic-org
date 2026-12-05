@@ -196,6 +196,7 @@ pub(crate) fn build_federation_wake_handler(
             sender_relation: None,
             sender_is_person: wake.sender_is_person,
             conversation_id: wake.conversation_id,
+            audience: None,
             source_id: wake.source_id,
             summary: wake.summary,
             attachment_ids: wake.attachment_ids,

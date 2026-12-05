@@ -48,6 +48,32 @@ pub fn kill_group(group: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
     check(unsafe { libc::killpg(group, signal) }).map(drop)
 }
 
+/// Send `SIGTERM` to every process in the process group `group` (`killpg`).
+pub fn terminate_group(group: u32) -> io::Result<()> {
+    let pgid = libc::pid_t::try_from(group)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid process group id"))?;
+    if pgid <= 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid process group id",
+        ));
+    }
+    kill_group(pgid, libc::SIGTERM)
+}
+
+/// Send `SIGKILL` to every process in the process group `group` (`killpg`).
+pub fn force_kill_group(group: u32) -> io::Result<()> {
+    let pgid = libc::pid_t::try_from(group)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid process group id"))?;
+    if pgid <= 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid process group id",
+        ));
+    }
+    kill_group(pgid, libc::SIGKILL)
+}
+
 /// The process group of `pid` (`getpgid`).
 pub fn process_group(pid: libc::pid_t) -> io::Result<libc::pid_t> {
     // SAFETY: getpgid takes one integer and touches no memory of this process.

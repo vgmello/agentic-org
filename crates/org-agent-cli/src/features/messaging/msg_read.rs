@@ -3,7 +3,8 @@
 use org_command::{Answer, Refusal, Request};
 use org_proto::ask::{AskStatus, ChatWaitAskResult, MAX_SHORT_HOLD_MS};
 use org_proto::chat::{ChatInboxResult, ChatMessageView, ChatMessagesResult};
-use org_proto::msg::{HeaderPage, MsgReadResult, MsgWaitResult, MAX_WAIT_MS};
+use org_proto::msg::{HeaderPage, MessageAudience, MsgReadResult, MsgWaitResult, MAX_WAIT_MS};
+use org_proto::org::MemberKind;
 use org_proto::ErrorCode;
 use serde_json::{json, Map, Value};
 
@@ -20,6 +21,22 @@ pub(super) const CUES: &[CommandCue] = &[
     ("msg", "read", "reading a specific message's full body by `--id` or claiming the next unread inbox item."),
     ("msg", "wait", "holding up to 90s for an incoming reply, mention, or structured `--ask` resolution."),
 ];
+
+fn known_sender_kind(kind: MemberKind) -> Option<&'static str> {
+    match kind {
+        MemberKind::Person => Some("person"),
+        MemberKind::Agent => Some("agent"),
+        _ => None,
+    }
+}
+
+fn known_audience(audience: MessageAudience) -> Option<&'static str> {
+    match audience {
+        MessageAudience::Human => Some("human"),
+        MessageAudience::AgentOnly => Some("agent_only"),
+        _ => None,
+    }
+}
 
 pub(super) fn read_msg_inbox<T: OfficeTransport + ?Sized>(
     transport: &mut T,
@@ -44,7 +61,15 @@ pub(super) fn read_msg_inbox<T: OfficeTransport + ?Sized>(
     let items: Vec<Value> = res
         .items
         .into_iter()
-        .map(|it| serde_json::to_value(it).unwrap_or(Value::Null))
+        .map(|mut it| {
+            if it.sender_kind.and_then(known_sender_kind).is_none() {
+                it.sender_kind = None;
+            }
+            if it.audience.and_then(known_audience).is_none() {
+                it.audience = None;
+            }
+            serde_json::to_value(it).unwrap_or(Value::Null)
+        })
         .collect();
     let mut answer = Answer::completed(Value::Array(items));
     answer.next_cursor = res.next_cursor.map(|c| c.to_string());
@@ -81,6 +106,16 @@ pub(super) fn read_msg_read<T: OfficeTransport + ?Sized>(
     obj.insert(
         "from_display_name".into(),
         Value::String(msg.header.from_display_name),
+    );
+    insert_opt(
+        &mut obj,
+        "sender_kind",
+        msg.header.sender_kind.and_then(known_sender_kind),
+    );
+    insert_opt(
+        &mut obj,
+        "audience",
+        msg.header.audience.and_then(known_audience),
     );
     obj.insert(
         "to_member_id".into(),

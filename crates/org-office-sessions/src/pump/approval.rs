@@ -243,6 +243,12 @@ pub(super) fn notify_approval_changed(ctx: &PumpContext) {
     }
 }
 
+pub(super) fn notify_recovery_required(ctx: &PumpContext, reason: Option<&str>) {
+    if let Some(hook) = ctx.hooks.on_recovery_required.as_ref() {
+        hook(&ctx.employee_id, reason);
+    }
+}
+
 pub(super) fn begin_pump_teardown(ctx: &PumpContext) {
     let had_approvals = {
         let mut guard = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -384,40 +390,40 @@ pub(super) fn drain_expired_approvals(
         expired
     };
     notify_approval_changed(ctx);
-    let tokens = ctx.bindings.active_tokens();
-    let token_refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
-    let mut controls = Vec::with_capacity(expired.len());
-    for entry in expired {
-        let denial = redact_text(
-            &approval_expired_denial_message(
-                &entry.view.tool,
-                entry.input_preview.as_deref(),
-                ctx.approval_timeout,
-            ),
-            &token_refs,
-        );
-        let timeout_ms = u64::try_from(ctx.approval_timeout.as_millis()).unwrap_or(u64::MAX);
-        let note = serde_json::json!({
-            "type": "approval_expired",
-            "run_id": ctx.run_id,
-            "approval_id": entry.view.approval_id,
-            "tool": entry.view.tool,
-            "reason": "approval_expired",
-            "timeout_ms": timeout_ms,
-            "at": rfc3339_now(),
-        });
-        let _ = ctx
-            .store
-            .append_history(&ctx.employee_id, &note, &token_refs);
-        controls.push(Control::Answer {
-            request_id: ApprovalId::new(entry.view.approval_id),
-            decision: Decision::Deny {
-                message: Some(denial),
-                stop_turn: false,
-            },
-        });
-    }
-    controls
+    ctx.with_active_secrets(|token_refs| {
+        let mut controls = Vec::with_capacity(expired.len());
+        for entry in expired {
+            let denial = redact_text(
+                &approval_expired_denial_message(
+                    &entry.view.tool,
+                    entry.input_preview.as_deref(),
+                    ctx.approval_timeout,
+                ),
+                token_refs,
+            );
+            let timeout_ms = u64::try_from(ctx.approval_timeout.as_millis()).unwrap_or(u64::MAX);
+            let note = serde_json::json!({
+                "type": "approval_expired",
+                "run_id": ctx.run_id,
+                "approval_id": entry.view.approval_id,
+                "tool": entry.view.tool,
+                "reason": "approval_expired",
+                "timeout_ms": timeout_ms,
+                "at": rfc3339_now(),
+            });
+            let _ = ctx
+                .store
+                .append_history(&ctx.employee_id, &note, token_refs);
+            controls.push(Control::Answer {
+                request_id: ApprovalId::new(entry.view.approval_id),
+                decision: Decision::Deny {
+                    message: Some(denial),
+                    stop_turn: false,
+                },
+            });
+        }
+        controls
+    })
 }
 
 fn emit_stall_warning(
@@ -461,8 +467,6 @@ struct StallRecord {
 }
 
 fn emit_turn_stalled(ctx: &PumpContext, rec: &StallRecord) {
-    let tokens = ctx.bindings.active_tokens();
-    let token_refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
     let note = serde_json::json!({
         "type": "turn_stalled",
         "run_id": ctx.run_id,
@@ -476,9 +480,11 @@ fn emit_turn_stalled(ctx: &PumpContext, rec: &StallRecord) {
         "running_subagents": rec.running_subagents,
         "at": rfc3339_now(),
     });
-    let _ = ctx
-        .store
-        .append_history(&ctx.employee_id, &note, &token_refs);
+    ctx.with_active_secrets(|token_refs| {
+        let _ = ctx
+            .store
+            .append_history(&ctx.employee_id, &note, token_refs);
+    });
     org_observability::emit(
         org_observability::Event::TurnStalled,
         &ctx.employee_id,
@@ -603,19 +609,31 @@ pub(crate) fn finalize_child(
             },
         ),
     };
+    if let Some(cleanup) = &ctx.materialized_credential_cleanup {
+        let _ = cleanup.remove();
+    }
     let _ = session.on_exit(exit_info, Instant::now());
     // Purge every leftover turn-scoped staged attachment directory on child exit/crash/stop (`TASK-98.3` AC #3).
     crate::turn_attachments::purge_all_stale_turn_dirs(&ctx.attachments_root);
+    const CLEANUP_UNVERIFIED_REASON: &str = "child process cleanup could not be verified";
     settle_finalized_state(ctx, cleanup_verified, suspended);
+    let mut freshly_entered = false;
     persist_turn_update(ctx, |rec| {
         rec.active = false;
         if !cleanup_verified {
+            freshly_entered = !rec.recovery_required;
             rec.recovery_required = true;
+            if rec.recovery_reason.is_none() {
+                rec.recovery_reason = Some(CLEANUP_UNVERIFIED_REASON.to_owned());
+            }
         }
         if rec.accepted_commands.len() < accepted.len() {
             rec.accepted_commands = accepted;
         }
     });
+    if freshly_entered {
+        notify_recovery_required(ctx, Some(CLEANUP_UNVERIFIED_REASON));
+    }
     cleanup_verified
 }
 

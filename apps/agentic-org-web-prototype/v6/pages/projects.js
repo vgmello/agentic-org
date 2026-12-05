@@ -9,11 +9,12 @@ import { scopedWorkToolbar, scopedWorkWorkspace } from "./work.js";
 import { pageFeature, pageFeatures } from "./project-plan-features.js";
 import { pageRelease, pageReleases } from "./project-plan-releases.js";
 import { docCrumbs, docsCount, docsSectionBar, pageDocs, setDocsExtra } from "./docs.js";
+import { projectProcessCount, projectProcesses } from "./processes.js";
 import { takeDocsTabAction, processTabBody, processTabs, tabCount } from "./project-tabs.js";
 import { featureRef, getFeature, getRelease, projectFeatures, projectReleases, releaseRef } from "../plan-data.js";
 import { render } from "../shell/router.js";
 import { S } from "../state.js";
-import { acts, av, avStack, crumbs, esc, feed, hdr, ic, itemActions, kindWord, leadOf, leadTxt, linkTabs, menuItem, moreMenu, needsCard, pill, plural, presPill, progress, projMembers, projPill, recommendationCallout, searchRow, searchToggle, sectionHead, sectionTabs, SEP, showMenu, statusLine, toast } from "../ui.js";
+import { acts, av, avStack, crumbs, esc, feed, hdr, ic, itemActions, kindWord, leadOf, leadTxt, linkTabs, menuItem, moreMenu, needsCard, pill, plural, presPill, progress, projMembers, projPill, recommendationCallout, remoteTipAttr, searchRow, searchToggle, sectionHead, sectionTabs, SEP, showMenu, statusLine, toast } from "../ui.js";
 
 /* A star toggles a project in the sidebar's Favorite projects (owner); filled when it is a favorite */
 function favStar(p, cls = "") {
@@ -69,8 +70,8 @@ function openWorkView(id, tab) {
   S.scopedWorkView = tab;
   if (t.layout === "board") S.scopedWorkLayout = "board";
 }
-/* The release strip is for the working tabs; Activity, Releases and everything under Docs leave it out */
-const NO_STRIP = new Set(["activity", "releases", "docs"]);
+/* The release strip is for the working tabs; Activity, Releases, Processes, and Docs leave it out */
+const NO_STRIP = new Set(["activity", "releases", "docs", "processes"]);
 const stripShown = (tab, docsKeys) => !NO_STRIP.has(tab) && !docsKeys.includes(tab);
 function pageProject(id, tab, sub) {
   const pr = P[id]; if (!pr) return notFound();
@@ -80,19 +81,18 @@ function pageProject(id, tab, sub) {
     ["", "Overview"],
     ["activity", "Activity"],
     ["work", "Work", `${ws.filter(OPEN).length} open`],
-    /* Owner's order: Work, Insights, Docs; Conversations is gone (its channels are listed on Overview) */
     ["insights", "Insights"],
     ["docs", "Docs", docsCount(id) || null],
+    ["team", "Team", projMembers(id).length],
     ...processTabs(id).filter((t) => !inDocs(t) && !inWork(t)).map((t) => [t.key, t.title, planTabCount(id, t)]),
     ["calendar", "Calendar"],
-    ["team", "Team", projMembers(id).length],
+    ["processes", "Processes", projectProcessCount(id) || null],
   ];
-  /* Product, Technical and Features are sections of Docs, not tabs of their own (owner) */
   const docsKeys = processTabs(id).filter(inDocs).map((t) => t.key);
   openWorkView(id, tab);
-  setDocsExtra(processTabs(id).filter(inDocs).map((t) => `<a class="queue-tab" href="#/projects/${esc(id)}/${esc(t.key)}"${tab === t.key ? ' aria-current="page"' : ""}>${esc(t.title)}<span>${planTabCount(id, t) ?? ""}</span></a>`).join(""));
+  setDocsExtra("");
   const more = moreMenu("pmore", "More actions for " + pr.name, menuItem("health", id, "flag", "Set health…", ` data-id="${id}"`) + menuItem("proto", "Edit " + pr.name, "pencil", "Edit") + `<button role="menuitem" type="button" data-dev-act="choose" data-id="${esc(id)}">${ic("files", "ic20")}Development process…</button>`, "ghost");
-  const trail = tab === "docs" ? docCrumbs(id, sub) : planCrumbs(id, tab, sub);
+  const trail = tab === "docs" ? docCrumbs(id, sub) : tab === "processes" ? [[null, "Processes"]] : planCrumbs(id, tab, sub);
   return crumbs([["#/projects", "Projects"], [trail.length ? "#/projects/" + id : null, pr.name], ...trail]) + `<div class="section-header project-header">
     ${hdr(pr.name, leadOf(id) ? esc(leadTxt(id)) : "", "", (pr.archived ? "" : favStar(id)) + projPill(id))}
     ${sectionTabs(linkTabs("#/projects/" + id, tabs, tab === "overview" ? "" : docsKeys.includes(tab) ? "docs" : tab), more)}
@@ -137,11 +137,15 @@ function projectBody(id, tab, sub) {
   if (tab === "team") return `<div class="pj-team">${projectTeams(id)}${memberRows(projMembers(id), { emptyText: "No members yet." })}</div>`;
   if (tab === "activity") return pageActivity(id);
   if (tab === "insights") return projectInsights(id);
-  if (tab === "features") return sub ? pageFeature(id, sub) : docsSectionBar(id) + pageFeatures(id);
+  if (tab === "features") return sub ? pageFeature(id, sub) : pageFeatures(id);
   if (tab === "releases") return sub ? pageRelease(id, sub) : pageReleases(id);
   if (tab === "docs") return pageDocs(id, sub);
+  if (tab === "processes") return `<div class="organization-tab-body is-full-bleed">${projectProcesses(id)}</div>`;
   const processTab = processTabBody(id, tab);
-  if (processTab != null) return (processTabs(id).some((t) => t.key === tab && inDocs(t)) ? docsSectionBar(id, takeDocsTabAction()) : "") + processTab;
+  if (processTab != null) {
+    if (processTabs(id).some((t) => t.key === tab && t.view === "documents")) return pageDocs(id, null);
+    return processTab;
+  }
   if (tab === "conversations") { location.replace(`#/projects/${id}`); return ""; }
   return notFound();
 }
@@ -267,7 +271,7 @@ function memberRows(ids, opts = {}) {
     if (!opts.noTeam) facts.push(`<span>${m.teams.map((t) => esc(TEAMS[t].name)).join(", ")}</span>`);
     if (m.mgr) facts.push(`<span>Reports to ${esc(M[m.mgr].name)}</span>`);
     if (!opts.noTeam && !m.teams.length) facts.splice(1, 1);
-    return `<li class="linked">${av(id, 32, "word")}<div class="grow"><p class="rt"><a class="stretch" href="#/members/${id}" data-person="${esc(id)}">${esc(m.name)}</a><span class="sec">${esc(m.role)}</span></p>
+    return `<li class="linked">${av(id, 32, "word")}<div class="grow"><p class="rt"><a class="stretch" href="#/members/${id}" data-person="${esc(id)}"${remoteTipAttr(id)}>${esc(m.name)}</a><span class="sec">${esc(m.role)}</span></p>
       <div class="meta">${facts.join(SEP)}</div>${line ? `<p class="rowline">${line}</p>` : ""}</div>
       ${presPill(id)}${ic("chev-right", "ic20 chev")}</li>`;
   }).join("")}</ul>`;

@@ -217,6 +217,7 @@ impl SessionManager {
             sender_relation: Some(if is_owner { "owner" } else { "person" }.to_owned()),
             sender_is_person: true,
             conversation_id: None,
+            audience: Some(org_proto::msg::MessageAudience::Human),
             source_id: delivery_id.clone(),
             summary: text.to_owned(),
             attachment_ids: Vec::new(),

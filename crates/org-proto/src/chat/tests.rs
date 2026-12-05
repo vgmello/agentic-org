@@ -30,6 +30,8 @@ fn chat_wire_shapes_round_trip_and_redact_body_in_debug() {
         reply_to: None,
         from_member_id: "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071a2".into(),
         from_display_name: "Ada".into(),
+        sender_kind: Some(crate::org::MemberKind::Agent),
+        audience: Some(crate::msg::MessageAudience::Human),
         kind: "msg".into(),
         priority: MessagePriority::Normal,
         urgent: false,
@@ -49,6 +51,8 @@ fn chat_wire_shapes_round_trip_and_redact_body_in_debug() {
     };
     let encoded = serde_json::to_value(&item).unwrap();
     assert_eq!(encoded["delivered_because"], "mention");
+    assert_eq!(encoded["sender_kind"], "agent");
+    assert_eq!(encoded["audience"], "human");
     assert_eq!(
         serde_json::from_value::<ChatInboxItem>(encoded).unwrap(),
         item

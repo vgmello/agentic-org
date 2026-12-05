@@ -21,6 +21,7 @@ mod drain;
 mod hooks;
 mod usage;
 mod wake_backoff;
+mod wake_coalesce;
 mod wake_queue;
 mod wake_turn;
 
@@ -96,6 +97,7 @@ impl SessionManager {
             self.on_agent_offboarded(target_employee_id);
             return Ok(WakeOutcome::Ignored);
         }
+        let item_kind = item.kind;
         self.enrich_wake_provenance(&employee, &mut item);
         {
             let _lock = self.employee_locks.lock(target_employee_id);
@@ -115,6 +117,12 @@ impl SessionManager {
                 target_employee_id,
                 queue.items.len(),
             );
+        }
+        if let Some(outcome) = self.try_coalesce_burst(&employee, item_kind) {
+            return Ok(outcome);
+        }
+        if !item_kind.is_burst_coalescable() {
+            self.clear_pending_coalesce(target_employee_id);
         }
         Ok(self.process_due_wakes_for(target_employee_id))
     }
@@ -146,6 +154,15 @@ impl SessionManager {
             }
         }
         item.sender_relation = Some(relation.to_owned());
+        item.audience = if supervisor {
+            None
+        } else if item.sender_is_person {
+            Some(org_proto::msg::MessageAudience::Human)
+        } else {
+            item.conversation_id
+                .as_deref()
+                .map(|id| crate::provenance::verified_conversation_audience(&self.office, id))
+        };
     }
 
     fn notify_live_pump_pending_wakes(&self, employee_id: &str) {
@@ -230,6 +247,7 @@ impl SessionManager {
             sender_relation: None,
             sender_is_person: actor_is_person,
             conversation_id: None,
+            audience: None,
             source_id: task_id.to_owned(),
             summary: format!("Task `{task_id}` assigned to you: {task_title}"),
             attachment_ids,
@@ -282,6 +300,7 @@ impl SessionManager {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(employee_id);
+        self.clear_pending_coalesce(employee_id);
         self.telemetry.remove_agent(employee_id);
         let _ = self.store.clear_pending_wakes(employee_id);
         let _ = self.store.clear_suspended_state(employee_id);

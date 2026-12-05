@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use org_agent_runtime::LaunchContext;
 use org_office::Office;
@@ -62,6 +62,7 @@ mod metrics;
 mod office_masks;
 mod operator_home;
 mod reap;
+mod recovery_notify;
 mod registry_guards;
 mod repo_skills;
 mod rpc;
@@ -97,6 +98,7 @@ pub(crate) use lifecycle_ops::{take_clearable_live_handle, ClearableHandle};
 #[cfg(test)]
 pub(crate) use operator_home::clean_operator_rules;
 pub(crate) use reap::{reap_live_handle, recycle_stale_warm_handle_in, ReapMode};
+pub use recovery_notify::{RecoveryChangeHook, RecoveryRequiredSession};
 use registry_guards::BgSpawnGuard;
 pub(crate) use registry_guards::StartSlotGuard;
 #[cfg(test)]
@@ -140,9 +142,13 @@ pub struct SessionManagerConfig {
     pub hourly_wake_limit: usize,
     pub wake_window: Duration,
     pub suspend_grace: Duration,
+    /// Short in-memory burst-coalescing window for rapid idle-agent wake notifications
+    /// (`TASK-458`). `Duration::ZERO` dispatches immediately; production office startup sets
+    /// [`crate::DEFAULT_WAKE_COALESCE_WINDOW`].
+    pub wake_coalesce_window: Duration,
     pub mid_turn_limits: MidTurnLimits,
     pub runtimes: RuntimeRegistry,
-    pub enrollment_driver: Arc<dyn EnrollmentDriver>,
+    pub enrollment_driver: Option<Arc<dyn EnrollmentDriver>>,
     pub subscription_usage_collector: Arc<dyn SubscriptionUsageCollector>,
     pub hq_permits: Option<Arc<dyn crate::router::HqPermitCoordinator>>,
     /// The live `agent-os` command table builder for standing instructions; `with_runtimes` takes
@@ -175,9 +181,10 @@ impl SessionManagerConfig {
             hourly_wake_limit: DEFAULT_HOURLY_WAKE_LIMIT,
             wake_window: DEFAULT_WAKE_WINDOW,
             suspend_grace: DEFAULT_SUSPEND_GRACE,
+            wake_coalesce_window: Duration::ZERO,
             mid_turn_limits: MidTurnLimits::default(),
             runtimes,
-            enrollment_driver: Arc::new(CliEnrollmentDriver),
+            enrollment_driver: None,
             subscription_usage_collector: Arc::new(ProviderSubscriptionUsageCollector::production()),
             hq_permits: None,
             command_catalogue: crate::instructions::installed_command_catalogue(),
@@ -364,6 +371,8 @@ struct PlannedSessionLaunch {
     fallback_notice: Option<String>,
     auto_projection: Option<affinity::AutoProjectionRequest>,
     auth_env: Vec<(OsString, OsString)>,
+    materialized_credential: Option<crate::host_auth::MaterializedCredential>,
+    vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     ctx: LaunchContext,
     plan: org_agent_runtime::LaunchPlan,
     session: Box<dyn org_agent_runtime::Session>,
@@ -405,6 +414,8 @@ struct PreparedSessionLaunch {
     attachments_root: PathBuf,
     tmpdir: PathBuf,
     binding_file: PathBuf,
+    materialized_credential_cleanup: Option<crate::host_auth::MaterializedCredentialCleanup>,
+    vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     preset_cfg: PresetConfig,
     spec_hash: String,
     objective: String,
@@ -487,6 +498,7 @@ pub struct SessionManager {
     pub(crate) budget_hold: Arc<Mutex<Option<String>>>,
     pub(crate) employee_locks: Arc<crate::employee_locks::EmployeeLockMap>,
     pub(crate) dispatching_wakes: Arc<Mutex<HashSet<String>>>,
+    pub(crate) pending_coalesce: Arc<Mutex<HashMap<String, Instant>>>,
     pub(crate) waiting_messages: Arc<Mutex<HashMap<String, Arc<AtomicU32>>>>,
     pub(crate) mid_turn_rates: Arc<Mutex<HashMap<String, MidTurnRateTracker>>>,
     pub(crate) hibernation: hibernation::HibernationState,
@@ -494,6 +506,7 @@ pub struct SessionManager {
     pub(crate) task_worktree_preparer: Mutex<Option<Arc<dyn TaskWorktreePreparer>>>,
     watch_notice_provider: Mutex<Option<WatchNoticeProvider>>,
     pub(crate) approval_change_hook: Arc<Mutex<Option<ApprovalChangeHook>>>,
+    pub(crate) recovery_change_hook: Arc<Mutex<Option<RecoveryChangeHook>>>,
     startup_recovery: Mutex<RecoveryReport>,
     command_cache: Mutex<HashMap<(String, String, String), CachedRpcResponse>>,
     export_snapshots: crate::transcript::ExportSnapshotCache,
@@ -525,12 +538,11 @@ impl SessionManager {
             .join("offices")
             .join(&info.office_id)
             .join("enroll-tmp");
-        let enrollment = EnrollmentManager::with_timeout(
-            vault,
-            enroll_tmp,
-            Arc::clone(&config.enrollment_driver),
-            config.enrollment_timeout,
-        );
+        let driver = config.enrollment_driver.clone().unwrap_or_else(|| {
+            Arc::new(CliEnrollmentDriver::with_runtimes(config.runtimes.clone()))
+        });
+        let enrollment =
+            EnrollmentManager::with_timeout(vault, enroll_tmp, driver, config.enrollment_timeout);
         let attachment_resolver = config.attachment_resolver.clone().unwrap_or_else(|| {
             Arc::new(
                 crate::turn_attachments_adapter::LocalOfficeAttachmentResolver::new(Arc::clone(
@@ -556,6 +568,7 @@ impl SessionManager {
             budget_hold: Arc::new(Mutex::new(None)),
             employee_locks: Arc::new(crate::employee_locks::EmployeeLockMap::default()),
             dispatching_wakes: Arc::new(Mutex::new(HashSet::new())),
+            pending_coalesce: Arc::new(Mutex::new(HashMap::new())),
             waiting_messages: Arc::new(Mutex::new(HashMap::new())),
             mid_turn_rates: Arc::new(Mutex::new(HashMap::new())),
             hibernation: hibernation::HibernationState::default(),
@@ -563,6 +576,7 @@ impl SessionManager {
             task_worktree_preparer: Mutex::new(None),
             watch_notice_provider: Mutex::new(None),
             approval_change_hook: Arc::new(Mutex::new(None)),
+            recovery_change_hook: Arc::new(Mutex::new(None)),
             startup_recovery: Mutex::new(RecoveryReport::default()),
             command_cache: Mutex::new(HashMap::new()),
             export_snapshots: crate::transcript::ExportSnapshotCache::default(),
@@ -761,6 +775,9 @@ impl SessionManager {
                 self.requeue_after_recovery(employee_id, Some(*attempt), false);
             }
         }
+        for (employee_id, reason) in &report.newly_recovery_required {
+            self.on_recovery_required_entered(employee_id, Some(reason), false);
+        }
         *self
             .startup_recovery
             .lock()
@@ -803,11 +820,17 @@ impl SessionManager {
                 })
             }
             Err(reason) => {
+                let mut freshly_entered = false;
                 let _ = self.store.update_active_turn(employee_id, |rec| {
+                    freshly_entered = !rec.recovery_required;
                     rec.active = false;
                     rec.recovery_required = true;
                     rec.recovery_reason = Some(reason.clone());
+                    rec.updated_at = rfc3339_now();
                 });
+                if freshly_entered {
+                    self.on_recovery_required_entered(employee_id, Some(&reason), owner_cleared);
+                }
                 serde_json::json!({
                     "type": "restart_recovery_refused",
                     "reason": reason,

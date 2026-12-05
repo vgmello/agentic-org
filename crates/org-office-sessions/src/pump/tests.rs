@@ -101,6 +101,8 @@ pub(super) fn test_pump_ctx(
         stop_plan: org_agent_runtime::StopPlan { steps: Vec::new() },
         cleanup_paths: Vec::new(),
         binding_file: dir.join("binding"),
+        materialized_credential_cleanup: None,
+        vault_redaction_secrets: Vec::new(),
         hooks: PumpHooks {
             has_open_required_asks: None,
             on_turn_ended: None,
@@ -116,6 +118,7 @@ pub(super) fn test_pump_ctx(
             on_mid_turn_delivered: None,
             is_sandbox_topology_stale: None,
             on_approval_changed: None,
+            on_recovery_required: None,
         },
         stop_epoch: 0,
         partition: None,

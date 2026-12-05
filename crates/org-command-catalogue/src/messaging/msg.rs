@@ -118,7 +118,7 @@ pub const MSG_READ_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: "{}",
-            output: r#"[{"id":"0193a5c0-0000-7000-8000-000000000101","conversation_id":"0193a5c0-0000-7000-8000-000000000100","thread_id":"0193a5c0-0000-7000-8000-000000000101","from_member_id":"0193a5c0-0000-7000-8000-000000000002","from_display_name":"Owner","kind":"msg","priority":"normal","urgent":false,"created_at":"2026-11-21T12:00:00.000Z","state":"unread","delivered_because":"mention","local_seq":1}]"#,
+            output: r#"[{"id":"0193a5c0-0000-7000-8000-000000000101","conversation_id":"0193a5c0-0000-7000-8000-000000000100","thread_id":"0193a5c0-0000-7000-8000-000000000101","from_member_id":"0193a5c0-0000-7000-8000-000000000002","from_display_name":"Owner","sender_kind":"person","audience":"human","kind":"msg","priority":"normal","urgent":false,"created_at":"2026-11-21T12:00:00.000Z","state":"unread","delivered_because":"mention","local_seq":1}]"#,
         },
     },
     Command {
@@ -133,7 +133,7 @@ pub const MSG_READ_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: r#"{"id":"0193a5c0-0000-7000-8000-000000000101"}"#,
-            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000101","thread_id":"0193a5c0-0000-7000-8000-000000000101","from_member_id":"0193a5c0-0000-7000-8000-000000000002","from_display_name":"Owner","to_member_id":"0193a5c0-0000-7000-8000-000000000004","kind":"msg","priority":"normal","body":"Hello","state":"read","created_at":"2026-11-21T12:00:00.000Z"}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000101","thread_id":"0193a5c0-0000-7000-8000-000000000101","from_member_id":"0193a5c0-0000-7000-8000-000000000002","from_display_name":"Owner","sender_kind":"person","audience":"human","to_member_id":"0193a5c0-0000-7000-8000-000000000004","kind":"msg","priority":"normal","body":"Hello","state":"read","created_at":"2026-11-21T12:00:00.000Z"}"#,
         },
     },
     Command {
