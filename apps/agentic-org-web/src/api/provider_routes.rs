@@ -358,7 +358,10 @@ pub(super) fn prepare(route: ProviderRoute, bytes: &[u8]) -> Result<PreparedCall
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
     super::office_error::map_office_failure(
         error,
-        super::office_error::OfficeErrorOptions::default(),
+        super::office_error::OfficeErrorOptions {
+            preserve_field: true,
+            ..super::office_error::OfficeErrorOptions::default()
+        },
     )
 }
 
