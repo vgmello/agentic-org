@@ -496,7 +496,7 @@ pub(crate) fn build_office_ports(
     );
     let github_svc = Arc::new(github_calls::GitHubService::new(
         Arc::clone(&office),
-        Arc::clone(&live),
+        Arc::clone(&live) as Arc<dyn github_calls::OrgChangeNotifier>,
     ));
     session_manager.set_task_worktree_preparer(
         Arc::clone(&git_svc) as Arc<dyn org_office_sessions::TaskWorktreePreparer>

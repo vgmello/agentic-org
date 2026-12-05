@@ -81,6 +81,7 @@ mod worktree_refresh;
 #[cfg(test)]
 pub(crate) use affinity::{decide_transition_migration, TransitionStrategy};
 pub use approvals::{ApprovalChangeHook, PendingToolApproval};
+pub use carryover::{AirlockDeltaDeliveryMode, MergedAirlockDeltaDelivery};
 pub(crate) use environment::task_process_context;
 #[cfg(test)]
 pub(crate) use environment::SessionEnvInput;
