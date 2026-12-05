@@ -80,6 +80,7 @@
 	} = $props();
 
 	let dmMenuOpen = $state(false);
+	let dmTipOpen = $state(false);
 
 	const hasRequests = $derived(
 		Boolean(
@@ -270,22 +271,34 @@
 		</Tooltip.Root>
 
 		{#if conversation && !searching && conversation.kind === 'dm' && onCloseDm}
-			<DropdownMenu bind:open={dmMenuOpen}>
-				<Tooltip.ModalTooltip label="More actions" side="bottom" disabled={dmMenuOpen}>
+			<DropdownMenu
+				bind:open={dmMenuOpen}
+				onOpenChange={(open) => {
+					if (open) dmTipOpen = false;
+				}}
+			>
+				<Tooltip.Root bind:open={dmTipOpen} disabled={dmMenuOpen}>
 					<DropdownMenuTrigger>
-						{#snippet child({ props })}
-							<button
-								{...props}
-								type="button"
-								class="chat-head-btn"
-								aria-label="More actions for the conversation with {viewTitle}"
-								data-testid="dm-header-menu"
-							>
-								<Ellipsis class="size-4 shrink-0" aria-hidden="true" />
-							</button>
+						{#snippet child({ props: menuProps })}
+							<Tooltip.Trigger>
+								{#snippet child({ props: tipProps })}
+									<button
+										{...mergeProps(tipProps, menuProps)}
+										type="button"
+										class="chat-head-btn"
+										aria-label="More actions for the conversation with {viewTitle}"
+										data-testid="dm-header-menu"
+									>
+										<Ellipsis class="size-4 shrink-0" aria-hidden="true" />
+									</button>
+								{/snippet}
+							</Tooltip.Trigger>
 						{/snippet}
 					</DropdownMenuTrigger>
-				</Tooltip.ModalTooltip>
+					{#if !dmMenuOpen}
+						{@render tipContent('More actions')}
+					{/if}
+				</Tooltip.Root>
 				<DropdownMenuContent align="end">
 					<DropdownMenuItem
 						data-testid="dm-header-close"

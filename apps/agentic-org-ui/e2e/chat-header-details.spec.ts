@@ -211,6 +211,22 @@ test('T-A772: DM header shows agent sparkle badge, Role · Agent subtitle, and p
 		.first()
 		.boundingBox();
 	expect(mobileReqBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+	// At narrow mobile widths where dm-header-menu wraps near the left edge, its Bits UI tooltip
+	// stays inside the viewport (collisionPadding) and hides when the dropdown menu opens.
+	await page.setViewportSize({ width: 320, height: 760 });
+	const dmMenuBtn = page.getByTestId('dm-header-menu');
+	await dmMenuBtn.hover();
+	const moreTip = page.getByRole('tooltip', { name: 'More actions' });
+	await expect(moreTip).toBeVisible();
+	const tipBox = await moreTip.boundingBox();
+	expect(tipBox?.x ?? -1).toBeGreaterThanOrEqual(0);
+	expect((tipBox?.x ?? 0) + (tipBox?.width ?? 0)).toBeLessThanOrEqual(320);
+	await dmMenuBtn.click();
+	await expect(moreTip).toBeHidden();
+	await expect(page.getByTestId('dm-header-close')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('dm-header-close')).toBeHidden();
 	await page.setViewportSize({ width: 1280, height: 800 });
 
 	// Person DM has no agent sparkle badge.
