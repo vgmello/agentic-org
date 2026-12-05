@@ -323,11 +323,12 @@ impl Org {
         let revision = self.inspect(task).task.revision;
         self.store
             .run(TaskTransitionOp {
+                owner: self.owner.clone(),
                 actor: actor.as_str().to_owned(),
                 params: TasksTransitionParams {
                     command_id: uuid(),
                     task: task.to_owned(),
-                    expected_revision: revision,
+                    expected_revision: Some(revision),
                     status: change.status,
                     reason: None,
                     blocked_reason: None,

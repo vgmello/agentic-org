@@ -6,8 +6,8 @@ use org_proto::msg::{
     is_urgent, json_string_len, HeaderPage, Message, MessageHeader, MessageLifecycleState,
     MessagePriority, MessageReceivedData, MsgInboxParams, MsgReadParams, MsgReadResult,
     MsgSendParams, MsgWaitParams, MsgWaitResult, SendResult, DEFAULT_PAGE_LIMIT,
-    KIND_DELIVERY_FAILED, KIND_REQUEST, MAX_BODY_BYTES, MAX_ID_BYTES, MAX_META_BYTES,
-    MAX_PAGE_LIMIT, MAX_SUBJECT_BYTES, MAX_WAIT_MS,
+    KIND_DELIVERY_FAILED, KIND_DISK_ALERT, KIND_REQUEST, MAX_BODY_BYTES, MAX_ID_BYTES,
+    MAX_META_BYTES, MAX_PAGE_LIMIT, MAX_SUBJECT_BYTES, MAX_WAIT_MS,
 };
 use org_proto::{ulid_time_ms, uuid_v7_time_ms, MemberKind};
 
@@ -33,7 +33,10 @@ impl Mailbox {
         }
         size(&params.kind, MAX_ID_BYTES)?;
         if params.kind.is_empty()
-            || matches!(params.kind.as_str(), KIND_REQUEST | KIND_DELIVERY_FAILED)
+            || matches!(
+                params.kind.as_str(),
+                KIND_REQUEST | KIND_DELIVERY_FAILED | KIND_DISK_ALERT
+            )
         {
             return Err(MailboxError::InvalidRequest);
         }
@@ -155,6 +158,7 @@ impl Mailbox {
                 header,
                 body: params.body,
                 meta: params.meta,
+                attachments: Vec::new(),
             },
             origin_office_id: self.office.office_id.clone(),
             origin_incarnation: self.office.incarnation.clone(),
@@ -254,9 +258,13 @@ impl Mailbox {
                     // later calls continue its cleanup and delivery-failed notices.
                     self.release_due_snoozes(bound_member_id, now_ms, &now)?;
                     for _ in 0..=MAX_RECHECKS {
-                        let peek =
-                            self.store
-                                .peek_next_unread(bound_member_id, None, false, &now)?;
+                        let peek = self.store.peek_next_unread(
+                            bound_member_id,
+                            None,
+                            false,
+                            None,
+                            &now,
+                        )?;
                         for id in &peek.expired_ids {
                             self.expire(&member, position, id, &now, NoticeFailure::Ignore)?;
                         }
@@ -340,6 +348,7 @@ impl Mailbox {
                 bound_member_id,
                 from.as_deref(),
                 params.urgent_only,
+                params.after_seq,
                 &now,
             )?;
             if cancellation.is_cancelled() {

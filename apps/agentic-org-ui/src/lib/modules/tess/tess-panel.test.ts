@@ -122,22 +122,26 @@ describe('TessPanelState', () => {
 				handlers.onEvent({ type: 'text.delta', delta: 'Prepared your new project.' });
 				handlers.onEvent({
 					type: 'ui.block',
-					block: {
-						kind: 'action_proposal',
-						proposal: {
-							id: 'sug-1',
-							kind: 'project.create',
-							title: 'Create project',
-							risk: 'reversible',
-							ctaLabel: 'Create project',
-							parameters: [{ label: 'Name', value: 'iOS App' }],
-							status: 'pending'
+					blocks: [
+						{
+							kind: 'action_proposal',
+							proposal: {
+								id: 'sug-1',
+								kind: 'project.create',
+								title: 'Create project',
+								risk: 'reversible',
+								ctaLabel: 'Create project',
+								parameters: [{ label: 'Name', value: 'iOS App' }],
+								expectedRevision: 4,
+								status: 'pending'
+							}
 						}
-					}
+					]
 				});
 				handlers.onEvent({
-					type: 'turn.completed',
+					type: 'turn.done',
 					turnId: 'srv-1',
+					outcome: 'completed',
 					followUps: ['Add tasks to iOS App']
 				});
 				handlers.onDone?.();
@@ -165,6 +169,7 @@ describe('TessPanelState', () => {
 		expect(liveTurn.followUps).toEqual(['Add tasks to iOS App']);
 
 		await panel.applyProposal(liveTurn.id, 'sug-1');
+		expect(api.applyProposal).toHaveBeenCalledWith('org-1', 'sug-1', 4);
 		const updatedBlock = panel.turns[0].blocks?.[0];
 		expect(updatedBlock?.kind === 'action_proposal' && updatedBlock.proposal.status).toBe(
 			'applied'
@@ -197,18 +202,20 @@ describe('TessPanelState', () => {
 			streamTurn: vi.fn(async (_org, _turnId, _url, handlers) => {
 				handlers.onEvent({
 					type: 'ui.block',
-					block: {
-						kind: 'action_proposal',
-						proposal: {
-							id: 'sug-fail',
-							kind: 'project.create',
-							title: 'Create project',
-							risk: 'reversible',
-							ctaLabel: 'Create project',
-							parameters: [],
-							status: 'pending'
+					blocks: [
+						{
+							kind: 'action_proposal',
+							proposal: {
+								id: 'sug-fail',
+								kind: 'project.create',
+								title: 'Create project',
+								risk: 'reversible',
+								ctaLabel: 'Create project',
+								parameters: [],
+								status: 'pending'
+							}
 						}
-					}
+					]
 				});
 				handlers.onDone?.();
 			}),
@@ -249,18 +256,20 @@ describe('TessPanelState', () => {
 			streamTurn: vi.fn(async (_orgId, _turnId, _url, handlers) => {
 				handlers.onEvent({
 					type: 'ui.block',
-					block: {
-						kind: 'action_proposal',
-						proposal: {
-							id: 'sug-builtin',
-							kind: 'member.pause_agent',
-							title: 'Pause HR',
-							risk: 'high',
-							ctaLabel: 'Pause',
-							parameters: [{ label: 'Agent', value: '@hr' }],
-							status: 'pending'
+					blocks: [
+						{
+							kind: 'action_proposal',
+							proposal: {
+								id: 'sug-builtin',
+								kind: 'member.pause_agent',
+								title: 'Pause HR',
+								risk: 'high',
+								ctaLabel: 'Pause',
+								parameters: [{ label: 'Agent', value: '@hr' }],
+								status: 'pending'
+							}
 						}
-					}
+					]
 				});
 				handlers.onDone?.();
 			}),
@@ -283,6 +292,53 @@ describe('TessPanelState', () => {
 		expect(applySpy).not.toHaveBeenCalled();
 		const block = panel.turns[0].blocks?.[0];
 		expect(block?.kind === 'action_proposal' && block.proposal.status).toBe('error');
+	});
+
+	it('captures the opener on closed->open and toggleExpand, preserves while asking, and drops detached/closed/org-switched refs', () => {
+		const panel = new TessPanelState(createStubApi());
+		const opener = { tagName: 'BUTTON', isConnected: true } as unknown as HTMLElement;
+		const inner = { tagName: 'BUTTON', isConnected: true } as unknown as HTMLElement;
+		panel.openPanel(opener);
+
+		// Calling openPanel, toggleExpand, or ask while already open must preserve the original opener.
+		panel.openPanel(inner);
+		panel.toggleExpand(inner);
+		panel.ask('Budget status', {
+			organizationId: 'org-1',
+			snapshot: sampleOrg('hq'),
+			items: [],
+			offices,
+			ownerId: 'you',
+			routeLabel: 'Home'
+		});
+		expect(panel.close(false)).toBe(opener);
+		expect(panel.close(false)).toBeNull();
+
+		// Opening directly via toggleExpand() (e.g. ⌘⇧E from closed) captures opener until close.
+		panel.toggleExpand(opener);
+		expect(panel.expanded).toBe(true);
+		panel.toggleExpand();
+		expect(panel.open).toBe(true);
+		expect(panel.close(false)).toBe(opener);
+
+		// Route navigation drops detached route-local openers while preserving connected shell openers.
+		const routeLocal = { tagName: 'BUTTON', isConnected: false } as unknown as HTMLElement;
+		panel.openPanel(routeLocal);
+		panel.noteRouteChange();
+		expect(panel.close(false)).toBeNull();
+
+		panel.openPanel(opener);
+		panel.noteRouteChange();
+		expect(panel.close(false)).toBe(opener);
+
+		// Switching organization or disposing clears any retained opener.
+		panel.openPanel(opener);
+		panel.setOrganization('org-2');
+		expect(panel.close(false)).toBeNull();
+
+		panel.openPanel(opener);
+		panel.dispose();
+		expect(panel.close(false)).toBeNull();
 	});
 });
 

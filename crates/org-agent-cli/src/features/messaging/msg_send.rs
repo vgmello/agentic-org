@@ -22,7 +22,7 @@ use crate::runtime::transport::OfficeTransport;
 pub(super) const CUES: &[CommandCue] = &[
     ("msg", "defer", "snoozing an inbox message until a timestamp (`--until`) or until your current task finishes (`--after-task`)."),
     ("msg", "done", "marking an inbox message handled so it leaves your unread queue."),
-    ("msg", "reply", "replying in an existing message thread or submitting structured `--answer` JSON to an open ask."),
+    ("msg", "reply", "replying in an existing message thread (`--also-in-channel` also posts to the main timeline) or submitting structured `--answer` JSON to an open ask."),
     ("msg", "send", "sending a direct message (DM to a handle/ID/owner), `#channel` post, handoff, or announcement."),
     ("msg", "unsnooze", "pulling a previously snoozed message back to unread before its wake trigger fires."),
 ];
@@ -78,6 +78,12 @@ pub(super) fn write_msg_send<T: OfficeTransport + ?Sized>(
     obj.insert("local_seq".into(), json!(res.local_seq));
     obj.insert("origin_seq".into(), json!(res.origin_seq));
     obj.insert("mentions".into(), json!(res.mentions));
+    if !res.mentions_outside_conversation.is_empty() {
+        obj.insert(
+            "mentions_outside_conversation".into(),
+            json!(res.mentions_outside_conversation),
+        );
+    }
     obj.insert("unmatched_mentions".into(), json!(res.unmatched_mentions));
     insert_delivery(&mut obj, &res.recipient_presence, &res.woke_agents);
     Ok(with_ack(Answer::completed(Value::Object(obj)), request))
@@ -91,13 +97,13 @@ pub(super) fn write_msg_reply<T: OfficeTransport + ?Sized>(
     let to_id = require_str(request, "id")?;
     if let Some(answer_raw) = opt_str(request, "answer") {
         // An answer to an ask carries no text of its own: a flag it would drop is refused.
-        if let Some(flag) = ["body", "subject", "priority"]
+        if let Some(flag) = ["body", "subject", "priority", "also_in_channel"]
             .into_iter()
             .find(|name| request.input.contains_key(*name))
         {
             return Err(Refusal::new(
                 ErrorCode::InvalidRequest,
-                format!("--answer cannot be combined with --{flag}: an answer to an ask carries no text, subject or priority."),
+                format!("--answer cannot be combined with --{}: use a text reply for this flag.", flag.replace('_', "-")),
                 "Answer the ask with --id and --answer alone, or reply in its thread with --body and no --answer.",
             ));
         }
@@ -124,6 +130,9 @@ pub(super) fn write_msg_reply<T: OfficeTransport + ?Sized>(
     params.insert("body".into(), Value::String(body.to_owned()));
     insert_opt(&mut params, "subject", opt_str(request, "subject"));
     insert_opt(&mut params, "priority", opt_str(request, "priority"));
+    if opt_bool(request, "also_in_channel").unwrap_or(false) {
+        params.insert("also_in_channel".into(), Value::Bool(true));
+    }
     if !resolved.ids.is_empty() {
         params.insert("attachment_ids".into(), json!(resolved.ids));
     }

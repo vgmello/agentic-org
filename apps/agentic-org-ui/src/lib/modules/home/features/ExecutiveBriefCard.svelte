@@ -9,8 +9,8 @@
 	import Clipboard from '@lucide/svelte/icons/clipboard';
 	import Clock from '@lucide/svelte/icons/clock';
 	import FileCheck from '@lucide/svelte/icons/file-check';
+	import FileText from '@lucide/svelte/icons/file-text';
 	import List from '@lucide/svelte/icons/list';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import type { BriefLens, CatchUpRow, ExecutiveBrief } from '$lib/modules/home/model';
 	import { openPersonOnClick } from '$lib/platform/workspace/person-panel.svelte';
 	import BriefHighlights from './BriefHighlights.svelte';
@@ -88,7 +88,7 @@
 					{@const split = splitLead(sec.body)}
 					<div class="brief-entry flex flex-col gap-1.5">
 						<span class={['brief-kicker', `tone-${sec.tone}`]}>{sec.kicker}</span>
-						<p class="text-[0.9375rem] leading-[1.58] text-[var(--exec-body)]">
+						<p class="text-sm leading-[1.62] text-pretty text-[var(--exec-body)]">
 							{#if split}
 								<strong class="font-semibold text-[var(--exec-ink)]">{split.lead}</strong
 								>{split.rest}
@@ -107,7 +107,7 @@
 						{#each catchUp as row (row.id)}
 							<a
 								href={resolve(row.href as '/activity')}
-								class="catchup-row flex items-start gap-2 rounded-lg p-2 text-xs"
+								class="catchup-row flex items-start gap-2 rounded-lg p-2 text-[0.8125rem] leading-[1.38]"
 							>
 								<span class="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
 									{#if row.tone === 'ok'}
@@ -120,10 +120,12 @@
 										<Clock class="size-3.5 text-[var(--exec-accent-ink)]" aria-hidden="true" />
 									{/if}
 								</span>
-								<span class="min-w-0 flex-1 leading-snug text-[var(--exec-body)]">
-									<strong class="text-[var(--exec-ink)]">{row.title}</strong> — {row.detail}
+								<span class="min-w-0 flex-1 text-[var(--exec-body)]">
+									<strong class="font-semibold text-[var(--exec-ink)]">{row.title}</strong> — {row.detail}
 								</span>
-								<span class="shrink-0 text-xs text-[var(--exec-dim)] tabular-nums">
+								<span
+									class="hb-dig-time shrink-0 text-xs font-medium text-[var(--exec-dim)] tabular-nums"
+								>
 									{row.timeLabel}
 								</span>
 							</a>
@@ -138,7 +140,7 @@
 			onclick={() => (briefExpanded = !briefExpanded)}
 			aria-expanded={briefExpanded}
 			aria-controls="exec-brief-scroll"
-			class="brief-expand min-h-9 items-center gap-1.5 self-start px-3 text-xs font-semibold"
+			class="brief-expand min-h-9 items-center gap-1.5 self-start px-3 text-[0.8125rem] font-semibold"
 		>
 			<span>{briefExpanded ? 'Show less' : 'Show more'}</span>
 			<ChevronDown
@@ -161,7 +163,7 @@
 					class="exec-cos-mark inline-flex size-7 shrink-0 items-center justify-center rounded-[7px]"
 					aria-hidden="true"
 				>
-					<Sparkles class="size-3.5" />
+					<FileText class="size-3.5" />
 				</span>
 				<span class="flex min-w-0 flex-col leading-tight">
 					<span class="truncate text-sm font-semibold text-[var(--exec-ink)]">{sigName}</span>
@@ -263,11 +265,9 @@
 		padding-top: var(--exec-memo-first-pt);
 	}
 	.brief-kicker {
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		font-size: 0.72rem;
-		font-weight: 700;
-		letter-spacing: 0.1em;
-		text-transform: uppercase;
+		font-size: var(--fs-xs);
+		line-height: 1rem;
+		font-weight: 500;
 		color: var(--exec-accent-ink);
 	}
 	.brief-kicker.tone-ok {

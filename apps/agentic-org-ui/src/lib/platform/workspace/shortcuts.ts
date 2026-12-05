@@ -63,7 +63,7 @@ export function singleKeyShortcutsOn(): boolean {
 
 /** Whether a key press belongs to text editing, where single-key shortcuts never run. */
 export function isEditableTarget(target: EventTarget | null): boolean {
-	if (!(target instanceof HTMLElement)) return false;
+	if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
 	if (target.isContentEditable) return true;
 	if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
 	if (target instanceof HTMLInputElement)

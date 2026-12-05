@@ -1,7 +1,8 @@
 <script lang="ts">
+	import SafeMarkdown from '$lib/components/SafeMarkdown.svelte';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import MessageSquare from '@lucide/svelte/icons/message-square';
 
 	let {
 		decisionId,
@@ -27,7 +28,7 @@
 			onclick={onToggle}
 			aria-expanded={open}
 			aria-controls="panel-spot-ctx-{decisionId}"
-			class="ctx-toggle inline-flex w-fit items-center gap-1.5 rounded-md px-1.5 text-xs font-semibold"
+			class="ctx-toggle inline-flex w-fit items-center gap-1.5 rounded-md px-1.5 text-[0.8125rem] font-medium"
 		>
 			<ChevronRight
 				class={['size-3.5 transition-transform', open && 'rotate-90']}
@@ -40,13 +41,16 @@
 			onclick={onAsk}
 			class="spot-ai-ask inline-flex min-h-9 items-center gap-1.5 px-2.5 text-xs font-semibold"
 		>
-			<Sparkles class="size-3.5" aria-hidden="true" />
+			<MessageSquare class="size-3.5" aria-hidden="true" />
 			<span>Ask about this</span>
 		</button>
 	</div>
 	{#if open}
-		<div id="panel-spot-ctx-{decisionId}" class="ctx-body px-3.5 py-2.5 text-xs leading-relaxed">
-			<p>{backgroundContext}</p>
+		<div
+			id="panel-spot-ctx-{decisionId}"
+			class="ctx-body px-3.5 py-2.5 text-[0.8125rem] leading-[1.55]"
+		>
+			<SafeMarkdown body={backgroundContext} />
 			{#if auditChecks.length > 0}
 				<div
 					class="ctx-checks mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1.5 pt-2.5"

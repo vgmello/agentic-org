@@ -158,7 +158,7 @@ const REVIEWED_ENV_SWITCHES: &[&str] = &[
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "CODEX_DISABLE_TELEMETRY",
-    "AGY_DISABLE_AUTOUPDATE",
+    "AGY_CLI_DISABLE_AUTO_UPDATE",
     "AGY_SUBPROCESS_ENV_SCRUB",
     "AGY_CONFIG_DIR",
     "NO_COLOR",
@@ -187,6 +187,12 @@ pub struct RuntimeLaunch {
     pub prepared: PreparedSpawn,
     /// Instructions for the lifecycle layer; preparation does not perform a graceful stop.
     pub lifecycle: Lifecycle,
+}
+
+/// Creates a planned directory beneath `runtime_dir` using fd-relative `mkdirat` (`0700`) and
+/// `openat` (`O_DIRECTORY | O_NOFOLLOW`), never following symlinks (`T-A681`).
+pub fn create_runtime_planned_dir(runtime_dir: &Path, rel_path: &Path) -> io::Result<()> {
+    files::create_dir(runtime_dir, rel_path)
 }
 
 /// Atomically writes one planned file beneath `runtime_dir` using fd-relative `openat`
@@ -219,6 +225,23 @@ pub fn prepare_with_auth(
     ctx: &LaunchContext,
     environment: Environment,
     auth_env: &[(OsString, OsString)],
+    mark: SessionMark,
+) -> io::Result<RuntimeLaunch> {
+    prepare_with_auth_and_sandbox(plan, ctx, environment, auth_env, None, mark)
+}
+
+/// Same as [`prepare_with_auth`], optionally wrapping the validated runtime executable in an
+/// office-owned outer OS confinement plan (`T-A681`).
+///
+/// Validates `plan.program == ctx.runtime_path` and checks that `plan.program` itself is a real,
+/// non-setuid executable before wrapping into the host OS sandbox, so neither the adapter nor the
+/// wrapper can weaken executable validation.
+pub fn prepare_with_auth_and_sandbox(
+    plan: LaunchPlan,
+    ctx: &LaunchContext,
+    environment: Environment,
+    auth_env: &[(OsString, OsString)],
+    outer_sandbox: Option<&org_platform::confinement::OuterSandboxConfig>,
     mark: SessionMark,
 ) -> io::Result<RuntimeLaunch> {
     let LaunchPlan {
@@ -255,9 +278,19 @@ pub fn prepare_with_auth(
         .map(|(name, value)| (name.as_str().into(), value.into()))
         .collect::<Vec<_>>();
     let environment = environment.with_additions(&additions, REVIEWED_ENV_SWITCHES)?;
+    let raw_args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let (spawn_program, spawn_args) = if let Some(sandbox_cfg) = outer_sandbox {
+        let resolved_runtime = org_platform::fs::resolve_safe_executable_file(&program)
+            .ok_or_else(|| {
+                crate::invalid("executable must be a regular executable without setuid/setgid bits")
+            })?;
+        org_platform::confinement::wrap_outer_sandbox(sandbox_cfg, &resolved_runtime, &raw_args)?
+    } else {
+        (program, raw_args)
+    };
     let spec = SpawnSpec {
-        program,
-        args: args.into_iter().map(Into::into).collect(),
+        program: spawn_program,
+        args: spawn_args,
         cwd: cwd.as_str().into(),
         environment,
     };

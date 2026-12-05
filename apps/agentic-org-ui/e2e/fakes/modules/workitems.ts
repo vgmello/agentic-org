@@ -874,30 +874,6 @@ export async function assignTaskInStore(
 	throw fail('not_found', `${ref} isn't in this organization.`);
 }
 
-/** Whether a work ref is tracked in the shared workitems store (so member summaries prefer live state). */
-export function hasTaskRefInStore(organizationId: string, ref: string): boolean {
-	const store = storeFor(organizationId);
-	const needle = normalizeRef(ref);
-	for (const { detail } of store.values()) {
-		if (normalizeRef(detail.ref) === needle) return true;
-	}
-	return false;
-}
-
-/** First open task assigned to a member in the shared store (for MemberRow.workingOn). */
-export function firstAssignedTaskFromStore(
-	organizationId: string,
-	memberId: string
-): { ref: string; title: string } | undefined {
-	const store = storeFor(organizationId);
-	for (const { detail: d } of store.values()) {
-		if (d.assignee?.id === memberId && d.status !== 'done' && d.status !== 'cancelled') {
-			return { ref: d.ref, title: d.title };
-		}
-	}
-	return undefined;
-}
-
 /** Shared live project task/bug counts from the same mutable workitems store. */
 export function projectCountsFromStore(
 	organizationId: string,
@@ -1027,8 +1003,7 @@ async function loadChoices(organizationId: string): Promise<Choices> {
 							id: m.id,
 							name: m.name,
 							kind: m.kind,
-							role: m.agent?.role ?? m.title_in_team,
-							availability: m.agent ? 'Available' : 'Person'
+							role: m.agent?.role ?? m.title_in_team
 						}
 					]
 				: []

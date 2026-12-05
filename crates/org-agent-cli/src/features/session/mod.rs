@@ -47,6 +47,7 @@ pub(crate) const OPERATOR_RESOURCES: &[ResourceCue] = &[(
 
 /// `Use when:` guidance of each `session` command here.
 const CONTEXT_CUES: &[CommandCue] = &[
+    ("session", "whoami", "checking which agent, office and session this shell acts as."),
     ("session", "context", "loading the standing rules, command catalogue, guide index and your must-follow processes at once (`agent-os context`; offline with `--offline`); a managed session already has them from turn 1 and `agent-os login` returns them automatically."),
 ];
 
@@ -56,13 +57,14 @@ fn dispatch(
     table: &CommandTable,
 ) -> Option<Result<Answer, Refusal>> {
     match (request.command.resource, request.command.verb) {
+        ("session", "whoami") => Some(
+            transport
+                .call_method(request.command.call, serde_json::json!({}))
+                .map(Answer::completed),
+        ),
         ("session", "inspect") => Some(inspect::read_session_inspect(transport, request)),
         ("session", "list") => Some(inspect::read_session_list(transport, request)),
-        ("session", "context") => Some(context::read_session_context(
-            transport,
-            request,
-            &table.catalogue(),
-        )),
+        ("session", "context") => Some(context::read_session_context(transport, request, table)),
         ("session", "resume") => Some(resume::read_session_resume(transport, request)),
         ("grant", "list") => Some(inspect::read_grant_list(transport, request)),
         _ => None,

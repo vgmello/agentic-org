@@ -221,7 +221,9 @@
 			aria-keyshortcuts={shortcutsEnabled ? 'S' : undefined}
 			class={[
 				'flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto py-3',
-				collapsed ? 'items-center gap-3 px-2' : 'gap-3.5 px-3'
+				collapsed
+					? 'items-center gap-3 px-2'
+					: 'gap-3.5 px-3 [@media(min-width:960px)_and_(pointer:fine)]:gap-3'
 			]}
 		>
 			<div class={collapsed ? 'w-full' : undefined}>
@@ -331,6 +333,9 @@
 				onMoveItem={(id, beforeId, zone) => uiPrefs.moveOrgItem(id, beforeId, zone)}
 				onTogglePin={(id) => uiPrefs.toggleOrgPin(id)}
 				{onNavigate}
+				foldable
+				open={uiPrefs.orgNavOpen}
+				onToggleOpen={() => uiPrefs.toggleOrgNavOpen()}
 			/>
 		</nav>
 
@@ -390,9 +395,8 @@
 	.exec-nav-label {
 		font-size: var(--exec-nav-label-size);
 		line-height: 1.125rem;
-		font-weight: 650;
+		font-weight: 500;
 		letter-spacing: var(--exec-nav-label-tracking);
-		text-transform: uppercase;
 		color: var(--exec-dim);
 	}
 	.exec-nav-item {
@@ -411,6 +415,11 @@
 			background-color 0.14s ease,
 			color 0.14s ease,
 			box-shadow 0.14s ease;
+	}
+	@media (min-width: 960px) and (pointer: fine) {
+		.exec-nav-item:not(.is-rail) {
+			padding-block: 5px;
+		}
 	}
 	.exec-nav-item.is-rail {
 		width: 44px;

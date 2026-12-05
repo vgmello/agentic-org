@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::client;
 use super::store::{self, WorkspaceBinding, WorkspaceState};
+use crate::runtime::help::EXTERNAL_WATCH_NEXT_ACTION;
 use crate::runtime::input::parse_ttl;
 use crate::runtime::keys::try_new_uuid_v7;
 use crate::runtime::transport::OfficeTransport;
@@ -47,6 +48,7 @@ pub struct WorkspaceBindRequest<'a> {
 pub struct BoundWorkspace {
     pub workspace_root: String,
     pub office_id: String,
+    pub next_action: String,
     #[serde(flatten)]
     pub session: ExternalSessionView,
 }
@@ -281,6 +283,7 @@ impl PreparedWorkspaceBind {
         Ok(BoundWorkspace {
             workspace_root,
             office_id: bound.office_id,
+            next_action: EXTERNAL_WATCH_NEXT_ACTION.to_owned(),
             session: bound.session,
         })
     }

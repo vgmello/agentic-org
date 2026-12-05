@@ -29,6 +29,7 @@ impl SessionManager {
         let runtime_state = Arc::new(Mutex::new(build_initial_runtime_state(
             self.office.info().office_id.clone(),
             self.config.stall_timeout,
+            self.config.stall_warning_after,
             &prepared,
         )));
         let (tx, rx) = mpsc::channel();
@@ -55,13 +56,19 @@ impl SessionManager {
             handoff.active_model.as_deref(),
             handoff.active_effort.as_deref(),
         );
+        // Carry-over parts are turns the pump sends first: counted so the session stays busy.
+        if let Some(carryover) = ready.pump_ctx.carryover.as_ref() {
+            let mut st = runtime_state.lock().unwrap_or_else(|p| p.into_inner());
+            st.queued_turns = st.queued_turns.saturating_add(carryover.parts.len() as _);
+        }
         // Enqueue the initial turn BEFORE starting the pump thread so `run_pump` always sees
         // Turn 1 immediately upon `Ready` without transitioning `Starting -> Idle` prematurely.
         if !handoff.objective.is_empty() || !handoff.attachment_ids.is_empty() {
             let _ = crate::pump::queue_turn_with_attachments(
                 &runtime_state,
                 &tx,
-                crate::pump::QueuedTurn::new(handoff.objective, handoff.attachment_ids),
+                crate::pump::QueuedTurn::new(handoff.objective, handoff.attachment_ids)
+                    .for_task(ready.pump_ctx.task_ref.as_deref()),
             );
         }
         let thread = spawn_pump_thread(
@@ -88,6 +95,7 @@ impl SessionManager {
                 tx,
                 thread: Some(thread),
                 connection_id: handoff.connection_id,
+                auth_mode: handoff.auth_mode,
                 route_digest: handoff.route_digest,
                 oauth_expires_at_ms: handoff.oauth_expires_at_ms,
                 workspace: handoff.workspace_arg,
@@ -123,6 +131,8 @@ impl SessionManager {
             model_supports_vision,
             sandbox_plan,
             connection_id,
+            auth_mode,
+            requested_resume_session_id,
             route_digest,
             oauth_expires_at_ms,
             oauth_token_fp,
@@ -138,11 +148,14 @@ impl SessionManager {
             turn_override,
             attachments_root,
             binding_file,
+            materialized_credential_cleanup,
+            vault_redaction_secrets,
             objective,
             attachment_ids,
             spawned,
             session,
             lifecycle,
+            carryover,
             ..
         } = prepared;
         let active_permit = Arc::new(Mutex::new(permit));
@@ -169,6 +182,8 @@ impl SessionManager {
             runtime,
             supports_mid_turn,
             connection_id: connection_id.clone(),
+            auth_mode,
+            requested_resume_session_id,
             active_permit: Arc::clone(&active_permit),
             workspace: workspace_arg.clone(),
             task_ref,
@@ -182,6 +197,8 @@ impl SessionManager {
             stop_plan: lifecycle.stop,
             cleanup_paths: lifecycle.cleanup_after_exit,
             binding_file,
+            materialized_credential_cleanup,
+            vault_redaction_secrets,
             hooks,
             // The epoch at slot reservation: a stop accepted or refused since then abandons any
             // failover of this run (`TASK-190`).
@@ -202,11 +219,14 @@ impl SessionManager {
             attachment_resolver: Arc::clone(&self.attachment_resolver),
             turn_override: turn_override.clone(),
             telemetry: Some(pump_telemetry),
+            carryover,
+            approval_timeout: self.config.approval_timeout,
         };
         let pre_pump_meta = PrePumpHandleMeta {
             tx: tx.clone(),
             state: Arc::clone(runtime_state),
             connection_id: connection_id.clone(),
+            auth_mode,
             route_digest: route_digest.clone(),
             oauth_expires_at_ms,
             workspace: workspace_arg.clone(),
@@ -222,6 +242,7 @@ impl SessionManager {
             emp_id,
             start_stop_epoch,
             connection_id,
+            auth_mode,
             route_digest,
             oauth_expires_at_ms,
             workspace_arg,
@@ -245,6 +266,7 @@ struct LaunchInstallHandoff {
     emp_id: String,
     start_stop_epoch: u64,
     connection_id: Option<String>,
+    auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
     workspace_arg: Option<String>,
@@ -265,6 +287,7 @@ pub(crate) struct PrePumpHandleMeta {
     pub(crate) tx: Sender<PumpCommand>,
     pub(crate) state: Arc<Mutex<SessionRuntimeState>>,
     pub(crate) connection_id: Option<String>,
+    pub(crate) auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
     pub(crate) route_digest: String,
     pub(crate) oauth_expires_at_ms: Option<u64>,
     pub(crate) workspace: Option<String>,
@@ -376,6 +399,7 @@ pub(crate) fn install_unrecovered_pre_pump_handle(
         tx: meta.tx,
         thread: None,
         connection_id: meta.connection_id,
+        auth_mode: meta.auth_mode,
         route_digest: meta.route_digest,
         oauth_expires_at_ms: meta.oauth_expires_at_ms,
         workspace: meta.workspace,

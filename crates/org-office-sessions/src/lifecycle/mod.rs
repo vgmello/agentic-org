@@ -42,14 +42,10 @@ struct DispatchWakeGuard {
 impl DispatchWakeGuard {
     fn try_acquire(set: &Arc<Mutex<HashSet<String>>>, employee_id: &str) -> Option<Self> {
         let mut guard = set.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.insert(employee_id.to_owned()) {
-            Some(Self {
-                set: Arc::clone(set),
-                employee_id: employee_id.to_owned(),
-            })
-        } else {
-            None
-        }
+        guard.insert(employee_id.to_owned()).then(|| Self {
+            set: Arc::clone(set),
+            employee_id: employee_id.to_owned(),
+        })
     }
 }
 
@@ -64,22 +60,26 @@ impl SessionManager {
     /// `true` while the office-wide hold, or a budget hold on the agent or on any of
     /// `task_refs`, blocks new autonomous turns for `employee_id`.
     fn is_budget_held_for(&self, employee_id: &str, task_refs: &[&str]) -> bool {
-        if self
+        let held = self
             .budget_hold
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .is_some()
-        {
-            return true;
-        }
-        wake_turn::office_budget_held(&self.office, employee_id, task_refs)
+            .is_some();
+        held || wake_turn::office_budget_held(&self.office, employee_id, task_refs)
     }
 
     /// Enqueues or immediately dispatches an autonomous wake item for `target_employee_id`
     /// (`WAKE-1..7`, `AVAIL-1..6`, `LIVE-1..8`).
     pub fn enqueue_wake(&self, target_employee_id: &str, item: PendingWakeItem) -> WakeOutcome {
-        self.enqueue_wake_durable(target_employee_id, item)
-            .unwrap_or(WakeOutcome::Ignored)
+        match self.enqueue_wake_durable(target_employee_id, item) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                eprintln!(
+                    "org-office-sessions: warning: failed to enqueue wake for {target_employee_id}: {err}"
+                );
+                WakeOutcome::Ignored
+            }
+        }
     }
 
     /// Persists a wake item durably before dispatching, returning `Err` if durable persistence
@@ -361,7 +361,7 @@ impl SessionManager {
             return Some(MemberRuntime {
                 presence: MemberPresence::Busy,
                 last_seen_at: Some(lease.approved_at),
-                status: Some(format!("External session: {}", lease.workspace_label)),
+                status: Some("External session".to_owned()),
                 status_expires_at: Some(lease.expires_at),
                 current_task_id: None,
             });
@@ -460,6 +460,73 @@ impl SessionManager {
         reg.has_active_managed_turn(&self.bindings, employee_id)
     }
 
+    /// Returns `true` when `employee_id` has a starting/running/approval-waiting managed turn, an
+    /// unmanaged socket binding, or an active external BYOA lease at `at_ms`.
+    pub(crate) fn has_active_turn_or_lease_at(&self, employee_id: &str, at_ms: u64) -> bool {
+        self.has_active_managed_turn(employee_id)
+            || self.has_active_external_lease_at(employee_id, at_ms)
+    }
+
+    /// Returns `true` when `employee_id` has a starting/running/approval-waiting managed turn, an
+    /// unmanaged socket binding, or an active external BYOA lease (`TASK-333.85`).
+    pub fn has_active_turn_or_lease(&self, employee_id: &str) -> bool {
+        self.has_active_turn_or_lease_at(employee_id, now_ms())
+    }
+
+    /// Runs `f` while holding the session registry lock if and only if `employee_id` has zero
+    /// active build activity: no starting/running/waiting/stopping/recovery_required handle, no
+    /// active permit, no queued turns or pending approvals, no active background tasks or pending
+    /// background wakes, no unmanaged socket binding, and no active external BYOA lease
+    /// (`TASK-333.86`). Callers MUST keep `f` O(1) (e.g. `renameat` staging) and never re-enter
+    /// `SessionManager`.
+    pub fn try_with_build_cache_idle<T>(
+        &self,
+        employee_id: &str,
+        f: impl FnOnce() -> T,
+    ) -> Option<T> {
+        if self.has_active_external_lease(employee_id) {
+            return None;
+        }
+        let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+        if reg.starting.contains(employee_id) {
+            return None;
+        }
+        if let Some(handle) = reg.live.get(employee_id) {
+            let permit_busy = handle
+                .active_permit
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some();
+            let st = handle.state.lock().unwrap_or_else(|p| p.into_inner());
+            let idle = !permit_busy
+                && matches!(
+                    st.state,
+                    org_proto::sessions::SessionState::Idle
+                        | org_proto::sessions::SessionState::Suspended
+                        | org_proto::sessions::SessionState::Stopped
+                )
+                && st.queued_turns == 0
+                && !st.recovery_required
+                && st.pending_approvals.is_empty()
+                && st.backgrounds.active_count() == 0
+                && !st.backgrounds.has_pending_wakes();
+            if !idle {
+                return None;
+            }
+        } else if self.bindings.has_active(employee_id) {
+            return None;
+        }
+        if self
+            .external
+            .cached(employee_id)
+            .flatten()
+            .is_some_and(|lease| lease.is_active(now_ms()))
+        {
+            return None;
+        }
+        Some(f())
+    }
+
     fn live_pump_presence(&self, employee_id: &str) -> Option<MemberRuntime> {
         let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         let handle = reg.live.get(employee_id)?;
@@ -472,38 +539,38 @@ impl SessionManager {
         ) {
             return None;
         }
+        let stall_active = matches!(
+            state.state,
+            org_proto::sessions::SessionState::Running
+                | org_proto::sessions::SessionState::Starting
+        );
+        let status = (stall_active && state.watchdog.is_stall_warning())
+            .then(|| "Turn stalled (no runtime events)".to_owned());
         Some(MemberRuntime {
             presence,
             last_seen_at: state.suspended_since.clone(),
-            status: None,
+            status,
             status_expires_at: None,
-            current_task_id: None,
+            current_task_id: state.serving_task.clone(),
         })
     }
 }
 
-/// Spawns a lightweight background wake-retry thread that sleeps in short 50ms slices so
-/// office shutdown is never blocked (`Low #15`, `WAKE-4`, `LIVE-3`). Held members back off per
-/// [`WakeBackoff`] (`TASK-333.3`).
+/// Parks between retry scans. Unpark the thread after setting the shutdown flag.
 pub fn spawn_wake_retry_loop(
     manager: Arc<SessionManager>,
     stopping: Arc<std::sync::atomic::AtomicBool>,
     interval: Duration,
 ) -> Option<std::thread::JoinHandle<()>> {
     SessionManager::attach_self(&manager);
-    let slice = Duration::from_millis(50);
+    let interval = interval.max(Duration::from_millis(50));
     std::thread::Builder::new()
         .name("org-wake-retry".into())
         .spawn(move || {
             let mut backoff = WakeBackoff::default();
             while !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                manager.process_due_wakes_backoff_now(&mut backoff);
-                let mut slept = Duration::ZERO;
-                while slept < interval && !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                    let step = slice.min(interval.saturating_sub(slept));
-                    std::thread::sleep(step);
-                    slept += step;
-                }
+                manager.process_due_wakes_with_backoff(&mut backoff, now_ms());
+                std::thread::park_timeout(interval);
             }
         })
         .ok()

@@ -31,6 +31,7 @@ use crate::manager::{SessionManager, SessionManagerConfig};
 use crate::runtime_registry::RuntimeRegistry;
 use crate::wake::{PendingWakeItem, SuspendedAskEntry, WakeHoldReason, WakeKind, WakeOutcome};
 
+mod busy_retry;
 mod external_lease;
 mod lock_scope;
 mod mid_turn;
@@ -177,6 +178,7 @@ impl AgentRuntime for WakeScriptedRuntime {
             session_id_known_up_front: false,
             resume_ignores_cwd: false,
             resume_applies_instructions: false,
+            native_resume_scope: org_agent_runtime::NativeResumeScope::SameHarnessApiKey,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: false,
             take_over: false,
@@ -300,14 +302,10 @@ impl WakeFixture {
         let snap = office.org_snapshot().unwrap();
         let root_team_id = snap.teams[0].id.clone();
 
-        let conn_id = next_id();
-        let prof_id = next_id();
         let conn_req = Request::new::<ProviderConnectionCreate>(
             1,
             &ProviderConnectionCreateParams {
                 command_id: next_id(),
-                connection_id: conn_id.clone(),
-                default_profile_id: prof_id.clone(),
                 key: "claude-wake".into(),
                 name: "Claude Wake".into(),
                 provider_type: "anthropic".into(),
@@ -319,7 +317,13 @@ impl WakeFixture {
             },
         )
         .unwrap();
-        let _ = office.dispatch_hiring_rpc(Some(&owner_id), &conn_req);
+        let created = office
+            .dispatch_hiring_rpc(Some(&owner_id), &conn_req)
+            .unwrap()
+            .into_result::<ProviderConnectionCreate>()
+            .unwrap();
+        let conn_id = created.connection_id;
+        let prof_id = created.default_profile_id;
         office
             .provider_binding_set(
                 &owner_id,

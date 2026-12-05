@@ -503,6 +503,7 @@ impl SessionManager {
             None,
             host_profile.host_config_subdir,
             input.allow_host_auth,
+            None,
         ) else {
             return false;
         };
@@ -533,7 +534,7 @@ impl SessionManager {
         let item = PendingWakeItem {
             item_id: format!(
                 "sandbox-refresh:{run_id}:{}:{}",
-                notice.repository_id, notice.admin_dir_name
+                notice.repository_id, notice.task_id
             ),
             kind: WakeKind::SandboxRefresh,
             sender_id: self.office.owner_member_id().to_owned(),

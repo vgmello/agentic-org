@@ -10,17 +10,21 @@
 	} from '$lib/components/ui/dialog';
 	import type { ChatMember } from '$lib/modules/messaging/engine';
 	import { CHAT_LIMITS } from '$lib/modules/messaging/types';
+	import { othersThan } from '$lib/modules/messaging/model-composer';
 
 	/** New message (CHAT-3): one member opens a DM, up to seven more make a group of up to 8 with you. */
 	let {
 		open = $bindable(false),
 		members,
+		viewer,
 		onsubmit,
 		returnFocus
 	}: {
 		open: boolean;
 		returnFocus?: () => void;
 		members: ChatMember[];
+		/** The signed-in member, left out of the choices. */
+		viewer: string | undefined;
 		onsubmit: (ids: string[]) => Promise<void>;
 	} = $props();
 
@@ -32,7 +36,7 @@
 		error = undefined;
 		busy = false;
 	}
-	const choices = $derived(members.filter((m) => !m.former && !m.owner));
+	const choices = $derived(othersThan(members, viewer));
 	const max = CHAT_LIMITS.groupDmMax - 1;
 
 	/** Navigation uses the same busy guard as the dialog's own dismissal controls. */

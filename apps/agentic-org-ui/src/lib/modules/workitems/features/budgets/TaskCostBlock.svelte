@@ -11,7 +11,9 @@
 	import { mobileButton } from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
 	import { budgetPercent, formatBudgetAmount, formatMicroUsd, formatTokens } from '../../budget';
+	import { liveClock } from '../../live-clock.svelte';
 	import { formatDuration, timeSplit, when } from '../../present';
+	import { liveTaskTime } from '../../task-metrics';
 	import type { BudgetWord, TaskCost, TaskTime, TaskType } from '../../types';
 	import BudgetChip from '../../components/BudgetChip.svelte';
 	import SetBudgetDialog from './SetBudgetDialog.svelte';
@@ -35,11 +37,14 @@
 		ontaskchanged: () => void;
 	} = $props();
 
-	const costRead = new Resource<TaskCost>(() => workItemsApi.cost(organizationId, taskId));
+	const costRead = new Resource<TaskCost>((signal) =>
+		workItemsApi.cost(organizationId, taskId, signal)
+	);
 	let byAgentOpen = $state(false);
 	let setBudgetOpen = $state(false);
 
-	const split = $derived(timeSplit(time));
+	const effectiveTime = $derived(time.open ? liveTaskTime(time, liveClock.nowMs) : time);
+	const split = $derived(timeSplit(effectiveTime));
 
 	function budgetWordOf(spent: number, limit: number, hold?: 'stop_pending' | 'held'): BudgetWord {
 		if (hold || spent >= limit) return 'reached';
@@ -310,17 +315,17 @@
 			<p class="text-fg-muted">Lead time unavailable (earlier history baseline missing).</p>
 		{/if}
 
-		{#if time.cycleSeconds !== null}
+		{#if effectiveTime.cycleSeconds !== null}
 			<p class="text-fg-muted tabular-nums">
-				Cycle time {formatDuration(time.cycleSeconds)}{time.open ? ' so far' : ''}
+				Cycle time {formatDuration(effectiveTime.cycleSeconds)}{effectiveTime.open ? ' so far' : ''}
 			</p>
-		{:else if time.startUnavailable}
+		{:else if effectiveTime.startUnavailable}
 			<p class="text-fg-muted">Cycle time unavailable (start predates recorded history).</p>
 		{/if}
 
-		{#if time.typical}
+		{#if effectiveTime.typical}
 			<p class="text-fg-muted">
-				{time.typical.label}: {time.typical.cost} · {time.typical.time}
+				{effectiveTime.typical.label}: {effectiveTime.typical.cost} · {effectiveTime.typical.time}
 			</p>
 		{/if}
 	</div>

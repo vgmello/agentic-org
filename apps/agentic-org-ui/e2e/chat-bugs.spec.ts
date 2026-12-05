@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openChatSearch, resolveMembersOpener } from './chat-header-helpers';
 import { visit } from './ready';
 import { shot } from './shot';
 import { signInAsAdmin } from './web-session';
@@ -21,7 +22,7 @@ for (const panel of ['thread', 'members'] as const) {
 		await open(page);
 		await go(page, 'release-v1');
 		if (panel === 'thread') await page.getByTestId('replies-link').first().click();
-		else await page.getByRole('button', { name: 'Members', exact: true }).click();
+		else await (await resolveMembersOpener(page)).click();
 		await page.setViewportSize({ width: 960, height: 640 });
 		const pane = page.getByTestId(`${panel}-panel`);
 		await expect(pane).toBeVisible();
@@ -36,7 +37,7 @@ for (const panel of ['thread', 'members'] as const) {
 		expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(640);
 		await pane.getByRole('button', { name: `Close ${panel}` }).click();
 		await expect(pane).toBeHidden();
-		const search = page.getByRole('searchbox', { name: 'Search chat' });
+		const search = await openChatSearch(page);
 		const searchBounds = await search.boundingBox();
 		expect(searchBounds!.x + searchBounds!.width).toBeLessThanOrEqual(960);
 		await composer.fill('Still room to write');
@@ -112,8 +113,6 @@ test('CHAT-14 BUG-43: keyboard Retry focuses the delivered message', async ({ pa
 	await go(page, 'general');
 	await page.getByTestId('composer').fill('Retry focus target');
 	await page.getByTestId('composer').press('Control+Enter');
-	await expect(page.getByTestId('not-confirmed')).toBeVisible();
-	await page.getByRole('button', { name: 'Check status', exact: true }).click();
 	const retry = page.getByRole('button', { name: 'Retry', exact: true });
 	await expect(retry).toBeVisible();
 	await retry.focus();
@@ -205,11 +204,7 @@ test('CHAT-8 BUG-45: failed thread replies have inline Retry and Dismiss, preser
 	await thread.getByLabel('Also send to #release-v1').check();
 	await composer.press('Control+Enter');
 	const failed = thread.getByTestId('message').filter({ hasText: 'Keep this failed thread reply' });
-	await expect(failed.getByTestId('not-confirmed')).toBeVisible();
-	await failed.getByRole('button', { name: 'Check status', exact: true }).click();
-	await expect(failed.getByTestId('not-delivered')).toContainText(
-		'the office has no record of it. Retry sends it once.'
-	);
+	await expect(failed.getByTestId('not-delivered')).toContainText("Couldn't deliver this message");
 	await shot(page, 'chat-thread-delivery-failed');
 	await failed.getByRole('button', { name: 'Retry', exact: true }).click();
 	await expect(thread.getByTestId('not-delivered')).toHaveCount(0);
@@ -228,8 +223,6 @@ test('CHAT-8 BUG-45: failed thread replies have inline Retry and Dismiss, preser
 	const dismissed = thread
 		.getByTestId('message')
 		.filter({ hasText: 'Dismiss this thread failure' });
-	await expect(dismissed.getByTestId('not-confirmed')).toBeVisible();
-	await dismissed.getByRole('button', { name: 'Check status', exact: true }).click();
 	await expect(dismissed.getByTestId('not-delivered')).toBeVisible();
 	await dismissed.getByRole('button', { name: 'Dismiss', exact: true }).click();
 	await expect(dismissed).toHaveCount(0);
@@ -363,14 +356,13 @@ for (const movedOn of [false, true]) {
 			() => (window as typeof window & { __heldChatAnswer: HeldAnswer }).__heldChatAnswer.started
 		);
 		await expect(answer).toBeDisabled();
-		if (movedOn) await page.getByRole('searchbox', { name: 'Search chat' }).focus();
+		const otherControl = page.getByTestId('chat-search-toggle');
+		if (movedOn) await otherControl.focus();
 		await page.evaluate(() =>
 			(window as typeof window & { __heldChatAnswer: HeldAnswer }).__heldChatAnswer.release()
 		);
 		await expect(card.getByRole('alert')).toHaveText('Answer was refused. Try again.');
-		await expect(
-			movedOn ? page.getByRole('searchbox', { name: 'Search chat' }) : answer
-		).toBeFocused();
+		await expect(movedOn ? otherControl : answer).toBeFocused();
 		await shot(page, movedOn ? 'chat-answer-refused-moved-focus' : 'chat-answer-refused-focus');
 		await answer.focus();
 		await answer.press('Enter');
@@ -623,6 +615,10 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = ''
 		{ conversation, mode }
 	);
 	await page.clock.fastForward(30_000);
+	await page.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
 	await expect(
 		page.getByText('Visible reply also sent to the channel', { exact: true })
 	).toBeVisible();
@@ -677,9 +673,26 @@ test('CHAT-DELIVERY-REVOCATION: checking delivery withdraws the open thread afte
 	page
 }) => {
 	await openOfficeHistory(page, 'recent', '?chat=fail');
+	await go(page, 'other-history');
+	await expect(page.getByText('Independent conversation history')).toBeVisible();
+	await go(page, 'release-v1');
 	await openVisibleReply(page);
 	const thread = page.getByTestId('thread-panel');
 	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
+	// Fail the automatic status check once so the row surfaces manual Check status before revocation.
+	await page.evaluate(async () => {
+		const fakePath = '/e2e/fakes/modules/messaging.ts';
+		const { chatApi } = await import(fakePath);
+		const originalStatus = chatApi.status.bind(chatApi);
+		let dropped = false;
+		chatApi.status = async (orgId: string, changeId: string) => {
+			if (!dropped) {
+				dropped = true;
+				throw { source: 'api', code: 'unavailable', message: 'Temporary check drop.' };
+			}
+			return originalStatus(orgId, changeId);
+		};
+	});
 	const composer = thread.getByTestId('composer');
 	await composer.fill('Still waiting for the send receipt');
 	await composer.press('Control+Enter');
@@ -888,7 +901,7 @@ test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', a
 	await go(page, 'release-v1');
 	await page.getByTestId('replies-link').first().click();
 	await expect(page).toHaveURL(/thread=/);
-	await page.getByRole('searchbox', { name: 'Search chat' }).fill('Delivered');
+	await (await openChatSearch(page)).fill('Delivered');
 	const result = page
 		.getByTestId('message-list')
 		.getByTestId('message')
@@ -900,7 +913,7 @@ test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', a
 	await expect(page).not.toHaveURL(/thread=/);
 	await shot(page, 'chat-search-result-no-stale-thread');
 	// A reply still opens its own thread, rather than losing legitimate message links.
-	await page.getByRole('searchbox', { name: 'Search chat' }).fill('Storage is done');
+	await (await openChatSearch(page)).fill('Storage is done');
 	await page
 		.getByTestId('message-list')
 		.getByRole('button', { name: 'Open in conversation' })
@@ -1004,7 +1017,7 @@ test('CHAT-OFF-WINDOW-MESSAGE-ANCHOR: an older message-only URL waits for author
 	await linkStatus.getByRole('button', { name: 'Retry' }).click();
 	await expect(linkStatus).toContainText('Opening message…');
 	await expect(page.getByTestId('composer')).toHaveCount(0);
-	await page.getByRole('searchbox', { name: 'Search chat' }).fill('history');
+	await (await openChatSearch(page)).fill('history');
 	await expect(page).toHaveURL(/[?&]q=history/);
 	headers.resolve();
 	await expect

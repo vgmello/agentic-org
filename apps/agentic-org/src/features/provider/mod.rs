@@ -5,6 +5,7 @@ mod bind;
 mod bindings;
 mod create;
 mod detect;
+mod enroll;
 mod list;
 mod models;
 mod refresh;
@@ -19,6 +20,7 @@ const EXAMPLES: &str = "Examples:
   agentic-org provider create \"Claude team\" --key claude-team --provider anthropic --runtime claude
   agentic-org provider list
   agentic-org provider bind <connection-id> --auth-ref keychain:claude
+  agentic-org provider enroll --connection claude-team
   agentic-org provider models --json";
 
 #[derive(Args, Debug)]
@@ -46,6 +48,10 @@ enum ProviderCommand {
     /// Use when: making a connection usable by this office's agents.
     #[command(verbatim_doc_comment, after_help = bind::EXAMPLES)]
     Bind(bind::BindArgs),
+    /// Enroll a provider credential into this office's vault
+    /// Use when: storing an API key or OAuth/CLI credential via echo-off terminal prompt, stdin, or interactive browser flow.
+    #[command(verbatim_doc_comment, after_help = enroll::EXAMPLES)]
+    Enroll(enroll::EnrollArgs),
     /// Report the models a bound runtime offers (driver version and model list)
     /// Use when: updating which models agents on this office may use.
     #[command(verbatim_doc_comment, after_help = refresh::EXAMPLES)]
@@ -67,6 +73,7 @@ impl ProviderArgs {
             ProviderCommand::Detect(_) => return false,
             ProviderCommand::List(args) => &args.login,
             ProviderCommand::Bind(args) => &args.login,
+            ProviderCommand::Enroll(_) => return true,
             ProviderCommand::Refresh(args) => &args.login,
             ProviderCommand::Bindings(args) => &args.login,
             ProviderCommand::Models(args) => &args.login,
@@ -81,6 +88,7 @@ pub(crate) fn run(args: ProviderArgs, ctx: &mut ExecutionContext) -> Result<(), 
         ProviderCommand::Detect(args) => detect::run(args, ctx),
         ProviderCommand::List(args) => list::run(args, ctx),
         ProviderCommand::Bind(args) => bind::run(args, ctx),
+        ProviderCommand::Enroll(args) => enroll::run(args, ctx),
         ProviderCommand::Refresh(args) => refresh::run(args, ctx),
         ProviderCommand::Bindings(args) => bindings::run(args, ctx),
         ProviderCommand::Models(args) => models::run(args, ctx),

@@ -17,7 +17,9 @@ import type {
 	AgentSetupDetail,
 	AgentSetupRow,
 	Blocker,
+	CliRuntimesResult,
 	ConnectionState,
+	DetectedCliRuntime,
 	ProfileChoice,
 	ProfileModel,
 	Readiness
@@ -260,7 +262,7 @@ async function detail(organizationId: string, memberId: string): Promise<AgentSe
 		roles: [...roleNames]
 			.map(([id, name]) => ({ id, name }))
 			.sort((a, b) => a.name.localeCompare(b.name)),
-		viewer: { canChange: !on('viewer') }
+		viewer: { canChange: !on('viewer'), canManage: !on('viewer') }
 	};
 }
 
@@ -289,6 +291,60 @@ async function conflictOnce(
 	);
 }
 
+const MOCK_CLI_RUNTIMES: readonly DetectedCliRuntime[] = [
+	{
+		runtimeId: 'claude',
+		displayName: 'Claude Code',
+		binaryName: 'claude',
+		protocol: 'stream_json',
+		providerType: 'anthropic',
+		installed: true,
+		binaryPath: '/usr/local/bin/claude'
+	},
+	{
+		runtimeId: 'codex',
+		displayName: 'Codex CLI',
+		binaryName: 'codex',
+		protocol: 'app_server',
+		providerType: 'openai',
+		installed: true,
+		binaryPath: '/usr/local/bin/codex'
+	},
+	{
+		runtimeId: 'agy',
+		displayName: 'Antigravity CLI',
+		binaryName: 'agy',
+		protocol: 'acp',
+		providerType: 'google',
+		installed: true,
+		binaryPath: '/usr/local/bin/agy'
+	},
+	{
+		runtimeId: 'gemini',
+		displayName: 'Gemini CLI',
+		binaryName: 'gemini',
+		protocol: 'acp',
+		providerType: 'google',
+		installed: false
+	},
+	{
+		runtimeId: 'kimi',
+		displayName: 'Kimi Code CLI',
+		binaryName: 'kimi',
+		protocol: 'acp',
+		providerType: 'moonshot',
+		installed: false
+	},
+	{
+		runtimeId: 'pi',
+		displayName: 'Pi ACP',
+		binaryName: 'pi-acp',
+		protocol: 'acp',
+		providerType: 'pi',
+		installed: false
+	}
+];
+
 export const agentSetupApi: AgentSetupApi = {
 	async list(organizationId) {
 		await read();
@@ -301,6 +357,19 @@ export const agentSetupApi: AgentSetupApi = {
 	async agent(organizationId, memberId) {
 		await read();
 		return detail(organizationId, memberId);
+	},
+	async listCliRuntimes(organizationId, options): Promise<CliRuntimesResult> {
+		if (options?.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+		await read();
+		if (options?.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+		const offices = await officesFor(organizationId);
+		const officeId = options?.officeId?.trim() || offices[0]?.id || 'office-hq';
+		const base = on('empty') ? [] : MOCK_CLI_RUNTIMES;
+		const runtimes =
+			options?.installed === undefined
+				? [...base]
+				: base.filter((r) => r.installed === options.installed);
+		return { officeId, runtimes };
 	},
 	async saveExecution(organizationId, memberId, edit) {
 		await write();

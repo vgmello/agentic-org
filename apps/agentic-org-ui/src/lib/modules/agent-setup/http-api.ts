@@ -1,3 +1,4 @@
+import { canManageAgent } from '$lib/platform/auth/viewer-role';
 import { isBuiltInAgent, type AppError, type Member, type OrgSnapshot } from '$lib/proto';
 import {
 	unwrapGatewayResult,
@@ -10,11 +11,10 @@ import { readOrganizationsList, type OrganizationView } from '$lib/platform/orga
 import type { OrgApi } from '$lib/modules/organization/api';
 import { newId } from '$lib/modules/organization/commands';
 import type { AgentSetupApi } from './api';
+import { createSetupReaders } from './setup-readers';
 import {
-	decodeConnections,
 	decodeExecution,
 	decodeProfileModels,
-	decodeProfiles,
 	decodeReadiness,
 	mapConnectionState,
 	mapReadiness,
@@ -79,29 +79,7 @@ export function createHttpAgentSetupApi(deps: {
 		}
 	}
 
-	async function readConnections(organizationId: string): Promise<WireConnection[]> {
-		try {
-			const reply = await deps.http.read(
-				`/api/v1/organizations/${encodeURIComponent(organizationId)}/provider-connections`
-			);
-			if (reply.status !== 200) return [];
-			return decodeConnections(unwrapGatewayResult(reply, 'Provider connections failed.'));
-		} catch {
-			return [];
-		}
-	}
-
-	async function readProfiles(organizationId: string): Promise<WireProfile[]> {
-		try {
-			const reply = await deps.http.read(
-				`/api/v1/organizations/${encodeURIComponent(organizationId)}/model-profiles`
-			);
-			if (reply.status !== 200) return [];
-			return decodeProfiles(unwrapGatewayResult(reply, 'Model profiles failed.'));
-		} catch {
-			return [];
-		}
-	}
+	const { readConnections, readProfiles, readCliRuntimes } = createSetupReaders(deps.http);
 
 	async function readRoles(organizationId: string): Promise<Ref[]> {
 		try {
@@ -338,7 +316,10 @@ export function createHttpAgentSetupApi(deps: {
 			stopPending: false,
 			profiles: profileChoices,
 			roles,
-			viewer: { canChange: canViewerChange(snapshot, org) }
+			viewer: {
+				canChange: canViewerChange(snapshot, org),
+				canManage: canManageAgent(snapshot, org?.employee_id, member)
+			}
 		};
 	}
 
@@ -432,6 +413,8 @@ export function createHttpAgentSetupApi(deps: {
 
 		agent: loadAgentDetail,
 
+		listCliRuntimes: readCliRuntimes,
+
 		async saveExecution(
 			organizationId: string,
 			memberId: string,
@@ -449,7 +432,6 @@ export function createHttpAgentSetupApi(deps: {
 						model_profile_id: edit.profileId,
 						model_id: edit.modelId,
 						...(existing?.effort ? { effort: existing.effort } : {}),
-						tools_config: existing?.toolsConfig ?? [],
 						...(existing?.permissionPreset ? { permission_preset: existing.permissionPreset } : {}),
 						enabled: existing?.enabled ?? true,
 						system_prompt_markdown: existing?.systemPromptMarkdown ?? ''

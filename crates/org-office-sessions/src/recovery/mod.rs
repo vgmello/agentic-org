@@ -20,12 +20,16 @@ mod usage_store;
 mod wake_store;
 
 pub use affinity_store::{SessionAffinityEntry, SessionAffinityRecord};
+use org_context_projection::carryover_store::CarryoverStore;
+pub use org_context_projection::carryover_store::{CarryoverProgress, ContextProjectionRecord};
 pub use usage_store::{
     DeferredUsageEntry, RejectedUsageEntry, UsageCaptureState, UsageWatermarkRecord,
 };
 
 /// Default turn stall timeout: 15 minutes (`ADR-0030` / `LIVE-12`).
 pub const DEFAULT_STALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Default turn silence threshold before flagging a suspected stall: 5 minutes (`TASK-333.90`).
+pub const DEFAULT_STALL_WARNING_AFTER: Duration = Duration::from_secs(5 * 60);
 /// Maximum automatic restart resume attempts before entering `recovery_required` (`LIVE-11`).
 pub const MAX_RESUME_ATTEMPTS: u32 = 3;
 /// Consecutive stalls that lock automatic starts until an owner clears the lock (`LIVE-12`).
@@ -121,9 +125,7 @@ pub trait ProcessExitOracle: Send + Sync {
 }
 
 /// Production oracle backed by `org_platform::process::RecoveryScan`.
-/// Fails closed if any live process carries `mark`, matches `(pid, started_identity)`,
-/// or has an unreadable environment mark (`MarkEvidence::Unreadable`) and did not
-/// provably start before the run.
+/// Fails closed while any process of the run survives ([`run_survives`]).
 #[derive(Debug, Default)]
 pub struct NativeProcessExitOracle;
 
@@ -143,37 +145,90 @@ impl ProcessExitOracle for NativeProcessExitOracle {
         }
         let deadline = Instant::now() + Duration::from_secs(2);
         let processes = scan.snapshot(deadline)?;
-        Ok(!processes
-            .iter()
-            .any(|obs| blocks_exit_proof(obs, mark, pid, started_identity)))
+        // A failed existence probe counts as a gone leader, which fails closed.
+        let exists = |pid| org_platform::process::pid_exists(pid).unwrap_or(false);
+        Ok(!run_survives(
+            &processes,
+            mark,
+            pid,
+            started_identity,
+            exists,
+        ))
     }
 }
 
-/// Whether one live process keeps the run from being proven exited. An unreadable mark
-/// is ignored only for a process that provably started before the run: it can be
-/// neither the run's process nor a descendant that inherited the mark.
-pub(crate) fn blocks_exit_proof(
-    obs: &org_platform::process::ProcessObservation,
+/// Whether any process of the run may still be alive in `snapshot`.
+///
+/// The run's set R starts from the recorded process (`pid`, `started`), every process
+/// carrying `mark`, and every member of the recorded session (the run starts with
+/// `setsid`, so its pgid and session are its pid). R grows by exact parent identity and
+/// by shared session. A process whose mark is unreadable and is outside R still blocks
+/// unless it leads its own session, its session leader still exists (`exists`), or it
+/// provably started before the run.
+///
+/// shortcut: an unreadable program that calls `setsid` itself and outlives every marked
+/// relative counts as exited; upgrade to per-run cgroup v2 scopes when they land.
+pub(crate) fn run_survives(
+    snapshot: &[org_platform::process::ProcessObservation],
     mark: &str,
     pid: Option<u32>,
-    started_identity: Option<&str>,
+    started: Option<&str>,
+    exists: impl Fn(u32) -> bool,
 ) -> bool {
     use org_platform::process::{start_order, MarkEvidence};
-    if matches_process_identity(obs, pid, started_identity) {
-        return true;
-    }
-    match &obs.mark {
-        MarkEvidence::Present(value) => value == mark,
-        MarkEvidence::Absent => false,
-        MarkEvidence::Unreadable => {
-            let run = started_identity.and_then(start_order);
-            let seen = obs
-                .identity
-                .as_ref()
-                .and_then(|id| start_order(&id.started));
-            !matches!((seen, run), (Some(seen), Some(run)) if seen < run)
+    // A reused root PID leads a new session, which is not the run's.
+    let root_session = pid.filter(|&root| {
+        !snapshot.iter().any(|obs| {
+            obs.pid == root
+                && matches!((&obs.identity, started), (Some(id), Some(s)) if id.started != s)
+        })
+    });
+    let mut in_run: Vec<bool> = snapshot
+        .iter()
+        .map(|obs| {
+            matches_process_identity(obs, pid, started)
+                || matches!(&obs.mark, MarkEvidence::Present(value) if value == mark)
+                || root_session.is_some_and(|root| obs.session == root)
+        })
+        .collect();
+    let mut grew = in_run.contains(&true);
+    while grew {
+        grew = false;
+        for i in 0..snapshot.len() {
+            if in_run[i] {
+                continue;
+            }
+            let obs = &snapshot[i];
+            let joins = snapshot.iter().zip(&in_run).any(|(member, &is_member)| {
+                is_member
+                    && ((obs.session != 0 && obs.session == member.session)
+                        || (obs.parent.is_some() && obs.parent == member.identity))
+            });
+            if joins {
+                in_run[i] = true;
+                grew = true;
+            }
         }
     }
+    if in_run.contains(&true) {
+        return true;
+    }
+    let run = started.and_then(start_order);
+    // Without the run's root and start, a session leader may be the run itself: fail closed.
+    let known = pid.is_some() && run.is_some();
+    snapshot.iter().any(|obs| {
+        if obs.mark != MarkEvidence::Unreadable {
+            return false;
+        }
+        if known && (obs.session == obs.pid || (obs.session != 0 && exists(obs.session))) {
+            return false;
+        }
+        let seen = obs
+            .identity
+            .as_ref()
+            .and_then(|id| start_order(&id.started));
+        !matches!((seen, run), (Some(seen), Some(run)) if seen < run)
+    })
 }
 
 fn matches_process_identity(
@@ -204,18 +259,27 @@ pub struct SessionStore {
     lock: Arc<
         Mutex<std::collections::BTreeMap<String, std::collections::VecDeque<DeferredUsageEntry>>>,
     >,
+    /// Serializes carry-over writes, reads and deletes, and remembers the digest of each
+    /// delivered carry-over whose delete failed (`TASK-391.1`).
+    carryover: CarryoverStore,
 }
 
 impl SessionStore {
     pub fn new(durable_root: &Path, office_id: &str) -> Self {
+        let sessions_root = durable_root
+            .join("local")
+            .join("offices")
+            .join(office_id)
+            .join("sessions");
         Self {
-            sessions_root: durable_root
-                .join("local")
-                .join("offices")
-                .join(office_id)
-                .join("sessions"),
+            carryover: CarryoverStore::new(sessions_root.clone()),
+            sessions_root,
             lock: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
         }
+    }
+
+    pub fn carryover(&self) -> &CarryoverStore {
+        &self.carryover
     }
 
     pub fn employee_dir(&self, employee_id: &str) -> io::Result<PathBuf> {
@@ -269,20 +333,28 @@ impl SessionStore {
     }
 }
 
-/// Pure, monotonic stall watchdog for an active turn (`ADR-0030` / `LIVE-12`).
+/// Pure, monotonic stall watchdog for an active turn (`ADR-0030` / `LIVE-12`, `TASK-333.90`).
 #[derive(Debug, Clone)]
 pub struct StallWatchdog {
     timeout: Duration,
+    warning_after: Duration,
     last_activity: Instant,
+    stall_warning_since: Option<String>,
     consecutive_stalls: u32,
     stall_locked: bool,
+}
+
+fn default_warning_after(timeout: Duration) -> Duration {
+    DEFAULT_STALL_WARNING_AFTER.min(timeout / 2)
 }
 
 impl StallWatchdog {
     pub fn new(timeout: Duration, now: Instant) -> Self {
         Self {
             timeout,
+            warning_after: default_warning_after(timeout),
             last_activity: now,
+            stall_warning_since: None,
             consecutive_stalls: 0,
             stall_locked: false,
         }
@@ -296,31 +368,73 @@ impl StallWatchdog {
     ) -> Self {
         Self {
             timeout,
+            warning_after: default_warning_after(timeout),
             last_activity: now,
+            stall_warning_since: None,
             consecutive_stalls,
             stall_locked,
         }
     }
 
-    /// Records live activity (stdout frame, tool call, approval) and resets the current timer.
-    pub fn record_activity(&mut self, now: Instant) {
-        self.last_activity = now;
+    /// Sets the silence threshold before flagging a suspected stall (clamped to `timeout`).
+    pub fn with_warning_after(mut self, warning_after: Duration) -> Self {
+        self.warning_after = warning_after.min(self.timeout);
+        self
     }
 
-    /// Resets consecutive stalls when a turn completes normally.
+    /// Records live turn progress (stdout frame, tool call, approval) and clears any stall warning.
+    pub fn record_activity(&mut self, now: Instant) {
+        self.last_activity = now;
+        self.stall_warning_since = None;
+    }
+
+    /// Resets consecutive stalls and any stall warning when a turn completes normally.
     pub fn record_turn_completed(&mut self, now: Instant) {
         self.last_activity = now;
+        self.stall_warning_since = None;
         self.consecutive_stalls = 0;
+    }
+
+    /// Elapsed time since the last real runtime progress event.
+    pub fn silent_for(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.last_activity)
+    }
+
+    /// Flags the active turn once when silence reaches `warning_after`, returning the elapsed
+    /// silence duration on the rising edge (so callers emit one durable warning per silence window).
+    pub fn check_stall_warning(&mut self, now: Instant) -> Option<Duration> {
+        if self.stall_warning_since.is_some() || self.warning_after.is_zero() {
+            return None;
+        }
+        let silent = self.silent_for(now);
+        if silent >= self.warning_after {
+            self.stall_warning_since = Some(rfc3339_now());
+            return Some(silent);
+        }
+        None
+    }
+
+    pub fn is_stall_warning(&self) -> bool {
+        self.stall_warning_since.is_some()
+    }
+
+    pub fn stall_warning_since(&self) -> Option<&str> {
+        self.stall_warning_since.as_deref()
+    }
+
+    pub fn clear_stall_warning(&mut self) {
+        self.stall_warning_since = None;
     }
 
     /// Checks whether the current active turn has exceeded its stall timeout.
     pub fn is_stalled(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.last_activity) >= self.timeout
+        self.silent_for(now) >= self.timeout
     }
 
     /// Records a stall timeout reap. Locks automatic starts after [`MAX_CONSECUTIVE_STALLS`] (3).
     pub fn record_stall(&mut self, now: Instant) -> bool {
         self.last_activity = now;
+        self.stall_warning_since = None;
         self.consecutive_stalls = self.consecutive_stalls.saturating_add(1);
         if self.consecutive_stalls >= MAX_CONSECUTIVE_STALLS {
             self.stall_locked = true;
@@ -331,6 +445,7 @@ impl StallWatchdog {
     /// Owner explicitly clears the stall lock (`MemberSessionClearStall`).
     pub fn clear_stall_lock(&mut self, now: Instant) {
         self.last_activity = now;
+        self.stall_warning_since = None;
         self.consecutive_stalls = 0;
         self.stall_locked = false;
     }
@@ -412,7 +527,7 @@ fn write_atomic_json_inner<T: Serialize + ?Sized>(
     SystemRandom::new()
         .fill(&mut suffix)
         .map_err(|_| io::Error::other("system entropy unavailable"))?;
-    let hex: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = crate::hex(&suffix);
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("path has no parent"))?;

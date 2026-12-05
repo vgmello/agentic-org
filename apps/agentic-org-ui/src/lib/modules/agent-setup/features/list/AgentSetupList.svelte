@@ -13,6 +13,9 @@
 	import { mobileButton } from '$lib/components/classes';
 	import { Resource } from '$lib/components/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { agentSetupApi } from '../../api';
 	import HealthBadge from '../../components/HealthBadge.svelte';
 	import { health, healthText, needsSetupCount } from '../../health';
@@ -38,6 +41,12 @@
 		 */
 		hireHref: string;
 	} = $props();
+
+	const shellData = maybeShellData();
+	/** Hire an agent shows only to those who may hire (the server's rule, not the role label). */
+	const mayHire = $derived(
+		viewerAccess(appSession.state, organizationId, shellData?.snapshot).canHire()
+	);
 
 	const resource = new Resource(() => agentSetupApi.list(organizationId));
 	const agents = $derived(resource.data ? sortAgents(resource.data.agents) : []);
@@ -83,7 +92,7 @@
 		count={resource.data ? agents.length : undefined}
 		countLabel={agentsText(agents.length)}
 		{description}
-		actions={hire}
+		actions={mayHire ? hire : undefined}
 	/>
 </div>
 
@@ -96,7 +105,7 @@
 	isEmpty={(data) => data.agents.length === 0}
 	emptyTitle="No agents yet"
 	emptyDescription="Agents come only from a hire. Once one is hired, how it runs shows here."
-	emptyAction={hire}
+	emptyAction={mayHire ? hire : undefined}
 	rows={6}
 >
 	<div
@@ -194,14 +203,14 @@
 							{#if agent.placement}
 								<!-- One line below 640 px, two from 640 px where it has its own column. -->
 								<p class="[overflow-wrap:anywhere]">
-									<span class="text-fg-secondary">{officeText(agent.placement)}</span><span
-										class="text-fg-muted min-[640px]:hidden"
-										aria-hidden="true">&nbsp;·&nbsp;</span
-									><span class="text-xs/5 text-fg-muted min-[640px]:block"
-										>{reported}{#if isStale(agent.placement.observedAt, now)}<span class="sr-only"
-												>, may be out of date</span
-											>{/if}</span
-									>
+									<span class="text-fg-secondary">{officeText(agent.placement)}</span
+									>{#if reported}<span class="text-fg-muted min-[640px]:hidden" aria-hidden="true"
+											>&nbsp;·&nbsp;</span
+										><span class="text-xs/5 text-fg-muted min-[640px]:block"
+											>{reported}{#if isStale(agent.placement.observedAt, now)}<span class="sr-only"
+													>, may be out of date</span
+												>{/if}</span
+										>{/if}
 								</p>
 							{:else}
 								<!-- Health carries the warning (amber, with the reason); the office cell says it in words only. -->

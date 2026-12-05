@@ -6,11 +6,7 @@ import {
 	assertMutableAgent,
 	attempt,
 	moveMemberToTeam,
-	offboardAgent,
-	setAgentStatus,
 	setRunMode,
-	updateAgent,
-	type AgentChange,
 	type NewAgentInput,
 	type NewAgentResult,
 	type StepResult
@@ -22,11 +18,7 @@ import type { OrgSession } from './session';
 export {
 	addAgent,
 	moveMemberToTeam,
-	offboardAgent,
-	setAgentStatus,
 	setRunMode,
-	updateAgent,
-	type AgentChange,
 	type NewAgentInput,
 	type NewAgentResult,
 	type StepResult

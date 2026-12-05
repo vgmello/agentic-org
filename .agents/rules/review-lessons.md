@@ -72,6 +72,21 @@ that slipped through.
    let it fall to `<body>` (complements the overlay focus rule in §6). *Source: TASK-340; the review caught focus lost when Discard removed
    itself, and the manual pass found the same loss on the Files pager and Save.*
 
+10. **Every UI review builds the merged tree and reports Shell first-paint JS against `v1`.** Stricter
+    than the §2 budget gate: growth of more than 0.5 kB from a change that adds no shell feature blocks.
+    In modules the shell can reach, avoid top-level `new RegExp(...)` and other calls the bundler cannot
+    prove pure; use a regex literal or build the value inside a function. Such calls keep the whole
+    module in first paint. *Source: in-product task T-A481 (TASK-411);
+    a 20-line refactor of the Chat task-key pattern used top-level `new RegExp`, added 3.8 kB to Shell
+    JS (251.7 → 255.5 of 256), and its review ran no build.*
+
+11. **A state switch must not remove the control that caused it.** Retry from an error state, Create
+    that triggers a reload, or Save that swaps a view: keep the triggering control mounted through
+    the transition (the house `Loaded.svelte` keeps `ErrorState` mounted with `retrying`; a page
+    header button outside the state branches survives a reload), or move focus to the page heading
+    (`tabindex="-1"`) before the switch. *Source: 2026-12-03 — the A3 panel, T-A647 (connections) and
+    T-A649 (runtimes) each lost focus to `<body>` this way and needed a fix round.*
+
 ## Rust and data
 
 1. **Before merging `v1` into a branch, list each contract either side changed and keep one test

@@ -1,21 +1,24 @@
-//! `agent inspect|update|move|pause|resume|offboard|execution-get|execution-set`: an agent's
-//! directory card, profile, placement, lifecycle and execution settings.
+//! `agent inspect|update|move|pause|resume|offboard|execution-get|execution-set|readiness|clear-stall`:
+//! an agent's directory card, profile, placement, lifecycle, execution settings, and recovery.
 
 use org_command::{Answer, Request};
-use org_proto::hiring::AgentExecutionRecord;
+use org_proto::hiring::{AgentExecutionRecord, ExecutionTool};
 use org_proto::providers::AgentReadinessResult;
+use org_proto::sessions::{MemberSessionClearStall, MemberSessionClearStallParams};
+use org_proto::{Call, ErrorCode};
 use serde_json::{json, Map};
 
-use crate::runtime::card::inspect_member;
+use crate::runtime::card::{inspect_member, resolve_agent_id};
 use crate::runtime::domain::CommandCue;
 use crate::runtime::input::{
-    copy_opt_bool, copy_opt_str, decode_err, encode, opt_bool, require_if_match, require_str,
-    send_entity_write,
+    call_rpc, command_id, committed_answer, copy_opt_bool, copy_opt_str, decode_err, encode,
+    opt_bool, require_if_match, require_str, send_entity_write,
 };
 use crate::runtime::transport::{OfficeTransport, Refusal};
 
 /// `Use when:` guidance of each `agent` command here.
 pub(super) const CUES: &[CommandCue] = &[
+    ("agent", "clear-stall", "clearing an agent's stall or manual recovery hold so queued work can resume (organization owner only)."),
     ("agent", "execution-get", "inspecting an agent's model profile, model ID, permission preset, reasoning effort, and standing system prompt."),
     ("agent", "execution-set", "configuring or updating an agent's model profile, model ID, permission preset, reasoning effort, and system prompt."),
     ("agent", "inspect", "looking up one agent's directory card, role, lifecycle status, and live presence."),
@@ -24,7 +27,7 @@ pub(super) const CUES: &[CommandCue] = &[
     ("agent", "pause", "temporarily suspending an active agent without offboarding it (requires `--if-match`)."),
     ("agent", "readiness", "diagnosing whether an agent is ready to take a turn and why candidate provider connections are eligible or skipped."),
     ("agent", "resume", "re-activating a paused agent so it can take turns again (requires `--if-match`)."),
-    ("agent", "update", "editing an agent's profile fields, role, reporting manager, or instructions body (requires `--if-match`)."),
+    ("agent", "update", "editing an agent's profile fields, role, reporting manager, or instructions body (requires `--if-match`; use `member rename` to change handles)."),
 ];
 
 /// Runs an `agent` directory or lifecycle command.
@@ -42,6 +45,7 @@ pub(super) fn dispatch<T: OfficeTransport + ?Sized>(
         "execution-get" => read_agent_execution_get(transport, request),
         "execution-set" => write_agent_execution_set(transport, request),
         "readiness" => read_agent_readiness(transport, request),
+        "clear-stall" => write_agent_clear_stall(transport, request),
         _ => return None,
     })
 }
@@ -158,6 +162,15 @@ fn write_agent_execution_set<T: OfficeTransport + ?Sized>(
         "permission_preset",
         "permission_preset",
     );
+    if let Some(tools) = request.input.get("tools_config") {
+        let tools: Vec<ExecutionTool> = serde_json::from_str(tools.as_str().unwrap_or_default())
+            .map_err(|_| Refusal::new(
+                ErrorCode::InvalidRequest,
+                "Invalid --tools-config JSON list.",
+                r#"Use a JSON array with {"kind":"stdio_mcp","name":"...","command":"/absolute/path","args":[]} entries."#,
+            ))?;
+        params.insert("tools_config".into(), json!(tools));
+    }
     copy_opt_str(request, &mut params, "effort", "effort");
     if let Some(enabled) = opt_bool(request, "enabled") {
         params.insert("enabled".into(), json!(enabled));
@@ -184,4 +197,22 @@ fn read_agent_readiness<T: OfficeTransport + ?Sized>(
         &record,
         "member.agent_readiness",
     )?))
+}
+
+fn write_agent_clear_stall<T: OfficeTransport + ?Sized>(
+    transport: &mut T,
+    request: &Request,
+) -> Result<Answer, Refusal> {
+    let command_id = command_id(request)?;
+    let member = require_str(request, "member")?;
+    let employee_id = resolve_agent_id(transport, member)?;
+    let params = MemberSessionClearStallParams {
+        command_id,
+        employee_id,
+    };
+    let view = call_rpc::<MemberSessionClearStall, _>(transport, &params)?;
+    Ok(committed_answer(
+        request,
+        encode(&view, MemberSessionClearStall::METHOD)?,
+    ))
 }

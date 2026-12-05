@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeAgentPresence, decodeSessionTurn } from './http-api-map';
+import { decodeSessionTurn } from './http-api-map';
 import { durationFact } from './present';
 
 // Shape of org_proto::sessions::SessionSummaryView (member.session_list); it carries no state.
@@ -13,9 +13,29 @@ const view = (over: Record<string, unknown>) => ({
 });
 
 describe('decodeSessionTurn', () => {
+	it('reports a kept transcript only when it has bytes', () => {
+		expect(decodeSessionTurn(view({ size_bytes: 10 }))?.hasLog).toBe(true);
+		expect(decodeSessionTurn(view({ size_bytes: 0 }))?.hasLog).toBe(false);
+	});
 	it.each([
 		['live session', { is_live: true }, 'running'],
 		['past session', { is_live: false }, 'ended'],
+		[
+			'live with an approval blocker',
+			{
+				is_live: true,
+				blocker: { kind: 'approval', approval_id: 'a1', tool: 'bash', inbox_ref: 'I-1' }
+			},
+			'blocked'
+		],
+		['live with a stall blocker', { is_live: true, blocker: { kind: 'stall' } }, 'blocked'],
+		[
+			'live with a recovery blocker',
+			{ is_live: true, blocker: { kind: 'recovery_required', reason: 'crashed' } },
+			'recovery_required'
+		],
+		['live with an unknown blocker', { is_live: true, blocker: { kind: 'zzz' } }, 'running'],
+		['past with a blocker', { is_live: false, blocker: { kind: 'stall' } }, 'ended'],
 		['is_live missing', {}, 'ended'],
 		['is_live not a boolean', { is_live: 'yes' }, 'ended']
 	])('%s', (_name, over, state) => {
@@ -32,20 +52,7 @@ describe('decodeSessionTurn', () => {
 
 // Wire shapes as org_proto::sessions serializes them (`Blocker` is `#[serde(tag = "kind")]`; presence is
 // `MemberPresence` in snake_case).
-describe('session presence and blocker', () => {
-	it.each([
-		['available', 'available'],
-		['busy', 'working'],
-		['needs_you', 'needs_you'],
-		['waiting_for_answer', 'waiting_answer'],
-		['unable_to_run', 'unable_to_run'],
-		['paused', 'paused'],
-		['dreaming', undefined],
-		[undefined, undefined]
-	])('presence %s', (wire, id) => {
-		expect(decodeAgentPresence(wire)?.id).toBe(id);
-	});
-
+describe('session blocker', () => {
 	it('only the live row carries a blocker', () => {
 		const blocker = { kind: 'stall' };
 		expect(decodeSessionTurn(view({ is_live: true, blocker }))?.blocker).toEqual(blocker);

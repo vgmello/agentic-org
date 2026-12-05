@@ -67,6 +67,7 @@ fn incomplete(unticked: &[&ChecklistStepRecord]) -> Refusal {
 
 /// Transitions a task's status (`todo`, `in_progress`, `blocked`, `cancelled`, `done`).
 pub struct TransitionTask {
+    pub owner: Id,
     pub actor_member_id: String,
     pub params: TasksTransitionParams,
     /// Single-office task write authority verified atomically inside the `UnitOfWork` (`TASK-218`).
@@ -82,12 +83,31 @@ impl TransitionTask {
         let _cmd_id = parse_uuid_v7(&self.params.command_id, "command_id")?;
         let mut task = require_task(uow.view(), &self.params.task)?;
         require_local_task_write_authority(uow.view(), &self.authority, &task)?;
-        if task.meta.revision != self.params.expected_revision {
-            return Err(stale_revision_refusal(
-                uow.view(),
-                &task,
-                self.params.expected_revision,
-            ));
+        match self.params.expected_revision {
+            Some(revision) if revision != task.meta.revision => {
+                return Err(stale_revision_refusal(uow.view(), &task, revision));
+            }
+            None if !(self.params.status.is_closed()
+                && !task.status.is_closed()
+                && (crate::organization::authority::is_owner(&self.owner, &actor)
+                    || task.assignee_id.as_ref() == Some(&actor.id)
+                    || crate::organization::authority::leads_chain(
+                        uow.view(),
+                        task.assigned_team_id.as_ref().unwrap_or(&task.team_id),
+                        &actor.id,
+                    )?)) =>
+            {
+                let revision = task.meta.revision;
+                let detail =
+                    org_proto::ConflictDetail::from_events(revision, revision, vec![], None);
+                let error =
+                    org_proto::ApiError::conflict("this transition requires --if-match", detail)
+                        .with_hint(format!("Retry with --if-match {revision}."));
+                return Err(Refusal::rejected(
+                    serde_json::to_vec(&error).expect("ApiError serializes"),
+                ));
+            }
+            _ => {}
         }
         let to = self.params.status;
         let (next_blocked_reason, transition_note) = self.resolve_reason_and_note(to)?;

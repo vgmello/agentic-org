@@ -128,6 +128,20 @@ pub(super) const TASK_FIELDS: &[Field] = &[
     Field::required("checklist_done", Type::Integer, "Completed checklist steps"),
     Field::required("comment_count", Type::Integer, "Public comment count"),
     Field::required("watcher_count", Type::Integer, "Watcher count"),
+    Field::optional(
+        "run",
+        Type::Object(LIST_RUN_FIELDS),
+        "task list only: the assignee agent's live turn on this task",
+    ),
+];
+
+const LIST_RUN_FIELDS: &[Field] = &[
+    Field::required("state", Type::Enum(&["running", "blocked"]), "Run state"),
+    Field::optional(
+        "blocker_kind",
+        Type::Enum(&["ask", "approval", "stall", "recovery_required"]),
+        "What blocks it; only for a caller allowed to read the agent's session",
+    ),
 ];
 
 pub(super) const TASK_REF_FIELDS: &[Field] = &[

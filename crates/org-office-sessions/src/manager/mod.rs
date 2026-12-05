@@ -23,7 +23,7 @@ use crate::credentials::{
     EnrollmentManager,
 };
 use crate::preset::PresetConfig;
-use crate::pump::{PumpCommand, SessionRuntimeState};
+use crate::pump::{PumpCommand, SessionRuntimeState, DEFAULT_APPROVAL_TIMEOUT};
 use crate::recovery::{
     NativeProcessExitOracle, ProcessExitOracle, RecoveryAction, RecoveryReport, SessionStore,
     DEFAULT_STALL_TIMEOUT,
@@ -47,20 +47,23 @@ mod agent_os_sandbox_tests;
 mod agy_socket_mount_tests;
 mod approvals;
 mod auth_guards;
+mod carryover;
 mod chief_of_staff;
 mod environment;
 mod failover;
 #[cfg(test)]
 mod helper_tests;
-mod hibernation;
+pub(crate) mod hibernation;
 mod install;
 mod launch;
 mod lifecycle_ops;
+mod mcp_tools;
 mod metrics;
 mod office_masks;
 mod operator_home;
 mod reap;
 mod registry_guards;
+mod repo_skills;
 mod rpc;
 mod runtime_version;
 mod rust_toolchain;
@@ -69,12 +72,16 @@ mod sandbox_rules;
 mod sandbox_runner;
 mod sessions_api;
 mod spec;
+mod task_runs;
 mod turn_controls;
 mod views;
 mod warm;
 mod worktree_refresh;
 
+#[cfg(test)]
+pub(crate) use affinity::{decide_transition_migration, TransitionStrategy};
 pub use approvals::{ApprovalChangeHook, PendingToolApproval};
+pub use carryover::{AirlockDeltaDeliveryMode, MergedAirlockDeltaDelivery};
 pub(crate) use environment::task_process_context;
 #[cfg(test)]
 pub(crate) use environment::SessionEnvInput;
@@ -124,13 +131,18 @@ pub struct SessionManagerConfig {
     pub office_socket: PathBuf,
     pub helper_dir: Option<PathBuf>,
     pub stall_timeout: Duration,
+    /// Optional override for the silent-turn stall warning threshold (`TASK-333.90`).
+    /// When `None`, defaults to `min(DEFAULT_STALL_WARNING_AFTER, stall_timeout / 2)`.
+    pub stall_warning_after: Option<Duration>,
+    /// Maximum time an unanswered tool approval waits before expiring (`doc-29` §7, `TASK-333.55`).
+    pub approval_timeout: Duration,
     pub enrollment_timeout: Duration,
     pub hourly_wake_limit: usize,
     pub wake_window: Duration,
     pub suspend_grace: Duration,
     pub mid_turn_limits: MidTurnLimits,
     pub runtimes: RuntimeRegistry,
-    pub enrollment_driver: Arc<dyn EnrollmentDriver>,
+    pub enrollment_driver: Option<Arc<dyn EnrollmentDriver>>,
     pub subscription_usage_collector: Arc<dyn SubscriptionUsageCollector>,
     pub hq_permits: Option<Arc<dyn crate::router::HqPermitCoordinator>>,
     /// The live `agent-os` command table builder for standing instructions; `with_runtimes` takes
@@ -157,13 +169,15 @@ impl SessionManagerConfig {
             office_socket,
             helper_dir: None,
             stall_timeout: DEFAULT_STALL_TIMEOUT,
+            stall_warning_after: None,
+            approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             enrollment_timeout: crate::credentials::DEFAULT_ENROLLMENT_TIMEOUT,
             hourly_wake_limit: DEFAULT_HOURLY_WAKE_LIMIT,
             wake_window: DEFAULT_WAKE_WINDOW,
             suspend_grace: DEFAULT_SUSPEND_GRACE,
             mid_turn_limits: MidTurnLimits::default(),
             runtimes,
-            enrollment_driver: Arc::new(CliEnrollmentDriver),
+            enrollment_driver: None,
             subscription_usage_collector: Arc::new(ProviderSubscriptionUsageCollector::production()),
             hq_permits: None,
             command_catalogue: crate::instructions::installed_command_catalogue(),
@@ -191,6 +205,7 @@ pub(crate) struct LiveSessionHandle {
     pub tx: Sender<PumpCommand>,
     pub thread: Option<JoinHandle<()>>,
     pub connection_id: Option<String>,
+    pub auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
     pub route_digest: String,
     pub oauth_expires_at_ms: Option<u64>,
     pub workspace: Option<String>,
@@ -219,12 +234,29 @@ pub(crate) struct SessionRegistry {
     /// a pool failover whose epoch is behind was explicitly stopped and is abandoned rather than
     /// relaunched or requeued. Bounded by the number of employees ever stopped.
     pub stop_epochs: HashMap<String, u64>,
+    /// Per `(employee, partition)` count of partition resets. A hibernation or shutdown reap
+    /// records it when it starts and drops its save if a reset landed since, so a reset cannot
+    /// be undone by a conversation saved afterwards.
+    pub partition_resets: HashMap<(String, String), u64>,
 }
 
 impl SessionRegistry {
     /// The current explicit-stop epoch of `employee_id` (`0` until its first explicit stop).
     pub(crate) fn stop_epoch(&self, employee_id: &str) -> u64 {
         self.stop_epochs.get(employee_id).copied().unwrap_or(0)
+    }
+
+    /// The reset epoch of `partition` for `employee_id` (`0` until its first reset).
+    pub(crate) fn partition_reset_epoch(&self, employee_id: &str, partition: &str) -> u64 {
+        let key = (employee_id.to_owned(), partition.to_owned());
+        self.partition_resets.get(&key).copied().unwrap_or(0)
+    }
+
+    /// Records a reset of `partition` for `employee_id`.
+    pub(crate) fn record_partition_reset(&mut self, employee_id: &str, partition: &str) {
+        let key = (employee_id.to_owned(), partition.to_owned());
+        let epoch = self.partition_resets.entry(key).or_insert(0);
+        *epoch = epoch.saturating_add(1);
     }
 
     /// Records an accepted explicit stop of `employee_id`, so any failover of a run installed
@@ -303,7 +335,9 @@ struct PlannedSessionLaunch {
     model_supports_vision: bool,
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
+    outer_sandbox: Option<org_platform::confinement::OuterSandboxConfig>,
     connection_id: Option<String>,
+    auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
     oauth_token_fp: Option<String>,
@@ -326,8 +360,12 @@ struct PlannedSessionLaunch {
     tmpdir: PathBuf,
     preset_cfg: PresetConfig,
     spec_hash: String,
+    effective_resume: Option<String>,
     fallback_notice: Option<String>,
+    auto_projection: Option<affinity::AutoProjectionRequest>,
     auth_env: Vec<(OsString, OsString)>,
+    materialized_credential: Option<crate::host_auth::MaterializedCredential>,
+    vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     ctx: LaunchContext,
     plan: org_agent_runtime::LaunchPlan,
     session: Box<dyn org_agent_runtime::Session>,
@@ -335,6 +373,8 @@ struct PlannedSessionLaunch {
 
 struct PreparedSessionLaunch {
     emp_id: String,
+    /// The opening turn carries the agent's imported carry-over (`TASK-391`).
+    carryover: Option<crate::pump::CarryoverDelivery>,
     run_id: String,
     session_id: String,
     runtime_id: String,
@@ -344,6 +384,8 @@ struct PreparedSessionLaunch {
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
     connection_id: Option<String>,
+    auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
+    requested_resume_session_id: Option<String>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
     oauth_token_fp: Option<String>,
@@ -365,6 +407,8 @@ struct PreparedSessionLaunch {
     attachments_root: PathBuf,
     tmpdir: PathBuf,
     binding_file: PathBuf,
+    materialized_credential_cleanup: Option<crate::host_auth::MaterializedCredentialCleanup>,
+    vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     preset_cfg: PresetConfig,
     spec_hash: String,
     objective: String,
@@ -456,6 +500,7 @@ pub struct SessionManager {
     pub(crate) approval_change_hook: Arc<Mutex<Option<ApprovalChangeHook>>>,
     startup_recovery: Mutex<RecoveryReport>,
     command_cache: Mutex<HashMap<(String, String, String), CachedRpcResponse>>,
+    export_snapshots: crate::transcript::ExportSnapshotCache,
     self_ref: Mutex<Option<std::sync::Weak<SessionManager>>>,
 }
 
@@ -484,12 +529,11 @@ impl SessionManager {
             .join("offices")
             .join(&info.office_id)
             .join("enroll-tmp");
-        let enrollment = EnrollmentManager::with_timeout(
-            vault,
-            enroll_tmp,
-            Arc::clone(&config.enrollment_driver),
-            config.enrollment_timeout,
-        );
+        let driver = config.enrollment_driver.clone().unwrap_or_else(|| {
+            Arc::new(CliEnrollmentDriver::with_runtimes(config.runtimes.clone()))
+        });
+        let enrollment =
+            EnrollmentManager::with_timeout(vault, enroll_tmp, driver, config.enrollment_timeout);
         let attachment_resolver = config.attachment_resolver.clone().unwrap_or_else(|| {
             Arc::new(
                 crate::turn_attachments_adapter::LocalOfficeAttachmentResolver::new(Arc::clone(
@@ -524,6 +568,7 @@ impl SessionManager {
             approval_change_hook: Arc::new(Mutex::new(None)),
             startup_recovery: Mutex::new(RecoveryReport::default()),
             command_cache: Mutex::new(HashMap::new()),
+            export_snapshots: crate::transcript::ExportSnapshotCache::default(),
             self_ref: Mutex::new(None),
         }
     }
@@ -716,35 +761,7 @@ impl SessionManager {
                 ..
             } = action
             {
-                let entry = match self.requeue_interrupted_wakes(employee_id) {
-                    Ok(requeued) => {
-                        lifecycle_ops::clear_persisted_recovery_state(
-                            self,
-                            employee_id,
-                            false,
-                            true,
-                        );
-                        serde_json::json!({
-                            "type": "restart_recovered",
-                            "attempt": attempt,
-                            "requeued_wakes": requeued,
-                            "at": rfc3339_now(),
-                        })
-                    }
-                    Err(reason) => {
-                        let _ = self.store.update_active_turn(employee_id, |rec| {
-                            rec.active = false;
-                            rec.recovery_required = true;
-                            rec.recovery_reason = Some(reason.clone());
-                        });
-                        serde_json::json!({
-                            "type": "restart_recovery_refused",
-                            "reason": reason,
-                            "at": rfc3339_now(),
-                        })
-                    }
-                };
-                let _ = self.store.append_history(employee_id, &entry, &[]);
+                self.requeue_after_recovery(employee_id, Some(*attempt), false);
             }
         }
         *self
@@ -754,10 +771,60 @@ impl SessionManager {
         Ok(report)
     }
 
+    /// Re-queues an interrupted turn's wakes, resuming its runtime session when the launch's
+    /// affinity rules allow (`TASK-333.35`), and records the outcome. `owner_cleared` (an
+    /// owner's clear-stall, `ADR-0030` d9) requeues even a wake interrupted twice and leaves the
+    /// recovery flags to the caller.
+    pub(super) fn requeue_after_recovery(
+        &self,
+        employee_id: &str,
+        attempt: Option<u32>,
+        owner_cleared: bool,
+    ) {
+        let _ = self.store.update_active_turn(employee_id, |rec| {
+            let Some(rsid) = rec.runtime_session_id.clone() else {
+                return;
+            };
+            for wake in &mut rec.wakes {
+                wake.session_affinity
+                    .get_or_insert_with(|| crate::wake::WakeSessionAffinity {
+                        resume_runtime_session_id: Some(rsid.clone()),
+                        fresh: false,
+                    });
+            }
+        });
+        let entry = match self.requeue_interrupted_wakes(employee_id, owner_cleared) {
+            Ok(requeued) => {
+                if !owner_cleared {
+                    lifecycle_ops::clear_persisted_recovery_state(self, employee_id, false, true);
+                }
+                serde_json::json!({
+                    "type": if owner_cleared { "recovery_cleared" } else { "restart_recovered" },
+                    "attempt": attempt,
+                    "requeued_wakes": requeued,
+                    "at": rfc3339_now(),
+                })
+            }
+            Err(reason) => {
+                let _ = self.store.update_active_turn(employee_id, |rec| {
+                    rec.active = false;
+                    rec.recovery_required = true;
+                    rec.recovery_reason = Some(reason.clone());
+                });
+                serde_json::json!({
+                    "type": "restart_recovery_refused",
+                    "reason": reason,
+                    "at": rfc3339_now(),
+                })
+            }
+        };
+        let _ = self.store.append_history(employee_id, &entry, &[]);
+    }
+
     /// Releases this office's turn permits from an earlier coordinator generation whose holder's
     /// processes startup recovery proved exited; any other one stays `release_pending` and keeps
     /// counting (`doc-88` §6, `TASK-333.21`).
-    fn release_dead_holders_permits(&self, exited: &[String]) {
+    pub(super) fn release_dead_holders_permits(&self, exited: &[String]) {
         let permits = match self.office.previous_incarnation_turn_permits() {
             Ok(permits) => permits,
             Err(error) => {

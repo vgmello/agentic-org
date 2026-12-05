@@ -8,14 +8,12 @@ use org_proto::sessions::{
     SessionGrantsResult, SessionInspectResult, SessionListResult, SessionState,
     SessionTranscriptResult, SessionView,
 };
-use org_proto::tasks::{TaskRunState, TaskRunView};
 use org_proto::{ApiError, ErrorCode};
 
 use crate::credentials::rfc3339_now;
 use crate::partition::PartitionKey;
 use crate::preset::build_grants_summary;
 use crate::pump::PumpCommand;
-use crate::wake::WakeKind;
 
 use super::affinity::{validate_start_affinity_params, WarmReuseControl};
 use super::lifecycle_ops::reap_replaced_handle;
@@ -310,7 +308,7 @@ impl SessionManager {
 
     /// Who may read an agent's session detail: the agent itself, or an owner or person who
     /// also passes the Chief of Staff partition guard (`TASK-80.1`).
-    fn authorize_session_read(
+    pub(super) fn authorize_session_read(
         &self,
         caller_id: &str,
         hq_attested_owner: bool,
@@ -338,7 +336,10 @@ impl SessionManager {
     }
 
     /// The live session's view and spec hash, or the idle view with an empty hash.
-    fn current_view(&self, employee_id: &str) -> Result<(SessionView, String), ApiError> {
+    pub(super) fn current_view(
+        &self,
+        employee_id: &str,
+    ) -> Result<(SessionView, String), ApiError> {
         if let Some(handle) = self
             .registry
             .lock()
@@ -354,37 +355,6 @@ impl SessionManager {
             return Ok((view, spec_hash));
         }
         Ok((self.idle_view_for(employee_id)?, String::new()))
-    }
-
-    /// The agent's run queued for `task_key`, if a task-assignment wake for it still waits:
-    /// `blocked` with the session's blocker, else `queued` (`TASK-333.44`). The blocker's IDs,
-    /// tool and reason ride along only for a caller allowed to read that session.
-    pub fn task_run(
-        &self,
-        caller_id: &str,
-        employee_id: &str,
-        task_key: &str,
-    ) -> Option<TaskRunView> {
-        let queue = self.store.read_pending_wakes(employee_id).ok().flatten()?;
-        queue
-            .items
-            .iter()
-            .any(|i| i.kind == WakeKind::TaskAssignment && i.source_id == task_key)
-            .then_some(())?;
-        let blocker = self.current_view(employee_id).ok()?.0.blocker();
-        let state = if blocker.is_some() {
-            TaskRunState::Blocked
-        } else {
-            TaskRunState::Queued
-        };
-        let may_read = self
-            .authorize_session_read(caller_id, false, employee_id)
-            .is_ok();
-        Some(TaskRunView {
-            member_id: employee_id.to_owned(),
-            state,
-            blocker: blocker.filter(|_| may_read),
-        })
     }
 
     /// Lists discovered live and historical conversation sessions in an agent's private home
@@ -422,7 +392,7 @@ impl SessionManager {
         let mut result = crate::transcript::list_agent_sessions(
             employee.id.as_str(),
             &home,
-            &self.config.runtimes,
+            &self.config.runtimes.transcript_parsers(),
             live_sid.as_deref(),
             params.limit,
             &refs,
@@ -453,8 +423,7 @@ impl SessionManager {
     ) -> Result<SessionTranscriptResult, ApiError> {
         let target = params.employee_id.as_deref().unwrap_or(caller_id);
         if target != caller_id {
-            self.authorize_owner_or_person_inner(caller_id, hq_attested_owner)?;
-            self.authorize_chief_of_staff_target_inner(caller_id, hq_attested_owner, target)?;
+            self.authorize_owner_only_inner(caller_id, hq_attested_owner)?;
         }
         if params.limit == Some(0) {
             return Err(ApiError::new(
@@ -488,7 +457,7 @@ impl SessionManager {
         crate::transcript::load_agent_transcript(
             employee.id.as_str(),
             &home,
-            &self.config.runtimes,
+            &self.config.runtimes.transcript_parsers(),
             params.session_id.as_deref(),
             live_sid.as_deref(),
             query,

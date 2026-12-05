@@ -36,12 +36,6 @@ export function followsWords(c: Conversation, snapshot: OrgSnapshot): string | u
 	return undefined;
 }
 
-export function conversationSubtitle(c: Conversation, snapshot: OrgSnapshot): string {
-	const count = `${c.members.length} ${c.members.length === 1 ? 'member' : 'members'}`;
-	if (!c.auto) return count;
-	return `${count} · follows ${followsWords(c, snapshot)}`;
-}
-
 export function copyFreshness(copyAt: string | undefined, now: string): string | undefined {
 	if (!copyAt) return undefined;
 	const diff = Date.parse(now) - Date.parse(copyAt);
@@ -59,16 +53,17 @@ export function isTextInputTarget(field: EventTarget | null): boolean {
 	return false;
 }
 
-export function pendingToMessage(p: PendingMessage, ownerId: string, now: string): ChatMessage {
+export function pendingToMessage(p: PendingMessage, authorId: string, now: string): ChatMessage {
 	return {
 		id: `pending-${p.key}`,
 		conversation_id: p.conversation_id,
 		thread_root_id: p.thread_root_id,
 		also_in_channel: p.also_in_channel,
-		from: ownerId,
-		kind: 'msg',
+		from: authorId,
+		kind: p.announcementReason ? 'announcement' : 'msg',
+		reason: p.announcementReason,
 		body: p.body,
-		created_at: now,
+		created_at: p.created_at ?? now,
 		attachments: p.attachments,
 		...(p.attachment_meta?.length ? { attachment_meta: p.attachment_meta } : {})
 	};

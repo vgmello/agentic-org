@@ -48,6 +48,7 @@ vi.mock('$lib/platform/auth/app-session.svelte', () => {
 	};
 });
 
+import { shownPosition } from '$lib/modules/organization/live';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { ShellData } from './shell-data.svelte';
 
@@ -545,14 +546,73 @@ describe('ShellData Inbox subscription', () => {
 		await shell.refresh();
 		expect(inboxSubscribe).toHaveBeenCalledOnce();
 		expect(inboxSubscribe.mock.calls[0].slice(0, 2)).toEqual(['org-1', { org: view, messaging }]);
+		expect(shownPosition('org-1')).toEqual(view);
 
 		const onChange = inboxSubscribe.mock.calls[0][2] as () => void;
+		orgView.mockClear();
+		workSnapshot.mockClear();
 		inboxList.mockClear();
 		onChange();
 		await flush();
 		expect(inboxList).toHaveBeenCalledOnce();
+		expect(orgView).not.toHaveBeenCalled();
+		expect(workSnapshot).not.toHaveBeenCalled();
 		shell.dispose();
 		expect(stop).toHaveBeenCalledOnce();
+	});
+
+	it('scopes live inbox.changed refreshes exclusively to inboxApi.list while preserving OpenInboxFence and AbortSignal', async () => {
+		const loadOffices = vi.fn(async (_id: string, offices: OfficeInfo[]) => offices);
+		orgView.mockResolvedValue({ snapshot: { members: [], teams: [], projects: [] } });
+		workSnapshot.mockResolvedValue({ items: [] });
+		const openItem = { id: 'hq:ask:1', state: 'open', fromOpenInbox: true } as unknown as InboxItem;
+		const keptItem = { id: 'ext:auth:1', state: 'open' } as InboxItem;
+		inboxList.mockResolvedValueOnce([openItem, keptItem]);
+		const stop = vi.fn();
+		inboxSubscribe.mockResolvedValueOnce(stop);
+
+		const shell = new ShellData({
+			getOrganizationId: () => 'org-1',
+			getBaseOffices: () => baseOffices,
+			loadOffices
+		});
+		await shell.load('org-1', true).promise;
+		expect(shell.inboxItems).toEqual([openItem, keptItem]);
+
+		const onChange = inboxSubscribe.mock.calls[0][2] as () => void;
+		orgView.mockClear();
+		workSnapshot.mockClear();
+		loadOffices.mockClear();
+		inboxList.mockClear();
+
+		const firstSignalRef: { signal?: AbortSignal } = {};
+		const firstPending = Promise.withResolvers<InboxItem[]>();
+		let triggerDenial: (() => void) | undefined;
+		inboxList.mockImplementationOnce((_id, signal, onOpenInbox) => {
+			firstSignalRef.signal = signal as AbortSignal;
+			triggerDenial = () => onOpenInbox?.({ references: [], denied: true });
+			return firstPending.promise;
+		});
+		const updated = { id: 'ext:auth:2', state: 'open' } as InboxItem;
+		inboxList.mockResolvedValueOnce([openItem, updated]);
+
+		onChange();
+		expect(firstSignalRef.signal?.aborted).toBe(false);
+		onChange();
+		expect(firstSignalRef.signal?.aborted).toBe(true);
+		triggerDenial?.();
+		expect(shell.inboxItems).toEqual([keptItem]);
+
+		await flush();
+		expect(shell.inboxItems).toEqual([updated]);
+		expect(orgView).not.toHaveBeenCalled();
+		expect(workSnapshot).not.toHaveBeenCalled();
+		expect(loadOffices).not.toHaveBeenCalled();
+
+		firstPending.resolve([openItem, keptItem]);
+		await flush();
+		expect(shell.inboxItems).toEqual([updated]);
+		shell.dispose();
 	});
 
 	it('opens cursorless when the Inbox read fails and reopens for another organization', async () => {

@@ -17,6 +17,36 @@ use org_sync_proto::{
 use crate::error::OfficeError;
 use crate::replication::{initial_checkpoint, StoredRelayItem, SyncStatusSnapshot};
 
+/// Maximum retained quarantined work entries so `state.v1.json` and the non-paginated
+/// `office.sync_status` JSON-RPC frame stay safely below `org_proto::MAX_FRAME_BYTES`.
+pub const MAX_QUARANTINED_WORK: usize = 256;
+const MAX_QUARANTINED_TASK_ID_BYTES: usize = 128;
+const MAX_QUARANTINED_REASON_BYTES: usize = 512;
+
+fn truncate_utf8_bytes(value: &mut String, max_bytes: usize) {
+    if value.len() <= max_bytes {
+        return;
+    }
+    let mut cut = max_bytes;
+    while cut > 0 && !value.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    value.truncate(cut);
+}
+
+pub(crate) fn trim_quarantined_work(
+    entries: &mut Vec<org_proto::federation::QuarantinedWorkEntry>,
+) {
+    if entries.len() > MAX_QUARANTINED_WORK {
+        let excess = entries.len() - MAX_QUARANTINED_WORK;
+        entries.drain(..excess);
+    }
+    for entry in entries {
+        truncate_utf8_bytes(&mut entry.task_id, MAX_QUARANTINED_TASK_ID_BYTES);
+        truncate_utf8_bytes(&mut entry.reason, MAX_QUARANTINED_REASON_BYTES);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ReplicationCoreData {
     pub checkpoint: OrgCheckpoint,
@@ -36,6 +66,7 @@ pub struct ReplicationCoreData {
     pub pending_relays: Vec<StoredRelayItem>,
     pub last_published_journal: Option<(String, u64)>,
     pub last_published_work_journal: Option<(String, u64)>,
+    pub quarantined_work: Vec<org_proto::federation::QuarantinedWorkEntry>,
     pub last_published_message_journal: Option<(String, u64)>,
     pub last_published_message_journal_by_dest: BTreeMap<String, (String, u64)>,
     pub replicated_op_ids: VecDeque<String>,
@@ -97,6 +128,7 @@ impl ReplicationCoreData {
             pending_relays: Vec::new(),
             last_published_journal: None,
             last_published_work_journal: None,
+            quarantined_work: Vec::new(),
             last_published_message_journal: None,
             last_published_message_journal_by_dest: BTreeMap::new(),
             replicated_op_ids: VecDeque::new(),
@@ -111,6 +143,31 @@ impl ReplicationCoreData {
             self.replicated_op_ids.pop_front();
         }
         self.replicated_op_ids.push_back(op_id.to_owned());
+    }
+
+    pub(crate) fn quarantine_work_entry(
+        &mut self,
+        incarnation: &str,
+        ordinal: u64,
+        task_id: &str,
+        reason: &str,
+    ) -> bool {
+        if self
+            .last_published_work_journal
+            .as_ref()
+            .is_some_and(|(inc, ord)| inc == incarnation && ordinal <= *ord)
+        {
+            return false;
+        }
+        self.quarantined_work
+            .push(org_proto::federation::QuarantinedWorkEntry {
+                ordinal,
+                task_id: task_id.to_owned(),
+                reason: reason.to_owned(),
+            });
+        trim_quarantined_work(&mut self.quarantined_work);
+        self.last_published_work_journal = Some((incarnation.to_owned(), ordinal));
+        true
     }
 
     /// Atomically publishes one or more satellite work outbox entries for `(incarnation, ordinal)`
@@ -323,6 +380,7 @@ impl ReplicationCoreData {
             restore_pending: self.checkpoint.restore_pending,
             initial_snapshot_required: self.initial_snapshot_required,
             pending_work_count: self.work_outbox.pending().len(),
+            quarantined_work: self.quarantined_work.clone(),
             pending_message_count: self.message_queue.pending.len(),
         }
     }

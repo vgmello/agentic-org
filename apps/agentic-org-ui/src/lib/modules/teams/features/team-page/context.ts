@@ -11,6 +11,8 @@ export interface TeamPageContext {
 	readonly teamId: string;
 	readonly teamName: string;
 	readonly detail: TeamDetail;
+	/** Whether the viewer may add a person (owner only): the empty-roster hint offers it only then. */
+	readonly canAddPerson: boolean;
 	/** The route's load count: a change means the organization changed, so the tabs re-read (`reloadOnChange`). */
 	readonly loads: number;
 	/** Shared team work resource owned by TeamPage so the Work badge and tabs stay synchronized. */

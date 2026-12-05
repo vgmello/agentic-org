@@ -386,10 +386,10 @@ impl SessionManager {
             if let Some(reason) = hold {
                 if susp.hold_reason != Some(reason) {
                     susp.held_since_ms = Some(ts);
+                    susp.hold_reason = Some(reason);
+                    susp.updated_at = rfc3339_now();
+                    self.write_suspended_redacted(&susp);
                 }
-                susp.hold_reason = Some(reason);
-                susp.updated_at = rfc3339_now();
-                self.write_suspended_redacted(&susp);
                 return WakeOutcome::Queued { reason };
             }
             for open in &susp.asks {
@@ -474,10 +474,14 @@ impl SessionManager {
             Err(_) => {
                 let _lock = self.employee_locks.lock(emp_id);
                 if let Ok(Some(mut latest)) = self.store.read_suspended_state(emp_id) {
-                    latest.hold_reason = Some(WakeHoldReason::AdmissionRefused);
-                    latest.held_since_ms.get_or_insert(ts);
-                    latest.updated_at = rfc3339_now();
-                    self.write_suspended_redacted(&latest);
+                    if latest.hold_reason != Some(WakeHoldReason::AdmissionRefused)
+                        || latest.held_since_ms.is_none()
+                    {
+                        latest.hold_reason = Some(WakeHoldReason::AdmissionRefused);
+                        latest.held_since_ms.get_or_insert(ts);
+                        latest.updated_at = rfc3339_now();
+                        self.write_suspended_redacted(&latest);
+                    }
                 }
                 WakeOutcome::Queued {
                     reason: WakeHoldReason::AdmissionRefused,
@@ -500,35 +504,53 @@ impl SessionManager {
         let tokens = self.bindings.active_tokens();
         let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
         for emp_id in ids {
-            let _lock = self.employee_locks.lock(&emp_id);
-            let Some(mut queue) = self
-                .store
-                .read_pending_wakes(&emp_id)
-                .map_err(|e| format!("failed reading pending wakes: {e}"))?
-            else {
-                continue;
-            };
-            let before = queue.items.len();
-            queue.items.retain(|i| i.source_id != source_id);
-            if queue.items.len() == before {
-                continue;
-            }
-            if queue.items.is_empty() && queue.seen_item_ids.is_empty() {
-                self.store
-                    .clear_pending_wakes(&emp_id)
-                    .map_err(|e| format!("failed clearing pending wakes: {e}"))?;
-                set_waiting_messages_count(&self.waiting_messages, &emp_id, 0);
-                continue;
-            }
-            if queue.items.is_empty() {
-                queue.clear_hold();
-            }
-            queue.updated_at = rfc3339_now();
-            self.store
-                .write_pending_wakes_redacted(&queue, &refs)
-                .map_err(|e| format!("failed writing pending wakes: {e}"))?;
-            set_waiting_messages_count(&self.waiting_messages, &emp_id, queue.items.len());
+            self.prune_wake_source_of(&emp_id, source_id, &refs)?;
         }
+        Ok(())
+    }
+
+    /// Drops the queued wakes `employee_id` holds for `source_id` (a message the member has read
+    /// or finished) so `meta.waiting_messages` stops counting it (`T-A289`).
+    pub fn on_message_seen(&self, employee_id: &str, source_id: &str) {
+        let tokens = self.bindings.active_tokens();
+        let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+        let _ = self.prune_wake_source_of(employee_id, source_id, &refs);
+    }
+
+    fn prune_wake_source_of(
+        &self,
+        emp_id: &str,
+        source_id: &str,
+        refs: &[&str],
+    ) -> Result<(), String> {
+        let _lock = self.employee_locks.lock(emp_id);
+        let Some(mut queue) = self
+            .store
+            .read_pending_wakes(emp_id)
+            .map_err(|e| format!("failed reading pending wakes: {e}"))?
+        else {
+            return Ok(());
+        };
+        let before = queue.items.len();
+        queue.items.retain(|i| i.source_id != source_id);
+        if queue.items.len() == before {
+            return Ok(());
+        }
+        if queue.items.is_empty() && queue.seen_item_ids.is_empty() {
+            self.store
+                .clear_pending_wakes(emp_id)
+                .map_err(|e| format!("failed clearing pending wakes: {e}"))?;
+            set_waiting_messages_count(&self.waiting_messages, emp_id, 0);
+            return Ok(());
+        }
+        if queue.items.is_empty() {
+            queue.clear_hold();
+        }
+        queue.updated_at = rfc3339_now();
+        self.store
+            .write_pending_wakes_redacted(&queue, refs)
+            .map_err(|e| format!("failed writing pending wakes: {e}"))?;
+        set_waiting_messages_count(&self.waiting_messages, emp_id, queue.items.len());
         Ok(())
     }
 }

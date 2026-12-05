@@ -11,7 +11,7 @@
 //!   [`MANDATORY_LIMIT`]. A binding that does not work fails the command: it never falls back to
 //!   offline.
 
-use org_command::{Answer, Refusal, Request};
+use org_command::{Answer, Command, CommandTable, Refusal, Request};
 use org_proto::directory::{DirectoryCard, WhoResult};
 use org_proto::external_auth::{AuthWhoami, AuthWhoamiResult, SessionMode};
 use org_proto::org::MemberKind;
@@ -24,6 +24,7 @@ use org_proto::{Call, ErrorCode};
 use serde_json::{json, Map, Value};
 
 use super::skills::SKILL_INDEX;
+use crate::runtime::help::EXTERNAL_WATCH_NEXT_ACTION;
 use crate::runtime::input::opt_str;
 use crate::runtime::transport::OfficeTransport;
 
@@ -47,11 +48,11 @@ fn unreadable(method: &str) -> Refusal {
     )
 }
 
-/// Answers `session context`; `catalogue` is the live table's launch catalogue.
+/// Answers `session context`; `table` is the live command table.
 pub(super) fn read_session_context<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
-    catalogue: &str,
+    table: &CommandTable,
 ) -> Result<Answer, Refusal> {
     let offline = request
         .input
@@ -61,7 +62,7 @@ pub(super) fn read_session_context<T: OfficeTransport + ?Sized>(
     let project = opt_str(request, "project");
     let bound = transport.is_bound();
     if bound && !offline {
-        return bound_context(transport, project, catalogue).map(Answer::completed);
+        return bound_context(transport, project, table).map(Answer::completed);
     }
     if project.is_some() {
         let why = if offline {
@@ -76,12 +77,14 @@ pub(super) fn read_session_context<T: OfficeTransport + ?Sized>(
         ));
     }
     let next_action = if bound {
-        "Run `agent-os context` without --offline for who you are and your organization's must-follow processes."
+        "Run `agent-os context` without --offline for your identity and must-follow processes."
     } else {
-        "Unbound shell (built-in rules only). Run `agent-os login --as @<handle>` (returns your context automatically) or use an office-started session."
+        "`agent-os login --as @<handle>` returns your context automatically."
     };
-    let rules = rules_for_mode(transport.session_mode());
-    let mut data = common("offline", rules, catalogue);
+    let mode = transport.session_mode();
+    let rules = rules_for_mode(mode);
+    let catalogue = catalogue_for_mode(table, mode);
+    let mut data = common("offline", rules, &catalogue);
     data.insert("next_action".into(), json!(next_action));
     Ok(Answer::completed(Value::Object(data)))
 }
@@ -90,6 +93,23 @@ fn rules_for_mode(mode: Option<SessionMode>) -> &'static str {
     match mode {
         Some(SessionMode::External) => EXTERNAL_RULES,
         _ => CORE_RULES,
+    }
+}
+
+/// Whether an externally bound agent session is authorized to execute `command` (`TASK-396`).
+/// Derived directly from the server's [`org_proto::external_auth::external_may_call`] allowlist,
+/// plus `auth.whoami` (answered before dispatch) and `session context` (composite over allowed
+/// calls).
+pub(crate) fn command_allowed_for_external(command: &Command) -> bool {
+    command.call == AuthWhoami::METHOD
+        || (command.resource == "session" && command.verb == "context")
+        || org_proto::external_auth::external_may_call(command.call)
+}
+
+fn catalogue_for_mode(table: &CommandTable, mode: Option<SessionMode>) -> String {
+    match mode {
+        Some(SessionMode::External) => table.catalogue_where(command_allowed_for_external),
+        _ => table.catalogue(),
     }
 }
 
@@ -114,19 +134,20 @@ fn common(mode: &str, rules: &str, catalogue: &str) -> Map<String, Value> {
     data
 }
 
-/// The bound context briefing (`data` of `agent-os context`, including `catalogue`) over
-/// `transport`: what `agent-os login` returns verbatim under `data.context` (`TASK-248`).
+/// The bound context briefing (`data` of `agent-os context`, including mode-filtered `catalogue`)
+/// over `transport`: what `agent-os login` returns verbatim under `data.context` (`TASK-248`,
+/// `TASK-396`).
 pub(crate) fn bound_briefing<T: OfficeTransport + ?Sized>(
     transport: &mut T,
-    catalogue: &str,
+    table: &CommandTable,
 ) -> Result<Value, Refusal> {
-    bound_context(transport, None, catalogue)
+    bound_context(transport, None, table)
 }
 
 fn bound_context<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     project: Option<&str>,
-    catalogue: &str,
+    table: &CommandTable,
 ) -> Result<Value, Refusal> {
     let (card, mode) = caller_card_and_mode(transport)?;
     let params = ProcessEffectiveParams {
@@ -145,15 +166,26 @@ fn bound_context<T: OfficeTransport + ?Sized>(
         .iter()
         .filter(|entry| entry.applies && entry.mandatory);
     let (mandatory, omitted) = pack_mandatory(must_follow);
-    let mut data = common(mode_name(mode), rules_for_mode(Some(mode)), catalogue);
+    let catalogue = catalogue_for_mode(table, Some(mode));
+    let mut data = common(mode_name(mode), rules_for_mode(Some(mode)), &catalogue);
     data.insert("identity".into(), identity(&card));
     data.insert("mandatory".into(), Value::Array(mandatory));
     data.insert("mandatory_truncated".into(), json!(!omitted.is_empty()));
     // The same scope `process inspect` resolves the left-out documents in.
     let scope = project.map_or_else(String::new, |project| format!(" --project {project}"));
     let next_action = match omitted.first() {
-        Some((flag, name)) => format!(
-            "Must-follow documents over the 8 KiB limit were left out whole, never cut: read each in mandatory_omitted before you act, starting with `agent-os process inspect {flag} {name}{scope}`."
+        Some((flag, name)) => {
+            let base = format!(
+                "Must-follow documents over the 8 KiB limit were left out whole, never cut: read each in mandatory_omitted before you act, starting with `agent-os process inspect {flag} {name}{scope}`."
+            );
+            if mode == SessionMode::External {
+                format!("{base} {EXTERNAL_WATCH_NEXT_ACTION}")
+            } else {
+                base
+            }
+        }
+        None if mode == SessionMode::External => format!(
+            "Follow the must-follow processes above. {EXTERNAL_WATCH_NEXT_ACTION} Before a kind of work you have not done here, read its guide with `agent-os skill read --name <key>`."
         ),
         None => "Follow the must-follow processes above. Before a kind of work you have not done here, read its guide with `agent-os skill read --name <key>`.".to_owned(),
     };
@@ -173,10 +205,15 @@ fn caller_card_and_mode<T: OfficeTransport + ?Sized>(
     let raw = transport.call_method("who", json!({ "member": member }))?;
     let who: WhoResult = serde_json::from_value(raw).map_err(|_| unreadable("who"))?;
     let card = who.members.into_iter().next().ok_or_else(|| {
+        let hint = if mode == SessionMode::External {
+            "Check that your external session is still active with `agent-os whoami`."
+        } else {
+            "Check that your session is still active with `agent-os session inspect`."
+        };
         Refusal::new(
             ErrorCode::NotFound,
             format!("The office has no directory card for `{member}`."),
-            "Check that your session is still active with `agent-os session inspect`.",
+            hint,
         )
     })?;
     Ok((card, mode))

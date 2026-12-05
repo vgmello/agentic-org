@@ -129,6 +129,11 @@ pub(super) const MSG_SEND_OUTPUT: &[Field] = &[
         Type::List(&MENTION_TYPE),
         "Resolved employee mentions recorded by the office",
     ),
+    Field::optional(
+        "mentions_outside_conversation",
+        Type::List(&STRING_TYPE),
+        "Active employee @handles mentioned who are not participants in this conversation (not notified)",
+    ),
     Field::required(
         "unmatched_mentions",
         Type::List(&STRING_TYPE),
@@ -146,6 +151,11 @@ pub(super) const MSG_REPLY_INPUT: &[Field] = &[
         "priority",
         Type::Enum(&["normal", "high", "urgent"]),
         "Reply priority (default: normal)",
+    ),
+    Field::optional(
+        "also_in_channel",
+        Type::Boolean,
+        "Mirror a thread reply into the main channel timeline (text replies only)",
     ),
     Field::optional(
         "answer",
@@ -200,7 +210,13 @@ pub(super) const MSG_INBOX_INPUT: &[Field] = &[
     Field::optional("thread", Type::String, "Filter by thread root message ID"),
     Field::optional(
         "because",
-        Type::Enum(&["addressed", "mention", "thread_reply", "answer_candidate"]),
+        Type::Enum(&[
+            "addressed",
+            "mention",
+            "thread_reply",
+            "announcement",
+            "answer_candidate",
+        ]),
         "Filter by inbox delivery reason",
     ),
 ];
@@ -220,10 +236,17 @@ pub(super) const MSG_INBOX_ITEM_FIELDS: &[Field] = &[
     Field::required("state", Type::String, "Recipient triage state"),
     Field::required(
         "delivered_because",
-        Type::Enum(&["addressed", "mention", "thread_reply", "answer_candidate"]),
+        Type::Enum(&[
+            "addressed",
+            "mention",
+            "thread_reply",
+            "announcement",
+            "answer_candidate",
+        ]),
         "Why this item is in the caller's inbox",
     ),
     Field::required("local_seq", Type::Integer, "Local office sequence"),
+    ATTACHMENTS_FIELD,
 ];
 
 pub(super) const MSG_READ_INPUT: &[Field] = &[Field::optional(
@@ -232,7 +255,103 @@ pub(super) const MSG_READ_INPUT: &[Field] = &[Field::optional(
     "Specific message ID to read (omit to claim the next unread message)",
 )];
 
+const ASK_OPTION_FIELDS: &[Field] = &[
+    Field::required("id", Type::String, "Unique option ID"),
+    Field::required("label", Type::String, "Short option label"),
+    Field::optional(
+        "description",
+        Type::String,
+        "Optional one-line option description",
+    ),
+];
+
+const ASK_OPTION_TYPE: Type = Type::Object(ASK_OPTION_FIELDS);
+
+const ASK_QUESTION_FIELDS: &[Field] = &[
+    Field::required("id", Type::String, "Unique question ID"),
+    Field::required(
+        "question_type",
+        Type::Enum(&["choice", "yes_no", "free_text"]),
+        "Question component type",
+    ),
+    Field::required("prompt", Type::String, "Question prompt text"),
+    Field::optional(
+        "options",
+        Type::List(&ASK_OPTION_TYPE),
+        "Choice options (1..=6)",
+    ),
+    Field::optional(
+        "allow_multiple",
+        Type::Boolean,
+        "Multi-select checkboxes for choice questions",
+    ),
+    Field::optional(
+        "default_value",
+        Type::String,
+        "Optional default option ID or yes/no",
+    ),
+    Field::optional(
+        "optional",
+        Type::Boolean,
+        "Whether the question may be skipped",
+    ),
+];
+
+pub(super) const ASK_QUESTION_TYPE: Type = Type::Object(ASK_QUESTION_FIELDS);
+
+pub(super) const ASK_FIELD: Field = Field::optional(
+    "ask",
+    Type::Object(&[
+        Field::required(
+            "questions",
+            Type::List(&ASK_QUESTION_TYPE),
+            "Structured ask questions",
+        ),
+        Field::optional(
+            "required",
+            Type::Boolean,
+            "Whether the ask requires a reply",
+        ),
+        Field::optional("wait_until", Type::String, "Wait deadline"),
+        Field::optional("default_at", Type::String, "Default answer deadline"),
+        Field::optional("status", Type::String, "Current ask status"),
+    ]),
+    "Structured request details",
+);
+
+const ATTACHMENT_META_FIELDS: &[Field] = &[
+    Field::required(
+        "id",
+        Type::String,
+        "Attachment UUIDv7 for `file fetch --id`",
+    ),
+    Field::required("title", Type::String, "Attachment display title"),
+    Field::required("filename", Type::String, "Original filename"),
+    Field::optional("description", Type::String, "Optional short description"),
+    Field::required("artifact_status", Type::String, "Review lifecycle status"),
+    Field::required("mime_type", Type::String, "Canonical MIME type"),
+    Field::required("byte_count", Type::Integer, "Stored size in bytes"),
+    Field::optional("width", Type::Integer, "Image width in pixels"),
+    Field::optional("height", Type::Integer, "Image height in pixels"),
+    Field::optional("page_count", Type::Integer, "PDF page count"),
+    Field::required(
+        "uploaded_by_employee_id",
+        Type::String,
+        "Uploader employee UUIDv7",
+    ),
+    Field::required("created_at", Type::String, "RFC 3339 creation time"),
+];
+
+const ATTACHMENT_META_TYPE: Type = Type::Object(ATTACHMENT_META_FIELDS);
+
+const ATTACHMENTS_FIELD: Field = Field::optional(
+    "attachments",
+    Type::List(&ATTACHMENT_META_TYPE),
+    "Attached files (use `file fetch --id <id> --output <path>` to download)",
+);
+
 pub(super) const MSG_READ_OUTPUT: &[Field] = &[
+    ASK_FIELD,
     Field::optional(
         "id",
         Type::String,
@@ -249,6 +368,7 @@ pub(super) const MSG_READ_OUTPUT: &[Field] = &[
     Field::optional("body", Type::String, "Full message body"),
     Field::optional("state", Type::String, "Updated recipient state"),
     Field::optional("created_at", Type::String, "RFC 3339 UTC timestamp"),
+    ATTACHMENTS_FIELD,
 ];
 
 pub(super) const MSG_LIST_INPUT: &[Field] = &[
@@ -292,6 +412,7 @@ pub(super) const MSG_LIST_INPUT: &[Field] = &[
 ];
 
 pub(super) const MSG_LIST_ITEM_FIELDS: &[Field] = &[
+    ASK_FIELD,
     Field::required("id", Type::String, "Message ID"),
     Field::required("thread_id", Type::String, "Thread root ID"),
     Field::optional("reply_to", Type::String, "Replied-to message ID"),
@@ -323,6 +444,7 @@ pub(super) const MSG_LIST_ITEM_FIELDS: &[Field] = &[
         "RFC 3339 UTC time of the thread's latest reply",
     ),
     Field::optional("attachment_count", Type::Integer, "Attached files"),
+    ATTACHMENTS_FIELD,
 ];
 
 pub(super) const MSG_DONE_INPUT: &[Field] = &[
@@ -447,4 +569,61 @@ pub(super) const MSG_WAIT_OUTPUT: &[Field] = &[
         Type::String,
         "Wind-down notice on required_pending",
     ),
+];
+
+pub(super) const MSG_WATCH_INPUT: &[Field] = &[
+    Field::optional(
+        "once",
+        Type::Boolean,
+        "Exit 0 after one coalesced burst of new messages (single JSON envelope)",
+    ),
+    Field::optional(
+        "coalesce_ms",
+        Type::Integer,
+        "Burst coalescing window in milliseconds (default 250, max 5000)",
+    ),
+    Field::optional(
+        "from",
+        Type::String,
+        "Only watch messages from this sender (@handle or employee UUIDv7)",
+    ),
+    Field::optional("urgent_only", Type::Boolean, "Only watch urgent messages"),
+    Field::optional(
+        "after_seq",
+        Type::Integer,
+        "Start watching strictly after this local_seq (skip older unread)",
+    ),
+];
+
+pub(super) const MSG_WATCH_ITEM_FIELDS: &[Field] = &[
+    Field::required("id", Type::String, "Message UUIDv7"),
+    Field::required("thread_id", Type::String, "Thread root ID"),
+    Field::optional("reply_to", Type::String, "Replied-to message ID"),
+    Field::required("from_member_id", Type::String, "Sender member ID"),
+    Field::required("from_display_name", Type::String, "Sender display name"),
+    Field::required("kind", Type::String, "Message kind"),
+    Field::required("priority", Type::String, "Message priority"),
+    Field::required("urgent", Type::Boolean, "Whether the message is urgent"),
+    Field::optional("subject", Type::String, "Optional subject"),
+    Field::required(
+        "body",
+        Type::String,
+        "Inline message body (truncated to at most 4096 UTF-8 bytes)",
+    ),
+    Field::required(
+        "body_bytes",
+        Type::Integer,
+        "Full message body size in UTF-8 bytes",
+    ),
+    Field::required(
+        "truncated",
+        Type::Boolean,
+        "True when body was truncated; read full text with `msg read --id <id>`",
+    ),
+    Field::required(
+        "local_seq",
+        Type::Integer,
+        "Local office sequence (pass to --after-seq to resume)",
+    ),
+    Field::required("created_at", Type::String, "RFC 3339 UTC timestamp"),
 ];

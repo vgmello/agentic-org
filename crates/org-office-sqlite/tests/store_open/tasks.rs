@@ -226,11 +226,12 @@ fn assert_auth_and_transitions(s: &Seed, t1: &org_proto::tasks::TaskView) {
     let denied = s
         .store
         .run(TaskTransitionOp {
+            owner: s.owner.clone(),
             actor: s.inactive_person.as_str().to_owned(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),
                 task: t1.key.clone(),
-                expected_revision: t1.revision,
+                expected_revision: Some(t1.revision),
                 status: TaskStatus::InProgress,
                 reason: None,
                 blocked_reason: None,
@@ -278,11 +279,12 @@ fn assert_auth_and_transitions(s: &Seed, t1: &org_proto::tasks::TaskView) {
     let conflict = s
         .store
         .run(TaskTransitionOp {
+            owner: s.owner.clone(),
             actor: s.owner.as_str().to_owned(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),
                 task: t1.key.clone(),
-                expected_revision: 1,
+                expected_revision: Some(1),
                 status: TaskStatus::InProgress,
                 reason: None,
                 blocked_reason: None,
@@ -302,11 +304,12 @@ fn assert_auth_and_transitions(s: &Seed, t1: &org_proto::tasks::TaskView) {
     let missing_reason = s
         .store
         .run(TaskTransitionOp {
+            owner: s.owner.clone(),
             actor: s.owner.as_str().to_owned(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),
                 task: t1.key.clone(),
-                expected_revision: assigned.revision,
+                expected_revision: Some(assigned.revision),
                 status: TaskStatus::Blocked,
                 reason: None,
                 blocked_reason: None,
@@ -325,11 +328,12 @@ fn assert_auth_and_transitions(s: &Seed, t1: &org_proto::tasks::TaskView) {
     let moved = s
         .store
         .run(TaskTransitionOp {
+            owner: s.owner.clone(),
             actor: s.owner.as_str().to_owned(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),
                 task: t1.key.clone(),
-                expected_revision: assigned.revision,
+                expected_revision: Some(assigned.revision),
                 status: TaskStatus::InProgress,
                 reason: None,
                 blocked_reason: None,
@@ -1425,11 +1429,12 @@ fn atomic_task_write_authority_enforced_inside_unit_of_work() {
         let sat_trans = s
             .store
             .run(TaskTransitionOp {
+                owner: s.owner.clone(),
                 actor: s.owner.as_str().to_owned(),
                 params: TasksTransitionParams {
                     command_id: next_uuid(),
                     task: hq_task.key.clone(),
-                    expected_revision: rev_after_attach,
+                    expected_revision: Some(rev_after_attach),
                     status: TaskStatus::InProgress,
                     reason: None,
                     blocked_reason: None,

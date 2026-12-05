@@ -1,4 +1,6 @@
 <script lang="ts">
+	import SafeMarkdown from '$lib/components/SafeMarkdown.svelte';
+	import type { Snippet } from 'svelte';
 	import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import Info from '@lucide/svelte/icons/info';
@@ -7,10 +9,12 @@
 
 	let {
 		text,
-		tone
+		tone,
+		highlighted
 	}: {
 		text: string;
 		tone: TriageItem['recommendationTone'];
+		highlighted?: Snippet<[string]>;
 	} = $props();
 
 	const LABELS: Record<TriageItem['recommendationTone'], string> = {
@@ -35,15 +39,15 @@
 	</span>
 	<div class="min-w-0">
 		<h3 class="recommendation-label">{LABELS[tone]}</h3>
-		<p>{text}</p>
+		<SafeMarkdown body={text} {highlighted} />
 	</div>
 </div>
 
 <style>
 	.recommendation {
 		--recommendation-ink: var(--exec-body);
-		--recommendation-ring: var(--exec-border-hi);
-		--recommendation-fill: var(--exec-well);
+		--recommendation-ring: var(--line2);
+		--recommendation-fill: var(--hover);
 		display: flex;
 		align-items: flex-start;
 		gap: 10px;
@@ -53,12 +57,9 @@
 		border-radius: var(--exec-inset-radius);
 		background: var(--recommendation-fill);
 		color: var(--exec-ink);
-		font-size: 0.875rem;
+		font-size: var(--item-title-size);
 		line-height: 1.5;
 		overflow-wrap: anywhere;
-	}
-	.recommendation p {
-		max-width: 64ch;
 	}
 	.recommendation[data-tone='ok'] {
 		--recommendation-ink: var(--tone-ok-ink);
@@ -85,11 +86,9 @@
 		margin-top: 1px;
 	}
 	.recommendation-label {
-		margin-bottom: 3px;
-		font-size: 0.75rem;
-		font-weight: 650;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
+		margin-bottom: 4px;
+		font-size: var(--fs-xs);
+		font-weight: 600;
 	}
 	@media (forced-colors: active) {
 		.recommendation {

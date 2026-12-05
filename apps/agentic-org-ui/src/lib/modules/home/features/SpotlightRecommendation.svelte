@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SafeMarkdown from '$lib/components/SafeMarkdown.svelte';
 	import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import Info from '@lucide/svelte/icons/info';
@@ -28,21 +29,19 @@
 		<Info class="rec-ico mt-0.5 size-4 shrink-0" aria-hidden="true" />
 	{/if}
 	<div class="min-w-0 flex-1">
-		{#if riskLabel}
-			<p class="rec-lbl mb-0.5 text-xs font-semibold tracking-wider uppercase">
-				Recommendation · {riskLabel}
-			</p>
-		{/if}
-		<p class="line-clamp-3 leading-relaxed">{recommendation}</p>
+		<p class="rec-lbl mb-1 text-xs font-semibold">
+			Recommendation{riskLabel ? ` · ${riskLabel}` : ''}
+		</p>
+		<SafeMarkdown body={recommendation} />
 	</div>
 </div>
 
 <style>
 	.rec-callout {
-		--rec-ink: var(--exec-accent-ink);
-		--rec-bar: var(--tone-accent);
-		--rec-bg: var(--exec-accent-soft);
-		--rec-ring: var(--exec-accent-ring);
+		--rec-ink: var(--exec-body);
+		--rec-bar: var(--line2);
+		--rec-bg: var(--hover);
+		--rec-ring: var(--line2);
 		border-radius: var(--exec-inset-radius);
 		background: var(--rec-bg);
 		box-shadow:

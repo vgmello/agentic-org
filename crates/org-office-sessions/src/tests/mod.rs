@@ -56,8 +56,11 @@ mod acp_isolation;
 mod approval;
 mod approval_bridge;
 mod bwrap;
+mod carryover;
 mod chief_of_staff;
 mod chief_of_staff_partitions;
+mod codex_bwrap;
+mod context_projection;
 mod effort;
 mod enrollment;
 mod hibernation;
@@ -287,6 +290,7 @@ impl AgentRuntime for ScriptedRuntime {
             session_id_known_up_front: false,
             resume_ignores_cwd: false,
             resume_applies_instructions: false,
+            native_resume_scope: org_agent_runtime::NativeResumeScope::SameHarnessApiKey,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: false,
             take_over: false,
@@ -389,14 +393,10 @@ fn hire_agent_with_runtime(
     handle: &str,
     model_id: &str,
 ) -> (String, String) {
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: format!("{handle}-conn"),
             name: format!("{handle} conn"),
             provider_type: provider_type.into(),
@@ -408,10 +408,13 @@ fn hire_agent_with_runtime(
         },
     )
     .unwrap();
-    let resp = office
+    let created = office
         .dispatch_hiring_rpc(Some(owner_id), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
         .unwrap();
-    assert!(matches!(resp.outcome, org_proto::Outcome::Result(_)));
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     bind_and_refresh_test_connection(office, owner_id, &conn_id, model_id);
 
     let hire_req = Request::new::<HrHire>(
@@ -736,6 +739,7 @@ fn spawn_stub_bwrap_handle(
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     (
@@ -744,6 +748,7 @@ fn spawn_stub_bwrap_handle(
             tx,
             thread: Some(worker),
             connection_id: None,
+            auth_mode: None,
             route_digest: String::new(),
             oauth_expires_at_ms: None,
             workspace: None,
@@ -779,4 +784,64 @@ fn spawn_panicking_bwrap_handle(
     handle.tx = ptx;
     handle.thread = Some(panicking);
     handle
+}
+
+#[test]
+fn task333_86_try_with_build_cache_idle_blocks_active_backgrounds_queued_turns_stopping_and_recovery(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let office = Arc::new(Office::for_test(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
+    let cfg = SessionManagerConfig::with_runtimes(
+        dir.path().join("office.sock"),
+        RuntimeRegistry::empty(),
+    );
+    let mgr = SessionManager::new(Arc::clone(&office), cfg);
+    let emp = "emp-bg";
+
+    // No live handle and no binding/lease -> strictly idle.
+    assert_eq!(mgr.try_with_build_cache_idle(emp, || 1), Some(1));
+
+    // Install a warm `Idle` handle and verify every non-idle substate blocks cache eviction.
+    let (handle, _stopped) = spawn_stub_bwrap_handle(
+        &office.info().office_id,
+        emp,
+        SessionState::Idle,
+        Default::default(),
+    );
+    let state_arc = Arc::clone(&handle.state);
+    mgr.registry
+        .lock()
+        .unwrap()
+        .live
+        .insert(emp.to_owned(), handle);
+    assert_eq!(mgr.try_with_build_cache_idle(emp, || 2), Some(2));
+
+    // Active background task (e.g. background `cargo test`) on a warm `Idle` session -> blocked.
+    state_arc.lock().unwrap().backgrounds.register(
+        "bg-cargo-test",
+        crate::subagents::BackgroundKind::BackgroundTask,
+        "cargo test",
+        Some(42),
+        "2026-12-05T00:00:00Z",
+    );
+    assert_eq!(mgr.try_with_build_cache_idle(emp, || 3), None);
+    state_arc.lock().unwrap().backgrounds = Default::default();
+    assert_eq!(mgr.try_with_build_cache_idle(emp, || 4), Some(4));
+
+    // Queued turn -> blocked.
+    state_arc.lock().unwrap().queued_turns = 1;
+    assert_eq!(mgr.try_with_build_cache_idle(emp, || 5), None);
+    state_arc.lock().unwrap().queued_turns = 0;
+
+    // Stopping / recovery_required -> blocked.
+    state_arc.lock().unwrap().state = SessionState::Stopping;
+    assert_eq!(mgr.try_with_build_cache_idle(emp, || 6), None);
+    state_arc.lock().unwrap().state = SessionState::Idle;
+    state_arc.lock().unwrap().recovery_required = true;
+    assert_eq!(mgr.try_with_build_cache_idle(emp, || 7), None);
+    state_arc.lock().unwrap().recovery_required = false;
+
+    mgr.shutdown("test_done");
 }

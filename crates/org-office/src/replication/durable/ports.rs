@@ -382,6 +382,21 @@ impl ReplicationStore for DurableReplicationStore {
         Ok(count)
     }
 
+    fn quarantine_work_entry(
+        &self,
+        incarnation: &str,
+        ordinal: u64,
+        task_id: &str,
+        reason: &str,
+    ) -> Result<(), OfficeError> {
+        let mut guard = self.lock();
+        let mut candidate = guard.data.clone();
+        if candidate.quarantine_work_entry(incarnation, ordinal, task_id, reason) {
+            self.persist_and_project(&mut guard, candidate)?;
+        }
+        Ok(())
+    }
+
     fn publish_satellite_work_entries(
         &self,
         codec: Codec,

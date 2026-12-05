@@ -95,6 +95,36 @@ pub enum SessionMode {
     Unknown,
 }
 
+/// How the office knows a member is driven, independent of connection authentication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberSessionMode {
+    External,
+    OfficeManaged,
+    LocalHuman,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeaseState {
+    Active,
+    /// An unrevoked lease within five minutes of expiry.
+    Expiring,
+    Expired,
+}
+
+/// Public lease summary. Workspace and host identities are deliberately excluded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalSessionSummary {
+    /// Omitted when the office has no authoritative harness identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    pub connected_office_id: String,
+    pub connected_office_name: String,
+    pub lease_state: LeaseState,
+    pub lease_expires_at: String,
+}
+
 /// Where a pending external login stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -578,6 +608,41 @@ impl Call for MemberExternalPending {
     const METHOD: &'static str = "member.external_pending";
     type Params = MemberExternalPendingParams;
     type Result = MemberExternalPendingResult;
+}
+
+/// Calls an externally bound connection may make by exact name.
+pub const EXTERNAL_ALLOWED_CALLS: &[&str] = &[
+    "agent.resume",
+    "who",
+    "status.set",
+    "org.snapshot",
+    "project.list",
+    "project.inspect",
+    "search.query",
+    "skill.list",
+    "skill.read",
+    "process.show",
+    "process.effective",
+    "budget.agent_own",
+    "subscribe",
+];
+
+/// Call families an externally bound connection may make: messages, chat, tasks, reviews (each
+/// call is still bounded by the reviewer authorization of its handler) and their files
+/// (`attachment.*`, each file decided by the office's policy; never a private one).
+/// External connections are never grant-backed (`via_grant == false`), so task routing label
+/// mutations (`model:*` / `effort:*`) remain refused inside `task_calls` (`TASK-136`).
+pub const EXTERNAL_ALLOWED_FAMILIES: &[&str] =
+    &["msg.", "chat.", "dm.", "tasks.", "attachment.", "review."];
+
+/// Whether an externally bound connection may call `method`: the organization's collaboration
+/// primitives only. Shared between `org-office-server` enforcement and `agent-os context`
+/// catalogue filtering so advertised commands cannot drift from the server gate (`TASK-396`).
+pub fn external_may_call(method: &str) -> bool {
+    EXTERNAL_ALLOWED_CALLS.contains(&method)
+        || EXTERNAL_ALLOWED_FAMILIES
+            .iter()
+            .any(|family| method.starts_with(family))
 }
 
 #[cfg(test)]

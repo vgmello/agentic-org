@@ -9,13 +9,14 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { agentSetupHref } from '$lib/modules/agent-setup';
+	import { taskHref } from '$lib/modules/workitems/present';
 	import DescriptionList, { type DescriptionItem } from '$lib/components/DescriptionList.svelte';
 	import Section from '$lib/components/Section.svelte';
 	import StatusPill from '$lib/components/StatusPill.svelte';
 	import { mobileButton } from '$lib/components/classes';
 	import { tone } from '$lib/components/pills';
 	import { Button } from '$lib/components/ui/button';
-	import { reportedText, turnLine, whenText } from '../../present';
+	import { officePlace, turnLine, whenText } from '../../present';
 	import type { Supervision } from '../../types';
 	import AllowHiring from '../allow-hiring/AllowHiring.svelte';
 	import ExternalAuthSection from '../external-auth/ExternalAuthSection.svelte';
@@ -35,7 +36,7 @@
 	const linkClass =
 		'rounded-sm font-semibold text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 	const STALE_MS = 5 * 60_000;
-	const stale = (iso: string | undefined) => !iso || Date.now() - Date.parse(iso) > STALE_MS;
+	const stale = (iso: string | undefined) => !!iso && Date.now() - Date.parse(iso) > STALE_MS;
 
 	// What the header doesn't already say (handle, kind, home team and reports to are there): no fact twice.
 	const details = $derived.by(() => {
@@ -95,7 +96,7 @@
 {#snippet office()}
 	{@const o = p.execution?.office}
 	{#if o}
-		{o.name} · placement generation {o.generation} · {reportedText(o.observedAt)}
+		{officePlace(`${o.name} · placement generation ${o.generation}`, o.observedAt)}
 		{#if stale(o.observedAt)}<span class="block text-xs/5 text-fg-muted"
 				>Last observed state: the office hasn't reported recently, so this may be out of date.</span
 			>{/if}
@@ -130,12 +131,12 @@
 
 <Section level={3} title="Current work">
 	<div class="px-4 text-sm/6 min-[640px]:px-6 min-[1024px]:px-8">
-		{#if p.currentTask}
+		{#if p.currentTaskKey}
 			<p class="text-fg-secondary [overflow-wrap:anywhere]">
 				Working on
-				<a href={resolve(`/work/${encodeURIComponent(p.currentTask.ref)}` as '/')} class={linkClass}
-					><span class="font-mono font-normal">{p.currentTask.ref}</span> {p.currentTask.title}</a
-				>{p.currentTask.project ? ` · ${p.currentTask.project}` : ''}
+				<a href={resolve(taskHref(p.currentTaskKey) as '/')} class="font-mono {linkClass}"
+					>{p.currentTaskKey}</a
+				>
 			</p>
 		{:else}
 			<p class="text-fg-muted">Not working on anything right now.</p>
@@ -152,7 +153,7 @@
 		class="border-t border-line-subtle"
 	>
 		{#snippet actions()}
-			{#if p.viewer.isOwnerOrAdmin && ctx.snapshot.members.some((m) => m.id === p.id)}
+			{#if p.viewer.isOwner && ctx.snapshot.members.some((m) => m.id === p.id)}
 				{#if p.status === 'paused'}
 					<Button
 						variant="outline"

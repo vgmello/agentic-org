@@ -12,7 +12,7 @@
 	import Loaded from '$lib/components/Loaded.svelte';
 	import { Resource } from '$lib/components/resource.svelte';
 	import { pageTitle } from '$lib/nav';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { toAppError } from '$lib/proto';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -41,6 +41,7 @@
 		titleError
 	} from '../../present';
 	import type { CloseAs, TaskDetail, TaskStatus } from '../../types';
+	import { runCarriesNeedsMe } from '../../task-run';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import StatusBadge from '../../components/StatusBadge.svelte';
 	import BudgetChip from '../../components/BudgetChip.svelte';
@@ -68,23 +69,14 @@
 		onchanged?: () => void;
 	} = $props();
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
-
+	const shellData = maybeShellData();
 	async function reloadDetail() {
 		await taskRead.reload();
 		void shellData?.refresh();
 		onchanged?.();
 	}
-
 	const uid = $props.id();
-
 	type LookupResult = { found: true; task: TaskDetail } | { found: false; message: string };
-
 	async function fetchTask(): Promise<LookupResult> {
 		try {
 			const task = await workItemsApi.task(organizationId, normalizeRef(refParam));
@@ -101,7 +93,6 @@
 	const taskRead = new Resource<LookupResult>(() => fetchTask());
 	const choicesRead = new Resource((signal) => workItemsApi.choices(organizationId, signal));
 	const choices = $derived(choicesRead.data ?? null);
-
 	// Edit title/description state
 	let editing = $state(false);
 	let editTitle = $state('');
@@ -252,7 +243,8 @@
 			<header class="border-b border-line-subtle {gutters} pt-2 pb-6">
 				<h2
 					id="work-detail-heading"
-					class="text-base/7 font-semibold text-fg [overflow-wrap:anywhere]"
+					tabindex="-1"
+					class="text-base/7 focus:outline-none font-semibold text-fg [overflow-wrap:anywhere]"
 				>
 					Task not found
 				</h2>
@@ -301,12 +293,12 @@
 						<h2
 							id={embedded ? 'work-detail-title' : 'work-detail-heading'}
 							tabindex="-1"
-							class="text-lg/7 font-semibold text-fg [overflow-wrap:anywhere] focus:outline-none"
+							class="font-[family-name:var(--font-display)] text-[length:var(--fs-xl)] leading-[1.2] font-[var(--fw-display)] tracking-[var(--ls-display)] text-fg [font-optical-sizing:auto] [overflow-wrap:anywhere] focus:outline-none"
 						>
 							{t.title}
 						</h2>
 
-						{#if t.needsMe}
+						{#if t.needsMe && !runCarriesNeedsMe(t.run, t.needsMe)}
 							<p class="text-sm/6 text-warning-text-strong" data-testid="detail-needs-me">
 								{t.needsMe.text}
 								{#if t.needsMe.inboxItemId}
@@ -319,7 +311,6 @@
 								{/if}
 							</p>
 						{/if}
-
 						{#if t.status === 'blocked' && t.blockedReason}
 							<p class="text-sm/6 text-danger-text" data-testid="detail-blocked-reason">
 								Blocked: {t.blockedReason}
@@ -466,13 +457,17 @@
 							aria-labelledby="{uid}-desc-heading"
 							class="flex flex-col gap-2 rounded-xl bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line"
 						>
-							<h3 id="{uid}-desc-heading" class="text-sm/6 font-semibold text-fg">Description</h3>
+							<h3 id="{uid}-desc-heading" class="text-[0.9375rem]/6 font-semibold text-fg">
+								Description
+							</h3>
 							{#if displayDescription}
-								<p class="whitespace-pre-wrap text-sm/6 text-fg-body [overflow-wrap:anywhere]">
+								<p
+									class="whitespace-pre-wrap text-[0.9375rem]/6 text-fg-body [overflow-wrap:anywhere]"
+								>
 									{displayDescription}
 								</p>
 							{:else}
-								<p class="text-sm/6 text-fg-muted">No description yet.</p>
+								<p class="text-[0.9375rem]/6 text-fg-muted">No description yet.</p>
 							{/if}
 						</section>
 					{/if}

@@ -39,6 +39,7 @@ describe('main navigation', () => {
 		expect(navFor('/homework')).toBeUndefined();
 		expect(areaFor('/search')).toBe('Search');
 		expect(areaFor('/insights')).toBe('Insights');
+		expect(areaFor('/organization')).toBe('Organization');
 	});
 
 	it('lists the first five places A–Z', () => {

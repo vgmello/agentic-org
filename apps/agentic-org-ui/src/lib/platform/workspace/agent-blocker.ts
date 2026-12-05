@@ -4,7 +4,7 @@ import { asNonEmptyStr, asRec, asStr } from '$lib/platform/http/decode';
 
 export type AgentBlocker =
 	| { kind: 'ask'; askId: string; targetMemberId?: string }
-	| { kind: 'approval'; approvalId: string; tool: string }
+	| { kind: 'approval'; approvalId: string; tool: string; inboxRef: string }
 	| { kind: 'stall' }
 	| { kind: 'recovery_required'; reason: string };
 
@@ -23,7 +23,9 @@ export function decodeAgentBlocker(value: unknown): AgentBlocker | undefined {
 		case 'approval': {
 			const approvalId = asNonEmptyStr(r.approval_id);
 			const tool = asNonEmptyStr(r.tool);
-			return approvalId && tool ? { kind: 'approval', approvalId, tool } : undefined;
+			const inboxRef = asNonEmptyStr(r.inbox_ref);
+			if (!approvalId || !tool || !inboxRef) return undefined;
+			return { kind: 'approval', approvalId, tool, inboxRef };
 		}
 		case 'stall':
 			return { kind: 'stall' };
@@ -41,21 +43,14 @@ const nameOrSomeone = (id: string | undefined, nameOf: NameOf) => (id && nameOf(
 export const queuedText = (agentId: string, nameOf: NameOf) =>
 	`Queued for ${nameOrSomeone(agentId, nameOf)}`;
 
-/** The blocker in words, and for an approval the Inbox item that clears it when the office is known. */
+/** The blocker in words, and for an approval the Inbox item that clears it. */
 export function agentBlockerCopy(
 	b: AgentBlocker,
-	agent: { id: string; officeId?: string },
 	nameOf: NameOf
 ): { text: string; inboxRef?: string } {
 	switch (b.kind) {
 		case 'approval':
-			return {
-				text: `Waiting on approval for ${b.tool}`,
-				// shortcut: rebuilds approvals_source.rs's Inbox reference; use blocker.inbox_ref once the backend sends it (TASK-376).
-				...(agent.officeId
-					? { inboxRef: `${agent.officeId}:tool_approval:${agent.id}:${b.approvalId}` }
-					: {})
-			};
+			return { text: `Waiting on approval for ${b.tool}`, inboxRef: b.inboxRef };
 		case 'ask':
 			return { text: `Waiting for an answer from ${nameOrSomeone(b.targetMemberId, nameOf)}` };
 		case 'stall':

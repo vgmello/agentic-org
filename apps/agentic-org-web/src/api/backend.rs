@@ -2,13 +2,13 @@
 //! call, and the live-event stream.
 
 use super::{
-    account_routes, attachment_routes, bad_input, chat_routes, copilot_routes, cost_routes,
-    create_outcome, delivery_routes, doc_routes, external_auth_routes, failure, git_routes,
-    github_routes, hiring_routes, instance_routes, instance_routes::CallerAuth, instance_view,
-    invalid, mutation, not_found, note_routes, office_routes, open_routes, org_routes,
-    organization_view, process_routes, provider_routes, result, review_routes, search_routes,
-    session_routes, task_routes, tess_routes, unavailable, view, Call, CliApprovalDecideBody,
-    Credentials, EmptyBody, RegisterBody, Route, SessionApi, SignInBody,
+    account_routes, attachment_routes, bad_input, chat_routes, cli_routes, copilot_routes,
+    cost_routes, create_outcome, delivery_routes, doc_routes, external_auth_routes, failure,
+    git_routes, github_routes, hiring_routes, instance_routes, instance_routes::CallerAuth,
+    instance_view, invalid, mutation, not_found, note_routes, office_routes, open_routes,
+    org_routes, organization_view, process_routes, provider_routes, result, review_routes,
+    search_routes, session_routes, task_routes, tess_routes, unavailable, view, Call,
+    CliApprovalDecideBody, Credentials, EmptyBody, RegisterBody, Route, SessionApi, SignInBody,
 };
 use crate::body::{stream::StreamedBody, BusinessBody};
 use crate::host::Failure;
@@ -65,7 +65,17 @@ impl SessionApi {
             })
             .collect();
         let linked: BTreeSet<String> = list.organizations.into_iter().map(|o| o.id).collect();
-        if !sse::authorize_subscriptions(&request, self.host.instance(), &linked) {
+        let valid_offices = request.subscriptions.iter().all(|sub| match &sub.scope {
+            Scope::Office {
+                org_id, office_id, ..
+            } => session
+                .orgs
+                .iter()
+                .any(|org| &org.org_id == org_id && org.office_ids.contains(office_id)),
+            _ => true,
+        });
+        if !valid_offices || !sse::authorize_subscriptions(&request, self.host.instance(), &linked)
+        {
             return WebReply::Json(ApiReply::error(
                 StatusCode::FORBIDDEN,
                 WebErrorCode::NotAuthorized,
@@ -89,6 +99,27 @@ pub(super) fn collect_poll_targets(
     hq_by_org: &std::collections::BTreeMap<String, String>,
     auth: BrowserAuth,
 ) -> Vec<sse::OfficePollTarget> {
+    // A native CLI subscribes to one exact, session-authorized office. Its message sequence
+    // belongs to that office, not to the organization's HQ.
+    if let [sub] = request.subscriptions.as_slice() {
+        if let Scope::Office {
+            org_id, office_id, ..
+        } = &sub.scope
+        {
+            if sub.feed == gateway::Feed::Messaging {
+                return vec![sse::OfficePollTarget {
+                    org_id: org_id.clone(),
+                    office_id: office_id.clone(),
+                    auth,
+                    initial_org: None,
+                    initial_live: sub
+                        .cursor
+                        .as_ref()
+                        .and_then(|c| sse::parse_msg_cursor(c, org_id)),
+                }];
+            }
+        }
+    }
     // Per organization: the first organization and messaging cursors that parse.
     let mut by_org: std::collections::BTreeMap<
         String,
@@ -193,6 +224,9 @@ impl ApiBackend for SessionApi {
             ["api", "v1", "organizations", org, tail @ ..] => {
                 return org_routes::route_organization(self, request, org, tail, get, post, query);
             }
+            ["api", "v1", "cli", "command"] if post => {
+                Route::CliCommand(CallerAuth::Pair(self.pair(request)?))
+            }
             ["api", "v1", "events", "stream"] if post => {
                 Route::EventsStream(self.caller_auth(request)?)
             }
@@ -288,6 +322,9 @@ impl ApiBackend for SessionApi {
             }
             Route::OrgOperation(pair, org, id) => {
                 empty().map(|()| Call::OrgOperation(pair, org, id))?
+            }
+            Route::CliCommand(pair) => {
+                Call::CliCommand(pair, gateway::decode_request(bytes).map_err(|_| invalid())?)
             }
             Route::EventsStream(pair) => {
                 let request: StreamRequest =
@@ -411,6 +448,12 @@ impl ApiBackend for SessionApi {
                     WebReply::Json(
                         org_routes::execute_org_operation(&self, pair, &org_id, op_id).await,
                     )
+                }),
+                streaming: false,
+            },
+            Call::CliCommand(pair, command) => AsyncDispatch::Async {
+                future: Box::pin(async move {
+                    WebReply::Json(cli_routes::execute(&self, pair, command).await)
                 }),
                 streaming: false,
             },
@@ -538,6 +581,15 @@ impl ApiBackend for SessionApi {
                 }),
                 streaming: false,
             },
+            Call::OpenOrg(call) => {
+                let timeout = call.timeout();
+                AsyncDispatch::AsyncBounded {
+                    future: Box::pin(async move {
+                        WebReply::Json(open_routes::execute(&self, call).await)
+                    }),
+                    timeout,
+                }
+            }
             Call::Reviews(call) => AsyncDispatch::Async {
                 future: Box::pin(async move {
                     WebReply::Json(review_routes::execute(&self, call).await)
@@ -583,8 +635,8 @@ impl ApiBackend for SessionApi {
                 instance_routes::execute_local_domain_disable(self, caller)
             }
             Call::Account(call) => account_routes::execute(self, call),
-            Call::OpenOrg(call) => open_routes::execute(self, call),
-            Call::Hiring(_)
+            Call::OpenOrg(_)
+            | Call::Hiring(_)
             | Call::Sessions(_)
             | Call::Chat(_)
             | Call::Tasks(_)
@@ -611,6 +663,7 @@ impl ApiBackend for SessionApi {
             | Call::OfficeRestart(_, _, _, _)
             | Call::OrgMutation(_, _, _)
             | Call::OrgOperation(_, _, _)
+            | Call::CliCommand(_, _)
             | Call::EventsStream(_, _)
             | Call::CliApprovalDecide(_, _, _) => {
                 unreachable!("office RPCs and SSE streams dispatch asynchronously")

@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { render } from 'svelte/server';
+import InboxDetailDecisionActions from './InboxDetailDecisionActions.svelte';
+import InboxDetailRequestFields from './InboxDetailRequestFields.svelte';
+import DecisionSpotlight from '$lib/modules/home/features/DecisionSpotlight.svelte';
 import type { OrgSnapshot, WorkItemSummary } from '$lib/proto';
 import type { InboxItem } from '../../types';
 import {
@@ -220,6 +224,73 @@ describe('highlightSegments', () => {
 });
 
 describe('triage model derivation, filtering, grouping and neighbour selection', () => {
+	it('renders structured approval questions and Dismiss together after the reply cutoff', () => {
+		const [item] = deriveTriageItems(
+			[],
+			SNAPSHOT,
+			'owner',
+			[
+				{
+					...INBOX_ITEMS[0],
+					title: 'Choose deployment scope',
+					actions: ['answer', 'dismiss'],
+					questions: [
+						{
+							id: 'scope',
+							question_type: 'choice',
+							prompt: 'Which scope?',
+							options: [
+								{ id: 'staging', label: 'Staging' },
+								{ id: 'production', label: 'Production' }
+							]
+						},
+						{ id: 'reason', question_type: 'free_text', prompt: 'Why?' }
+					],
+					expires_at: minsAgo(60),
+					snoozeable: false
+				}
+			],
+			NOW
+		);
+		const noop = () => {};
+		const { body } = render(InboxDetailDecisionActions, {
+			props: {
+				item,
+				isBusy: false,
+				controlsDisabled: false,
+				shortcutsEnabled: false,
+				isDenying: false,
+				declineReason: '',
+				replyText: '',
+				zone: 'UTC',
+				nowMs: NOW,
+				isAskReplyCutoff: true,
+				onDeclineReasonChange: noop,
+				onReplyTextChange: noop,
+				onPrimaryAction: noop,
+				onSecondaryAction: noop,
+				onArmDeny: noop,
+				onCancelDeny: noop,
+				onInboxRequest: noop,
+				onDefer: noop,
+				onOpenCustomSnooze: noop,
+				onUnsnooze: noop
+			}
+		});
+		expect(body).toContain('Which scope?');
+		expect(body).toContain('Production');
+		expect(body).toContain('Why?');
+		expect(body).toContain('Send answers');
+		expect(body).toContain('>Dismiss</button>');
+		expect(body).not.toContain('>Approve</span>');
+	});
+	it('presents decision defaults neutrally using the human-readable choice label', () => {
+		const decision = { ...INBOX_ITEMS[1], recommendation: 'timed' };
+		const [triage] = deriveTriageItems([], SNAPSHOT, 'owner', [decision], NOW);
+		expect(triage.recommendation).toBe('Use timed access');
+		expect(triage.decision?.recommendation).toBe('Use timed access');
+		expect(triage.recommendationTone).toBe('neutral');
+	});
 	const allItems = deriveTriageItems(WORK_ITEMS, SNAPSHOT, 'owner', INBOX_ITEMS, NOW);
 
 	it('derives both open inbox/work decisions and handled inbox items with enriched metadata', () => {
@@ -668,5 +739,174 @@ describe('tool approval cards', () => {
 		expect(byId.get('b')?.decision?.risk).toBeUndefined();
 		expect(byId.get('a')?.decision?.recRiskLabel).toBeUndefined();
 		expect(byId.get('a')?.decision?.auditChecks.join(' ')).not.toContain(UNKNOWN_TEAM);
+	});
+
+	it('keeps optional work and command context on approval detail and spotlight', () => {
+		const work_ref = { key: 'T-A12', title: 'Run checks' };
+		const command_preview = 'cargo test --locked';
+		const context = { work_ref, command_preview };
+		const items = deriveTriageItems(
+			[],
+			SNAPSHOT,
+			'owner',
+			[
+				{ ...approval('a', 'platform'), ...context },
+				approval('b', 'platform'),
+				{ ...approval('c', 'platform', 'handled'), ...context }
+			],
+			NOW
+		);
+		const byId = new Map(items.map((item) => [item.id, item]));
+		for (const id of ['a', 'c']) {
+			expect(byId.get(id)).toMatchObject({
+				workRef: 'T-A12',
+				workRefDisplay: 'T-A12 · Run checks',
+				commandPreview: command_preview
+			});
+		}
+		expect(byId.get('a')?.decision).toMatchObject({
+			workRef: work_ref,
+			commandPreview: command_preview
+		});
+		expect(byId.get('b')?.commandPreview).toBeUndefined();
+		expect(byId.get('b')?.decision?.workRef).toBeUndefined();
+		expect(byId.get('b')?.decision?.commandPreview).toBeUndefined();
+		for (const id of ['a', 'b']) {
+			const item = byId.get(id)!;
+			const { body: detail } = render(InboxDetailRequestFields, {
+				props: { item, isAskReplyCutoff: false, onCopyWorkRef: () => {} }
+			});
+			const { body: spotlight } = render(DecisionSpotlight, {
+				props: {
+					spotlight: [item.decision!],
+					organizationId: 'org-1',
+					snapshot: SNAPSHOT,
+					isDayOne: false,
+					onRefresh: async () => {}
+				}
+			});
+			for (const body of [detail, spotlight]) {
+				if (id === 'a') {
+					expect(body).toContain('T-A12 · Run checks');
+					expect(body).toContain('Command preview');
+					expect(body).toContain(command_preview);
+				} else {
+					expect(body).not.toContain('Command preview');
+					expect(body).not.toContain('T-A12 · Run checks');
+				}
+			}
+		}
+	});
+});
+
+describe('offboarded and deactivated member display names (TASK-438)', () => {
+	const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+	const MISSING_UUID = '99253d0c-4e12-7c9b-915c-ab6f55197b4e';
+
+	it('renders stored display name and proper initials for offboarded members across open, snoozed, and handled items', () => {
+		const snapshotWithFormer: OrgSnapshot = {
+			...SNAPSHOT,
+			members: [
+				...SNAPSHOT.members,
+				{
+					id: FORMER_UUID,
+					kind: 'agent',
+					name: 'Tess Admin',
+					version: 1,
+					agent: {
+						role: 'Admin',
+						title: 'Admin',
+						runtime: 'claude_code',
+						messaging_name: 'tess-admin',
+						status: 'offboarded',
+						offboarded_at: minsAgo(60)
+					}
+				}
+			]
+		};
+		const items = deriveTriageItems(
+			[],
+			snapshotWithFormer,
+			'owner',
+			[
+				// 1) Open item whose wire payload only sent the raw UUID, resolved via offboarded snapshot record.
+				{
+					id: 'in-former-open',
+					kind: 'question',
+					source: 'Chat ask',
+					title: 'Open historical ask',
+					who: { id: FORMER_UUID, name: FORMER_UUID, kind: 'agent' },
+					why: 'Follow-up needed.',
+					created_at: minsAgo(30),
+					actions: ['reply'],
+					state: 'open'
+				},
+				// 2) Handled historical item whose wire payload only sent the raw UUID.
+				{
+					id: 'in-former-handled',
+					kind: 'question',
+					source: 'Chat ask',
+					title: 'Handled historical ask',
+					who: { id: FORMER_UUID, name: FORMER_UUID, kind: 'agent' },
+					why: 'Already answered.',
+					created_at: minsAgo(90),
+					actions: [],
+					state: 'handled',
+					handled: { outcome: 'Answered', at: minsAgo(15) }
+				},
+				// 3) Snoozed item authored by a member absent from snapshot.members, with stored member_name.
+				{
+					id: 'in-missing-named',
+					kind: 'question',
+					source: 'Chat message',
+					title: 'Snoozed historical message',
+					who: { id: MISSING_UUID, name: 'Tess Admin', kind: 'agent' },
+					why: 'Check tomorrow.',
+					created_at: minsAgo(50),
+					actions: ['reply'],
+					state: 'snoozed',
+					snoozed_until: minsAgo(-60)
+				},
+				// 4) Handled item authored by a member absent from snapshot.members AND lacking a stored name.
+				{
+					id: 'in-missing-uuid-only',
+					kind: 'question',
+					source: 'Chat ask',
+					title: 'Historical ask without name',
+					who: { id: MISSING_UUID, name: MISSING_UUID, kind: 'agent' },
+					why: 'Old history.',
+					created_at: minsAgo(120),
+					actions: [],
+					state: 'handled',
+					handled: { outcome: 'Dismissed', at: minsAgo(10) }
+				}
+			],
+			NOW
+		);
+
+		const byId = new Map(items.map((i) => [i.id, i]));
+		expect(byId.get('in-former-open')).toMatchObject({
+			actorName: 'Tess Admin',
+			actorInitials: 'TA',
+			actorRole: 'Admin · Offboarded'
+		});
+		expect(byId.get('in-former-handled')).toMatchObject({
+			actorName: 'Tess Admin',
+			actorInitials: 'TA',
+			actorRole: 'Admin · Offboarded'
+		});
+		expect(byId.get('in-missing-named')).toMatchObject({
+			actorName: 'Tess Admin',
+			actorInitials: 'TA'
+		});
+		expect(byId.get('in-missing-uuid-only')).toMatchObject({
+			actorName: 'Former member',
+			actorInitials: 'FM'
+		});
+		for (const item of items) {
+			expect(item.actorName).not.toContain('99153d0c');
+			expect(item.actorName).not.toContain('99253d0c');
+			expect(item.actorInitials).not.toBe('99');
+		}
 	});
 });

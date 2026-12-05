@@ -11,22 +11,14 @@
 
 	const ctx = profileContext();
 	const line = $derived(
-		agentBlockerCopy(
-			blocker,
-			{ id: ctx.profile.id, officeId: ctx.profile.office?.id },
-			(id) => ctx.snapshot.members.find((m) => m.id === id)?.name
-		)
-	);
-	const href = $derived(
-		line.inboxRef ? `/inbox?item=${encodeURIComponent(line.inboxRef)}` : '/inbox'
+		agentBlockerCopy(blocker, (id) => ctx.snapshot.members.find((m) => m.id === id)?.name)
 	);
 </script>
 
 <p class="text-xs/5 text-fg-secondary" data-testid="agent-blocker">
-	{line.text}{#if blocker.kind === 'approval'}
-		—
+	{line.text}{line.inboxRef ? ' — ' : ''}{#if line.inboxRef}
 		<a
-			href={resolve(href as '/inbox')}
+			href={resolve(`/inbox?item=${encodeURIComponent(line.inboxRef)}` as '/inbox')}
 			class="rounded-sm text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 			>Review in Inbox</a
 		>{/if}

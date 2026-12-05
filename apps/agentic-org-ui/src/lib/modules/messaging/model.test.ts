@@ -12,28 +12,38 @@ import {
 	NOW,
 	org
 } from './testkit';
+import { messageRows } from './row-data';
 import { tick } from './testing/chat-engine';
 import {
 	acceptedWords,
 	activityRows,
 	answerWords,
+	applyChannel,
 	applyMention,
 	appOnly,
+	channelAt,
+	channelOptions,
+	chatContext,
 	chatHref,
 	collapse,
 	composerState,
 	conversationView,
 	deadlineWords,
 	foldedWords,
+	inMainTimeline,
 	locate,
 	mentionAt,
+	nameOf,
+	nonMemberView,
 	mentionOptions,
 	mentionsOf,
 	needsYou,
+	othersThan,
 	parseChatLocation,
 	parseSearch,
 	parseSlash,
 	remindDelay,
+	repliesTo,
 	searchMessages,
 	sidebar,
 	slashSuggestions,
@@ -99,7 +109,7 @@ describe('CHAT-1 · the sidebar', () => {
 		);
 		expect(status).toMatchObject({
 			'Sam Okafor': 'working',
-			'Inês Duarte': 'asleep',
+			'Inês Duarte': 'available',
 			'Pax Moreau': 'paused',
 			'Avery Stone': undefined
 		});
@@ -125,11 +135,11 @@ describe('CHAT-1 · the sidebar', () => {
 });
 
 describe("CHAT-3 · DMs show each member's status", () => {
-	it('CHAT-3 · an unplaced presence reads Offline for an agent and none for a person', () => {
+	it('CHAT-3 · an agent without an office presence word shows none, never Offline', () => {
 		const s = fresh();
 		const row = (id: string) =>
 			sidebar({ ...s, presence: {} }, ctx).dms.find((d) => d.conversation.id === id)!;
-		expect(row('c-dm-sam').presence).toBe('offline');
+		expect(row('c-dm-sam').presence).toBeUndefined();
 		expect(row('c-dm-avery').presence).toBeUndefined();
 	});
 });
@@ -301,14 +311,23 @@ describe('CHAT-9 · slash commands and Turn into…', () => {
 		});
 	});
 	it('CHAT-9 · a command that is missing something says what', () => {
-		expect(parseSlash('/task')).toMatchObject({
-			ok: false,
-			message: 'Say which agent: /task @agent [title]'
+		expect(parseSlash('/task')).toMatchObject({ ok: true, name: 'task', rest: '' });
+		expect(parseSlash('/task ship header')).toMatchObject({
+			ok: true,
+			name: 'task',
+			rest: 'ship header'
 		});
-		expect(parseSlash('/task @sam')).toMatchObject({
+		expect(parseSlash('/ask')).toMatchObject({
 			ok: false,
-			message: 'Give the task a title: /task @agent [title]'
+			message: 'Say which agent to ask: /ask @agent [question]'
 		});
+		expect(parseSlash('/ask @sam ship it?')).toMatchObject({
+			ok: true,
+			name: 'ask',
+			handle: 'sam',
+			rest: 'ship it?'
+		});
+		expect(parseSlash('/files')).toMatchObject({ ok: true, name: 'files', rest: '' });
 		expect(parseSlash('/wake')).toMatchObject({ ok: false });
 		expect(parseSlash('/bgu the list')).toMatchObject({
 			ok: false,
@@ -361,14 +380,17 @@ describe('CHAT-9 · slash commands and Turn into…', () => {
 	});
 	it('CHAT-9 · commands complete while typing, and a reminder reads its delay', () => {
 		expect(slashSuggestions('/').map((c) => c.name)).toEqual([
+			'task',
+			'ask',
+			'files',
 			'bug',
 			'request',
-			'task',
 			'status',
 			'wake',
 			'remind'
 		]);
 		expect(slashSuggestions('/re').map((c) => c.name)).toEqual(['request', 'remind']);
+		expect(slashSuggestions('/f').map((c) => c.name)).toEqual(['files']);
 		expect(slashSuggestions('/bug x')).toEqual([]);
 		expect(remindDelay('in 30m look at this')).toEqual({ ms: 1_800_000, what: 'look at this' });
 		expect(remindDelay('in 2 h')).toEqual({ ms: 7_200_000, what: '' });
@@ -426,17 +448,108 @@ describe('CHAT-10 · the announcement summary', () => {
 	});
 });
 
-describe('TASK-371 · thread replies in the main timeline', () => {
-	it('TASK-371 · a DM thread reply also shows in the DM; a channel thread reply does not', () => {
+describe('T-A683 · thread replies in the main timeline', () => {
+	it('hides thread-only replies from main timeline across channels, DMs, and group DMs while keeping parent reply counts', () => {
 		const s = fresh();
+		const channel = conv(s, 'c-release-v1');
 		const dm = s.conversations.find((c) => c.kind === 'dm')!;
-		const reply = s.messages.find(
-			(m) => m.thread_root_id && !m.also_in_channel && m.conversation_id === 'c-release-v1'
+		const groupDm = s.conversations.find((c) => c.kind === 'group_dm')!;
+		const channelReply = s.messages.find(
+			(m) => m.thread_root_id && !m.also_in_channel && m.conversation_id === channel.id
 		)!;
-		const dmReply = { ...reply, id: 'dm-reply', conversation_id: dm.id };
-		s.messages.push(dmReply);
-		expect(conversationView(s, ctx, dm.id).shown).toContainEqual(dmReply);
-		expect(conversationView(s, ctx, 'c-release-v1').shown).not.toContainEqual(reply);
+		const dmRoot = s.messages.find((m) => m.conversation_id === dm.id && !m.thread_root_id)!;
+		const groupRoot = s.messages.find(
+			(m) => m.conversation_id === groupDm.id && !m.thread_root_id
+		)!;
+		const dmReply = {
+			...channelReply,
+			id: 'dm-thread-only',
+			conversation_id: dm.id,
+			thread_root_id: dmRoot.id,
+			also_in_channel: undefined
+		};
+		const groupReply = {
+			...channelReply,
+			id: 'group-thread-only',
+			conversation_id: groupDm.id,
+			thread_root_id: groupRoot.id,
+			also_in_channel: false
+		};
+		s.messages.push(dmReply, groupReply);
+
+		expect(inMainTimeline(channelReply, channel)).toBe(false);
+		expect(inMainTimeline(dmReply, dm)).toBe(false);
+		expect(inMainTimeline(groupReply, groupDm)).toBe(false);
+		expect(conversationView(s, ctx, channel.id).shown).not.toContainEqual(channelReply);
+		expect(conversationView(s, ctx, dm.id).shown).not.toContainEqual(dmReply);
+		expect(conversationView(s, ctx, groupDm.id).shown).not.toContainEqual(groupReply);
+
+		// Parent messages remain in the main timeline with their thread replies indexed for the reply pill.
+		expect(conversationView(s, ctx, dm.id).shown).toContainEqual(dmRoot);
+		expect(conversationView(s, ctx, groupDm.id).shown).toContainEqual(groupRoot);
+		const rows = messageRows(s, ctx);
+		expect(rows.forMessage(dmRoot).replies).toContainEqual(dmReply);
+		expect(rows.forMessage(groupRoot).replies).toContainEqual(groupReply);
+		expect(repliesTo(s, dmRoot.id)).toContainEqual(dmReply);
+		expect(repliesTo(s, groupRoot.id)).toContainEqual(groupReply);
+	});
+
+	it('shows also_in_channel thread replies in both main timeline and thread across channels, DMs, and group DMs', () => {
+		const s = fresh();
+		const channel = conv(s, 'c-release-v1');
+		const dm = s.conversations.find((c) => c.kind === 'dm')!;
+		const groupDm = s.conversations.find((c) => c.kind === 'group_dm')!;
+		const channelMirrored = s.messages.find(
+			(m) => m.thread_root_id && m.also_in_channel && m.conversation_id === channel.id
+		)!;
+		const dmRoot = s.messages.find((m) => m.conversation_id === dm.id && !m.thread_root_id)!;
+		const groupRoot = s.messages.find(
+			(m) => m.conversation_id === groupDm.id && !m.thread_root_id
+		)!;
+		const dmMirrored = {
+			...channelMirrored,
+			id: 'dm-mirrored',
+			conversation_id: dm.id,
+			thread_root_id: dmRoot.id,
+			also_in_channel: true
+		};
+		const groupMirrored = {
+			...channelMirrored,
+			id: 'group-mirrored',
+			conversation_id: groupDm.id,
+			thread_root_id: groupRoot.id,
+			also_in_channel: true
+		};
+		s.messages.push(dmMirrored, groupMirrored);
+
+		for (const [msg, c, root] of [
+			[channelMirrored, channel, byId(s, channelMirrored.thread_root_id!)],
+			[dmMirrored, dm, dmRoot],
+			[groupMirrored, groupDm, groupRoot]
+		] as const) {
+			expect(inMainTimeline(msg, c)).toBe(true);
+			expect(conversationView(s, ctx, c.id).shown).toContainEqual(msg);
+			expect(repliesTo(s, root.id)).toContainEqual(msg);
+		}
+	});
+
+	it('filters pending optimistic thread replies consistently for channels, DMs, and group DMs', () => {
+		const s = fresh();
+		const cases = [
+			conv(s, 'c-release-v1'),
+			s.conversations.find((c) => c.kind === 'dm')!,
+			s.conversations.find((c) => c.kind === 'group_dm')!
+		];
+		for (const c of cases) {
+			expect(inMainTimeline({ conversation_id: c.id }, c)).toBe(true);
+			expect(inMainTimeline({ conversation_id: c.id, thread_root_id: 'root-1' }, c)).toBe(false);
+			expect(
+				inMainTimeline(
+					{ conversation_id: c.id, thread_root_id: 'root-1', also_in_channel: true },
+					c
+				)
+			).toBe(true);
+		}
 	});
 });
 
@@ -588,13 +701,35 @@ describe('CHAT-14 · composing and long messages', () => {
 		const at = mentionAt('hi @sa', 6)!;
 		expect(applyMention('hi @sa', at, 6, 'sam')).toEqual({ text: 'hi @sam ', caret: 8 });
 	});
-	it('CHAT-14 · @ completes only to the members of a channel', () => {
+	it('T-A774 · @ lists conversation members first, @here in channels, and agents-only after /ask @', () => {
 		const s = fresh();
-		expect(
-			mentionOptions(ctx, conv(s, 'c-release-v1'), '')
-				.map((o) => o.handle)
-				.sort()
-		).toEqual(['avery-stone', 'here', 'kai', 'sam']);
+		const c = conv(s, 'c-release-v1');
+		const all = mentionOptions(ctx, c, '');
+		expect(all[0]).toMatchObject({ handle: 'here', kind: 'here' });
+		expect(all.slice(1, 4).map((o) => o.handle)).toEqual(['avery-stone', 'kai', 'sam']);
+		expect(all.slice(1, 4).every((o) => o.inConversation)).toBe(true);
+		expect(all.slice(4).every((o) => o.inConversation === false)).toBe(true);
+
+		expect(mentionAt('/ask @', 6)).toEqual({ start: 5, query: '', agentsOnly: true });
+		expect(mentionAt('/ask @', 6, false)).toEqual({ start: 5, query: '' });
+		const askAgents = mentionOptions(ctx, c, '', { agentsOnly: true });
+		expect(askAgents.some((o) => o.handle === 'here')).toBe(false);
+		expect(askAgents.every((o) => o.kind === 'agent')).toBe(true);
+		expect(askAgents.slice(0, 2).map((o) => o.handle)).toEqual(['kai', 'sam']);
+	});
+	it('T-A774 · # completes channels with same project first and prefix matches before substrings', () => {
+		const s = fresh();
+		const atlas = channelNamed(s, 'atlas');
+		expect(channelAt('check #rel', 10)).toEqual({ start: 6, query: 'rel' });
+		expect(channelAt('foo#rel', 7)).toBeUndefined();
+		const hits = channelOptions(s.conversations, atlas, '');
+		expect(hits[0].name).toBe('atlas');
+		const rel = channelOptions(s.conversations, atlas, 'rel');
+		expect(rel.map((c) => c.name)).toEqual(['release-v1']);
+		expect(applyChannel('check #rel', { start: 6, query: 'rel' }, 10, 'release-v1')).toEqual({
+			text: 'check #release-v1 ',
+			caret: 18
+		});
 	});
 	it('CHAT-14 · more than 15 lines collapses behind Show more', () => {
 		const long = Array.from({ length: 20 }, (_, i) => `l${i}`).join('\n');
@@ -679,5 +814,88 @@ describe('mentions of the owner', () => {
 	it('the sample org has the owner under the handle owner', () => {
 		expect(org.members.find((m) => m.owner)?.id).toBe('you');
 		expect(ctx.members.find((m) => m.owner)?.handle).toBe('owner');
+	});
+});
+
+describe('a channel the viewer is not in', () => {
+	const s = fresh();
+	const channel = channelNamed(s, 'design-crit');
+	const member = ctxAs('sam');
+	const asOwner = ctxAs('you');
+	it('the owner sees the read-only banner and no Join', () => {
+		expect(channel.members).not.toContain('you');
+		expect(nonMemberView(asOwner, channel)).toEqual({ owner: true, action: 'none' });
+		expect(composerState(s, asOwner, channel, true)).toMatchObject({
+			canWrite: false,
+			note: expect.stringMatching(/^Reading as the owner/)
+		});
+	});
+	it('a plain member sees Join (or Request), never the owner banner, and cannot write', () => {
+		expect(member.orgOwner).toBe('you');
+		expect(channel.members).not.toContain('sam');
+		const open = { ...channel, access: 'open' as const };
+		expect(nonMemberView(member, open)).toEqual({ owner: false, action: 'join' });
+		expect(composerState(s, member, open, true)).toEqual({
+			canWrite: false,
+			note: 'Join this channel to write here.',
+			wakes: []
+		});
+		const invite = { ...channel, access: 'invite' as const };
+		expect(nonMemberView(member, invite)).toEqual({ owner: false, action: 'request' });
+		expect(composerState(s, member, invite, true).note).not.toMatch(/owner/i);
+		expect(nonMemberView(member, { ...invite, invite_requests: ['sam'] })?.action).toBe(
+			'requested'
+		);
+	});
+	it('a member of the channel sees neither', () => {
+		expect(nonMemberView(ctxAs('sam'), { ...channel, members: ['sam'] })).toBeUndefined();
+	});
+});
+
+describe('offboarded directory members and blank ids (TASK-438)', () => {
+	it('returns empty string for blank ids so AskCard without addressed_to does not say Former member', () => {
+		expect(nameOf(ctx, '')).toBe('');
+		expect(nameOf(ctx, '   ')).toBe('');
+	});
+
+	it('keeps former directory members readable in names/titles while excluding them from active pickers and DM replies', () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const withFormer = chatContext(org, {
+			now: NOW,
+			actor: 'you',
+			directory: [
+				{
+					id: FORMER_UUID,
+					kind: 'agent',
+					name: 'Tess Admin',
+					handle: 'tess-admin',
+					former: true
+				}
+			]
+		});
+		const dm = {
+			id: 'c-dm-former',
+			kind: 'dm' as const,
+			members: ['you', FORMER_UUID],
+			created_at: NOW
+		};
+		const channel = {
+			id: 'c-chan-former',
+			kind: 'channel' as const,
+			name: 'general',
+			members: ['you', 'sam', FORMER_UUID],
+			created_at: NOW
+		};
+		const state = fresh();
+		expect(nameOf(withFormer, FORMER_UUID)).toBe('Tess Admin');
+		expect(titleOf(dm, withFormer, 'you')).toBe('Tess Admin');
+		expect(othersThan(withFormer.members, 'you').some((m) => m.id === FORMER_UUID)).toBe(false);
+		expect(mentionOptions(withFormer, channel, 'tess').some((o) => o.handle === 'tess-admin')).toBe(
+			false
+		);
+		expect(composerState(state, withFormer, dm, true)).toMatchObject({
+			canWrite: false,
+			note: 'Tess Admin was offboarded.'
+		});
 	});
 });

@@ -38,7 +38,7 @@ Audit rules (be ruthlessly honest — NEVER grade-inflate; do NOT modify reposit
    - Svelte 5 Reactivity / Lifecycle (runes, \`\$state.raw\` / \`\$state.snapshot\`, no dialog-reset \`\$effect\`s, \`AbortSignal\` propagation, timer/rAF/stream teardown, stable \`{#each}\` keys)
    - Architecture / Vertical Slices (zero cycles, non-UI barrels, \`layer-exceptions.allow=0\`, \`cross-module-features.allow=0\`, clean splits)
    - Bundle / Performance (shell/onboarding budgets, zero route/layout overrides, lazy-loaded overlays, O(1) streaming updates)
-   - Design System / A11y (icon-only WCAG 1.4.13 tooltips with compiled CSS verification, WebKit focus restoration, scoped CSS, 7-theme semantic tokens, \`prefers-reduced-motion\`)
+   - Design System / A11y (icon-only WCAG 1.4.13 tooltips with compiled CSS verification, WebKit focus restoration, scoped CSS, 6-theme semantic tokens, \`prefers-reduced-motion\`)
    - File Size / Maintainability (\`large-files.allow=0\`, \`<=500\` LOC new files, no dead code or stale baselines, regression tests per fix)
 3. Score each dimension out of 10.00 and compute the Overall score.
 4. Verdict:

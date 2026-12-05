@@ -15,6 +15,14 @@ export interface AssemblyChip {
 	stage: AssemblyStage;
 	href: string;
 	agentFirstName?: string;
+	/** Checklist done/total as a whole percent; absent without a checklist. */
+	progressPct?: number;
+	/** Whole-point effort when set on the task (`TaskView.effort`). */
+	effort?: number;
+	/** Real elapsed seconds (open: created -> now; merged: created -> updated); absent for queued items or missing timestamps. */
+	totalSeconds?: number;
+	/** Compact formatted elapsed time (e.g. `1.5h`, `42m`), absent when totalSeconds is absent or zero. */
+	totalTimeLabel?: string;
 	inboxId?: string;
 	tooltip: string;
 }
@@ -28,6 +36,8 @@ export interface AssemblyLane {
 	totalCount: number;
 	pct: number;
 	isComplete: boolean;
+	/** Sum of real elapsed seconds across lane chips; null when no chip has elapsed time. */
+	totalSeconds: number | null;
 }
 
 export interface AssemblyMilestone {
@@ -39,6 +49,8 @@ export interface AssemblyMilestone {
 	totalCount: number;
 	pct: number;
 	isComplete: boolean;
+	/** Sum of real elapsed seconds across lanes; null when no lane has elapsed time. */
+	totalSeconds: number | null;
 	lanes: AssemblyLane[];
 }
 
@@ -153,6 +165,8 @@ export interface ActivityCommandCenterModel {
 	actionableWorkCount: number;
 	/** Average hours from `created_at` to `updated_at` across completed/merged items; null when none. */
 	avgCycleHours: number | null;
+	/** Sum of real elapsed seconds across non-queued items in scope; null when none have valid timestamps. */
+	totalTimeSeconds: number | null;
 	/** Cumulative elapsed hours waiting on human review; 0 when no items wait, null until recorded waiting spans are served. */
 	waitingOnPeopleHours: number | null;
 	/** Uppercase work refs/IDs currently actionable by the owner in this scope. */

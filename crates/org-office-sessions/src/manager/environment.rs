@@ -323,6 +323,12 @@ impl SessionManager {
                 input.binding_file.as_os_str().to_os_string(),
             ),
             (OsString::from("AGENT_OS_FORMAT"), OsString::from("json")),
+            // The office owns maintenance of the shared bare repository.
+            ("GIT_CONFIG_COUNT".into(), "2".into()),
+            ("GIT_CONFIG_KEY_0".into(), "gc.auto".into()),
+            ("GIT_CONFIG_VALUE_0".into(), "0".into()),
+            ("GIT_CONFIG_KEY_1".into(), "maintenance.auto".into()),
+            ("GIT_CONFIG_VALUE_1".into(), "false".into()),
             (OsString::from("GIT_AUTHOR_NAME"), OsString::from(&git_name)),
             (
                 OsString::from("GIT_AUTHOR_EMAIL"),
@@ -358,10 +364,16 @@ pub(super) fn resolve_workspace(home: &Path, explicit: Option<&str>) -> Result<P
 pub(crate) fn ensure_owner_only_dir(path: &Path) -> Result<(), ApiError> {
     org_platform::fs::create_owner_only_dir_all(path)
         .and_then(|()| org_platform::fs::set_owner_only_dir(path))
-        .map_err(|_| {
+        .map_err(|e| {
+            let detail = format!("{}: {e}", path.display());
+            // The OS error repeats the path; no shared home-redaction helper exists at this layer.
+            let detail = match std::env::var("HOME") {
+                Ok(home) if !home.is_empty() => detail.replace(&home, "~"),
+                _ => detail,
+            };
             ApiError::new(
                 ErrorCode::StorageError,
-                "could not create private session directory",
+                format!("could not create private session directory {detail}"),
             )
         })
 }
@@ -436,6 +448,11 @@ pub(super) fn office_env_names() -> Vec<EnvName> {
         "AGENT_OS_SESSION_TOKEN",
         "AGENT_OS_BINDING_FILE",
         "AGENT_OS_FORMAT",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "GIT_CONFIG_KEY_1",
+        "GIT_CONFIG_VALUE_1",
         "GIT_AUTHOR_NAME",
         "GIT_AUTHOR_EMAIL",
         "GIT_COMMITTER_NAME",
@@ -443,6 +460,7 @@ pub(super) fn office_env_names() -> Vec<EnvName> {
         "RUSTUP_HOME",
         "CARGO_HOME",
         "CARGO_TARGET_DIR",
+        "CARGO_INCREMENTAL",
         "CARGO_NET_OFFLINE",
         "CARGO_BUILD_JOBS",
         "RAYON_NUM_THREADS",

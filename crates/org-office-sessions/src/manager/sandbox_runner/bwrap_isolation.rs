@@ -6,9 +6,11 @@
 //! one single choke-point; teardown itself goes through [`super::super::reap`].
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use org_office::Office;
+use org_platform::fs::OwnerOnlyDir;
 use org_proto::sessions::SessionState;
 use org_proto::{ApiError, ErrorCode};
 
@@ -16,9 +18,10 @@ use super::super::environment::ensure_owner_only_dir;
 use super::super::office_masks::OfficeMasks;
 use super::super::reap::{reap_live_handle, ReapMode};
 use super::super::sandbox_paths::{
-    collect_sibling_agent_ids_in_office, resolve_employee_team_chain_and_ids_in_office,
+    agent_dir_name, collect_sibling_agent_ids_in_office,
+    resolve_employee_team_chain_and_ids_in_office, verified_active_worktree_dirs,
 };
-use super::super::sandbox_rules::collect_self_active_admins;
+use super::super::sandbox_rules::collect_self_active_repos;
 use super::super::{LiveSessionHandle, SessionManager, StartSlotGuard};
 
 /// Pre-creates fixed `0700` sensitive office and sibling directories before launching a Linux
@@ -57,7 +60,7 @@ pub(super) fn ensure_bwrap_deny_dirs_with(
     for root in agent_os_state_roots {
         ensure_owner_only_dir(root)?;
     }
-    ensure_bwrap_repo_dirs(runtime_root, &office_rt, office_id, employee_id)?;
+    ensure_bwrap_repo_dirs(office, &office_rt, office_id, employee_id)?;
     ensure_bwrap_sibling_dirs(
         office,
         office_socket,
@@ -82,25 +85,66 @@ pub(crate) fn ensure_bwrap_deny_dirs(
 }
 
 fn ensure_bwrap_repo_dirs(
-    runtime_root: &Path,
+    office: &Office,
     office_rt: &Path,
     office_id: &str,
     employee_id: &str,
 ) -> Result<(), ApiError> {
     let repos_root = office_rt.join("repositories");
-    let self_admins = org_office::git::OfficeGitState::load(runtime_root, office_id)
+    let self_repos = org_office::git::OfficeGitState::load(office.runtime_root(), office_id)
         .ok()
-        .map(|gs| collect_self_active_admins(&gs, employee_id))
+        .map(|gs| collect_self_active_repos(&gs, employee_id))
         .unwrap_or_default();
-    if self_admins.is_empty() {
+    if self_repos.is_empty() {
         return ensure_owner_only_dir(&repos_root);
     }
-    for repo_id in self_admins.keys() {
-        let objects_dir = repos_root.join(format!("{repo_id}.git")).join("objects");
-        if objects_dir.is_dir() {
-            ensure_owner_only_dir(&objects_dir.join("info"))?;
-        }
+    for wt_dir in verified_active_worktree_dirs(office, employee_id, false) {
+        ensure_bwrap_worktree_git_guards(&wt_dir.join(".git"))?;
     }
+    Ok(())
+}
+
+/// Pre-creates `<wt>/.git/{hooks,info,objects/info,refs/replace}` descriptor-pinned (`O_NOFOLLOW`)
+/// so Linux `bwrap` bind-mounts all four guard directories read-only without ever touching the
+/// shared bare cache or following an agent-planted symlink inside `.git`.
+fn ensure_bwrap_worktree_git_guards(dot_git: &Path) -> Result<(), ApiError> {
+    let uid = org_platform::fs::effective_uid().map_err(|e| {
+        ApiError::new(
+            ErrorCode::StorageError,
+            format!("could not determine effective uid for bwrap git guards: {e}"),
+        )
+    })?;
+    ensure_owner_only_dir(dot_git)?;
+    let git_root = OwnerOnlyDir::open(dot_git, uid).map_err(|e| {
+        ApiError::new(
+            ErrorCode::StorageError,
+            format!("worktree .git failed owner-only verification: {e}"),
+        )
+    })?;
+    let map_err = |e: std::io::Error| {
+        ApiError::new(
+            ErrorCode::StorageError,
+            format!("could not prepare bwrap worktree .git guard directory: {e}"),
+        )
+    };
+    let _ = git_root
+        .open_or_create_child(OsStr::new("hooks"), uid)
+        .map_err(map_err)?;
+    let _ = git_root
+        .open_or_create_child(OsStr::new("info"), uid)
+        .map_err(map_err)?;
+    let objects = git_root
+        .open_or_create_child(OsStr::new("objects"), uid)
+        .map_err(map_err)?;
+    let _ = objects
+        .open_or_create_child(OsStr::new("info"), uid)
+        .map_err(map_err)?;
+    let refs = git_root
+        .open_or_create_child(OsStr::new("refs"), uid)
+        .map_err(map_err)?;
+    let _ = refs
+        .open_or_create_child(OsStr::new("replace"), uid)
+        .map_err(map_err)?;
     Ok(())
 }
 
@@ -113,6 +157,7 @@ fn ensure_bwrap_sibling_dirs(
     employee_id: &str,
 ) -> Result<BTreeSet<String>, ApiError> {
     let agents_root = office_local.join("agents");
+    ensure_mcp_json_placeholder(&agents_root)?;
     let sibling_ids = collect_sibling_agent_ids_in_office(office, &agents_root, Some(employee_id));
     for other in &sibling_ids {
         ensure_owner_only_dir(&agents_root.join(other))?;
@@ -132,6 +177,22 @@ fn ensure_bwrap_sibling_dirs(
     }
     ensure_bwrap_team_dirs(office, office_rt, employee_id, &sibling_ids)?;
     Ok(sibling_ids)
+}
+
+/// Claude Code write-protects `.mcp.json` in every ancestor of its working directory, so
+/// `agents/` gets one. `bwrap` leaves an empty file there that a later call needs as a mount
+/// source; a stable private directory keeps that source present (TASK-333.73).
+fn ensure_mcp_json_placeholder(agents_root: &Path) -> Result<(), ApiError> {
+    let path = agents_root.join(".mcp.json");
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0) {
+        std::fs::remove_file(&path).map_err(|e| {
+            ApiError::new(
+                ErrorCode::StorageError,
+                format!("could not replace {}: {e}", path.display()),
+            )
+        })?;
+    }
+    ensure_owner_only_dir(&path)
 }
 
 fn ensure_bwrap_team_dirs(
@@ -184,13 +245,12 @@ pub(super) fn has_unmasked_bwrap_sibling_in_office(
     match std::fs::read_dir(&agents_root) {
         Ok(entries) => {
             for entry in entries {
-                let Ok(entry) = entry else {
-                    return true; // Fail closed on per-entry readdir I/O error.
+                // Fail closed on a per-entry readdir or file-type I/O error.
+                let Ok(name) = entry.and_then(|e| agent_dir_name(&e)) else {
+                    return true;
                 };
-                if let Some(name) = entry.file_name().to_str() {
-                    if name != self_employee_id && !masked.contains(name) {
-                        return true;
-                    }
+                if name.is_some_and(|n| n != self_employee_id && !masked.contains(&n)) {
+                    return true;
                 }
             }
         }

@@ -12,8 +12,7 @@ use org_proto::sessions::SessionState;
 use crate::credentials::rfc3339_now;
 
 use super::environment::{clamp_build_concurrency_jobs, default_build_concurrency_jobs};
-use crate::pump::SessionRuntimeState;
-
+pub(crate) use super::reap::SavedResume;
 use super::{reap_live_handle, LiveSessionHandle, ReapMode, SessionManager, StartSlotGuard};
 
 pub const DEFAULT_IDLE_HIBERNATION_TTL: Duration = Duration::from_secs(15 * 60);
@@ -105,58 +104,6 @@ pub struct OfficeRssSnapshot {
 /// `(run_id, root_pid, last_used_at, idle_since)`
 #[derive(Clone)]
 struct LiveMeta(Option<String>, Option<u32>, Instant, Option<Instant>);
-
-/// The conversation a reaped idle session leaves for its partition's next cold start.
-pub(super) struct SavedResume {
-    partition: String,
-    entry: crate::recovery::SessionAffinityEntry,
-    stop_epoch: u64,
-}
-
-impl SavedResume {
-    /// What an idle `handle` leaves to resume; `None` when its runtime is unknown.
-    pub(super) fn of(
-        handle: &LiveSessionHandle,
-        st: &SessionRuntimeState,
-        stop_epoch: u64,
-    ) -> Option<Self> {
-        Some(Self {
-            partition: handle
-                .partition
-                .as_ref()
-                .map(|k| k.as_str().to_owned())
-                .unwrap_or_default(),
-            entry: crate::recovery::SessionAffinityEntry {
-                runtime_session_id: st.runtime_session_id.clone().unwrap_or_default(),
-                runtime_id: st.runtime_id.clone()?,
-                workspace: st.workspace_spec.clone(),
-                spec_hash: st.spec_hash.clone(),
-                recorded_at: rfc3339_now(),
-            },
-            stop_epoch,
-        })
-    }
-
-    /// Persists the conversation of `emp` unless it has no ID or an explicit stop came after
-    /// the reap began. Returns whether it was saved.
-    pub(super) fn save(
-        mut self,
-        mgr: &SessionManager,
-        emp: &str,
-        reaped_rsid: Option<String>,
-    ) -> bool {
-        if self.entry.runtime_session_id.is_empty() {
-            self.entry.runtime_session_id = reaped_rsid.unwrap_or_default();
-        }
-        let stopped = lock(&mgr.registry).stop_epoch(emp) != self.stop_epoch;
-        !stopped
-            && !self.entry.runtime_session_id.is_empty()
-            && mgr
-                .store
-                .save_resumable_session(emp, &self.partition, self.entry)
-                .is_ok()
-    }
-}
 
 /// `(rss_entry, run_id, last_used_at, idle_since)`
 struct Sample(SessionRssEntry, Option<String>, Instant, Option<Instant>);
@@ -427,10 +374,10 @@ pub(super) fn shutdown_resume(
     mgr: &SessionManager,
     emp: &str,
     handle: &LiveSessionHandle,
-    stop_epoch: u64,
+    reg: &super::SessionRegistry,
 ) -> Option<SavedResume> {
     let (idle, _) = is_handle_truly_idle(mgr, emp, handle);
-    idle.then(|| SavedResume::of(handle, &lock(&handle.state), stop_epoch))
+    idle.then(|| SavedResume::of(handle, &lock(&handle.state), reg, emp))
         .flatten()
 }
 
@@ -541,7 +488,7 @@ fn take_idle_candidate(
     if !meta_still_eligible(mgr, emp, &st.run_id, guard) {
         return None;
     }
-    let resume = SavedResume::of(handle, &st, reg.stop_epoch(emp));
+    let resume = SavedResume::of(handle, &st, &reg, emp);
     drop(st);
     let removed = reg.live.remove(emp)?;
     reg.starting.insert(emp.to_owned());

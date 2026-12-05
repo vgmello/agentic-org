@@ -114,8 +114,6 @@ fn c3_sessions_grants_and_cli_enrollment_e2e_over_real_web_and_office() {
         .to_owned();
 
     // 1. Create provider connection + hire an agent.
-    let conn_id = org_host::ids::uuid_v7().unwrap();
-    let profile_id = org_host::ids::uuid_v7().unwrap();
     let conn_res = post_api(
         address,
         &headers,
@@ -123,8 +121,6 @@ fn c3_sessions_grants_and_cli_enrollment_e2e_over_real_web_and_office() {
         "provider-connections",
         json!({
             "command_id": org_host::ids::uuid_v7().unwrap(),
-            "connection_id": conn_id,
-            "default_profile_id": profile_id,
             "key": "claude-c3",
             "name": "Claude C3",
             "provider_type": "anthropic",
@@ -134,6 +130,14 @@ fn c3_sessions_grants_and_cli_enrollment_e2e_over_real_web_and_office() {
         }),
     );
     assert_eq!(conn_res.status, 200, "provider conn: {}", conn_res.body);
+    let conn_id = conn_res.body["result"]["connection_id"]
+        .as_str()
+        .expect("office-minted connection_id")
+        .to_owned();
+    let profile_id = conn_res.body["result"]["default_profile_id"]
+        .as_str()
+        .expect("office-minted default_profile_id")
+        .to_owned();
 
     let agent_id = org_host::ids::uuid_v7().unwrap();
     let hire_res = post_api(

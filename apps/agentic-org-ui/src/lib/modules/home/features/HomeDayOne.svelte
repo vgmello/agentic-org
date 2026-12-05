@@ -4,8 +4,8 @@
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Clock from '@lucide/svelte/icons/clock';
+	import Folder from '@lucide/svelte/icons/folder';
 	import Plus from '@lucide/svelte/icons/plus';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import type { HomeInboxState } from '$lib/modules/home/model';
 
@@ -15,6 +15,8 @@
 		nested?: boolean;
 		sessionHandledCount?: number;
 		lastReceipt?: { title: string; outcome: string; note?: string };
+		/** The caller may hire or add people: the Members shortcuts are for them. */
+		canManageMembers?: boolean;
 	}
 
 	let {
@@ -22,7 +24,8 @@
 		inboxState = 'ready',
 		nested = false,
 		sessionHandledCount = 0,
-		lastReceipt
+		lastReceipt,
+		canManageMembers = false
 	}: Props = $props();
 
 	const clearedInSession = $derived(!isDayOne && inboxState === 'ready' && sessionHandledCount > 0);
@@ -52,7 +55,7 @@
 		{:else if inboxState === 'loading'}
 			<Clock class="size-6" aria-hidden="true" />
 		{:else if isDayOne}
-			<Sparkles class="size-6" aria-hidden="true" />
+			<Folder class="size-6" aria-hidden="true" />
 		{:else}
 			<CheckCircle2 class="size-6" aria-hidden="true" />
 		{/if}
@@ -101,13 +104,13 @@
 					<span>Create first project</span>
 				</span>
 			</a>
-			<a
-				href={resolve('/teams/members')}
-				class="outline-action inline-flex min-h-9 items-center gap-1.5 px-3.5 text-xs font-semibold"
-			>
-				<UserPlus class="size-3.5" aria-hidden="true" />
-				<span>Hire first agent</span>
-			</a>
+			{#if canManageMembers}<a
+					href={resolve('/teams/members')}
+					class="outline-action inline-flex min-h-9 items-center gap-1.5 px-3.5 text-xs font-semibold"
+				>
+					<UserPlus class="size-3.5" aria-hidden="true" />
+					<span>Hire first agent</span>
+				</a>{/if}
 		{:else}
 			<a href={resolve(inboxState === 'unavailable' ? '/inbox' : '/work')} class="exec-cta">
 				<span class="exec-cta-fill" aria-hidden="true"></span>
@@ -116,12 +119,12 @@
 					<ChevronRight class="size-4" aria-hidden="true" />
 				</span>
 			</a>
-			<a
-				href={resolve('/teams/members')}
-				class="outline-action inline-flex min-h-9 items-center gap-1.5 px-3.5 text-xs font-semibold"
-			>
-				<span>Manage Members</span>
-			</a>
+			{#if canManageMembers}<a
+					href={resolve('/teams/members')}
+					class="outline-action inline-flex min-h-9 items-center gap-1.5 px-3.5 text-xs font-semibold"
+				>
+					<span>Manage Members</span>
+				</a>{/if}
 		{/if}
 	</div>
 </div>

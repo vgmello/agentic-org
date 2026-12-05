@@ -1,0 +1,706 @@
+{
+  "version": 1,
+  "schema_file": "hq-linking.schema.json",
+  "schema_fragment_prefix": "#/$defs/",
+  "operations": {
+    "par": {
+      "method": "POST",
+      "path": "/v1/link/par",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "ParRequest"
+        },
+        "field_validation_errors": [
+          {
+            "field": "redirect_uri",
+            "status": 400,
+            "code": "invalid_redirect_uri",
+            "condition": "A supplied string fails callback URI syntax, scheme or permitted host policy."
+          }
+        ],
+        "signer_binding": {
+          "label": "hq",
+          "body_property": "hq_endpoint_id",
+          "status": 401,
+          "code": "invalid_signature"
+        }
+      },
+      "success": {
+        "201": {
+          "content_type": "application/json",
+          "schema": "ParResponse"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request",
+            "invalid_redirect_uri"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "authorize": {
+      "method": "GET",
+      "path": "/link/authorize",
+      "auth": "browser_session",
+      "request": {
+        "body": null,
+        "query_schema": "AuthorizeQuery",
+        "decoded_query_cardinality": {
+          "request_uri": 1
+        }
+      },
+      "success": {
+        "200": {
+          "content_type": "text/html",
+          "condition": "Live PAR that has not been denied, with an authenticated Clerk session with verified email.",
+          "displays": [
+            "HQ display name when supplied",
+            "short HQ key",
+            "return host",
+            "warning for a public return host",
+            "account plan usage"
+          ]
+        },
+        "303": {
+          "body": null,
+          "required_headers": [
+            "Location"
+          ],
+          "purpose": "sign_in"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "text/html",
+          "condition": "Malformed or unknown request_uri."
+        },
+        "403": {
+          "content_type": "text/html",
+          "condition": "Live PAR with a terminal consent denial."
+        },
+        "410": {
+          "content_type": "text/html",
+          "condition": "Known PAR at or beyond its handle deadline."
+        }
+      },
+      "origin_role": "accounts"
+    },
+    "token": {
+      "method": "POST",
+      "path": "/v1/link/token",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "TokenRequest"
+        }
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "LinkCompleted"
+        },
+        "202": {
+          "content_type": "application/json",
+          "schema": "RelinkPending"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request",
+            "invalid_grant"
+          ],
+          "code_conditions": {
+            "invalid_grant": "Unknown or consumed grant, wrong signer, or distinct approved grant while that HQ history has a pending hold. Also an expired authorization code or failed PKCE verification. Also a target account that became ineligible after consent."
+          }
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away",
+            "limit_reached"
+          ],
+          "limit_when_code_is_limit_reached": "linked_hqs"
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      },
+      "redemption": {
+        "unresolved_hold": "Consume a distinct otherwise redeemable grant with invalid_grant, preserving the pending hold and its grant ID until an atomic terminal outcome. A due but unresolved hold is pending.",
+        "capacity_refusal": "With no unresolved hold, consume the grant and atomically record limit_reached for that grant ID.",
+        "ineligible_account": "With no unresolved hold, consume the grant and atomically record cancelled for that grant ID."
+      }
+    },
+    "device_start": {
+      "method": "POST",
+      "path": "/v1/link/device",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "DeviceStartRequest"
+        },
+        "signer_binding": {
+          "label": "hq",
+          "body_property": "hq_endpoint_id",
+          "status": 401,
+          "code": "invalid_signature"
+        }
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "DeviceStartResponse",
+          "verification_links": {
+            "origin_role": "accounts",
+            "complete_prefills": "user_code"
+          }
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "device_poll": {
+      "method": "POST",
+      "path": "/v1/link/device/poll",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "DevicePollRequest"
+        }
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "LinkCompleted"
+        },
+        "202": {
+          "content_type": "application/json",
+          "schema": "RelinkPending"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request",
+            "authorization_pending",
+            "slow_down",
+            "access_denied",
+            "expired_token",
+            "invalid_grant"
+          ],
+          "code_conditions": {
+            "invalid_grant": "Unknown or consumed grant, wrong signer, or distinct approved grant while that HQ history has a pending hold. Also a target account that became ineligible after consent.",
+            "expired_token": "Known unused device grant for this signer at or after its deadline.",
+            "access_denied": "The account denied this live grant.",
+            "authorization_pending": "The live grant is awaiting the account's decision.",
+            "slow_down": "Polling exceeded the required interval."
+          }
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "limit_reached"
+          ],
+          "limit_when_code_is_limit_reached": "linked_hqs"
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      },
+      "redemption": {
+        "unresolved_hold": "Consume a distinct otherwise redeemable grant with invalid_grant, preserving the pending hold and its grant ID until an atomic terminal outcome. A due but unresolved hold is pending.",
+        "capacity_refusal": "With no unresolved hold, consume the grant and atomically record limit_reached for that grant ID.",
+        "ineligible_account": "With no unresolved hold, consume the grant and atomically record cancelled for that grant ID."
+      }
+    },
+    "status": {
+      "method": "GET",
+      "path": "/v1/hq",
+      "auth": "hq_signature",
+      "request": {
+        "body": null
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "HqStatus"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "unlink": {
+      "method": "DELETE",
+      "path": "/v1/hq",
+      "auth": "hq_signature",
+      "request": {
+        "body": null
+      },
+      "success": {
+        "204": {
+          "body": null
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "rotate": {
+      "method": "POST",
+      "path": "/v1/hq/rotate",
+      "auth": "dual_hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "RotateRequest"
+        }
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "RotateResponse"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away",
+            "hq_not_linked"
+          ]
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_in_use",
+            "rotation_in_progress"
+          ],
+          "code_conditions": {
+            "key_in_use": "The candidate new key is already linked or is present in any link's key history, including retired keys of this link.",
+            "rotation_in_progress": "The current link has an active previous-key admission overlap or a live account revert right."
+          }
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "register_endpoint": {
+      "method": "PUT",
+      "path": "/v1/hq/endpoints/{endpoint_id}",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "RegisterEndpoint"
+        },
+        "path_schema": "EndpointPath",
+        "field_validation_errors": [
+          {
+            "field": "registration_proof",
+            "status": 403,
+            "code": "invalid_registration_proof",
+            "condition": "An otherwise valid request from the active HQ supplies an invalid proof, or omits it on creation or recreation."
+          },
+          {
+            "field": "expires_at",
+            "status": 400,
+            "code": "invalid_request",
+            "condition": "The required deadline for a pending office or enrollment is at or before the authoritative server time in the mutation."
+          }
+        ]
+      },
+      "success": {
+        "204": {
+          "body": null
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away",
+            "hq_not_linked",
+            "invalid_registration_proof",
+            "limit_reached"
+          ],
+          "code_conditions": {
+            "hq_not_linked": "No active link, disabled account, or blocked HQ key."
+          }
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "already_active",
+            "kind_mismatch",
+            "rotation_managed"
+          ],
+          "code_conditions": {
+            "rotation_managed": "The PUT targets the active previous-HQ admission entry scoped to this link."
+          }
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "deregister_endpoint": {
+      "method": "DELETE",
+      "path": "/v1/hq/endpoints/{endpoint_id}",
+      "auth": "hq_signature",
+      "request": {
+        "body": null,
+        "path_schema": "EndpointPath"
+      },
+      "success": {
+        "204": {
+          "body": null,
+          "condition": "The current eligible HQ removes its named registration, including previous-key overlap, or the entry is absent. Early overlap removal preserves the account's revert window."
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away",
+            "hq_not_linked"
+          ],
+          "code_conditions": {
+            "hq_not_linked": "No active link, disabled account, or blocked HQ key."
+          }
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    }
+  },
+  "browser_completion": {
+    "trigger": "Separate consent action in the authenticated, verified-email session for the PAR.",
+    "success": {
+      "303": {
+        "body": null,
+        "required_headers": [
+          "Location"
+        ],
+        "target": "original PAR redirect_uri",
+        "query_schema": "CallbackQuery",
+        "decoded_query_cardinality": {
+          "code": 1,
+          "state": 1
+        },
+        "state": "Original PAR state.",
+        "condition": "An approval wins the pending transition, or the original session repeats approval while its issued code is valid and unused."
+      }
+    },
+    "errors": {
+      "403": {
+        "content_type": "text/html",
+        "condition": "Consent denial, approval after denial, or a confirmation retry not eligible for the original 303. A winning denial atomically closes the PAR. Return generic HTML without a code or callback redirect."
+      }
+    },
+    "origin_role": "accounts"
+  },
+  "origins": {
+    "api": "https://api.agenticorghq.com",
+    "accounts": "https://accounts.agenticorghq.com"
+  }
+}

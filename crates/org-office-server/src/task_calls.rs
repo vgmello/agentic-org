@@ -7,7 +7,6 @@
 
 use std::sync::Arc;
 
-use org_office::organization_family::records::EmployeeKind;
 use org_office::tasks::features::TaskWriteOutcome;
 use org_office::Office;
 use org_proto::private_notes::{
@@ -16,7 +15,7 @@ use org_proto::private_notes::{
 };
 use org_proto::tasks::{
     OrganizationDefaultDodGet, OrganizationDefaultDodSet, ProjectDefaultDodSet,
-    TaskInspectSelection, TaskRunView, TaskView, TasksAddDependency, TasksAssign,
+    TaskInspectSelection, TaskRunView, TaskStatus, TaskView, TasksAddDependency, TasksAssign,
     TasksChecklistAdd, TasksChecklistCheck, TasksChecklistEdit, TasksChecklistMove,
     TasksChecklistRemove, TasksComment, TasksComments, TasksCreate, TasksDependencies,
     TasksFinalSummary, TasksHistory, TasksInspect, TasksLabels, TasksList, TasksMutationResult,
@@ -83,7 +82,10 @@ pub(crate) fn is_task_method(request: &Request) -> bool {
         || is_task_dod_method(request)
 }
 
+mod post_commit;
 mod routing_labels;
+
+use post_commit::{run_nonfatal_hook, AssignedAgentWake, PostCommitQueue};
 
 /// Live task RPC service composed over [`Office`], [`LiveEvents`], and optional [`SessionManager`].
 pub(crate) struct TaskService {
@@ -92,6 +94,7 @@ pub(crate) struct TaskService {
     sessions: Option<Arc<org_office_sessions::SessionManager>>,
     git: Option<Arc<crate::git_calls::GitService>>,
     sync_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    post_commit: PostCommitQueue,
 }
 
 impl TaskService {
@@ -106,7 +109,13 @@ impl TaskService {
             sessions,
             git: None,
             sync_wake: None,
+            post_commit: PostCommitQueue::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn flush_post_commit(&self) {
+        self.post_commit.flush();
     }
 
     pub(crate) fn with_git_service(mut self, git: Arc<crate::git_calls::GitService>) -> Self {
@@ -183,8 +192,56 @@ impl TaskService {
         if request.is::<TasksList>() {
             // Structured filters, ordering and paging stay on the office's query (`TASK-105`),
             // while non-empty `--query` routes through the FTS5 `search.query` index (`TASK-91`).
-            return Some(run_call::<TasksList>(request, |p| {
-                search_filter::list_tasks_with_query(&self.office, member, p)
+            return Some(run_call::<TasksList>(request, |mut p| {
+                if let Some(reference) = p.assignee.take() {
+                    let reference = reference.trim();
+                    if reference.is_empty() || p.assignee_id.is_some() || p.unassigned {
+                        return Ok(Err(ApiError::new(
+                            ErrorCode::InvalidRequest,
+                            "assignee must be nonempty and cannot be combined with assignee_id or unassigned",
+                        )));
+                    }
+                    p.assignee_id = if reference.eq_ignore_ascii_case("me") {
+                        Some(member.to_owned())
+                    } else {
+                        if reference.eq_ignore_ascii_case(org_proto::org::OFFICE_HANDLE) {
+                            return Ok(Err(ApiError::new(
+                                ErrorCode::InvalidRequest,
+                                "the office is not a member",
+                            )));
+                        }
+                        if reference.len() > org_proto::msg::MAX_HANDLE_BYTES {
+                            return Ok(Err(ApiError::new(
+                                ErrorCode::TooLarge,
+                                "that name is too long",
+                            )));
+                        }
+                        let snapshot = self.office.org_snapshot()?;
+                        match org_office::directory::resolve_member(&snapshot, reference) {
+                            Ok(found) => found
+                                .filter(|m| {
+                                    !m.agent.as_ref().is_some_and(|a| {
+                                        a.status == org_proto::org::AgentStatus::Offboarded
+                                    })
+                                })
+                                .map(|m| m.id.clone()),
+                            Err(_) => {
+                                return Ok(Err(ApiError::new(
+                                    ErrorCode::StorageError,
+                                    "two members share that handle",
+                                )))
+                            }
+                        }
+                    };
+                    if p.assignee_id.is_none() {
+                        return Ok(Err(ApiError::new(ErrorCode::NotFound, "no such member")));
+                    }
+                }
+                let mut listed = search_filter::list_tasks_with_query(&self.office, member, p)?;
+                if let (Ok(result), Some(sessions)) = (listed.as_mut(), self.sessions.as_ref()) {
+                    sessions.annotate_task_runs(member, &mut result.tasks);
+                }
+                Ok(listed)
             }));
         }
         if request.is::<TasksInspect>() {
@@ -205,7 +262,14 @@ impl TaskService {
         }
         if request.is::<TasksTransition>() {
             return Some(self.run_write::<TasksTransition>(member, request, |p| {
-                self.office.task_transition(member, p)
+                let starts = p.status == TaskStatus::InProgress;
+                let outcome = self.office.task_transition(member, p);
+                if let Ok(Ok(done)) = &outcome {
+                    if starts {
+                        self.bind_own_task(member, &done.task);
+                    }
+                }
+                outcome
             }));
         }
         if request.is::<TasksAssign>() {
@@ -278,6 +342,7 @@ impl TaskService {
             return Some(run_call::<TasksComment>(request, |p| {
                 match self.office.task_comment(member, p)? {
                     Ok((res, replayed)) => {
+                        self.bind_own_task(member, &res.task);
                         if !replayed {
                             self.live.record_mailbox_change();
                             self.notify_sync();
@@ -422,9 +487,7 @@ impl TaskService {
         match run(params) {
             Ok(Ok(outcome)) => {
                 if !outcome.replayed {
-                    self.live.record_mailbox_change();
-                    self.notify_sync();
-                    self.maybe_wake_assigned_agent(actor, &outcome);
+                    self.run_post_commit_effects(actor, &outcome);
                 }
                 ok_reply::<C>(request.id, &TasksMutationResult { task: outcome.task })
             }
@@ -436,58 +499,38 @@ impl TaskService {
         }
     }
 
-    fn maybe_wake_assigned_agent(&self, actor: &str, outcome: &TaskWriteOutcome) {
-        let Some(agent_id) = outcome.newly_assigned_agent.as_ref() else {
-            return;
-        };
-        // Auto-pre-prepare any repository-linked task worktrees BEFORE waking Turn 1 so the
-        // initial sandbox launch already holds exact doc-35 bare-cache grants (`TASK-135` AC #4).
-        if let Some(git) = self.git.as_ref() {
-            let _ = git.preprepare_task_worktrees_for_assignee(agent_id.as_str(), &outcome.task.id);
-        }
-        let Some(sessions) = self.sessions.as_ref() else {
-            return;
-        };
-        let (actor_name, actor_is_person) = self
-            .office
-            .load_employee(actor)
-            .ok()
-            .flatten()
-            .map(|e| (e.name, e.kind == EmployeeKind::Person))
-            .unwrap_or_else(|| (actor.to_owned(), false));
-        let attachment_ids = self
-            .office
-            .attachment_list(
-                agent_id.as_str(),
-                org_proto::attachments::AttachmentListParams {
-                    target_kind: Some(org_proto::attachments::AttachmentTargetKind::Task),
-                    target_id: Some(outcome.task.id.clone()),
-                    scope: None,
-                    limit: Some(org_proto::attachments::ATTACHMENT_LIST_MAX_LIMIT),
-                    cursor: None,
+    fn run_post_commit_effects(&self, actor: &str, outcome: &TaskWriteOutcome) {
+        run_nonfatal_hook("live.record_mailbox_change", || {
+            self.live.record_mailbox_change();
+        });
+        run_nonfatal_hook("sync_wake", || {
+            self.notify_sync();
+        });
+        if let Some(agent_id) = outcome.newly_assigned_agent.as_ref() {
+            self.post_commit.enqueue_assigned_agent(
+                &self.office,
+                self.git.as_ref(),
+                self.sessions.as_ref(),
+                AssignedAgentWake {
+                    actor: actor.to_owned(),
+                    agent_id: agent_id.as_str().to_owned(),
+                    task_id: outcome.task.id.clone(),
+                    task_key: outcome.task.key.clone(),
+                    task_title: outcome.task.title.clone(),
+                    task_labels: outcome.task.labels.clone(),
                 },
-            )
-            .ok()
-            .and_then(Result::ok)
-            .map(|res| {
-                res.attachments
-                    .into_iter()
-                    .map(|att| att.id)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let turn_override =
-            org_office_sessions::parse_task_routing_labels_or_default(&outcome.task.labels);
-        let _ = sessions.on_task_assigned_with_overrides(
-            agent_id.as_str(),
-            actor,
-            &actor_name,
-            actor_is_person,
-            &outcome.task.key,
-            &outcome.task.title,
-            attachment_ids,
-            turn_override,
-        );
+            );
+        }
+        if matches!(
+            outcome.task.status,
+            TaskStatus::Done | TaskStatus::Cancelled
+        ) {
+            run_nonfatal_hook("git.notify_cleanup_needed", || {
+                if let Some(git) = self.git.as_ref() {
+                    git.notify_cleanup_needed();
+                }
+            });
+        }
     }
 
     fn dispatch_inspect(&self, member: &str, request: &Request) -> Response {
@@ -529,7 +572,19 @@ impl TaskService {
         }
     }
 
-    /// The assignee agent's queued run for this task (`TASK-333.44`).
+    /// An agent starting or commenting on its own task binds its running turn to it
+    /// (`TASK-333.52`).
+    fn bind_own_task(&self, member: &str, task: &TaskView) {
+        if let Some(sessions) = self
+            .sessions
+            .as_ref()
+            .filter(|_| task.assignee_id.as_deref() == Some(member))
+        {
+            sessions.bind_turn_task(member, &task.key);
+        }
+    }
+
+    /// The assignee agent's run for this task (`TASK-333.44`, `TASK-333.52`).
     fn task_run(&self, member: &str, task: &TaskView) -> Option<TaskRunView> {
         self.sessions
             .as_ref()?

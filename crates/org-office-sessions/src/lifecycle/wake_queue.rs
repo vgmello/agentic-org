@@ -159,8 +159,9 @@ impl SessionManager {
                 .cloned()
                 .collect();
             if matching.is_empty() {
-                queue.set_hold(WakeHoldReason::Suspended, ts, None);
-                let _ = self.write_wakes_redacted(&queue);
+                if queue.set_hold(WakeHoldReason::Suspended, ts, None) {
+                    let _ = self.write_wakes_redacted(&queue);
+                }
                 return WakeOutcome::Queued {
                     reason: WakeHoldReason::Suspended,
                 };
@@ -169,9 +170,13 @@ impl SessionManager {
                 Ok(claimed) => claimed,
                 Err(hold) => {
                     let (reason, retry_after, first) = *hold;
-                    queue.set_hold(reason, ts, retry_after);
-                    let _ = self.write_wakes_redacted(&queue);
-                    self.record_wake_held(emp_id, &first, reason, retry_after, None);
+                    let changed = queue.hold_reason != Some(reason);
+                    if queue.set_hold(reason, ts, retry_after) {
+                        let _ = self.write_wakes_redacted(&queue);
+                    }
+                    if changed {
+                        self.record_wake_held(emp_id, &first, reason, retry_after, None);
+                    }
                     return WakeOutcome::Queued { reason };
                 }
             };
@@ -278,8 +283,9 @@ impl SessionManager {
                 return WakeOutcome::Queued { reason };
             };
             let changed = queue.hold_reason != Some(reason);
-            queue.set_hold(reason, ts, None);
-            let _ = self.write_wakes_redacted(&queue);
+            if queue.set_hold(reason, ts, None) {
+                let _ = self.write_wakes_redacted(&queue);
+            }
             changed
         };
         if changed {
@@ -327,8 +333,9 @@ impl SessionManager {
                     let has_mid_turn_eligible =
                         queue.items.iter().any(|i| i.kind.is_mid_turn_eligible());
                     let changed = queue.hold_reason != Some(reason);
-                    queue.set_hold(reason, ts, retry_after);
-                    let _ = self.write_wakes_redacted(&queue);
+                    if queue.set_hold(reason, ts, retry_after) {
+                        let _ = self.write_wakes_redacted(&queue);
+                    }
                     if changed {
                         self.record_wake_held(emp_id, &first, reason, retry_after, None);
                     }
@@ -460,7 +467,11 @@ impl SessionManager {
     /// Puts the wakes an interrupted turn had taken back at the head of the queue with a restart
     /// notice and returns how many (`ADR-0030` d8, `TASK-333.23`). Refuses, naming the wake, when
     /// one was already retried once; the caller then keeps the turn `recovery_required`.
-    pub(crate) fn requeue_interrupted_wakes(&self, emp_id: &str) -> Result<usize, String> {
+    pub(crate) fn requeue_interrupted_wakes(
+        &self,
+        emp_id: &str,
+        owner_cleared: bool,
+    ) -> Result<usize, String> {
         let _lock = self.employee_locks.lock(emp_id);
         let Ok(Some(turn)) = self.store.read_active_turn(emp_id) else {
             return Ok(0);
@@ -470,13 +481,20 @@ impl SessionManager {
             .read_pending_wakes(emp_id)
             .map_err(|e| format!("pending wakes unreadable: {e}"))?
             .unwrap_or_else(|| PendingWakeQueueRecord::empty(emp_id));
+        // A second interruption soon after the first is a crash loop; a later one is an
+        // independent restart after progress (`TASK-333.76`). An owner's clear wins (`ADR-0030` d9).
+        let now = now_ms();
+        let crash_loop = queue
+            .interrupted_at_ms
+            .is_some_and(|at| now.saturating_sub(at) < crate::wake::CRASH_LOOP_WINDOW_MS);
         if let Some(again) = turn
             .wakes
             .iter()
+            .filter(|_| crash_loop && !owner_cleared)
             .find(|w| queue.interrupted_item_ids.contains(&w.item_id))
         {
             return Err(format!(
-                "wake {} ({}) was interrupted by a restart twice",
+                "wake {} ({}) was interrupted by restarts twice within 5 minutes",
                 again.item_id,
                 again.kind.as_str()
             ));
@@ -506,6 +524,7 @@ impl SessionManager {
                 rfc3339_now()
             ));
             queue.items.splice(0..0, wakes);
+            queue.interrupted_at_ms = Some(now);
             queue.updated_at = rfc3339_now();
             self.write_wakes_redacted(&queue)
                 .map_err(|e| format!("pending wakes unwritable: {e}"))?;

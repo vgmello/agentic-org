@@ -291,3 +291,12 @@ fn built_in_text_names_no_vendor_and_shouts_nothing() {
         }
     }
 }
+
+#[test]
+fn closing_a_task_asks_for_a_final_summary() {
+    assert!(CORE_RULES.contains("`--final-summary`"));
+    let skill = crate::skills::find_builtin_skill("tasks-finalize").expect("tasks-finalize skill");
+    assert!(skill
+        .body_markdown
+        .contains("--status done --final-summary \""));
+}

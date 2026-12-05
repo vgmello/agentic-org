@@ -16,7 +16,7 @@ use org_proto::{
 use org_store::{testkit::engine_suite::cursor, Engine, Id};
 use rusqlite::{params, params_from_iter, trace::TraceEventCodes, Connection, StatementStatus};
 
-use super::{activity, create_messaging_schema, history, inbox, mailbox, snoozed, watcher};
+use super::{activity, create_messaging_schema, history, inbox, mailbox, snoozed, unread, watcher};
 
 const ORG: &str = "01900000-0000-7000-8000-000000000001";
 const OFFICE: &str = "01900000-0000-7000-8000-000000000002";
@@ -206,7 +206,50 @@ fn unread_page() -> InboxQuery<'static> {
         attachments: Default::default(),
         cursor: None,
         limit: 20,
+        exclude_plain_chat: false,
     }
+}
+
+#[test]
+fn default_ask_projection_is_bounded_and_office_scoped() {
+    let (db, _dir) = fixture(140);
+    let foreign = "01900000-0000-7000-8000-000000000009";
+    db.execute(
+        "INSERT INTO messaging_offices VALUES (?1, ?2)",
+        [ORG, foreign],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messages SET kind = 'request', metadata_json = json_object('card', json_object('default_at', ?1, 'questions', json_array(json_object('default_value', 'yes'))))",
+        [NOW],
+    ).unwrap();
+    db.execute(
+        "UPDATE messages SET origin_office_id = ?1 WHERE origin_sequence = 1",
+        [foreign],
+    )
+    .unwrap();
+    let query = "SELECT message_id FROM messaging_default_asks
+                 WHERE organization_id = ?1 AND origin_office_id = ?2 AND default_at <= ?3
+                 ORDER BY default_at, message_id LIMIT 128";
+    let ids = db
+        .prepare(query)
+        .unwrap()
+        .query_map(params![ORG, OFFICE, NOW], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(ids.len(), 128);
+    let foreign_id: String = db
+        .query_row(query, params![ORG, foreign, NOW], |r| r.get(0))
+        .unwrap();
+    assert!(!ids.contains(&foreign_id));
+    db.execute(
+        "INSERT INTO messaging_answers (organization_id,conversation_id,message_id,employee_id,revision,answer_json)
+         SELECT organization_id,conversation_id,id,?1,1,'{}' FROM messages WHERE id = ?2",
+        params![VIEWER, ids[0]],
+    ).unwrap();
+    let first_exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM messaging_default_asks WHERE organization_id=?1 AND message_id=?2)", params![ORG, ids[0]], |r| r.get(0)).unwrap();
+    assert!(!first_exists);
 }
 
 #[test]
@@ -413,6 +456,11 @@ fn mailbox_reply_chooses_the_first_visible_recipient_and_preserves_wire_order() 
 #[test]
 fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
     let (db, _dir) = fixture(100);
+    db.execute(
+        "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+        [ORG],
+    )
+    .unwrap();
     let owner = Id::parse(VIEWER).unwrap();
     let ask_id: String = db
         .query_row(
@@ -481,6 +529,11 @@ fn inbox_pages_use_a_bounded_prefix_when_the_page_is_full() {
     let mut costs = Vec::new();
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+            [ORG],
+        )
+        .unwrap();
         db.execute(
             "UPDATE message_recipient_states SET state = 'unread'
              WHERE organization_id = ?1 AND employee_id = ?2",
@@ -658,6 +711,11 @@ fn inbox_thread_pages_seek_the_thread_and_keep_the_recipient_filter() {
 #[test]
 fn inbox_pages_include_older_deliveries_when_the_prefix_is_sparse() {
     let (db, _dir) = fixture(400);
+    db.execute(
+        "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+        [ORG],
+    )
+    .unwrap();
     let owner = Id::parse(VIEWER).unwrap();
     db.execute(
         "UPDATE message_recipient_states SET state = CASE origin_sequence
@@ -782,6 +840,11 @@ fn sparse_inbox_sender_and_attachment_pages_seek_scoped_deliveries() {
 #[test]
 fn sparse_owner_inbox_preserves_ask_eligibility_and_wire_order() {
     let (mut db, _dir) = fixture(10_000);
+    db.execute(
+        "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+        [ORG],
+    )
+    .unwrap();
     let owner = Id::parse(VIEWER).unwrap();
     db.execute(
         "UPDATE message_recipient_states SET
@@ -1015,6 +1078,163 @@ fn invalid_snooze_deadline_preserves_the_saved_page_offset() {
         page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
         [80, 90]
     );
+}
+
+#[test]
+fn announcement_deliveries_survive_filtered_inbox_and_snoozed_pages() {
+    let (db, _dir) = fixture(2);
+    let viewer = Id::parse(VIEWER).unwrap();
+    let sender = Id::parse(SENDER).unwrap();
+    db.execute(
+        "UPDATE message_recipient_states
+            SET delivered_because = 'announcement',
+                state = CASE origin_sequence WHEN 1 THEN 'unread' ELSE 'snoozed' END,
+                snoozed_until = CASE origin_sequence WHEN 2 THEN ?2 END
+          WHERE organization_id = ?1",
+        params![ORG, NOW],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO message_attachments
+          (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256)
+         SELECT organization_id, id, 'file', 'test-file', 'application/pdf', 12, printf('%064d', 0)
+           FROM messages WHERE organization_id = ?1",
+        [ORG],
+    )
+    .unwrap();
+    snoozed::classify(&db).unwrap();
+
+    for (state, sequence) in [
+        (MessageLifecycleState::Unread, 1),
+        (MessageLifecycleState::Snoozed, 2),
+    ] {
+        let message_id: String = db
+            .query_row(
+                "SELECT id FROM messages WHERE organization_id = ?1 AND origin_sequence = ?2",
+                params![ORG, sequence],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let base = InboxQuery {
+            state: Some(state),
+            ..unread_page()
+        };
+        let filtered = InboxQuery {
+            sender: Some(&sender),
+            thread_id: Some(&message_id),
+            attachments: AttachmentFilter {
+                has_file: Some(true),
+                has_image: None,
+            },
+            ..base
+        };
+        for query in [
+            InboxQuery {
+                sender: Some(&sender),
+                ..base
+            },
+            InboxQuery {
+                thread_id: Some(&message_id),
+                ..base
+            },
+            InboxQuery {
+                attachments: filtered.attachments,
+                ..base
+            },
+            filtered,
+            InboxQuery {
+                because: Some(org_proto::chat::DeliveredBecause::Announcement),
+                ..filtered
+            },
+        ] {
+            let rows = inbox::page(&db, ORG, &viewer, query).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].message.id, message_id);
+            assert_eq!(
+                rows[0].delivery.delivered_because,
+                org_proto::chat::DeliveredBecause::Announcement
+            );
+        }
+        if state == MessageLifecycleState::Snoozed {
+            assert_eq!(
+                snoozed::order_ids(&db, ORG, &viewer, filtered).unwrap(),
+                [message_id]
+            );
+        }
+    }
+}
+
+#[test]
+fn passive_announcements_are_not_wait_candidates() {
+    let (db, _dir) = fixture(4);
+    let viewer = Id::parse(VIEWER).unwrap();
+    let sender = Id::parse(SENDER).unwrap();
+    db.execute(
+        "UPDATE messages SET kind = 'announcement',
+             priority = CASE WHEN origin_sequence = 2 THEN 'urgent' ELSE 'normal' END
+         WHERE organization_id = ?1",
+        [ORG],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'unread',
+             delivered_because = CASE WHEN origin_sequence = 4 THEN 'mention' ELSE 'announcement' END
+         WHERE organization_id = ?1",
+        [ORG],
+    ).unwrap();
+    // All passive rows remain in the ordinary inbox, but the oldest wait candidate is the
+    // mention unless the urgent announcement actually came from the verified owner.
+    assert_eq!(
+        inbox::page(&db, ORG, &viewer, unread_page()).unwrap().len(),
+        4
+    );
+    let peek = |owner| {
+        inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner,
+                from: None,
+                urgent_only: false,
+                after_seq: None,
+                now_utc: NOW,
+            },
+        )
+        .unwrap()
+        .current
+        .unwrap()
+        .local_seq
+    };
+    assert_eq!(peek(&viewer), 4);
+    assert_eq!(peek(&sender), 2);
+}
+
+#[test]
+fn peek_after_seq_skips_seen_unread_and_returns_strictly_newer() {
+    let (db, _dir) = fixture(4);
+    let viewer = Id::parse(VIEWER).unwrap();
+    let peek = |after_seq| {
+        inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq,
+                now_utc: NOW,
+            },
+        )
+        .unwrap()
+        .current
+        .map(|row| row.local_seq)
+    };
+    assert_eq!(peek(None), Some(1));
+    assert_eq!(peek(Some(1)), Some(2));
+    assert_eq!(peek(Some(3)), Some(4));
+    assert_eq!(peek(Some(4)), None);
 }
 
 #[test]
@@ -2563,7 +2783,21 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         )
         .unwrap();
         let steps = profile_steps(&mut db);
-        let peek = |now| inbox::peek(&db, ORG, &viewer, Some(SENDER), false, now).unwrap();
+        let peek = |now| {
+            inbox::peek(
+                &db,
+                &unread::UnreadPeekQuery {
+                    scope: ORG,
+                    employee: &viewer,
+                    owner: &viewer,
+                    from: Some(SENDER),
+                    urgent_only: false,
+                    after_seq: None,
+                    now_utc: now,
+                },
+            )
+            .unwrap()
+        };
         let first = peek("2026-12-01T00:00:01.000Z");
         assert!(first.expired_ids.is_empty());
         assert_eq!(first.current.unwrap().local_seq, 1);
@@ -2647,11 +2881,15 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         .unwrap();
         let filtered = inbox::peek(
             &db,
-            ORG,
-            &viewer,
-            Some(VIEWER),
-            true,
-            "2026-12-01T00:00:02.000Z",
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: Some(VIEWER),
+                urgent_only: true,
+                after_seq: None,
+                now_utc: "2026-12-01T00:00:02.000Z",
+            },
         )
         .unwrap();
         assert!(filtered.current.is_none());
@@ -2961,6 +3199,11 @@ fn page_statement_counts_do_not_grow_with_message_history() {
     let conv = conversation_ids().remove(0);
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+            [ORG],
+        )
+        .unwrap();
         let counter = Arc::new(AtomicUsize::new(0));
         let trace = Arc::clone(&counter);
         let statements = Arc::new(Mutex::new(Vec::new()));
@@ -2991,10 +3234,21 @@ fn page_statement_counts_do_not_grow_with_message_history() {
             20
         );
         let inbox_count = counter.swap(0, Ordering::Relaxed);
-        assert!(inbox::peek(&db, ORG, &viewer, None, false, NOW)
-            .unwrap()
-            .current
-            .is_some());
+        assert!(inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq: None,
+                now_utc: NOW,
+            },
+        )
+        .unwrap()
+        .current
+        .is_some());
         let peek_count = counter.swap(0, Ordering::Relaxed);
         assert_eq!(inbox::owner_page(&db, ORG, &viewer, 20).unwrap().len(), 20);
         let owner_count = counter.swap(0, Ordering::Relaxed);
@@ -3053,6 +3307,347 @@ fn page_statement_counts_do_not_grow_with_message_history() {
             }
         }
     }
-    // Peek reads deadline bounds, live and expired keys, then one live delivery.
-    assert_eq!(counts, [(2, 2, 4, 2, 3, 1, 1); 2]);
+    // Peek reads deadline bounds, live and expired keys, one live delivery, and its attachments.
+    assert_eq!(counts, [(2, 2, 5, 2, 3, 1, 1); 2]);
+}
+
+#[test]
+fn unread_peek_after_seq_orders_by_wire_seq_and_uses_wire_sequence_index() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let (db, _dir) = fixture(20);
+    // Mark two messages unread and invert their wire_seq relative to origin_sequence to simulate
+    // multi-office replication arrival order: origin_sequence 1 arrives at wire_seq 200,
+    // origin_sequence 2 arrives earlier at wire_seq 150.
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'read'
+          WHERE organization_id = ?1 AND employee_id = ?2",
+        params![ORG, VIEWER],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'unread'
+          WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence IN (1, 2, 3)",
+        params![ORG, VIEWER],
+    )
+    .unwrap();
+    let id_for = |origin_seq: i64| -> String {
+        db.query_row(
+            "SELECT id FROM messages WHERE organization_id = ?1 AND origin_sequence = ?2",
+            params![ORG, origin_seq],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let id1 = id_for(1);
+    let id2 = id_for(2);
+    let id3 = id_for(3);
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 200
+          WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, id1],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 150
+          WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, id2],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 120
+          WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, id3],
+    )
+    .unwrap();
+    // Mark message 3 (wire_seq 120) already expired so `after_seq: Some(0)` skips it for `current`
+    // while still reporting it in `expired_ids`.
+    db.execute(
+        "UPDATE messages SET expires_at = '2020-01-01T00:00:00.000Z', ttl_ms = 0
+          WHERE organization_id = ?1 AND id = ?2",
+        params![ORG, id3],
+    )
+    .unwrap();
+
+    let peek = |after_seq: Option<u64>| {
+        inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq,
+                now_utc: NOW,
+            },
+        )
+        .unwrap()
+    };
+
+    // Starting at after_seq = Some(0) must return wire_seq 150 first (never jumping to 200),
+    // skip expired wire_seq 120, and report id3 in expired_ids.
+    let first = peek(Some(0));
+    assert_eq!(first.current.as_ref().map(|d| d.local_seq), Some(150));
+    assert_eq!(
+        first.current.as_ref().map(|d| d.message.id.as_str()),
+        Some(id2.as_str())
+    );
+    assert!(first.expired_ids.iter().any(|id| id.as_str() == id3));
+
+    // Advancing the cursor to 150 returns wire_seq 200 without skipping anything.
+    let second = peek(Some(150));
+    assert_eq!(second.current.as_ref().map(|d| d.local_seq), Some(200));
+    assert_eq!(
+        second.current.as_ref().map(|d| d.message.id.as_str()),
+        Some(id1.as_str())
+    );
+
+    // Advancing the cursor to 200 returns None.
+    assert!(peek(Some(200)).current.is_none());
+
+    // Office-sent messages (`sender_employee_id IS NULL`) match `from: Some("office")` via
+    // `messaging_recipient_unread_sender_wire`.
+    db.execute(
+        "UPDATE messages SET sender_kind = 'office', sender_office_id = ?2, sender_employee_id = NULL
+          WHERE organization_id = ?1 AND id = ?3",
+        params![ORG, OFFICE, id1],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 200
+          WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, id1],
+    )
+    .unwrap();
+    let office_msg = inbox::peek(
+        &db,
+        &unread::UnreadPeekQuery {
+            scope: ORG,
+            employee: &viewer,
+            owner: &viewer,
+            from: Some(org_proto::msg::OFFICE_SENDER),
+            urgent_only: false,
+            after_seq: Some(0),
+            now_utc: NOW,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        office_msg.current.as_ref().map(|d| d.message.id.as_str()),
+        Some(id1.as_str())
+    );
+
+    // Confirm EXPLAIN QUERY PLAN seeks `messaging_recipient_state_wire` (and
+    // `messaging_recipient_unread_sender_wire` with `--from`) with no table SCAN or temp sort.
+    let plan: Vec<String> = db
+        .prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT r.message_id
+               FROM messaging_recipient_order r INDEXED BY messaging_recipient_state_wire
+               JOIN message_recipient_states s
+                 ON s.organization_id = r.organization_id
+                AND s.message_id = r.message_id
+                AND s.employee_id = r.employee_id
+               JOIN messages m
+                 ON m.organization_id = r.organization_id
+                AND m.id = r.message_id
+              WHERE r.organization_id = ?1
+                AND r.employee_id = ?2
+                AND r.state = 'unread'
+                AND r.wire_seq > ?3
+              ORDER BY r.wire_seq ASC, r.message_id ASC
+              LIMIT 1",
+        )
+        .unwrap()
+        .query_map(params![ORG, VIEWER, 150_i64], |row| row.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let joined = plan.join(" | ");
+    assert!(
+        joined.contains("messaging_recipient_state_wire"),
+        "{joined}"
+    );
+    assert!(!joined.contains("TEMP B-TREE"), "{joined}");
+    assert!(!joined.contains("SCAN "), "{joined}");
+
+    let sender_plan: Vec<String> = db
+        .prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT r.message_id
+               FROM messaging_recipient_order r INDEXED BY messaging_recipient_unread_sender_wire
+               JOIN message_recipient_states s
+                 ON s.organization_id = r.organization_id
+                AND s.message_id = r.message_id
+                AND s.employee_id = r.employee_id
+               JOIN messages m
+                 ON m.organization_id = r.organization_id
+                AND m.id = r.message_id
+              WHERE r.organization_id = ?1
+                AND r.employee_id = ?2
+                AND r.state = 'unread'
+                AND r.sender_employee_id = ?4
+                AND r.wire_seq > ?3
+              ORDER BY r.wire_seq ASC, r.message_id ASC
+              LIMIT 1",
+        )
+        .unwrap()
+        .query_map(params![ORG, VIEWER, 0_i64, ""], |row| row.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let sender_joined = sender_plan.join(" | ");
+    assert!(
+        sender_joined.contains("messaging_recipient_unread_sender_wire"),
+        "{sender_joined}"
+    );
+    assert!(!sender_joined.contains("TEMP B-TREE"), "{sender_joined}");
+    assert!(!sender_joined.contains("SCAN "), "{sender_joined}");
+}
+
+#[test]
+fn unread_peek_after_seq_zero_seeks_recipient_index_at_scale() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let mut empty_costs = Vec::new();
+    let mut tail_costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'read'
+              WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let empty = inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq: Some(0),
+                now_utc: NOW,
+            },
+        )
+        .unwrap();
+        assert!(empty.current.is_none());
+        empty_costs.push(steps.swap(0, Ordering::Relaxed));
+
+        // Mark only the very last message unread and seek from `after_seq = Some(0)`.
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'unread'
+              WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence = ?3",
+            params![ORG, VIEWER, size],
+        )
+        .unwrap();
+        let tail = inbox::peek(
+            &db,
+            &unread::UnreadPeekQuery {
+                scope: ORG,
+                employee: &viewer,
+                owner: &viewer,
+                from: None,
+                urgent_only: false,
+                after_seq: Some(0),
+                now_utc: NOW,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            tail.current.as_ref().map(|d| d.local_seq),
+            Some(u64::try_from(size).unwrap())
+        );
+        tail_costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(
+        empty_costs[0] > 0 && empty_costs[1] < empty_costs[0] + 500,
+        "empty inbox after_seq=0 must stay O(log N): {empty_costs:?}"
+    );
+    assert!(
+        tail_costs[0] > 0 && tail_costs[1] < tail_costs[0] + 500,
+        "sparse tail unread after_seq=0 must stay O(log N): {tail_costs:?}"
+    );
+}
+
+#[test]
+fn peek_and_reply_for_ask_hydrate_message_attachments() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let (db, _dir) = fixture(25);
+    let ask_id = format!("01900000-0000-7000-8000-{:012x}", 1001);
+    let reply_id = format!("01900000-0000-7000-8000-{:012x}", 1021);
+    let att_id = "0193a5c0-0000-7000-8000-000000000901";
+    let reply_att_id = "0193a5c0-0000-7000-8000-000000000902";
+
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'read'
+          WHERE organization_id = ?1 AND employee_id = ?2",
+        params![ORG, VIEWER],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'unread'
+          WHERE organization_id = ?1 AND employee_id = ?2 AND message_id = ?3",
+        params![ORG, VIEWER, ask_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO message_attachments
+            (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256,
+             filename, title, artifact_status, uploaded_by_employee_id)
+         VALUES (?1, ?2, ?3, 'sha256:aa', 'image/png', 128,
+                 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                 'shot.png', 'Shot', 'final', ?4)",
+        params![ORG, ask_id, att_id, SENDER],
+    )
+    .unwrap();
+
+    let peeked = inbox::peek(
+        &db,
+        &unread::UnreadPeekQuery {
+            scope: ORG,
+            employee: &viewer,
+            owner: &viewer,
+            from: None,
+            urgent_only: false,
+            after_seq: None,
+            now_utc: NOW,
+        },
+    )
+    .unwrap();
+    let current = peeked.current.expect("peeked unread delivery");
+    assert_eq!(current.message.id, ask_id);
+    assert_eq!(current.message.attachments.len(), 1);
+    assert_eq!(current.message.attachments[0].id, att_id);
+
+    // Wire `reply_id` (already authored by SENDER, delivered to VIEWER) as a reply to `ask_id`
+    // (authored by VIEWER) and attach a file.
+    db.execute(
+        "UPDATE messages SET sender_employee_id = ?3 WHERE organization_id = ?1 AND id = ?2",
+        params![ORG, ask_id, VIEWER],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messages SET reply_to_message_id = ?3 WHERE organization_id = ?1 AND id = ?2",
+        params![ORG, reply_id, ask_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO message_attachments
+            (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256,
+             filename, title, artifact_status, uploaded_by_employee_id)
+         VALUES (?1, ?2, ?3, 'sha256:bb', 'text/csv', 64,
+                 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                 'reply.csv', 'Reply', 'final', ?4)",
+        params![ORG, reply_id, reply_att_id, SENDER],
+    )
+    .unwrap();
+
+    let found = mailbox::reply_for_ask(&db, ORG, &ask_id, SENDER)
+        .unwrap()
+        .expect("reply for ask");
+    assert_eq!(found.message.id, reply_id);
+    assert_eq!(found.message.attachments.len(), 1);
+    assert_eq!(found.message.attachments[0].id, reply_att_id);
 }

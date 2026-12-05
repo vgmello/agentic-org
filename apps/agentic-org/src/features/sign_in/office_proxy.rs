@@ -18,7 +18,7 @@
 //! the table refuses (exit 2) or answers alone (`--help`, `--schema`) never reaches the host.
 //! `sign-in -- <command>` reads its line the same way ([`sign_in_and_execute`]).
 
-use org_agent_cli::{OfficeTransport, TransportOffice};
+use org_agent_cli::{MsgWatchPlan, OfficeTransport, TransportOffice};
 use org_cli_shell::context::{ColorMode, ExecutionContext, OutputFormat};
 use org_command::{Command, Office, Output, Refusal};
 use org_host_setup::{ApprovedOfficeChannel, HostCliError, HostCliErrorKind};
@@ -107,6 +107,17 @@ impl OfficeTransport for LazyGrantTransport {
             .call_method(method, params)
             .map_err(org_agent_cli::api_refusal)
     }
+
+    fn call_method_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, Refusal> {
+        self.channel_mut()?
+            .call_method_with_timeout(method, params, Some(timeout))
+            .map_err(org_agent_cli::api_refusal)
+    }
 }
 
 /// How the answer is shown.
@@ -176,7 +187,47 @@ fn hoist(scanned: &Selectors, ctx: &mut ExecutionContext) -> Result<(), CliError
 
 /// Runs office command `words` (`<resource> <verb> ...`) for the selected office.
 pub(crate) fn run(words: Vec<String>, ctx: &mut ExecutionContext) -> Result<(), CliError> {
-    let scanned = prepare(&words, ctx)?;
+    run_with_server(words, ctx, None, None)
+}
+
+pub(crate) fn run_with_server(
+    words: Vec<String>,
+    ctx: &mut ExecutionContext,
+    server: Option<String>,
+    tls_pin: Option<String>,
+) -> Result<(), CliError> {
+    let mut scanned = prepare(&words, ctx)?;
+    if server.is_some() && scanned.server.is_some()
+        || tls_pin.is_some() && scanned.tls_pin.is_some()
+    {
+        return Err(CliError::usage("Remote selector is given more than once"));
+    }
+    scanned.server = scanned.server.or(server);
+    scanned.tls_pin = scanned.tls_pin.or(tls_pin);
+    if let Some(mut remote) = super::remote::RemoteTransport::from_selection(&scanned)? {
+        if resource_and_verb(&scanned.forwarded) == Some(("msg", "watch")) {
+            let mut check_args = scanned.forwarded.clone();
+            if ctx.modes().dry_run && !has_flag(&check_args, &["--dry-run"]) {
+                let at = command_path_len(&check_args);
+                check_args.insert(at, "--dry-run".to_owned());
+            }
+            if let MsgWatchPlan::Stream(opts) =
+                org_agent_cli::prepare_msg_watch_stream("agentic-org", &check_args, None)
+            {
+                let code = org_agent_cli::run_msg_watch_stream(
+                    &opts,
+                    &mut std::io::stdout().lock(),
+                    &mut remote,
+                );
+                return if code == 0 {
+                    Ok(())
+                } else {
+                    Err(CliError::Exited(code))
+                };
+            }
+        }
+        return execute(scanned.forwarded, ctx, &mut TransportOffice(remote));
+    }
     let (bind_workspace, hire_args) = super::hr_bind::split_bind_workspace(&scanned.forwarded)?;
     let target = crate::selection::select(scanned.instance.as_deref(), scanned.office.as_deref())?;
     let mut transport =
@@ -196,6 +247,9 @@ pub(crate) fn run(words: Vec<String>, ctx: &mut ExecutionContext) -> Result<(), 
             &mut transport,
         );
     }
+    if let Some(result) = try_msg_watch_stream(&scanned.forwarded, ctx, &mut transport, false) {
+        return result;
+    }
     execute(scanned.forwarded, ctx, &mut TransportOffice(transport))
 }
 
@@ -213,7 +267,7 @@ pub(super) fn sign_in_and_execute(
 ) -> Result<(), CliError> {
     if matches!(
         resource_and_verb(&forwarded),
-        Some(("agent", "bind" | "renew" | "sessions"))
+        Some(("agent", "bind" | "export" | "import" | "renew" | "sessions"))
     ) {
         let verb = forwarded.get(1).map_or("bind", String::as_str);
         return Err(CliError::usage(format!(
@@ -244,7 +298,11 @@ pub(super) fn sign_in_and_execute(
         }
         return result;
     }
-    let mut transport = TransportOffice(LazyGrantTransport::new(instance, office));
+    let mut grant = LazyGrantTransport::new(instance, office);
+    if let Some(result) = try_msg_watch_stream(&forwarded, ctx, &mut grant, true) {
+        return result;
+    }
+    let mut transport = TransportOffice(grant);
     let answered = ask(forwarded, ctx, &mut transport);
     let grant = &mut transport.0;
     if let Some(error) = grant.failed.take() {
@@ -254,6 +312,61 @@ pub(super) fn sign_in_and_execute(
         grant.sign_in()?;
     }
     show(&answered, ctx)
+}
+
+/// Handles continuous `agentic-org msg watch` (without `--once`) via the shared `org_agent_cli`
+/// stream runner so both CLIs share one command table and implementation (`TASK-333.69`).
+fn try_msg_watch_stream(
+    forwarded: &[String],
+    ctx: &mut ExecutionContext,
+    transport: &mut LazyGrantTransport,
+    sign_in_eagerly: bool,
+) -> Option<Result<(), CliError>> {
+    if resource_and_verb(forwarded) != Some(("msg", "watch")) {
+        return None;
+    }
+    let mut check_args = forwarded.to_vec();
+    if ctx.modes().dry_run && !has_flag(&check_args, &["--dry-run"]) {
+        let at = command_path_len(&check_args);
+        check_args.insert(at, "--dry-run".to_owned());
+    }
+    match org_agent_cli::prepare_msg_watch_stream("agentic-org", &check_args, None) {
+        MsgWatchPlan::NotStream => None,
+        MsgWatchPlan::Finished(output) => {
+            if sign_in_eagerly && output.exit_code == 0 {
+                if let Err(error) = transport.sign_in() {
+                    return Some(Err(error.into()));
+                }
+            }
+            let shown = shown(forwarded, ctx);
+            let command = org_agent_cli::runtime_table().find("msg", "watch");
+            Some(show(
+                &Answered {
+                    shown,
+                    command,
+                    output,
+                },
+                ctx,
+            ))
+        }
+        MsgWatchPlan::Stream(opts) => {
+            if sign_in_eagerly {
+                if let Err(error) = transport.sign_in() {
+                    return Some(Err(error.into()));
+                }
+            }
+            let code = org_agent_cli::run_msg_watch_stream(
+                &opts,
+                &mut std::io::stdout().lock(),
+                transport,
+            );
+            Some(if code == 0 {
+                Ok(())
+            } else {
+                Err(CliError::Exited(code))
+            })
+        }
+    }
 }
 
 /// Splits `words` and applies the global flags written after the resource. A line the scan
@@ -672,7 +785,7 @@ mod tests {
                         "owner": false,
                         "agent_status": "active",
                         "role_title": "Engineer",
-                        "presence": "online"
+                        "presence": "online", "revision": 1
                     }
                 ]))
             })
@@ -744,4 +857,54 @@ mod tests {
             Shown::AsWritten
         );
     }
+
+    #[test]
+    fn msg_watch_shares_table_with_agent_os_and_refuses_dry_run_without_opening_office() {
+        use org_cli_shell::error::CliDiagnostic;
+
+        // Global `--dry-run` on continuous `msg watch` fails closed (exit 2) before touching any office.
+        let (mut ctx, _streams) = captured(
+            Modes {
+                dry_run: true,
+                ..Modes::default()
+            },
+            Terminal::piped(),
+            &[],
+        );
+        let mut grant = LazyGrantTransport::new(None, None);
+        let err = try_msg_watch_stream(&words(&["msg", "watch"]), &mut ctx, &mut grant, false)
+            .expect("handled by msg watch stream path")
+            .unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+        assert!(grant.channel.is_none());
+
+        // `--help` prints the shared table help without opening any office.
+        let (mut ctx, streams) = captured(Modes::default(), Terminal::piped(), &[]);
+        let mut grant = LazyGrantTransport::new(None, None);
+        try_msg_watch_stream(
+            &words(&["msg", "watch", "--help"]),
+            &mut ctx,
+            &mut grant,
+            false,
+        )
+        .expect("handled")
+        .unwrap();
+        assert!(streams.stdout.text().contains("--coalesce-ms"));
+        assert!(grant.channel.is_none());
+
+        // `--once` defers to the standard office_proxy table path (`None`).
+        let (mut ctx, _streams) = captured(Modes::default(), Terminal::piped(), &[]);
+        let mut grant = LazyGrantTransport::new(None, None);
+        assert!(try_msg_watch_stream(
+            &words(&["msg", "watch", "--once"]),
+            &mut ctx,
+            &mut grant,
+            false,
+        )
+        .is_none());
+    }
 }
+
+#[cfg(test)]
+#[path = "clear_stall_tests.rs"]
+mod clear_stall_tests;

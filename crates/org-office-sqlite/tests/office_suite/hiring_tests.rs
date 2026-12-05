@@ -31,8 +31,6 @@ use org_office::rules::OrgCommand;
 use org_office::Office;
 
 const ROLE_BE: &str = "01900000-0000-7000-8000-000000000101";
-const CONN_1: &str = "01900000-0000-7000-8000-000000000111";
-const PROF_1: &str = "01900000-0000-7000-8000-000000000112";
 const REQ_1: &str = "01900000-0000-7000-8000-000000000121";
 const REQ_2: &str = "01900000-0000-7000-8000-000000000122";
 const REQ_3: &str = "01900000-0000-7000-8000-000000000123";
@@ -76,16 +74,16 @@ fn org_write(office: &Office, actor: &str, cmd: OrgCommand) -> Option<String> {
     reply.expect("committed").id
 }
 
-fn base_proposal(name: &str, handle: &str) -> HireProposalWire {
+fn base_proposal(name: &str, handle: &str, profile_id: &str) -> HireProposalWire {
     HireProposalWire {
         name: name.into(),
         handle: handle.into(),
         title: Some("Engineer".into()),
         focus: Some("Backend".into()),
-        model_profile_id: Some(PROF_1.into()),
+        model_profile_id: Some(profile_id.into()),
         model_id: Some("claude-sonnet-4-6".into()),
         permission_preset: Some("workspace_edits".into()),
-        tools_config: vec!["read".into(), "edit".into()],
+        tools_config: vec![],
         system_prompt_markdown: Some("Be helpful and concise.".into()),
         ..HireProposalWire::default()
     }
@@ -145,14 +143,13 @@ fn c2_roles_provider_two_step_hire_fail_retry_and_private_home() {
         assert_eq!(inspected.updated_by_kind.as_deref(), Some("employee"));
         assert_eq!(inspected.updated_by_id.as_deref(), Some(CREATOR));
 
-        // 2. Provider connection atomically creates an auto-generated default model profile.
-        call_c2::<ProviderConnectionCreate>(
+        // 2. Provider connection atomically creates an auto-generated default model profile
+        // with office-minted IDs.
+        let created_conn = call_c2::<ProviderConnectionCreate>(
             &office,
             CREATOR,
             &ProviderConnectionCreateParams {
                 command_id: cmd_id(3),
-                connection_id: CONN_1.into(),
-                default_profile_id: PROF_1.into(),
                 key: "claude-prod".into(),
                 name: "Claude Prod".into(),
                 provider_type: "anthropic".into(),
@@ -164,10 +161,14 @@ fn c2_roles_provider_two_step_hire_fail_retry_and_private_home() {
             },
         )
         .unwrap();
+        assert!(org_proto::is_uuid_v7(&created_conn.connection_id));
+        assert!(org_proto::is_uuid_v7(&created_conn.default_profile_id));
+        assert_ne!(created_conn.connection_id, created_conn.default_profile_id);
+        let prof_1 = created_conn.default_profile_id;
         let profiles: ModelProfileListResult =
             call_c2::<ModelProfileList>(&office, CREATOR, &ModelProfileListParams {}).unwrap();
         assert_eq!(profiles.profiles.len(), 1);
-        assert_eq!(profiles.profiles[0].id, PROF_1);
+        assert_eq!(profiles.profiles[0].id, prof_1);
         assert!(profiles.profiles[0].is_auto_generated);
 
         // 3. DraftHire creates ONLY hires/<id>.yaml (zero employee, zero private home).
@@ -179,7 +180,7 @@ fn c2_roles_provider_two_step_hire_fail_retry_and_private_home() {
                 request_id: REQ_1.into(),
                 home_team_id: TOP_TEAM.into(),
                 role_id: Some(ROLE_BE.into()),
-                proposal: base_proposal("Turing", "turing"),
+                proposal: base_proposal("Turing", "turing", &prof_1),
                 reason: "Need backend engineer".into(),
             },
         )
@@ -243,7 +244,7 @@ fn c2_roles_provider_two_step_hire_fail_retry_and_private_home() {
             },
         )
         .unwrap();
-        assert_eq!(exec.model_profile_id, PROF_1);
+        assert_eq!(exec.model_profile_id, prof_1);
         assert_eq!(exec.model_id, "claude-sonnet-4-6");
         assert_eq!(exec.permission_preset, "workspace_edits");
 
@@ -256,7 +257,7 @@ fn c2_roles_provider_two_step_hire_fail_retry_and_private_home() {
                 request_id: REQ_2.into(),
                 home_team_id: TOP_TEAM.into(),
                 role_id: None,
-                proposal: base_proposal("Grace", "grace"),
+                proposal: base_proposal("Grace", "grace", &prof_1),
                 reason: "Extra capacity".into(),
             },
         )
@@ -595,13 +596,11 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
             }),
         )
         .unwrap();
-        call_c2::<ProviderConnectionCreate>(
+        let prof_1 = call_c2::<ProviderConnectionCreate>(
             &office,
             CREATOR,
             &ProviderConnectionCreateParams {
                 command_id: cmd_id(32),
-                connection_id: CONN_1.into(),
-                default_profile_id: PROF_1.into(),
                 key: "claude-main".into(),
                 name: "Claude Main".into(),
                 provider_type: "anthropic".into(),
@@ -612,7 +611,8 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
                 max_concurrent_turns: 1,
             },
         )
-        .unwrap();
+        .unwrap()
+        .default_profile_id;
         call_c2::<HrHire>(
             &office,
             CREATOR,
@@ -622,7 +622,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
                 employee_id: AGENT_1.into(),
                 home_team_id: team_a.as_str().into(),
                 role_id: None,
-                proposal: base_proposal("Atlas", "atlas"),
+                proposal: base_proposal("Atlas", "atlas", &prof_1),
                 reason: "Platform lead".into(),
             },
         )
@@ -662,9 +662,9 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
                 command_id: cmd_id(35),
                 employee_id: AGENT_1.into(),
                 expected_version: Some(1),
-                model_profile_id: PROF_1.into(),
+                model_profile_id: prof_1,
                 model_id: "claude-opus-4-6".into(),
-                tools_config: vec!["read".into()],
+                tools_config: Some(vec![]),
                 permission_preset: Some("read_only".into()),
                 enabled: true,
                 system_prompt_markdown: "Strict mode.".into(),
@@ -1225,14 +1225,19 @@ fn role_inspect_prefers_exact_id_over_colliding_key() {
     }
 }
 
-fn effort_set(n: u32, expected: Option<u64>, effort: Option<&str>) -> AgentExecutionSetParams {
+fn effort_set(
+    n: u32,
+    profile_id: &str,
+    expected: Option<u64>,
+    effort: Option<&str>,
+) -> AgentExecutionSetParams {
     AgentExecutionSetParams {
         command_id: cmd_id(n),
         employee_id: AGENT_1.into(),
         expected_version: expected,
-        model_profile_id: PROF_1.into(),
+        model_profile_id: profile_id.into(),
         model_id: "claude-opus-4-6".into(),
-        tools_config: vec!["read".into()],
+        tools_config: Some(vec![]),
         permission_preset: Some("workspace_edits".into()),
         effort: effort.map(str::to_owned),
         enabled: true,
@@ -1283,27 +1288,10 @@ fn agent_execution_effort_round_trips_on_every_engine_and_unknown_levels_are_ref
     for engine in engines() {
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
-        call_c2::<ProviderConnectionCreate>(
-            &office,
-            CREATOR,
-            &ProviderConnectionCreateParams {
-                command_id: cmd_id(400),
-                connection_id: CONN_1.into(),
-                default_profile_id: PROF_1.into(),
-                key: "claude-main".into(),
-                name: "Claude Main".into(),
-                provider_type: "anthropic".into(),
-                auth_mode: "api_key".into(),
-                subscription_identity: None,
-                runtime_driver: "claude-code".into(),
-                endpoint_url: None,
-                max_concurrent_turns: 1,
-            },
-        )
-        .unwrap();
+        let profile_id = create_execution_test_profile(&office);
 
         // A hire proposal names an unknown effort: refused before anything is written.
-        let mut bad = base_proposal("Atlas", "atlas");
+        let mut bad = base_proposal("Atlas", "atlas", &profile_id);
         bad.effort = Some("turbo".into());
         let hire = |n: u32, proposal: HireProposalWire| {
             call_c2::<HrHire>(
@@ -1321,7 +1309,7 @@ fn agent_execution_effort_round_trips_on_every_engine_and_unknown_levels_are_ref
             )
         };
         assert_eq!(hire(401, bad).unwrap_err().code, ErrorCode::InvalidRequest);
-        let mut proposal = base_proposal("Atlas", "atlas");
+        let mut proposal = base_proposal("Atlas", "atlas", &profile_id);
         proposal.effort = Some("high".into());
         hire(402, proposal).unwrap();
         assert_eq!(effort_of(&office), (Some("high".into()), 1));
@@ -1335,8 +1323,12 @@ fn agent_execution_effort_round_trips_on_every_engine_and_unknown_levels_are_ref
         .unwrap();
         assert_eq!(inspected.proposal.effort.as_deref(), Some("high"));
 
-        call_c2::<AgentExecutionSet>(&office, CREATOR, &effort_set(403, Some(1), Some("xhigh")))
-            .unwrap();
+        call_c2::<AgentExecutionSet>(
+            &office,
+            CREATOR,
+            &effort_set(403, &profile_id, Some(1), Some("xhigh")),
+        )
+        .unwrap();
         assert_eq!(effort_of(&office), (Some("xhigh".into()), 2));
         office.sync_store().unwrap();
         assert!(
@@ -1350,7 +1342,7 @@ fn agent_execution_effort_round_trips_on_every_engine_and_unknown_levels_are_ref
             let err = call_c2::<AgentExecutionSet>(
                 &office,
                 CREATOR,
-                &effort_set(n, Some(2), Some(wrong)),
+                &effort_set(n, &profile_id, Some(2), Some(wrong)),
             )
             .unwrap_err();
             assert_eq!(err.code, ErrorCode::InvalidRequest, "{wrong:?}");
@@ -1359,8 +1351,12 @@ fn agent_execution_effort_round_trips_on_every_engine_and_unknown_levels_are_ref
 
         // Every level is accepted; the last one stays across a rebuild from the files.
         for (n, level) in [(408, "low"), (409, "medium"), (410, "high"), (411, "max")] {
-            call_c2::<AgentExecutionSet>(&office, CREATOR, &effort_set(n, None, Some(level)))
-                .unwrap();
+            call_c2::<AgentExecutionSet>(
+                &office,
+                CREATOR,
+                &effort_set(n, &profile_id, None, Some(level)),
+            )
+            .unwrap();
             assert_eq!(effort_of(&office).0.as_deref(), Some(level));
         }
         drop(office);
@@ -1369,7 +1365,12 @@ fn agent_execution_effort_round_trips_on_every_engine_and_unknown_levels_are_ref
         assert_eq!(effort_of(&office), (Some("max".into()), 6));
 
         // A full replacement without an effort clears it: no key in the file any more.
-        call_c2::<AgentExecutionSet>(&office, CREATOR, &effort_set(412, Some(6), None)).unwrap();
+        call_c2::<AgentExecutionSet>(
+            &office,
+            CREATOR,
+            &effort_set(412, &profile_id, Some(6), None),
+        )
+        .unwrap();
         assert_eq!(effort_of(&office), (None, 7));
         office.sync_store().unwrap();
         assert!(!execution_file(&site).contains("effort"));
@@ -1377,9 +1378,9 @@ fn agent_execution_effort_round_trips_on_every_engine_and_unknown_levels_are_ref
         let _ = std::fs::remove_dir_all(site.runtime_folder());
         let office = site.open(engine.clone()).unwrap();
         assert_eq!(effort_of(&office), (None, 7));
-        seen.push(execution_file(&site));
+        seen.push(execution_file(&site).replace(&profile_id, "<profile_id>"));
     }
-    // Both engines leave the same `execution.md` behind.
+    // Both engines leave the same `execution.md` behind (up to each office's minted profile ID).
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[0], seen[1]);
 }
@@ -2308,5 +2309,783 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
         )
         .unwrap_err();
         assert_eq!(offboard_bob.code, ErrorCode::NotAuthorized);
+    }
+}
+
+fn create_execution_test_profile(office: &Office) -> String {
+    call_c2::<ProviderConnectionCreate>(
+        office,
+        CREATOR,
+        &ProviderConnectionCreateParams {
+            command_id: cmd_id(400),
+            key: "claude-main".into(),
+            name: "Claude Main".into(),
+            provider_type: "anthropic".into(),
+            auth_mode: "api_key".into(),
+            subscription_identity: None,
+            runtime_driver: "claude-code".into(),
+            endpoint_url: None,
+            max_concurrent_turns: 1,
+        },
+    )
+    .unwrap()
+    .default_profile_id
+}
+
+#[test]
+fn only_owner_changes_stdio_tools_and_omission_preserves_them() {
+    for engine in engines() {
+        let site = Site::new();
+        let office = site.provision(engine.clone()).unwrap();
+        let profile_id = create_execution_test_profile(&office);
+        let lead = org_write(
+            &office,
+            CREATOR,
+            OrgCommand::MemberAddPerson(MemberAddPersonParams {
+                command_id: cmd_id(451),
+                name: "Team Lead".into(),
+                handle: Some("team-lead".into()),
+                home_team_id: Some(TOP_TEAM.into()),
+                contact: None,
+            }),
+        )
+        .unwrap();
+        org_write(
+            &office,
+            CREATOR,
+            OrgCommand::TeamSetLead(TeamSetLeadParams {
+                command_id: cmd_id(452),
+                team_id: TOP_TEAM.into(),
+                expected_version: 1,
+                lead_member_id: Some(lead.clone()),
+            }),
+        );
+        let launcher =
+            r#"{"kind":"stdio_mcp","name":"example","command":"/usr/bin/true","args":[]}"#;
+        let mut proposal = base_proposal("Engineer", "engineer", &profile_id);
+        let tools = vec![serde_json::from_str(launcher).unwrap()];
+        proposal.tools_config = tools.clone();
+        let hire = HrHireParams {
+            command_id: cmd_id(453),
+            request_id: REQ_1.into(),
+            employee_id: AGENT_1.into(),
+            home_team_id: TOP_TEAM.into(),
+            role_id: None,
+            proposal,
+            reason: "Engineering".into(),
+        };
+        let denied = call_c2::<HrHire>(
+            &office,
+            &lead,
+            &HrHireParams {
+                command_id: cmd_id(459),
+                ..hire.clone()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(denied.code, ErrorCode::NotAuthorized);
+        call_c2::<HrHire>(&office, CREATOR, &hire).unwrap();
+        let get_tools = |office: &Office| {
+            call_c2::<AgentExecutionGet>(
+                office,
+                CREATOR,
+                &AgentExecutionGetParams {
+                    employee_id: AGENT_1.into(),
+                },
+            )
+            .unwrap()
+            .tools_config
+        };
+        assert_eq!(get_tools(&office), tools);
+        let mut tools = tools;
+        tools[0].name = "replacement".into();
+        let set = |n, tools_config| AgentExecutionSetParams {
+            tools_config,
+            ..effort_set(n, &profile_id, None, None)
+        };
+        let denied = call_c2::<AgentExecutionSet>(&office, &lead, &set(454, Some(tools.clone())))
+            .unwrap_err();
+        assert_eq!(denied.code, ErrorCode::NotAuthorized);
+        call_c2::<AgentExecutionSet>(&office, CREATOR, &set(455, Some(tools.clone()))).unwrap();
+        call_c2::<AgentExecutionSet>(&office, &lead, &set(456, None)).unwrap();
+        let denied =
+            call_c2::<AgentExecutionSet>(&office, &lead, &set(457, Some(vec![]))).unwrap_err();
+        assert_eq!(denied.code, ErrorCode::NotAuthorized);
+        drop(office);
+        let _ = std::fs::remove_dir_all(site.runtime_folder());
+        let office = site.open(engine.clone()).unwrap();
+        assert_eq!(get_tools(&office), tools);
+        call_c2::<AgentExecutionSet>(&office, CREATOR, &set(458, Some(vec![]))).unwrap();
+        assert!(get_tools(&office).is_empty());
+    }
+}
+
+/// TASK-421: `provider.connection.create` mints `connection_id` and `default_profile_id`
+/// on the office, replays identical minted IDs for the same `command_id`, rejects client-chosen
+/// entity IDs strictly (no fallback), and carries exact `field` attribution on every validation
+/// refusal (including replayed refusals).
+#[test]
+fn provider_connection_create_mints_ids_idempotently_rejects_client_ids_and_names_fields() {
+    use org_proto::providers::{ProviderConnectionList, ProviderConnectionListParams};
+
+    for engine in engines() {
+        let site = Site::new();
+        let office = site.provision(engine.clone()).unwrap();
+
+        let base = |n: u32| ProviderConnectionCreateParams {
+            command_id: cmd_id(n),
+            key: "claude-team".into(),
+            name: "Claude Team".into(),
+            provider_type: "anthropic".into(),
+            auth_mode: "subscription_cli".into(),
+            subscription_identity: Some("team@example.com".into()),
+            runtime_driver: "claude".into(),
+            endpoint_url: None,
+            max_concurrent_turns: 2,
+        };
+
+        // 1. Client-supplied entity IDs are rejected strictly at param decode (no fallback).
+        for extra_field in ["connection_id", "default_profile_id", "id"] {
+            let raw = serde_json::json!({
+                "id": 99,
+                "method": ProviderConnectionCreate::METHOD,
+                "params": {
+                    "command_id": cmd_id(500),
+                    extra_field: "01900000-0000-7000-8000-000000000999",
+                    "key": "client-chosen",
+                    "name": "Client Chosen",
+                    "provider_type": "anthropic",
+                    "auth_mode": "api_key",
+                    "runtime_driver": "claude",
+                    "max_concurrent_turns": 1
+                }
+            });
+            let req: Request = serde_json::from_value(raw).unwrap();
+            let err = office
+                .dispatch_hiring_rpc(Some(CREATOR), &req)
+                .unwrap()
+                .into_result::<ProviderConnectionCreate>()
+                .unwrap_err();
+            match err {
+                CallError::Api(api) => {
+                    assert_eq!(api.code, ErrorCode::InvalidRequest, "{extra_field}")
+                }
+                other => panic!("expected InvalidRequest for {extra_field}, got {other:?}"),
+            }
+        }
+
+        // 2. Office mints distinct UUIDv7 IDs; retrying the same command_id replays them verbatim.
+        let first = call_c2::<ProviderConnectionCreate>(&office, CREATOR, &base(501)).unwrap();
+        assert!(org_proto::is_uuid_v7(&first.connection_id));
+        assert!(org_proto::is_uuid_v7(&first.default_profile_id));
+        assert_ne!(first.connection_id, first.default_profile_id);
+        assert_eq!(first.revision, 1);
+
+        let replay = call_c2::<ProviderConnectionCreate>(&office, CREATOR, &base(501)).unwrap();
+        assert_eq!(replay, first);
+
+        let mut changed = base(501);
+        changed.name = "Different Name".into();
+        let reused = call_c2::<ProviderConnectionCreate>(&office, CREATOR, &changed).unwrap_err();
+        assert_eq!(reused.code, ErrorCode::OperationReused);
+
+        let conns = office
+            .provider_connection_list(
+                CREATOR,
+                ProviderConnectionListParams {
+                    include_archived: true,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(conns.connections.len(), 1);
+        assert_eq!(conns.connections[0].id, first.connection_id);
+        let profiles =
+            call_c2::<ModelProfileList>(&office, CREATOR, &ModelProfileListParams {}).unwrap();
+        assert_eq!(profiles.profiles.len(), 1);
+        assert_eq!(profiles.profiles[0].id, first.default_profile_id);
+        assert_eq!(
+            profiles.profiles[0].generated_for_connection_id.as_deref(),
+            Some(first.connection_id.as_str())
+        );
+
+        // 3. Every validation refusal attributes the exact offending wire field.
+        let mut cases: Vec<(u32, ProviderConnectionCreateParams, ErrorCode, &str)> = Vec::new();
+        let mut push_case = |n: u32,
+                             mutate: fn(&mut ProviderConnectionCreateParams),
+                             code: ErrorCode,
+                             field: &'static str| {
+            let mut p = base(n);
+            p.key = format!("fresh-key-{n}");
+            p.subscription_identity = Some(format!("fresh-{n}@example.com"));
+            mutate(&mut p);
+            cases.push((n, p, code, field));
+        };
+        push_case(
+            510,
+            |p| p.key = "bad\nkey".into(),
+            ErrorCode::InvalidName,
+            "key",
+        );
+        push_case(
+            511,
+            |p| p.name = "   ".into(),
+            ErrorCode::InvalidName,
+            "name",
+        );
+        push_case(
+            512,
+            |p| p.provider_type = "".into(),
+            ErrorCode::InvalidRequest,
+            "provider_type",
+        );
+        push_case(
+            513,
+            |p| p.auth_mode = "bogus".into(),
+            ErrorCode::InvalidRequest,
+            "auth_mode",
+        );
+        push_case(
+            514,
+            |p| p.runtime_driver = "\t".into(),
+            ErrorCode::InvalidRequest,
+            "runtime_driver",
+        );
+        push_case(
+            515,
+            |p| p.max_concurrent_turns = 0,
+            ErrorCode::InvalidRequest,
+            "max_concurrent_turns",
+        );
+        push_case(
+            516,
+            |p| p.max_concurrent_turns = 1001,
+            ErrorCode::InvalidRequest,
+            "max_concurrent_turns",
+        );
+        push_case(
+            517,
+            |p| p.subscription_identity = None,
+            ErrorCode::InvalidRequest,
+            "subscription_identity",
+        );
+        push_case(
+            518,
+            |p| p.endpoint_url = Some("http://example.com/v1".into()),
+            ErrorCode::InvalidRequest,
+            "endpoint_url",
+        );
+        push_case(
+            519,
+            |p| p.key = "claude-team".into(),
+            ErrorCode::AlreadyExists,
+            "key",
+        );
+        push_case(
+            520,
+            |p| p.subscription_identity = Some("team@example.com".into()),
+            ErrorCode::AlreadyExists,
+            "subscription_identity",
+        );
+
+        for (n, params, expected_code, expected_field) in cases {
+            let err = call_c2::<ProviderConnectionCreate>(&office, CREATOR, &params).unwrap_err();
+            assert_eq!(err.code, expected_code, "case {n} ({expected_field})");
+            assert_eq!(
+                err.field.as_deref(),
+                Some(expected_field),
+                "case {n} ({expected_field}): {err:?}"
+            );
+            // Stored OrgRejection replays preserve `field` on retry (except pre-admission auth_mode).
+            if expected_field != "auth_mode" {
+                let replayed =
+                    call_c2::<ProviderConnectionCreate>(&office, CREATOR, &params).unwrap_err();
+                assert_eq!(replayed.code, expected_code, "replay {n}");
+                assert_eq!(
+                    replayed.field.as_deref(),
+                    Some(expected_field),
+                    "replay {n}: {replayed:?}"
+                );
+            }
+        }
+        let _ = ProviderConnectionList::METHOD;
+    }
+}
+
+/// TASK-460: `provider.connection.create` and `provider.connection.update` reject secret-shaped
+/// strings in `key`, `name`, and `subscription_identity` without echoing the secret, and enforce
+/// `^[a-z0-9][a-z0-9-]{1,47}$` on `key` with exact field attribution.
+#[test]
+fn provider_connection_create_and_update_reject_secret_shaped_and_invalid_slugs() {
+    use org_proto::providers::{ProviderConnectionListParams, ProviderConnectionUpdateParams};
+
+    for engine in engines() {
+        let site = Site::new();
+        let office = site.provision(engine.clone()).unwrap();
+
+        let make_create =
+            |n: u32, key: String, name: &str, sub: Option<&str>| ProviderConnectionCreateParams {
+                command_id: cmd_id(n),
+                key,
+                name: name.into(),
+                provider_type: "anthropic".into(),
+                auth_mode: if sub.is_some() {
+                    "subscription_cli".into()
+                } else {
+                    "api_key".into()
+                },
+                subscription_identity: sub.map(str::to_owned),
+                runtime_driver: "claude".into(),
+                endpoint_url: None,
+                max_concurrent_turns: 1,
+            };
+
+        // 1. Secret-shaped keys are rejected with credential-in-slug guidance and zero echo.
+        let secrets = [
+            "sk-ant-api03-supersecretvalue999",
+            "ghp_GitHubSecretToken1234567890",
+            "AIzaSyGoogleSecretKey1234567890",
+            "xoxb-1234567890-slack-secret",
+            "  bEaReR bearer-secret-token-xyz  ",
+        ];
+        for (idx, secret) in secrets.iter().enumerate() {
+            let params = make_create(
+                600 + idx as u32,
+                (*secret).to_owned(),
+                "Normal Display Name",
+                None,
+            );
+            let err = call_c2::<ProviderConnectionCreate>(&office, CREATOR, &params).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidName, "secret {secret:?}");
+            assert_eq!(err.field.as_deref(), Some("key"), "secret {secret:?}");
+            assert!(
+                err.message.contains("encrypted host vault"),
+                "expected vault hint for {secret:?}, got: {}",
+                err.message
+            );
+            assert!(
+                !err.message.contains(secret.trim()),
+                "refusal echoed secret {secret:?}: {}",
+                err.message
+            );
+        }
+
+        // 2. Non-conforming slug formats (length 1, length 49, uppercase, underscore, space, leading hyphen).
+        let len_49 = "a".repeat(49);
+        let bad_slugs = [
+            "a",
+            len_49.as_str(),
+            "Claude-Team",
+            "claude_team",
+            "claude team",
+            "-claude",
+        ];
+        for (idx, bad) in bad_slugs.iter().enumerate() {
+            let params = make_create(
+                620 + idx as u32,
+                (*bad).to_owned(),
+                "Normal Display Name",
+                None,
+            );
+            let err = call_c2::<ProviderConnectionCreate>(&office, CREATOR, &params).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidName, "bad slug {bad:?}");
+            assert_eq!(err.field.as_deref(), Some("key"), "bad slug {bad:?}");
+            assert!(
+                !err.message.contains("encrypted host vault"),
+                "format error should not claim credential for {bad:?}: {}",
+                err.message
+            );
+        }
+
+        // 3. Secret-shaped `name` and `subscription_identity` are rejected with field attribution and zero echo.
+        let bad_name_secret = "sk-ant-name-secret-value-42";
+        let err = call_c2::<ProviderConnectionCreate>(
+            &office,
+            CREATOR,
+            &make_create(640, "valid-slug-1".into(), bad_name_secret, None),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidName);
+        assert_eq!(err.field.as_deref(), Some("name"));
+        assert!(err.message.contains("encrypted host vault"));
+        assert!(!err.message.contains(bad_name_secret));
+
+        let bad_sub_secret = "ghp_SubSecretTokenValue42";
+        let err = call_c2::<ProviderConnectionCreate>(
+            &office,
+            CREATOR,
+            &make_create(
+                641,
+                "valid-slug-2".into(),
+                "Claude Team (HQ)",
+                Some(bad_sub_secret),
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidName);
+        assert_eq!(err.field.as_deref(), Some("subscription_identity"));
+        assert!(err.message.contains("encrypted host vault"));
+        assert!(!err.message.contains(bad_sub_secret));
+
+        // 4. Valid boundary slugs (len 2 and len 48) with normal display names succeed.
+        let min_slug = call_c2::<ProviderConnectionCreate>(
+            &office,
+            CREATOR,
+            &make_create(650, "a1".into(), "Claude Team (HQ)", None),
+        )
+        .unwrap();
+        let max_slug_str = format!("a{}", "b".repeat(47));
+        assert_eq!(max_slug_str.len(), 48);
+        let _max_slug = call_c2::<ProviderConnectionCreate>(
+            &office,
+            CREATOR,
+            &make_create(651, max_slug_str, "Max Length Slug Pool", None),
+        )
+        .unwrap();
+
+        // 5. `provider.connection.update` rejects secret-shaped `name` with `field: "name"` and zero echo.
+        for (idx, secret_name) in [
+            "sk-ant-update-secret-777",
+            "  BEARER update-secret-token-888  ",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let err = office
+                .provider_connection_update(
+                    CREATOR,
+                    ProviderConnectionUpdateParams {
+                        command_id: cmd_id(660 + idx as u32),
+                        connection_id: min_slug.connection_id.clone(),
+                        expected_version: min_slug.revision,
+                        name: Some((*secret_name).to_owned()),
+                        endpoint_url: None,
+                        clear_endpoint_url: false,
+                        enabled: None,
+                        archived: None,
+                        max_concurrent_turns: None,
+                    },
+                )
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidName);
+            assert_eq!(err.field.as_deref(), Some("name"));
+            assert!(err.message.contains("encrypted host vault"));
+            assert!(!err.message.contains(secret_name.trim()));
+        }
+
+        // Normal display-name update succeeds and persists.
+        let updated = office
+            .provider_connection_update(
+                CREATOR,
+                ProviderConnectionUpdateParams {
+                    command_id: cmd_id(670),
+                    connection_id: min_slug.connection_id.clone(),
+                    expected_version: min_slug.revision,
+                    name: Some("Claude Team Renamed (HQ)".into()),
+                    endpoint_url: None,
+                    clear_endpoint_url: false,
+                    enabled: None,
+                    archived: None,
+                    max_concurrent_turns: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.revision, min_slug.revision + 1);
+        let listed = office
+            .provider_connection_list(
+                CREATOR,
+                ProviderConnectionListParams {
+                    include_archived: true,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let conn = listed
+            .connections
+            .iter()
+            .find(|c| c.id == min_slug.connection_id)
+            .expect("connection exists");
+        assert_eq!(conn.key, "a1");
+        assert_eq!(conn.name, "Claude Team Renamed (HQ)");
+    }
+}
+
+#[test]
+fn task333_57_hires_without_manager_default_to_tess_explicit_wins_and_clear_falls_back() {
+    for engine in engines() {
+        let site = Site::new();
+        let office = site.provision(engine.clone()).unwrap();
+        let snap0 = snapshot(&office);
+        let tess_id = snap0
+            .members
+            .iter()
+            .find(|m| m.handle.as_deref() == Some("tess"))
+            .expect("Tess seeded on org creation")
+            .id
+            .clone();
+
+        // 1. One-shot hire with no manager defaults to Tess.
+        let one_shot = call_c2::<HrHire>(
+            &office,
+            CREATOR,
+            &HrHireParams {
+                command_id: cmd_id(600),
+                request_id: REQ_1.into(),
+                employee_id: AGENT_1.into(),
+                home_team_id: TOP_TEAM.into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Default One Shot".into(),
+                    handle: "default-one-shot".into(),
+                    ..HireProposalWire::default()
+                },
+                reason: "verify default manager".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(one_shot.state, "hired");
+        // Idempotent replay with reused command_id returns the exact same result.
+        let one_shot_replay = call_c2::<HrHire>(
+            &office,
+            CREATOR,
+            &HrHireParams {
+                command_id: cmd_id(600),
+                request_id: REQ_1.into(),
+                employee_id: AGENT_1.into(),
+                home_team_id: TOP_TEAM.into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Default One Shot".into(),
+                    handle: "default-one-shot".into(),
+                    ..HireProposalWire::default()
+                },
+                reason: "verify default manager".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(one_shot_replay, one_shot);
+
+        // 2. Two-step draft + confirm with no manager: draft stays None, confirm defaults to Tess.
+        call_c2::<HrHireDraft>(
+            &office,
+            CREATOR,
+            &HrHireDraftParams {
+                command_id: cmd_id(601),
+                request_id: REQ_2.into(),
+                home_team_id: TOP_TEAM.into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Default Two Step".into(),
+                    handle: "default-two-step".into(),
+                    ..HireProposalWire::default()
+                },
+                reason: "verify two-step default manager".into(),
+            },
+        )
+        .unwrap();
+        let req2_draft = call_c2::<HrHireInspect>(
+            &office,
+            CREATOR,
+            &HrHireInspectParams {
+                request_id: REQ_2.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(req2_draft.state, "drafting");
+        assert_eq!(req2_draft.proposal.reports_to_employee_id, None);
+        call_c2::<HrHireConfirm>(
+            &office,
+            CREATOR,
+            &HrHireConfirmParams {
+                command_id: cmd_id(602),
+                request_id: REQ_2.into(),
+                employee_id: AGENT_2.into(),
+                expected_version: 1,
+                fail_at_step: None,
+            },
+        )
+        .unwrap();
+        let req2_hired = call_c2::<HrHireInspect>(
+            &office,
+            CREATOR,
+            &HrHireInspectParams {
+                request_id: REQ_2.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(req2_hired.state, "hired");
+        assert_eq!(
+            req2_hired.proposal.reports_to_employee_id.as_deref(),
+            Some(tess_id.as_str())
+        );
+
+        // 3. Explicit manager still wins.
+        call_c2::<HrHire>(
+            &office,
+            CREATOR,
+            &HrHireParams {
+                command_id: cmd_id(603),
+                request_id: REQ_3.into(),
+                employee_id: AGENT_3.into(),
+                home_team_id: TOP_TEAM.into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Explicit Manager".into(),
+                    handle: "explicit-manager".into(),
+                    reports_to_employee_id: Some(AGENT_1.into()),
+                    ..HireProposalWire::default()
+                },
+                reason: "verify explicit manager wins".into(),
+            },
+        )
+        .unwrap();
+
+        let snap = snapshot(&office);
+        let mgr_of = |id: &str| {
+            snap.members
+                .iter()
+                .find(|m| m.id == id)
+                .expect("member exists")
+                .reports_to_member_id
+                .clone()
+        };
+        assert_eq!(
+            mgr_of(AGENT_1).as_deref(),
+            Some(tess_id.as_str()),
+            "one-shot hire without manager defaults to Tess"
+        );
+        assert_eq!(
+            mgr_of(AGENT_2).as_deref(),
+            Some(tess_id.as_str()),
+            "two-step hire without manager defaults to Tess"
+        );
+        assert_eq!(
+            mgr_of(AGENT_3).as_deref(),
+            Some(AGENT_1),
+            "explicit manager wins over Tess default"
+        );
+
+        // Recorded hire request proposals also reflect the resolved Tess manager.
+        let req1 = call_c2::<HrHireInspect>(
+            &office,
+            CREATOR,
+            &HrHireInspectParams {
+                request_id: REQ_1.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            req1.proposal.reports_to_employee_id.as_deref(),
+            Some(tess_id.as_str())
+        );
+
+        // 4. Clearing a manager later via AgentUpdate falls back to Tess.
+        let upd = call_c2::<AgentUpdate>(
+            &office,
+            CREATOR,
+            &AgentUpdateParams {
+                command_id: cmd_id(604),
+                member_id: AGENT_3.into(),
+                expected_version: 1,
+                name: None,
+                role_id: None,
+                clear_role_id: false,
+                reports_to_member_id: None,
+                clear_reports_to: true,
+                title: None,
+                clear_title: false,
+                focus: None,
+                clear_focus: false,
+                role_text: None,
+                clear_role_text: false,
+                title_in_team: None,
+                clear_title_in_team: false,
+                body: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(upd.revision, 2);
+        let snap_after_clear = snapshot(&office);
+        let agent3_mgr = snap_after_clear
+            .members
+            .iter()
+            .find(|m| m.id == AGENT_3)
+            .unwrap()
+            .reports_to_member_id
+            .clone();
+        assert_eq!(
+            agent3_mgr.as_deref(),
+            Some(tess_id.as_str()),
+            "clearing an agent's manager falls back to Tess"
+        );
+
+        // 5. Tess always reports to the owner: assigning her a manager is refused,
+        // and clearing her manager keeps None.
+        let tess_ver = snap_after_clear
+            .members
+            .iter()
+            .find(|m| m.id == tess_id)
+            .unwrap()
+            .version;
+        let tess_assign_err = call_c2::<AgentUpdate>(
+            &office,
+            CREATOR,
+            &AgentUpdateParams {
+                command_id: cmd_id(606),
+                member_id: tess_id.clone(),
+                expected_version: tess_ver,
+                name: None,
+                role_id: None,
+                clear_role_id: false,
+                reports_to_member_id: Some(AGENT_1.into()),
+                clear_reports_to: false,
+                title: None,
+                clear_title: false,
+                focus: None,
+                clear_focus: false,
+                role_text: None,
+                clear_role_text: false,
+                title_in_team: None,
+                clear_title_in_team: false,
+                body: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(tess_assign_err.code, ErrorCode::InvalidRequest);
+        call_c2::<AgentUpdate>(
+            &office,
+            CREATOR,
+            &AgentUpdateParams {
+                command_id: cmd_id(605),
+                member_id: tess_id.clone(),
+                expected_version: tess_ver,
+                name: None,
+                role_id: None,
+                clear_role_id: false,
+                reports_to_member_id: None,
+                clear_reports_to: true,
+                title: None,
+                clear_title: false,
+                focus: None,
+                clear_focus: false,
+                role_text: None,
+                clear_role_text: false,
+                title_in_team: None,
+                clear_title_in_team: false,
+                body: None,
+            },
+        )
+        .unwrap();
+        let snap_after_tess = snapshot(&office);
+        let tess_mgr = snap_after_tess
+            .members
+            .iter()
+            .find(|m| m.id == tess_id)
+            .unwrap()
+            .reports_to_member_id
+            .clone();
+        assert_eq!(tess_mgr, None, "Tess always reports to the owner (None)");
     }
 }

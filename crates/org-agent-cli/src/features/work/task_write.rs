@@ -30,7 +30,7 @@ pub(super) const CUES: &[CommandCue] = &[
     ("task", "create", "creating a new task, bug, or request with initial priority, labels, files, or dependencies."),
     ("task", "dep-add", "recording that a task depends on an upstream prerequisite task."),
     ("task", "dep-remove", "removing a direct dependency link between two tasks."),
-    ("task", "transition", "moving a task's lifecycle status (`todo`, `in_progress`, `blocked`, `done`, `cancelled`; requires `--if-match`; pass `--reason` and optional `--waiting-on owner` when blocking)."),
+    ("task", "transition", "moving a task's lifecycle status (`todo`, `in_progress`, `blocked`, `done`, `cancelled`; `--if-match` may be omitted by assignee, team/org lead, or owner when closing an open task; pass `--reason` and optional `--waiting-on owner` when blocking)."),
     ("task", "unwatch", "unsubscribing from updates on a task you no longer need to watch."),
     ("task", "update", "editing a task's title, body (or `--append-body`), work type, priority, effort, severity, order, labels, or files (requires `--if-match`)."),
     ("task", "watch", "subscribing to updates on a task you care about."),
@@ -379,15 +379,15 @@ pub(super) fn write_task_transition<T: OfficeTransport + ?Sized>(
     let params = TasksTransitionParams {
         command_id: command_id(request)?,
         task: require_str(i, "task")?.to_owned(),
-        expected_revision: require_if_match(request)?,
+        expected_revision: request.if_match,
         status,
         reason: None,
         blocked_reason,
         waiting_on_owner,
         resolution: opt_string(i, "resolution"),
+        final_summary: opt_string(i, "final_summary"),
         note,
         done_anyway_reason: None,
-        final_summary: None,
     };
     let raw = transport.call_method(TasksTransition::METHOD, json!(params))?;
     let res: TasksMutationResult = serde_json::from_value(raw).map_err(unreadable)?;

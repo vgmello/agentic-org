@@ -607,7 +607,7 @@ fn assert_pn04_sqlite_restart_and_runtime_wipe_survival(
             TasksTransitionParams {
                 command_id: next_uuid(),
                 task: f.task_key.clone(),
-                expected_revision: cur.revision,
+                expected_revision: Some(cur.revision),
                 status: TaskStatus::Done,
                 reason: None,
                 blocked_reason: None,

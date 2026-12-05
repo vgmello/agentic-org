@@ -76,9 +76,12 @@ function decodeOfficeInfo(raw: unknown): OfficeInfo | undefined {
  * Layers live satellite offices beside the connection's HQ office in Home, Shell, and Offices views.
  */
 export function createHttpOfficesOverviewApi({
-	http
+	http,
+	isAdministrator = () => false
 }: {
 	http: Pick<GatewayHttpTransport, 'read'>;
+	/** The signed-in account is the instance's administrator (the session's `admin`, as Access and Settings read it). */
+	isAdministrator?: () => boolean;
 }): { overview(organizationId: string, signal?: AbortSignal): Promise<OfficesOverview> } {
 	return Object.freeze({
 		async overview(organizationId: string, signal?: AbortSignal): Promise<OfficesOverview> {
@@ -128,7 +131,7 @@ export function createHttpOfficesOverviewApi({
 				outbox: [],
 				placements: {},
 				names: {},
-				viewer: { isAdministrator: false }
+				viewer: { isAdministrator: isAdministrator() }
 			};
 		}
 	});

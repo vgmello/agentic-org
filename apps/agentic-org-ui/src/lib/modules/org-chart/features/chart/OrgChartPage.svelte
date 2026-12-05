@@ -24,6 +24,10 @@
 	import { MoveHomeTeamDialog } from '$lib/modules/members/ui';
 	import { AddPersonToTeam } from '$lib/modules/teams/ui';
 	import type { Connection, OrgSnapshot } from '$lib/proto';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { memberPresence } from '$lib/platform/auth/presence-api';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { resolveExternalSessions } from '$lib/platform/workspace/presence';
 	import { orgChartApi } from '../../api';
 	import { TREE_KEYS, treeMove } from '../../keyboard';
 	import {
@@ -58,6 +62,14 @@
 	} = $props();
 
 	const organizationId = $derived(connection.organization.id);
+	const access = $derived(viewerAccess(appSession.state, organizationId, snapshot));
+	const externalSessions = $derived(
+		resolveExternalSessions(
+			memberPresence.externalSessions(organizationId),
+			memberPresence.ready(organizationId),
+			snapshot?.members
+		)
+	);
 	const collapsed = new SvelteSet<string>();
 	let viewMode = $state<'canvas' | 'outline'>('canvas');
 	let seeded = false;
@@ -216,10 +228,12 @@
 	description={explanation}
 >
 	{#snippet actions()}
-		<Button variant="outline" class={mobileButton} href={resolve(hireUrl() as '/')}
-			>Hire an agent</Button
-		>
-		{#if snapshot && topTeamId && chart.state === 'ready'}
+		{#if access.canHire()}
+			<Button variant="outline" class={mobileButton} href={resolve(hireUrl() as '/')}
+				>Hire an agent</Button
+			>
+		{/if}
+		{#if snapshot && topTeamId && chart.state === 'ready' && access.canAddPerson}
 			<span data-add-person class="contents">
 				<AddPersonToTeam {connection} {snapshot} teamId={topTeamId} {onadded} />
 			</span>
@@ -236,7 +250,9 @@
 		error="Couldn't load the org chart"
 		isEmpty={(c) => c.employees.length === 0}
 		emptyTitle="No one is on the org chart yet"
-		emptyDescription="The org chart shows who reports to whom. Start it with Add a person above; agents join through Hire."
+		emptyDescription={access.canAddPerson
+			? 'The org chart shows who reports to whom. Start it with Add a person above; agents join through Hire.'
+			: 'The org chart shows who reports to whom. It fills in as the owner adds people and agents are hired.'}
 	>
 		{#snippet children(data)}
 			<div class="@container px-4 py-6 min-[640px]:px-6 min-[1024px]:px-8">
@@ -285,6 +301,7 @@
 								employees={data.employees}
 								ownerId={data.ownerId}
 								{snapshot}
+								{externalSessions}
 								canMove={!!snapshot}
 								{onaction}
 							/>
@@ -311,6 +328,7 @@
 										{collapsed}
 										ownerId={data.ownerId}
 										highlight={justAdded}
+										{externalSessions}
 										canMove={!!snapshot}
 										{ontoggle}
 										{onaction}

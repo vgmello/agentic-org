@@ -28,14 +28,15 @@ export interface ChatMember {
 /** What the office knows about the organization when it applies a call. */
 export interface ChatContext {
 	now: string;
-	/** The bound member making the call. */
+	/** The bound member making the call; in the app, the signed-in viewer. */
 	actor: string;
 	/**
 	 * `app`: the app's own connection, a person acting through a grant. `agent`: an agent's own connection. `bridge`: a bridge binding (`bridge:<id>`, with a
 	 * bridge token), acting as a mapped person in the channels chosen for it; it never holds a person's grant (decision 11).
 	 */
 	surface: 'app' | 'agent' | 'bridge';
-	owner: string;
+	/** The organization's owner, who reads every conversation in the app. Not the viewer: that is `actor`. */
+	orgOwner: string;
 	members: ChatMember[];
 	teams: { id: string; name: string; member_ids: string[] }[];
 	projects: { id: string; key?: string; name: string; team_ids: string[] }[];
@@ -121,7 +122,7 @@ export function syncAuto(state: ChatState, ctx: ChatContext): ChatState {
 			auto: { type: 'project', project_id: p.id } as const,
 			name: slug(p.name) || slug(p.key ?? ''),
 			members: unique([
-				ctx.owner,
+				ctx.orgOwner,
 				...p.team_ids.flatMap((t) => ctx.teams.find((x) => x.id === t)?.member_ids ?? [])
 			]).filter((id) => live.includes(id))
 		})),
@@ -129,7 +130,7 @@ export function syncAuto(state: ChatState, ctx: ChatContext): ChatState {
 			key: `team:${t.id}`,
 			auto: { type: 'team', team_id: t.id } as const,
 			name: slug(t.name),
-			members: unique([ctx.owner, ...t.member_ids]).filter((id) => live.includes(id))
+			members: unique([ctx.orgOwner, ...t.member_ids]).filter((id) => live.includes(id))
 		}))
 	];
 	const keyOf = (c: Conversation) =>
@@ -188,8 +189,8 @@ export const bridgeReaches = (ctx: ChatContext, c: Conversation): boolean =>
 	c.kind === 'channel' && !!ctx.bridge?.channels.includes(c.id);
 
 export const canRead = (ctx: ChatContext, viewer: string, c: Conversation): boolean => {
-	if (ctx.surface === 'bridge') return viewer !== ctx.owner && bridgeReaches(ctx, c);
-	return (viewer === ctx.owner && ctx.surface === 'app') || isMember(c, viewer);
+	if (ctx.surface === 'bridge') return viewer !== ctx.orgOwner && bridgeReaches(ctx, c);
+	return (viewer === ctx.orgOwner && ctx.surface === 'app') || isMember(c, viewer);
 };
 
 /** The messages of a conversation, or of one thread of it, for `viewer`. Refuses when they may not read it. */

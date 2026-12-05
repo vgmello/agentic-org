@@ -23,11 +23,14 @@
 	import { taskHref } from '$lib/modules/workitems/present';
 	import { areaCapability } from '$lib/platform/workspace/capabilities';
 	import { focusDestinationHeading } from '$lib/platform/workspace/focus-destination';
-	import { useShellData } from './shell-data.svelte';
-	import { chatMembers } from '$lib/modules/messaging/model';
+	import { maybeShellData } from './shell-data.svelte';
+	import type { chatMembers as ChatMembersFn } from '$lib/modules/messaging/model';
 	import { toAppError } from '$lib/proto';
 	import { orgApi } from '$lib/modules/organization/api';
 	import { withoutFormer } from '$lib/modules/organization/model';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { viewerMemberId } from '$lib/platform/auth/viewer-member';
 	import { sessionFor } from '$lib/modules/organization/session';
 	import type { Connection, OrgSnapshot } from '$lib/proto';
 
@@ -39,12 +42,8 @@
 
 	const organizationId = $derived(connection.organization.id);
 	const workAvailable = $derived(areaCapability('/work').available);
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
+	const access = $derived(viewerAccess(appSession.state, organizationId, shellData?.snapshot));
 	let menuOpen = $state(false);
 	let trigger = $state<HTMLButtonElement | null>(null);
 	let snapshot = $state.raw<OrgSnapshot | undefined>();
@@ -58,6 +57,7 @@
 	let CaptureDialogComp = $state.raw<Component<any> | undefined>();
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- lazily imported Svelte component props vary per dialog
 	let NewMessageDialogComp = $state.raw<Component<any> | undefined>();
+	let chatMembersFn = $state.raw<typeof ChatMembersFn | undefined>();
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- lazily imported Svelte component props vary per dialog
 	let AddPersonSheetComp = $state.raw<Component<any> | undefined>();
 
@@ -121,7 +121,7 @@
 	async function startOrgFlow(name: 'message' | 'person') {
 		loading = true;
 		try {
-			const [view, mod] = await Promise.all([
+			const [view, mod, modelMod] = await Promise.all([
 				orgApi.view(organizationId),
 				name === 'message'
 					? NewMessageDialogComp
@@ -129,11 +129,15 @@
 						: import('$lib/modules/messaging/features/open-dm/NewMessageDialog.svelte')
 					: AddPersonSheetComp
 						? Promise.resolve(undefined)
-						: import('$lib/modules/organization/features/add-person/AddPersonSheet.svelte')
+						: import('$lib/modules/organization/features/add-person/AddPersonSheet.svelte'),
+				name === 'message' && !chatMembersFn
+					? import('$lib/modules/messaging/model')
+					: Promise.resolve(undefined)
 			]);
 			snapshot = view.snapshot;
 			if (name === 'message') {
 				if (mod) NewMessageDialogComp = mod.default;
+				if (modelMod) chatMembersFn = modelMod.chatMembers;
 				messageOpen = true;
 			} else {
 				if (mod) AddPersonSheetComp = mod.default;
@@ -227,16 +231,22 @@
 				<DropdownMenu.Item class={itemClass} onSelect={() => startOrgFlow('message')}
 					>Message</DropdownMenu.Item
 				>
-				<DropdownMenu.Separator class="bg-surface-overlay" />
+				{#if access.canHire() || access.canAddPerson}
+					<DropdownMenu.Separator class="bg-surface-overlay" />
+				{/if}
 				<!-- Hire is a page of its own (our-org-in-the-app §7): opening it moves focus to its heading. -->
-				<DropdownMenu.Item
-					class={itemClass}
-					onSelect={() => goto(resolve(hireUrl() as '/')).then(focusDestinationHeading)}
-					>Hire an agent</DropdownMenu.Item
-				>
-				<DropdownMenu.Item class={itemClass} onSelect={() => startOrgFlow('person')}
-					>Add a person</DropdownMenu.Item
-				>
+				{#if access.canHire()}
+					<DropdownMenu.Item
+						class={itemClass}
+						onSelect={() => goto(resolve(hireUrl() as '/')).then(focusDestinationHeading)}
+						>Hire an agent</DropdownMenu.Item
+					>
+				{/if}
+				{#if access.canAddPerson}
+					<DropdownMenu.Item class={itemClass} onSelect={() => startOrgFlow('person')}
+						>Add a person</DropdownMenu.Item
+					>
+				{/if}
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 	</Tooltip.Provider>
@@ -257,8 +267,13 @@
 	{/key}
 {/if}
 
-{#if snapshot && NewMessageDialogComp}
-	<NewMessageDialogComp bind:open={messageOpen} members={chatMembers(snapshot)} onsubmit={openDm} />
+{#if snapshot && NewMessageDialogComp && chatMembersFn}
+	<NewMessageDialogComp
+		bind:open={messageOpen}
+		members={chatMembersFn(snapshot)}
+		viewer={viewerMemberId(appSession.state, organizationId, snapshot)}
+		onsubmit={openDm}
+	/>
 {/if}
 
 {#if snapshot && AddPersonSheetComp}

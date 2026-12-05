@@ -1,4 +1,43 @@
-import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { viewerMemberId } from '$lib/platform/auth/viewer-member';
+import {
+	resolveExternalSessions,
+	type ExternalSessionSummary,
+	type PresenceId
+} from '$lib/platform/workspace/presence';
+import type { OrgSnapshot } from '$lib/proto';
+import {
+	chatContext,
+	withChatPresence,
+	type ChatMessage,
+	type ChatSnapshot,
+	type ChatState,
+	type LinkedChatThread
+} from '$lib/modules/messaging';
+import type { ChatAccepted, PendingMessage } from '../../types';
+
+/** Overlays live presence words and fail-closed external sessions onto the loaded chat state. */
+export function liveChatState(
+	chat: ChatSnapshot | undefined,
+	organizationId: string,
+	snapshot: OrgSnapshot,
+	presence: {
+		words(orgId: string): Readonly<Record<string, PresenceId>>;
+		externalSessions(orgId: string): Readonly<Record<string, ExternalSessionSummary>>;
+		ready(orgId: string): boolean;
+	}
+): ChatState | undefined {
+	if (!chat) return undefined;
+	return withChatPresence(
+		chat.state,
+		presence.words(organizationId),
+		resolveExternalSessions(
+			presence.externalSessions(organizationId),
+			presence.ready(organizationId),
+			snapshot.members
+		)
+	);
+}
 
 /**
  * Keeps the previous messages, read marker and senders of each listed conversation whose history
@@ -77,3 +116,130 @@ export function removeChatConversation(snapshot: ChatSnapshot, id: string): Chat
 		}
 	};
 }
+
+/** Drops the pending rows whose server copy (same command id) is now in the snapshot; nothing else removes them. */
+export function settlePending(
+	pending: PendingMessage[],
+	messages: readonly { id: string }[]
+): PendingMessage[] {
+	const ids = new Set(messages.map((m) => m.id));
+	const kept = pending.filter((p) => !ids.has(p.delivered_id ?? p.change_id));
+	return kept.length === pending.length ? pending : kept;
+}
+
+/** Reconciles an accepted send silently into the live snapshot by canonical message id without waiting for a reload. */
+export function reconcileAcceptedMessage(
+	snapshot: ChatSnapshot,
+	p: PendingMessage,
+	accepted: ChatAccepted,
+	authorId: string,
+	now: string
+): { snapshot: ChatSnapshot; message: ChatMessage } | undefined {
+	const conversationId = accepted.conversation_id ?? p.conversation_id;
+	if (!snapshot.state.conversations.some((c) => c.id === conversationId)) return undefined;
+	const id = accepted.id ?? p.change_id;
+	const createdAt = p.created_at ?? now;
+	const message: ChatMessage = {
+		id,
+		conversation_id: conversationId,
+		thread_root_id: p.thread_root_id,
+		also_in_channel: p.also_in_channel,
+		from: authorId,
+		kind: p.announcementReason ? 'announcement' : 'msg',
+		...(p.announcementReason ? { reason: p.announcementReason } : {}),
+		body: p.body,
+		created_at: createdAt,
+		attachments: p.attachments,
+		...(p.attachment_meta?.length ? { attachment_meta: p.attachment_meta } : {})
+	};
+	if (snapshot.state.messages.some((m) => m.id === id)) return { snapshot, message };
+	const prevRead = snapshot.state.read_at[conversationId];
+	const readAt =
+		!prevRead || createdAt > prevRead
+			? { ...snapshot.state.read_at, [conversationId]: createdAt }
+			: snapshot.state.read_at;
+	return {
+		message,
+		snapshot: {
+			...snapshot,
+			state: {
+				...snapshot.state,
+				messages: [...snapshot.state.messages, message],
+				read_at: readAt
+			}
+		}
+	};
+}
+
+/** Retains accepted-but-not-yet-server-observed messages across partial or lagged snapshots, dropping revoked/confirmed ones. */
+export function mergeAcceptedMessages(
+	snapshot: ChatSnapshot,
+	accepted: readonly ChatMessage[]
+): { snapshot: ChatSnapshot; remaining: ChatMessage[] } {
+	if (!accepted.length) return { snapshot, remaining: [] };
+	const visible = new Set(snapshot.state.conversations.map((c) => c.id));
+	const serverIds = new Set(snapshot.state.messages.map((m) => m.id));
+	const remaining = accepted.filter((m) => visible.has(m.conversation_id) && !serverIds.has(m.id));
+	if (!remaining.length) return { snapshot, remaining };
+	let readAt = snapshot.state.read_at;
+	for (const m of remaining) {
+		const prev = readAt[m.conversation_id];
+		if (!prev || m.created_at > prev) {
+			readAt = readAt === snapshot.state.read_at ? { ...readAt } : readAt;
+			readAt[m.conversation_id] = m.created_at;
+		}
+	}
+	return {
+		remaining,
+		snapshot: {
+			...snapshot,
+			state: {
+				...snapshot.state,
+				messages: [...snapshot.state.messages, ...remaining],
+				read_at: readAt
+			}
+		}
+	};
+}
+
+/** Tracks accepted sends until a server snapshot confirms them or their conversation is revoked. */
+export class AcceptedMessageBuffer {
+	#items: ChatMessage[] = [];
+
+	record(
+		snapshot: ChatSnapshot,
+		p: PendingMessage,
+		accepted: ChatAccepted,
+		authorId: string,
+		now: string
+	): ChatSnapshot | undefined {
+		const next = reconcileAcceptedMessage(snapshot, p, accepted, authorId, now);
+		if (!next) return undefined;
+		if (!this.#items.some((m) => m.id === next.message.id)) this.#items.push(next.message);
+		return next.snapshot;
+	}
+
+	merge(snapshot: ChatSnapshot): ChatSnapshot {
+		const merged = mergeAcceptedMessages(snapshot, this.#items);
+		this.#items = merged.remaining;
+		return merged.snapshot;
+	}
+
+	dropConversation(conversationId: string): void {
+		this.#items = this.#items.filter((m) => m.conversation_id !== conversationId);
+	}
+}
+
+/** Chat as the signed-in member sees it (TASK-419): owner-only reading applies only when that member is the owner. */
+export const viewerChatContext = (
+	organizationId: string,
+	snapshot: OrgSnapshot,
+	now: string,
+	directory: ChatSnapshot['directory']
+) =>
+	chatContext(snapshot, {
+		now,
+		directory,
+		// An unknown viewer reads as nobody, never as the owner.
+		actor: viewerMemberId(appSession.state, organizationId, snapshot) ?? ''
+	});

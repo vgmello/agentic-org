@@ -134,7 +134,7 @@ impl OfficeTransport for Stub {
                 "kind": "agent",
                 "role_title": "Engineer",
                 "teams": [{"id": "0193a5c0-0000-7000-8000-000000000001", "name": "Core"}],
-                "presence": "busy"
+                "presence": "busy", "revision": 1
             }]})),
             "process.effective" => {
                 let entries = self
@@ -292,6 +292,11 @@ fn a_bound_managed_context_answers_managed_mode_core_rules_and_whole_must_follow
     assert_eq!(mandatory[0]["body"].as_str().unwrap().len(), 100);
     assert_eq!(data["mandatory_truncated"], false);
     assert!(data.get("mandatory_omitted").is_none());
+    let next = data["next_action"].as_str().unwrap();
+    assert!(
+        !next.contains("msg watch") && !next.contains("Monitor"),
+        "managed agents must not get external msg watch guidance: {next}"
+    );
     let effective = &stub
         .calls
         .iter()
@@ -314,6 +319,11 @@ fn a_bound_external_context_answers_external_mode_and_external_rules_without_man
     let rules = data["rules"].as_str().unwrap();
     assert!(!rules.contains("Nobody watches your terminal"));
     assert!(!rules.contains("end your turn: the office wakes you"));
+    let next = data["next_action"].as_str().unwrap();
+    assert!(
+        next.contains("agent-os msg watch") && next.contains("Monitor"),
+        "external context must include msg watch + Monitor hint: {next}"
+    );
     assert_eq!(stub.methods(), ["who", "process.effective"]);
 
     // 2. `agent-os exec` env-token external session learns `external` from `auth.whoami`.
@@ -324,6 +334,11 @@ fn a_bound_external_context_answers_external_mode_and_external_rules_without_man
     let data = &envelope(&output)["data"];
     assert_eq!(data["mode"], "external");
     assert_eq!(data["rules"], EXTERNAL_RULES.trim_end());
+    let next = data["next_action"].as_str().unwrap();
+    assert!(
+        next.contains("agent-os msg watch") && next.contains("Monitor"),
+        "exec external context must include msg watch + Monitor hint: {next}"
+    );
     assert_eq!(stub.methods(), ["auth.whoami", "who", "process.effective"]);
 }
 
@@ -451,5 +466,122 @@ fn a_signed_in_workspace_is_bound_and_its_context_fails_closed_when_the_binding_
         (env["ok"].clone(), env["data"].clone()),
         (json!(false), Value::Null),
         "{env}"
+    );
+}
+
+#[test]
+fn external_context_catalogue_lists_only_commands_authorized_for_external_sessions() {
+    let table = crate::registry::runtime_table();
+
+    // 1. Bound external context via local workspace binding.
+    let mut stub = Stub::new(true);
+    stub.local_mode = Some(SessionMode::External);
+    let (output, _) = context(stub, &["context"]);
+    assert_eq!(output.exit_code, 0, "{}", output.stdout);
+    let external_cat = envelope(&output)["data"]["catalogue"]
+        .as_str()
+        .expect("catalogue string")
+        .to_owned();
+
+    // 2. Bound external context discovered from `auth.whoami` (e.g. `agent-os exec`).
+    let mut exec_stub = Stub::new(true);
+    exec_stub.whoami_mode = SessionMode::External;
+    let (exec_out, _) = context(exec_stub, &["context"]);
+    assert_eq!(exec_out.exit_code, 0, "{}", exec_out.stdout);
+    assert_eq!(
+        envelope(&exec_out)["data"]["catalogue"].as_str(),
+        Some(external_cat.as_str()),
+        "exec external context must emit the same filtered catalogue"
+    );
+
+    // 3. Offline context in a signed-in external workspace also filters its catalogue and stays small.
+    let mut offline_stub = Stub::new(true);
+    offline_stub.local_mode = Some(SessionMode::External);
+    let (offline_out, offline_stub) = context(offline_stub, &["context", "--offline"]);
+    assert_eq!(offline_out.exit_code, 0, "{}", offline_out.stdout);
+    assert!(offline_stub.calls.is_empty());
+    assert!(offline_out.stdout.len() <= OFFLINE_LIMIT);
+    assert_eq!(
+        envelope(&offline_out)["data"]["catalogue"].as_str(),
+        Some(external_cat.as_str())
+    );
+
+    // 4. `bound_briefing` (returned by `agent-os login`) emits the same filtered catalogue.
+    let mut login_stub = Stub::new(true);
+    login_stub.local_mode = Some(SessionMode::External);
+    let briefing = super::bound_briefing(&mut login_stub, table).expect("briefing");
+    assert_eq!(briefing["catalogue"].as_str(), Some(external_cat.as_str()));
+
+    // Parse every `<resource>: <verb>, <verb>` line in the rendered catalogue and verify
+    // an exact 1:1 match with `command_allowed_for_external` (which wraps `external_may_call`).
+    let mut listed = std::collections::BTreeSet::new();
+    for line in external_cat.lines() {
+        if line.starts_with('#')
+            || line.starts_with("Each line")
+            || line.starts_with("Shorthands:")
+            || line.trim().is_empty()
+        {
+            continue;
+        }
+        let (resource, verbs) = line
+            .split_once(": ")
+            .unwrap_or_else(|| panic!("unexpected catalogue line: {line}"));
+        for verb in verbs.split(", ") {
+            assert!(
+                listed.insert((resource.to_owned(), verb.to_owned())),
+                "duplicate command `{resource} {verb}` in external catalogue"
+            );
+        }
+    }
+
+    // Spot-check the regression reported by Vega (`inbox list`) and other non-external resources.
+    for forbidden in [
+        ("inbox", "list"),
+        ("office", "list"),
+        ("office", "sync-status"),
+        ("session", "inspect"),
+        ("session", "list"),
+        ("grant", "list"),
+        ("agent", "offboard"),
+        ("agent", "approve"),
+        ("budget", "list"),
+        ("doc", "ls"),
+        ("hr", "hire"),
+        ("provider", "list"),
+        ("repo", "push"),
+        ("worktree", "list"),
+        ("team", "create"),
+        ("project", "create"),
+        ("process", "create"),
+    ] {
+        assert!(
+            !listed.contains(&(forbidden.0.to_owned(), forbidden.1.to_owned())),
+            "external catalogue must not list unauthorized `{}` `{}`:\n{external_cat}",
+            forbidden.0,
+            forbidden.1
+        );
+    }
+
+    // Exhaustive 1:1 invariant against every row in `runtime_table()`.
+    for resource in table.resources() {
+        for cmd in table.verbs(resource) {
+            let present = listed.contains(&(cmd.resource.to_owned(), cmd.verb.to_owned()));
+            let allowed = super::command_allowed_for_external(cmd);
+            assert_eq!(
+                present, allowed,
+                "external catalogue mismatch for `{} {}` (call `{}`)",
+                cmd.resource, cmd.verb, cmd.call
+            );
+        }
+    }
+
+    // Shorthands for allowed collaboration commands remain intact (including resource-only `note`).
+    assert!(
+        external_cat.contains("Shorthands:")
+            && external_cat.contains("context = session context")
+            && external_cat.contains("whoami = session whoami")
+            && external_cat.contains("who = directory list")
+            && external_cat.contains("task note = note"),
+        "{external_cat}"
     );
 }

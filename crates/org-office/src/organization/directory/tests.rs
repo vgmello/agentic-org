@@ -15,6 +15,8 @@ fn id(n: &str) -> String {
 
 fn person(n: &str, name: &str) -> Member {
     Member {
+        session_mode: None,
+        external_session: None,
         id: id(n),
         kind: MemberKind::Person,
         name: name.into(),

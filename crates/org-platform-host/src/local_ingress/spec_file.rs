@@ -1,21 +1,10 @@
-//! Hardened elevation spec-file creation/verification and bridge-socket unlinking (ADR-0046).
-//!
-//! Single choke-point shared by the Linux and macOS adapters:
-//! - Elevation spec files are created exclusively (`O_CREAT | O_EXCL | O_NOFOLLOW`, mode `0600`)
-//!   inside a private `0700` directory (never `/tmp`).
-//! - `_apply-root` opens the parent directory (`O_DIRECTORY | O_NOFOLLOW`), verifies mode `0700`
-//!   via `fstat`, opens the spec file via `openat(O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)`, verifies
-//!   via `fstat` that it is a regular file with `(mode & 0o7077) == 0` and matching owner, and
-//!   performs a bounded read.
-//! - Uninstalling a bridge socket validates the exact basename `"local-ingress.sock"`, zero `..`,
-//!   non-root `0700` parent directory, and `S_IFSOCK` via descriptor-anchored `fstatat`/`unlinkat`.
+//! Hardened elevation spec-file creation/verification inside the private `0700` `state_dir`
+//! (ADR-0047). Zero `unsafe` code: relies strictly on `org_platform::posix::open_at` and
+//! `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC`.
 
-#![deny(unsafe_op_in_unsafe_fn)]
-
-use std::ffi::{CString, OsStr};
+use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -28,18 +17,17 @@ use org_platform::posix::{effective_uid, open_at};
 use super::types::{PlatformError, RootApplySpec};
 
 pub(super) const MAX_SPEC_FILE_BYTES: u64 = 64 * 1024;
-const BRIDGE_SOCKET_BASENAME: &str = "local-ingress.sock";
 const SPEC_RETRY_LIMIT: usize = 16;
 
 static SPEC_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Exclusive `0600` root-apply spec file stored inside a verified private `0700` directory.
+/// Exclusive `0600` root-apply spec file stored inside the verified private `0700` `state_dir`.
 /// Automatically unlinked on drop.
 pub(super) struct TempSpecFile(PathBuf);
 
 impl TempSpecFile {
     pub(super) fn write(spec: &RootApplySpec) -> Result<Self, PlatformError> {
-        let dir = resolve_private_spec_dir(spec.bridge_socket_path())?;
+        let dir = resolve_private_spec_dir(spec.state_dir())?;
         let json = serde_json::to_vec(spec)
             .map_err(|err| PlatformError::Failed(format!("serialize root spec: {err}")))?;
         if json.len() as u64 > MAX_SPEC_FILE_BYTES {
@@ -93,38 +81,38 @@ impl Drop for TempSpecFile {
     }
 }
 
-fn resolve_private_spec_dir(bridge_socket_path: &Path) -> Result<PathBuf, PlatformError> {
-    if !bridge_socket_path.is_absolute()
-        || bridge_socket_path
+fn resolve_private_spec_dir(state_dir: &Path) -> Result<PathBuf, PlatformError> {
+    if !state_dir.is_absolute()
+        || state_dir
             .components()
             .any(|c| matches!(c, Component::ParentDir))
     {
         return Err(PlatformError::Failed(
-            "bridge_socket_path must be absolute without `..` components".to_owned(),
+            "state_dir must be absolute without `..` components".to_owned(),
         ));
     }
-    let dir = bridge_socket_path.parent().ok_or_else(|| {
-        PlatformError::Failed("bridge_socket_path has no parent directory".to_owned())
-    })?;
-    if dir == Path::new("/") || dir == Path::new("/tmp") || dir == Path::new("/private/tmp") {
+    if state_dir == Path::new("/")
+        || state_dir == Path::new("/tmp")
+        || state_dir == Path::new("/private/tmp")
+    {
         return Err(PlatformError::Failed(
             "refusing to place privileged spec file in shared system directory".to_owned(),
         ));
     }
-    create_owner_only_dir_all(dir).map_err(|err| {
+    create_owner_only_dir_all(state_dir).map_err(|err| {
         PlatformError::Failed(format!(
             "failed to prepare private 0700 spec directory {}: {err}",
-            dir.display()
+            state_dir.display()
         ))
     })?;
     let uid = effective_uid();
-    verify_owner_only_dir(dir, uid).map_err(|err| {
+    verify_owner_only_dir(state_dir, uid).map_err(|err| {
         PlatformError::Failed(format!(
             "spec directory {} is not a private 0700 directory: {err}",
-            dir.display()
+            state_dir.display()
         ))
     })?;
-    Ok(dir.to_path_buf())
+    Ok(state_dir.to_path_buf())
 }
 
 fn write_and_harden_spec(file: &mut File, json: &[u8]) -> Result<(), PlatformError> {
@@ -205,82 +193,34 @@ pub(super) fn read_verified_root_spec(path: &Path) -> Result<RootApplySpec, Plat
         .map_err(|err| PlatformError::Failed(format!("invalid root apply spec JSON: {err}")))
 }
 
-/// Validates and safely unlinks `local-ingress.sock` inside a non-root `0700` directory via
-/// descriptor-anchored `fstatat(AT_SYMLINK_NOFOLLOW)` + `unlinkat`.
-pub(super) fn safe_remove_bridge_socket(path: &Path) -> Result<(), PlatformError> {
-    let (parent, cname) = validate_uninstall_bridge_socket_path(path)?;
-    let Some(parent_dir) = open_nofollow_dir_optional(parent, "bridge socket parent")? else {
-        return Ok(());
+/// Returns the non-root owner UID of `state_dir` when it exists as a verified `0700` directory
+/// (used on uninstall to enforce single-OS-user ownership and on macOS for `launchctl asuser`).
+pub(super) fn verified_state_dir_owner_uid(state_dir: &Path) -> Result<Option<u32>, PlatformError> {
+    if !state_dir.is_absolute()
+        || state_dir
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(PlatformError::Failed(
+            "state_dir must be an absolute path without `..` components".to_owned(),
+        ));
+    }
+    let Some(dir) = open_nofollow_dir_optional(state_dir, "local-ingress state_dir")? else {
+        return Ok(None);
     };
-    let parent_meta = parent_dir
+    let meta = dir
         .metadata()
-        .map_err(|err| PlatformError::Failed(format!("fstat bridge socket parent dir: {err}")))?;
-    if !parent_meta.file_type().is_dir()
-        || (parent_meta.permissions().mode() & 0o7777) != 0o700
-        || parent_meta.uid() == 0
+        .map_err(|err| PlatformError::Failed(format!("fstat state_dir: {err}")))?;
+    if !meta.file_type().is_dir()
+        || (meta.permissions().mode() & 0o7777) != 0o700
+        || meta.uid() == 0
     {
         return Err(PlatformError::Failed(format!(
-            "refusing to unlink bridge socket: parent {} must be a non-root 0700 directory",
-            parent.display()
+            "refusing state_dir {}: must be a non-root 0700 directory",
+            state_dir.display()
         )));
     }
-
-    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: `parent_dir` is an open directory descriptor, `cname` is a NUL-terminated plain
-    // basename (`local-ingress.sock`), and `stat` is valid writable storage for `libc::stat`.
-    let rc = unsafe {
-        libc::fstatat(
-            parent_dir.as_raw_fd(),
-            cname.as_ptr(),
-            stat.as_mut_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
-    if rc != 0 {
-        let err = io::Error::last_os_error();
-        return if err.kind() == io::ErrorKind::NotFound {
-            Ok(())
-        } else {
-            Err(PlatformError::Failed(format!(
-                "fstatat bridge socket {}: {err}",
-                path.display()
-            )))
-        };
-    }
-    // SAFETY: `fstatat` returned 0, so `stat` is initialized.
-    let stat = unsafe { stat.assume_init() };
-    if (stat.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
-        return Err(PlatformError::Failed(format!(
-            "refusing to unlink {}: entry is not a Unix domain socket",
-            path.display()
-        )));
-    }
-    // SAFETY: `parent_dir` is an open non-root 0700 directory descriptor and `cname` is the
-    // verified NUL-terminated basename `local-ingress.sock`; flag 0 never removes a directory.
-    if unsafe { libc::unlinkat(parent_dir.as_raw_fd(), cname.as_ptr(), 0) } != 0 {
-        let err = io::Error::last_os_error();
-        if err.kind() != io::ErrorKind::NotFound {
-            return Err(PlatformError::Failed(format!(
-                "unlink bridge socket {}: {err}",
-                path.display()
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Validates that an uninstall bridge-socket path is absolute, contains zero `..` components,
-/// and has exact basename `"local-ingress.sock"`.
-pub(super) fn validate_uninstall_bridge_socket_path(
-    path: &Path,
-) -> Result<(&Path, CString), PlatformError> {
-    let (parent, cname) = split_strict_abs_path(path, "bridge_socket_path")?;
-    if path.file_name() != Some(OsStr::new(BRIDGE_SOCKET_BASENAME)) {
-        return Err(PlatformError::Failed(format!(
-            "bridge_socket_path basename must be `{BRIDGE_SOCKET_BASENAME}`"
-        )));
-    }
-    Ok((parent, cname))
+    Ok(Some(meta.uid()))
 }
 
 fn split_strict_abs_path<'a>(

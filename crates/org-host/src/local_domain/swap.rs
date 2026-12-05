@@ -1,5 +1,5 @@
-//! Eligibility, CA verification, FD-bridge acquisition, supervisor spawn, and teardown helpers
-//! for live Tier-1 <-> Tier-2 web swaps (ADR-0046).
+//! Eligibility, Unix ingress binding, supervisor spawn, and teardown helpers for live
+//! Tier-1 <-> Tier-2 (`LocalRouterUnix`) web swaps (`ADR-0047`).
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -8,14 +8,11 @@ use std::time::{Duration, Instant};
 
 use org_host_control::listen::{ListenConfig, ListenMode};
 use org_host_control::WebState;
-use org_local_ingress::dns::DnsServer;
-use org_local_ingress::fd_bridge::{self, BridgeLease};
 use org_proto::{ApiError, ErrorCode};
+use org_socket::local::LocalListener;
 
 use crate::cloexec::SPAWN_LOCK;
 use crate::control_listener::Handler;
-use crate::host_secrets::HostSecrets;
-use crate::hostdb::WebTlsStore;
 use crate::instance::registry::Instance;
 use crate::{host_log, sync, web, web_tls};
 
@@ -38,7 +35,6 @@ pub(crate) struct WebSwapTemplate {
     pub current_tls: Arc<dyn Fn() -> Option<Arc<web_tls::WebTls>> + Send + Sync>,
 }
 
-pub(super) const BRIDGE_CONNECT_RETRY_TIMEOUT: Duration = Duration::from_secs(3);
 pub(super) const SWAP_STOP_GRACE: Duration = Duration::from_secs(5);
 
 fn read_browser_config(instance: &Instance) -> Result<ListenConfig, ApiError> {
@@ -49,7 +45,7 @@ fn read_browser_config(instance: &Instance) -> Result<ListenConfig, ApiError> {
 }
 
 /// Checks that `instance`'s browser listener is eligible to enable local-domain ingress
-/// (Tier-1 local HTTP or already Tier-2 local-domain) BEFORE any secret, DB, or OS mutation.
+/// (Tier-1 local HTTP or already Tier-2 `LocalRouterUnix`).
 pub(super) fn check_enable_eligibility(instance: &Instance) -> Result<ListenConfig, ApiError> {
     let current = read_browser_config(instance)?;
     if current.is_local_domain()
@@ -86,46 +82,33 @@ pub(super) fn check_disable_eligibility(instance: &Instance) -> Result<ListenCon
     Ok(current)
 }
 
-/// Resolves the Local Root CA for `enable`: verifies `expected_ca_fingerprint` fail-closed when
-/// provided (never minting a second CA), or ensures one idempotently.
-pub(super) fn resolve_local_ca(
-    tls_store: &dyn WebTlsStore,
-    secrets: &dyn HostSecrets,
-    expected_ca_fingerprint: Option<&str>,
-    now: i64,
-) -> Result<(String, [u8; 32]), ApiError> {
-    match expected_ca_fingerprint {
-        Some(expected) => web_tls::verify_expected_local_ca(tls_store, secrets, expected)
-            .map_err(|msg| ApiError::new(ErrorCode::Conflict, msg)),
-        None => web_tls::ensure_local_ca(tls_store, secrets, now)
-            .map_err(|msg| ApiError::new(ErrorCode::StorageError, msg)),
-    }
-}
-
-pub(super) fn non_default_instance_name(instance: &Instance) -> Option<String> {
-    let name = instance.name();
-    (name != "default").then(|| name.to_owned())
-}
-
-pub(super) fn clone_bridge_listeners(
-    lease: &BridgeLease,
+/// Binds this HQ's owner-only `0600` Unix ingress socket (`<run>/web-ingress.sock`) plus optional
+/// legacy Tier-1 redirect listener, cloning the Unix FD for confined `agentic-org-web`.
+pub(super) fn bind_unix_ingress(
+    socket_path: &Path,
     legacy_listen: &Option<ListenConfig>,
-) -> Result<(web::WebListeners, Option<u16>), ApiError> {
-    let primary = lease
-        .https
-        .try_clone()
-        .map_err(|e| ApiError::new(ErrorCode::Unavailable, format!("clone :443 listener: {e}")))?;
-    let http_redirect = lease
-        .http
-        .try_clone()
-        .map_err(|e| ApiError::new(ErrorCode::Unavailable, format!("clone :80 listener: {e}")))?;
+) -> Result<(LocalListener, web::WebListeners, Option<u16>), ApiError> {
+    let local = {
+        let _fence = sync::lock(&SPAWN_LOCK);
+        LocalListener::bind(socket_path).map_err(|err| {
+            ApiError::new(
+                ErrorCode::Unavailable,
+                format!("bind web-ingress Unix socket: {err}"),
+            )
+        })?
+    };
+    let primary_fd = local.try_clone_raw().map_err(|err| {
+        ApiError::new(
+            ErrorCode::Unavailable,
+            format!("clone web-ingress Unix socket fd: {err}"),
+        )
+    })?;
     let (legacy_redirect, legacy_port) = bind_legacy_redirect(legacy_listen);
     let listeners = web::WebListeners {
-        primary,
-        http_redirect: Some(http_redirect),
+        primary: web::PrimaryListenerFd::Unix(primary_fd),
         legacy_redirect,
     };
-    Ok((listeners, legacy_port))
+    Ok((local, listeners, legacy_port))
 }
 
 pub(super) fn start_renewal_with(
@@ -178,17 +161,6 @@ pub(super) fn spawn_web_supervisor(
     })
 }
 
-pub(super) fn request_bridge_with_retry(socket_path: &Path) -> std::io::Result<BridgeLease> {
-    let deadline = Instant::now() + BRIDGE_CONNECT_RETRY_TIMEOUT;
-    loop {
-        match fd_bridge::request_listeners(socket_path, Duration::from_secs(2), &SPAWN_LOCK) {
-            Ok(lease) => return Ok(lease),
-            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
-            Err(err) => return Err(err),
-        }
-    }
-}
-
 pub(super) fn bind_legacy_redirect(
     legacy: &Option<ListenConfig>,
 ) -> (Option<TcpListener>, Option<u16>) {
@@ -211,8 +183,7 @@ pub(super) fn bind_legacy_redirect(
 pub(super) fn stop_handles_by(
     web: Option<web::Supervisor>,
     renewal: Option<web_tls::Renewal>,
-    dns: Option<DnsServer>,
-    lease: Option<BridgeLease>,
+    unix_listener: Option<LocalListener>,
     until: Option<Instant>,
 ) {
     let until = until.unwrap_or_else(|| Instant::now() + SWAP_STOP_GRACE);
@@ -226,25 +197,5 @@ pub(super) fn stop_handles_by(
             host_log::log("the TLS certificate's renewal did not end with the host");
         }
     }
-    if let Some(dns) = dns {
-        dns.stop();
-    }
-    drop(lease);
-}
-
-pub(super) fn stored_fingerprints(
-    tls_store: Option<&dyn WebTlsStore>,
-) -> (Option<String>, Option<String>) {
-    let Some(stored) = tls_store.and_then(|s| s.web_tls_pair().ok().flatten()) else {
-        return (None, None);
-    };
-    let leaf = Some(web_tls::leaf_fingerprint(&stored.cert_pem));
-    let ca = (stored.source == web_tls::Source::LocalCa)
-        .then(|| {
-            org_local_ingress::pki::ca_cert_from_chain(&stored.cert_pem)
-                .ok()
-                .map(|(_, fp)| web_tls::Fingerprint(fp).to_string())
-        })
-        .flatten();
-    (ca, leaf)
+    drop(unix_listener);
 }

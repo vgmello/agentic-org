@@ -6,9 +6,9 @@
 	import type { ChatContext } from '$lib/modules/messaging/engine';
 	import { composerState, titleOf } from '$lib/modules/messaging/model';
 	import type {
-		AttachmentMeta,
 		ChatMessage,
 		ChatState,
+		ComposerSendOptions,
 		Conversation,
 		MuteMode,
 		QuestionAnswer,
@@ -19,7 +19,7 @@
 	import type { MessageRows } from '../../row-data';
 	import { useDraftStore } from '../../drafts/context';
 
-	/** A thread on the right (CHAT-8): the message, its replies, and a box that can also send to the channel. */
+	/** A thread on the right (CHAT-8): the message, its replies, and a box that can also send to the conversation. */
 	let {
 		root,
 		conversation,
@@ -43,7 +43,8 @@
 		onanswer,
 		onaccept,
 		onhandback,
-		onwithdraw
+		onwithdraw,
+		onselectchannel
 	}: {
 		root: ChatMessage;
 		conversation: Conversation;
@@ -63,18 +64,12 @@
 		undelivered?: Snippet;
 		onsend: (
 			text: string,
-			options: {
-				alsoInChannel: boolean;
-				attachments: string[];
-				attachmentIds?: string[];
-				attachmentMeta?: AttachmentMeta[];
-				asMessage?: boolean;
-			}
+			options: ComposerSendOptions
 		) => Promise<boolean | void> | boolean | void;
 		onreact: (m: ChatMessage, r: Reaction) => void;
 		onturn: (m: ChatMessage, into: 'bug' | 'request' | 'task', opener: HTMLElement) => void;
 		onmute: (m: ChatMessage, mode: MuteMode) => void;
-		onpin: (m: ChatMessage) => void;
+		onpin?: (m: ChatMessage) => void;
 		onanswer: (
 			m: ChatMessage,
 			answer: {
@@ -87,6 +82,7 @@
 		onaccept: (m: ChatMessage) => Promise<void> | void;
 		onhandback?: (m: ChatMessage, reason: string) => Promise<void> | void;
 		onwithdraw?: (m: ChatMessage, reason: string) => Promise<void> | void;
+		onselectchannel?: (id: string) => void;
 	} = $props();
 
 	const draftStore = useDraftStore();
@@ -94,7 +90,7 @@
 	const drafts = $derived(draftStore.forThread(threadId));
 	const replies = $derived(rows.forMessage(root).replies);
 	const compose = $derived(composerState(chatState, ctx, conversation, officeRunning, cannotRun));
-	const title = $derived(titleOf(conversation, ctx, ctx.owner));
+	const title = $derived(titleOf(conversation, ctx, ctx.actor));
 	let closeButton = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
 	let headingEl = $state<HTMLHeadingElement | null>(null);
 	let closeTipOpen = $state(false);
@@ -190,6 +186,7 @@
 					{onmenu}
 					message={root}
 					{ctx}
+					channels={chatState.conversations}
 					rowData={rows.forMessage(root)}
 					{now}
 					{readOnly}
@@ -204,9 +201,10 @@
 					{onaccept}
 					{onhandback}
 					{onwithdraw}
+					{onselectchannel}
 				/>
 				<p
-					class="flex items-center gap-2 px-2 pt-2 text-xs/5 font-semibold tracking-wider text-fg-muted uppercase"
+					class="flex items-center gap-2 px-2 pt-2 text-xs/5 font-medium text-fg-muted tabular-nums"
 					aria-live="off"
 					data-testid="thread-count"
 				>
@@ -219,6 +217,7 @@
 						{onmenu}
 						message={r}
 						{ctx}
+						channels={chatState.conversations}
 						rowData={rows.forMessage(r)}
 						{now}
 						{readOnly}
@@ -233,6 +232,7 @@
 						{onaccept}
 						{onhandback}
 						{onwithdraw}
+						{onselectchannel}
 					/>
 				{/each}
 			</div>
@@ -245,10 +245,12 @@
 		note={compose.note}
 		{cannotRun}
 		{conversation}
+		channels={chatState.conversations}
 		{ctx}
 		resetKey="thread:{root.id}"
 		draft={drafts.reply}
-		alsoIn={conversation.kind === 'channel' ? title : undefined}
+		alsoIn={title || undefined}
+		allowCommands={false}
 		{onsend}
 	/>
 </aside>

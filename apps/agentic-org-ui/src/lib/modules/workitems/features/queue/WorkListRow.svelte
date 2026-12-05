@@ -200,10 +200,11 @@
 	.work-ref {
 		color: var(--exec-muted, var(--fg-muted));
 		font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-		font-size: 0.78125rem;
+		font-size: var(--fs-sm);
+		font-weight: 500;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
-		min-width: 3.25rem;
+		min-width: 3.9rem;
 	}
 	.work-heading {
 		display: flex;
@@ -224,7 +225,7 @@
 		box-shadow: inset 0 0 0 1px var(--exec-border, var(--line-subtle));
 		color: var(--exec-muted, var(--fg-muted));
 		font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-		font-size: 0.6875rem;
+		font-size: var(--fs-xs);
 		line-height: 1.35;
 		font-variant-numeric: tabular-nums;
 	}
@@ -241,10 +242,10 @@
 	}
 	.work-title {
 		color: var(--exec-ink, var(--fg));
-		font-size: 0.9375rem;
-		font-weight: 550;
+		font-size: var(--fs-md);
+		font-weight: var(--fw-item);
 		line-height: 1.4;
-		letter-spacing: -0.005em;
+		letter-spacing: 0;
 		text-decoration: none;
 		overflow-wrap: anywhere;
 		min-width: 0;
@@ -266,7 +267,7 @@
 		background: var(--exec-well, var(--surface-raised));
 		box-shadow: inset 0 0 0 1px var(--exec-border, var(--line-subtle));
 		color: var(--exec-muted, var(--fg-muted));
-		font-size: 0.71875rem;
+		font-size: var(--fs-xs);
 		font-weight: 500;
 		line-height: 1.35;
 		white-space: nowrap;
@@ -287,7 +288,7 @@
 		gap: 12px;
 		min-width: 0;
 		color: var(--exec-muted, var(--fg-muted));
-		font-size: 0.8125rem;
+		font-size: var(--fs-xs);
 		white-space: nowrap;
 	}
 	.work-project {

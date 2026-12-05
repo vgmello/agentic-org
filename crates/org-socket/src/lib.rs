@@ -9,12 +9,14 @@
 
 pub mod local;
 mod peer;
+mod wake;
 
 /// Nonblocking descriptor passing over Unix sockets (`SCM_RIGHTS`): `org-platform`'s.
 pub use org_platform::socket::rights;
 
 pub use org_platform::posix::{poll_readable, poll_readable_either};
 pub use peer::{effective_uid, peer_allowed, peer_pid};
+pub use wake::WakePipe;
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::fd::{AsRawFd, RawFd};

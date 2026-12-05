@@ -21,14 +21,10 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
     let owner_id = office.owner_member_id().to_owned();
     let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: "claude-sub-test".into(),
             name: "Claude Sub Test".into(),
             provider_type: "anthropic".into(),
@@ -40,14 +36,13 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
         },
     )
     .unwrap();
-    let conn_resp = office
+    let created = office
         .dispatch_hiring_rpc(Some(&owner_id), &conn_req)
-        .unwrap();
-    assert!(
-        matches!(conn_resp.outcome, org_proto::Outcome::Result(_)),
-        "provider connection create failed: {:?}",
-        conn_resp.outcome
-    );
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .expect("provider connection create");
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     office
         .provider_binding_set(
             &owner_id,
@@ -195,7 +190,7 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
             expected_version: None,
             model_profile_id: prof_id,
             model_id: "claude-sonnet-4-6".into(),
-            tools_config: Vec::new(),
+            tools_config: Some(Vec::new()),
             permission_preset: Some("autonomous_sandboxed".into()),
             enabled: true,
             system_prompt_markdown: "Prompt v2".into(),
@@ -255,7 +250,7 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
             repository_key: Some("org".into()),
             branch: "task/T-NEW".into(),
             worktree_path: "/tmp/wt-new".into(),
-            admin_dir_name: "admin-new".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -478,6 +473,7 @@ fn task126_recycle_stale_warm_handle_atomicity_and_stale_failover_non_drop() {
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     let permit = Arc::new(Mutex::new(None));
@@ -490,6 +486,7 @@ fn task126_recycle_stale_warm_handle_atomicity_and_stale_failover_non_drop() {
                 tx,
                 thread: Some(worker),
                 connection_id: Some("conn-1".into()),
+                auth_mode: None,
                 route_digest: "old".into(),
                 oauth_expires_at_ms: None,
                 workspace: None,
@@ -568,7 +565,10 @@ fn task126_recycle_stale_warm_handle_atomicity_and_stale_failover_non_drop() {
         crate::pump::FailoverRequest {
             employee_id: emp_id.into(),
             failed_run_id: "run-old".into(),
+            failed_runtime_id: "claude".into(),
+            failed_runtime_session_id: None,
             failed_connection_id: "conn-1".into(),
+            failed_auth_mode: None,
             objective: "do-not-drop-stale-turn".into(),
             attachment_ids: Vec::new(),
             workspace: None,
@@ -705,7 +705,7 @@ fn task126_org_topology_invalidates_warm_digest_and_expiring_oauth_triggers_stal
     std::fs::create_dir_all(
         office_rt
             .join("repositories")
-            .join(format!("{repo1}.git/worktrees/a1")),
+            .join(format!("{repo1}.git/objects")),
     )
     .unwrap();
     std::fs::create_dir_all(office_rt.join("repositories").join(format!("{repo2}.git"))).unwrap();
@@ -721,7 +721,7 @@ fn task126_org_topology_invalidates_warm_digest_and_expiring_oauth_triggers_stal
             repository_key: Some("r1".into()),
             branch: "task/T-1".into(),
             worktree_path: office_rt.join("wt-a1").display().to_string(),
-            admin_dir_name: "a1".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),

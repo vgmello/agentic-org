@@ -19,7 +19,10 @@ mod targets;
 mod tests;
 
 use paths::{all_targets_within_writable_roots, build_deny_strings};
-use policy::{evaluate_allow_policy, matches_any_deny, request_in_allowed_tools};
+use policy::{
+    evaluate_allow_policy, matches_any_deny, request_in_allowed_tools,
+    violates_operator_shell_confinement,
+};
 use targets::{collect_json_strings, extract_concrete_file_targets};
 
 /// Effective configuration derived from a [`PermissionPreset`] and sandbox toggle.
@@ -132,6 +135,16 @@ pub fn build_session_policy(
         ),
     };
 
+    let fixed_git_dirs = org_platform::confinement::fixed_git_path_dirs();
+    if org_platform::confinement::path_overlaps_fixed_git_dirs(
+        std::path::Path::new(workspace.as_str()),
+        fixed_git_dirs,
+    ) {
+        return Err(PresetError::InvalidPath(
+            "workspace must not overlap an office fixed git PATH directory".into(),
+        ));
+    }
+
     let mut deny_rules = Vec::new();
     let mut deny_read = Vec::new();
     let mut deny_write = Vec::new();
@@ -151,6 +164,7 @@ pub fn build_session_policy(
         });
         deny_write.push(git_hooks);
     }
+    append_fixed_git_path_write_denies(&mut deny_rules, &mut deny_write, fixed_git_dirs);
 
     let writable_roots = if preset.is_read_only_fs() {
         Vec::new()
@@ -191,8 +205,15 @@ pub fn apply_worktree_sandbox_rules(
     extra_writable_roots: &[SpecPath],
     extra_write_denies: &[PathPattern],
 ) {
+    let fixed_git_dirs = org_platform::confinement::fixed_git_path_dirs();
     if !cfg.preset.is_read_only_fs() {
         for root in extra_writable_roots {
+            if org_platform::confinement::path_overlaps_fixed_git_dirs(
+                std::path::Path::new(root.as_str()),
+                fixed_git_dirs,
+            ) {
+                continue;
+            }
             if !cfg.sandbox.writable_roots.contains(root) {
                 cfg.sandbox.writable_roots.push(root.clone());
             }
@@ -299,6 +320,11 @@ pub fn decide_escalation_with_roots(
             };
         }
     }
+    if violates_operator_shell_confinement(request, preset) {
+        return EscalationDisposition::AutoDeny {
+            reason: "The operator_sandboxed preset confines shell commands to agent-os.".to_owned(),
+        };
+    }
     match escalation {
         Escalation::PermissionChange => EscalationDisposition::EscalateToOwner {
             warning: format!(
@@ -349,6 +375,65 @@ pub fn build_grants_summary(
             .as_ref()
             .map(|list| list.iter().map(|t| t.as_str().to_owned()).collect()),
         rules,
+    }
+}
+
+fn push_edit_write_deny(
+    deny_rules: &mut Vec<Rule>,
+    deny_write: &mut Vec<PathPattern>,
+    edit_tool: &RuleTool,
+    raw: &str,
+) {
+    let Ok(pat) = PathPattern::try_from(raw) else {
+        return;
+    };
+    if !deny_write.contains(&pat) {
+        deny_write.push(pat.clone());
+    }
+    let rule = Rule {
+        tool: edit_tool.clone(),
+        scope: RuleScope::Path(pat),
+    };
+    if !deny_rules.contains(&rule) {
+        deny_rules.push(rule);
+    }
+}
+
+/// Appends write-only (`sandbox.deny_write` + `cap:edit` deny) protection for every directory in
+/// `fixed_dirs` (`TASK-349`), plus canonical symlink targets (e.g. Linux `/bin -> /usr/bin`) and
+/// the canonical parent directory of `<dir>/git` when symlinked outside `<dir>` (e.g. macOS
+/// Homebrew `/opt/homebrew/Cellar/git/<version>/bin`). Keeps all entries readable/executable.
+pub fn append_fixed_git_path_write_denies(
+    deny_rules: &mut Vec<Rule>,
+    deny_write: &mut Vec<PathPattern>,
+    fixed_dirs: &[&str],
+) {
+    let edit_tool = RuleTool::try_from(ToolCapability::Edit.as_rule_token())
+        .expect("static edit capability token is valid");
+    let mut dirs_to_deny: Vec<String> = Vec::new();
+    let mut push_dir = |s: String| {
+        let trimmed = s.trim_end_matches('/').to_owned();
+        if !trimmed.is_empty() && !dirs_to_deny.contains(&trimmed) {
+            dirs_to_deny.push(trimmed);
+        }
+    };
+    for &raw in fixed_dirs {
+        push_dir(raw.to_owned());
+        let path = std::path::Path::new(raw);
+        if let Ok(canon) = std::fs::canonicalize(path) {
+            if let Some(s) = canon.to_str() {
+                push_dir(s.to_owned());
+            }
+        }
+        if let Ok(git_canon) = std::fs::canonicalize(path.join("git")) {
+            if let Some(parent) = git_canon.parent().and_then(|p| p.to_str()) {
+                push_dir(parent.to_owned());
+            }
+        }
+    }
+    for dir in dirs_to_deny {
+        push_edit_write_deny(deny_rules, deny_write, &edit_tool, &dir);
+        push_edit_write_deny(deny_rules, deny_write, &edit_tool, &format!("{dir}/**"));
     }
 }
 

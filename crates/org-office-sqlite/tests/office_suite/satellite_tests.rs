@@ -799,3 +799,249 @@ fn replicated_hq_owner_file_fails_closed_on_corrupt_tampered_symlink_dir_and_ove
     assert!(!file_path.exists());
     remove_replicated_hq_owner(durable, sat_id).unwrap();
 }
+
+#[test]
+fn satellite_replicated_hq_owner_may_close_open_satellite_task_without_if_match() {
+    use org_office::rules::OrgCommand;
+    use org_proto::org::{MemberAddPersonParams, TeamSetLeadParams};
+    use org_proto::tasks::{TaskPriority, TaskStatus, TasksCreateParams, TasksTransitionParams};
+
+    let hq = Office::for_test_with_real_ca(TestOffice {
+        engine: EngineChoice::Sqlite(org_office_sqlite::sqlite_backend()),
+    });
+    let owner = hq.owner_member_id().to_owned();
+    let org_id = hq.info().org_id.clone();
+    let root = hq.org_snapshot().unwrap().teams[0].clone();
+
+    // Add a non-owner root lead and a worker so the owner is neither assignee nor in leads_chain.
+    let add_person = |name: &str| {
+        hq.submit_org(
+            &owner,
+            OrgCommand::MemberAddPerson(MemberAddPersonParams {
+                command_id: hq.mint_id().to_string(),
+                name: name.into(),
+                handle: Some(name.into()),
+                contact: None,
+                home_team_id: Some(root.id.clone()),
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap()
+    };
+    let lead = add_person("sat-root-lead");
+    let worker = add_person("sat-worker");
+    hq.submit_org(
+        &owner,
+        OrgCommand::TeamSetLead(TeamSetLeadParams {
+            command_id: hq.mint_id().to_string(),
+            team_id: root.id.clone(),
+            expected_version: root.version,
+            lead_member_id: Some(lead),
+        }),
+    )
+    .unwrap()
+    .unwrap();
+
+    // Provision a satellite office and replicate HQ state without recording hq-owner yet.
+    let created = hq
+        .create_satellite_invitation(
+            &owner,
+            CreateInvitationParams {
+                office_name: "Porto Studio".into(),
+                hq_addresses: vec!["127.0.0.1:9443".into()],
+                ttl_secs: Some(600),
+                existing_office_id: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let tok = InvitationToken::decode(&created.token).unwrap();
+    let sat_tls = SigningKey::generate().unwrap();
+    let exporter = [0xCCu8; 32];
+    let pop =
+        sign_satellite_key_pop(&sat_tls, &tok.org_id, &tok.office_id, &tok.invitation_id).unwrap();
+    let proof = sign_exporter_proof(
+        &tok.signing_key().unwrap(),
+        &exporter,
+        &tok.invitation_id,
+        &tok.office_id,
+        &sat_tls.public_key(),
+    )
+    .unwrap();
+    let accepted = hq
+        .register_satellite_join_request(JoinRequestParams {
+            invitation_id: tok.invitation_id.clone(),
+            request_id: "req-sat-close".into(),
+            office_id: tok.office_id.clone(),
+            joining_pub_key: sat_tls.public_key(),
+            pop_signature_der: pop,
+            exporter_binding: exporter,
+            exporter_proof_der: proof,
+        })
+        .unwrap()
+        .unwrap();
+    let org_office::JoinRequestAccepted::Pending { check_code, .. } = accepted else {
+        panic!("expected pending join request");
+    };
+    let approved = hq
+        .approve_satellite_invitation(&owner, &tok.invitation_id, &check_code)
+        .unwrap()
+        .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let root_dir = dir.path().canonicalize().unwrap();
+    let sat_roots = DataRoots {
+        durable: root_dir.join("data").join(&org_id).join("durable"),
+        runtime: root_dir.join("data").join(&org_id).join("runtime"),
+    };
+    std::fs::create_dir_all(&sat_roots.durable).unwrap();
+    std::fs::create_dir_all(&sat_roots.runtime).unwrap();
+    let sat = Office::provision_satellite_with(
+        root_dir.join("home/offices").join(&tok.office_id),
+        SatelliteProvisionSpec {
+            new: NewOffice {
+                office_id: tok.office_id.clone(),
+                office_name: "Porto Studio".into(),
+                role: OfficeRole::Satellite,
+                org_id: org_id.clone(),
+                org_name: hq.info().org_name.clone(),
+            },
+            operation_id: hq.mint_id().to_string(),
+            hq_office_id: hq.info().office_id.clone(),
+            hq_addresses: tok.hq_addresses.clone(),
+            epoch: approved.epoch,
+            ca_cert_der: approved.ca_cert_der,
+            office_cert_der: approved.cert_der,
+            office_key_der: Zeroizing::new(sat_tls.local_der().to_vec()),
+        },
+        Key::from_bytes([0x44; 32]),
+        sat_roots,
+        build_satellite_custody(&org_id, &tok.office_id),
+        Options {
+            engine: EngineChoice::Sqlite(org_office_sqlite::sqlite_backend()),
+            clock: Arc::new(org_store::SystemClock),
+            testing: Default::default(),
+            before_final_checks: None,
+        },
+        true,
+    )
+    .unwrap();
+
+    let files = hq.collect_authoritative_state_snapshot().unwrap();
+    let batch = files.into_iter().map(|(p, b)| (p, Some(b))).collect();
+    sat.apply_replicated_state_files(&hq.mint_id().to_string(), batch)
+        .unwrap();
+
+    // Create a satellite-owned task assigned to `worker`.
+    let task = sat
+        .task_create(
+            &worker,
+            TasksCreateParams {
+                command_id: sat.mint_id().to_string(),
+                task_id: sat.mint_id().to_string(),
+                team_id: Some(root.id.clone()),
+                project_id: None,
+                assigned_team_id: None,
+                assignee_id: Some(worker.clone()),
+                task_type: Some("task".into()),
+                work_type: None,
+                title: "Satellite close test".into(),
+                body_markdown: String::new(),
+                priority: Some(TaskPriority::Normal),
+                effort: None,
+                severity: None,
+                rank_order: None,
+                labels: Vec::new(),
+                reference_files: Vec::new(),
+                modified_files: Vec::new(),
+                depends_on: Vec::new(),
+                details: None,
+                dod: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .task;
+
+    // Before `record_replicated_hq_owner`, satellite `owner_member_id()` is the satellite office ID,
+    // so the HQ org owner cannot omit `--if-match` (nor via `leads_chain`).
+    assert_ne!(sat.owner_member_id(), owner);
+    let before = sat
+        .task_transition(
+            &owner,
+            TasksTransitionParams {
+                command_id: sat.mint_id().to_string(),
+                task: task.key.clone(),
+                expected_revision: None,
+                status: TaskStatus::Done,
+                reason: None,
+                blocked_reason: None,
+                waiting_on_owner: None,
+                resolution: None,
+                note: None,
+                done_anyway_reason: None,
+                final_summary: None,
+            },
+        )
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(before.code, ErrorCode::Conflict);
+
+    // After `record_replicated_hq_owner`, `effective_owner_for_ops()` matches the replicated org
+    // owner even though `owner_member_id()` still differs, allowing unpinned close of the open task.
+    sat.record_replicated_hq_owner(&hq.info().office_id, &owner)
+        .unwrap();
+    assert_ne!(sat.owner_member_id(), owner);
+    assert_eq!(sat.effective_owner_member_id(), owner);
+
+    let closed = sat
+        .task_transition(
+            &owner,
+            TasksTransitionParams {
+                command_id: sat.mint_id().to_string(),
+                task: task.key.clone(),
+                expected_revision: None,
+                status: TaskStatus::Done,
+                reason: None,
+                blocked_reason: None,
+                waiting_on_owner: None,
+                resolution: None,
+                note: None,
+                done_anyway_reason: None,
+                final_summary: None,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .task;
+    assert_eq!(closed.status, TaskStatus::Done);
+
+    // Already-closed task must still require `--if-match` even for the replicated org owner.
+    let overwrite = sat
+        .task_transition(
+            &owner,
+            TasksTransitionParams {
+                command_id: sat.mint_id().to_string(),
+                task: task.key,
+                expected_revision: None,
+                status: TaskStatus::Cancelled,
+                reason: None,
+                blocked_reason: None,
+                waiting_on_owner: None,
+                resolution: None,
+                note: None,
+                done_anyway_reason: None,
+                final_summary: None,
+            },
+        )
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(overwrite.code, ErrorCode::Conflict);
+    assert_eq!(
+        overwrite.conflict_detail().unwrap().current_revision,
+        closed.revision
+    );
+}

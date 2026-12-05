@@ -96,7 +96,17 @@ export interface ProjectsApi {
 		projectId: string,
 		change: { processId: string | null; expectedRevision: number }
 	): Promise<void>;
+	/** Whether the office can perform this edit; absent means every edit (the mock). */
+	supports?(op: 'rename' | 'changeOwnerTeam' | 'repositories' | 'process'): boolean;
 }
+
+/** The edits the browser gateway has no route for yet: the one place the Projects UI learns of them. */
+const GATEWAY_UNSUPPORTED = new Set<string>([
+	'rename',
+	'changeOwnerTeam',
+	'repositories',
+	'process'
+]);
 
 function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
@@ -168,6 +178,7 @@ export const projectsApi: ProjectsApi = Object.freeze<ProjectsApi>({
 		signedInSession() ? gatewayProjectsApi.create(orgId, draft) : unavailableCall(),
 	createOperation: (orgId, opId) =>
 		signedInSession() ? gatewayProjectsApi.createOperation(orgId, opId) : unavailableCall(),
+	supports: (op) => !GATEWAY_UNSUPPORTED.has(op),
 	rename: unavailableCall,
 	ownerChangePreview: (orgId, id, teamId) =>
 		signedInSession()

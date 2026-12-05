@@ -958,3 +958,348 @@ fn an_organization_cursor_from_another_epoch_gets_a_resync() {
         );
     });
 }
+
+/// `TASK-333.51`: `GET /organizations/{org}/presence` relays the office's `who` cards; a
+/// refused office grant stays a refusal, and no session is a 401.
+#[test]
+fn presence_route_relays_who_and_keeps_office_refusals() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let host = Arc::new(InMemoryControlPlane::new(|method, _params| match method {
+            "session.sign_in" | "session.validate" => Ok(session_record("S-presence")),
+            "organization.list" => Ok(organization_list_result()),
+            _ => Err(Failure::Unavailable),
+        }));
+        let refuse = Arc::new(AtomicBool::new(false));
+        let refuse_office = Arc::clone(&refuse);
+        let offices = Arc::new(InMemoryOfficeTransport::new(
+            move |_auth, _office_id, method, params, _opts| {
+                assert_eq!((method, params), ("who", &json!({})));
+                if refuse_office.load(Ordering::SeqCst) {
+                    return Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                        org_proto::ErrorCode::NotAuthorized,
+                        "not a member",
+                    )));
+                }
+                Ok(json!({"members": [{
+                    "id": "01M6W", "name": "Agy", "kind": "agent", "teams": [],
+                    "presence": "needs_you", "revision": 1,
+                    "session_mode": "external", "external_session": {
+                        "connected_office_id": "hq", "connected_office_name": "HQ",
+                        "lease_state": "active", "lease_expires_at": "2026-12-05T00:00:00.000Z"
+                    }
+                }]}))
+            },
+            |_, _, _, _| Ok(None),
+        ));
+        let gateway = build_gateway(host, offices, Arc::new(ChannelEventBus::default()));
+        let target = format!("/api/v1/organizations/{ORG_ID}/presence");
+
+        let (status, _, _) = read_json(
+            gateway
+                .respond(http_request(Method::GET, &target, None, None))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, proof) = sign_in_credentials(&gateway).await;
+        let get = || http_request(Method::GET, &target, Some((&cookie, &proof)), None);
+        let (status, body, _) = read_json(gateway.respond(get()).await).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["members"][0]["presence"], "needs_you");
+        assert_eq!(body["result"]["members"][0]["session_mode"], "external");
+        assert_eq!(
+            body["result"]["members"][0]["external_session"]["lease_state"],
+            "active"
+        );
+
+        refuse.store(true, Ordering::SeqCst);
+        let (status, body, _) = read_json(gateway.respond(get()).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    });
+}
+
+#[test]
+fn cli_transport_preserves_session_identity_and_permission_denial_on_office_calls() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let pair = Arc::new(Mutex::new(None::<(Value, Value)>));
+        let revoked = Arc::new(AtomicBool::new(false));
+        let host_pair = pair.clone();
+        let host_revoked = revoked.clone();
+        let host = Arc::new(InMemoryControlPlane::new(move |method, params| {
+            let mut session = session_record("S-cli");
+            session["admin"] = json!(false);
+            match method {
+                "session.sign_in" => {
+                    *host_pair.lock().unwrap() = Some((
+                        params["cookie_digest"].clone(),
+                        params["proof_digest"].clone(),
+                    ));
+                    Ok(session)
+                }
+                "session.validate" if !host_revoked.load(Ordering::SeqCst) => Ok(session),
+                "session.validate" => Err(Failure::Denied),
+                _ => Err(Failure::Unavailable),
+            }
+        }));
+        let office_revoked = revoked.clone();
+        let offices = Arc::new(InMemoryOfficeTransport::new(
+            move |auth, office, method, _params, options| {
+                assert_eq!(office, OFFICE_ID);
+                assert!(!auth.local_authless);
+                assert!(!options.retry_on_transport);
+                let (cookie, proof) = pair.lock().unwrap().clone().unwrap();
+                assert_eq!(serde_json::to_value(auth.cookie_digest).unwrap(), cookie);
+                assert_eq!(serde_json::to_value(auth.proof_digest).unwrap(), proof);
+                if office_revoked.load(Ordering::SeqCst) {
+                    return Err(OfficeFailure::BeforeDispatch(Failure::Denied));
+                }
+                if method == "who" {
+                    return Ok(json!({"members": []}));
+                }
+                Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                    org_proto::ErrorCode::NotAuthorized,
+                    "Owner permission required",
+                )))
+            },
+            |_, _, _, _| panic!("unexpected mutation bypass"),
+        ));
+        let gateway = build_gateway(host, offices.clone(), Arc::new(ChannelEventBus::default()));
+        let (cookie, proof) = sign_in_credentials(&gateway).await;
+        let send = |method, params| {
+            http_request(
+                Method::POST,
+                "/api/v1/cli/command",
+                Some((&cookie, &proof)),
+                Some(
+                    json!({"org_id":ORG_ID,"office_id":OFFICE_ID,"method":method,"params":params}),
+                ),
+            )
+        };
+        let (status, _, _) = read_json(gateway.respond(send("who", json!({}))).await).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _, _) = read_json(
+            gateway
+                .respond(send(
+                    "team.create",
+                    json!({"name":"New","command_id":"00000000000000000000000001"}),
+                ))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        revoked.store(true, Ordering::SeqCst);
+        let (status, body, _) = read_json(gateway.respond(send("who", json!({}))).await).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+        assert_eq!(body["error"]["code"], "not_authorized");
+    });
+}
+
+/// `TASK-333.26`: `POST /tasks` must NEVER answer HTTP 503 when the write was dispatched and its
+/// outcome is unknown (transport drop/timeout or ambiguous office error like `timeout`,
+/// `storage_error`, or `unknown`). It must return HTTP 504 `unknown` with `operation_id` so an
+/// idempotent retry with the same `command_id` returns the original committed task without
+/// duplicating it; only genuine pre-dispatch failures return 503.
+#[test]
+fn post_tasks_returns_504_on_post_dispatch_unknown_and_idempotent_retry_returns_created_task() {
+    use std::collections::BTreeMap;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let host = Arc::new(InMemoryControlPlane::new(|method, _params| match method {
+            "session.sign_in" | "session.validate" => Ok(session_record("S-tasks-504")),
+            "organization.list" => Ok(organization_list_result()),
+            _ => Err(Failure::Unavailable),
+        }));
+
+        #[derive(Clone)]
+        enum Mode {
+            CommitThenDropReply,
+            Normal,
+            Refuse(org_proto::ErrorCode),
+            BeforeDispatchUnavailable,
+        }
+
+        let mode = Arc::new(Mutex::new(Mode::CommitThenDropReply));
+        let committed: Arc<Mutex<BTreeMap<String, Value>>> = Arc::new(Mutex::new(BTreeMap::new()));
+        let mode_office = Arc::clone(&mode);
+        let committed_office = Arc::clone(&committed);
+
+        let mock_task = |task_id: &str, number: u64, params: &Value| {
+            json!({
+                "id": task_id,
+                "office_code": "A",
+                "number": number,
+                "key": format!("T-A{number}"),
+                "revision": 1,
+                "team_id": params["team_id"],
+                "type": "task",
+                "title": params["title"],
+                "status": "todo",
+                "priority": "normal",
+                "created_by_kind": "employee",
+                "updated_by_kind": "employee",
+                "checklist_total": 0,
+                "checklist_done": 0,
+                "comment_count": 0,
+                "watcher_count": 0
+            })
+        };
+
+        let offices = Arc::new(InMemoryOfficeTransport::new(
+            move |_auth, _office_id, method, params, options| {
+                assert_eq!(method, "tasks.create");
+                assert!(!options.retry_on_transport, "writes must never auto-retry");
+                let cmd_id = params["command_id"].as_str().unwrap().to_owned();
+                let task_id = params["task_id"].as_str().unwrap().to_owned();
+                let current = mode_office.lock().unwrap().clone();
+                match current {
+                    Mode::BeforeDispatchUnavailable => {
+                        Err(OfficeFailure::BeforeDispatch(Failure::Unavailable))
+                    }
+                    Mode::Refuse(code) => Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                        code,
+                        "office error after dispatch",
+                    ))),
+                    Mode::CommitThenDropReply => {
+                        let mut ledger = committed_office.lock().unwrap();
+                        let number = (ledger.len() + 1) as u64;
+                        ledger
+                            .entry(cmd_id)
+                            .or_insert_with(|| mock_task(&task_id, number, params));
+                        // Simulate reply timeout / socket drop AFTER durable commit.
+                        Err(OfficeFailure::Transport)
+                    }
+                    Mode::Normal => {
+                        let mut ledger = committed_office.lock().unwrap();
+                        if let Some(existing) = ledger.get(&cmd_id) {
+                            return Ok(json!({ "task": existing.clone() }));
+                        }
+                        let number = (ledger.len() + 1) as u64;
+                        let task = mock_task(&task_id, number, params);
+                        ledger.insert(cmd_id, task.clone());
+                        Ok(json!({ "task": task }))
+                    }
+                }
+            },
+            |_, _, _, _| Ok(None),
+        ));
+
+        let gateway = build_gateway(host, offices, Arc::new(ChannelEventBus::default()));
+        let (cookie, proof) = sign_in_credentials(&gateway).await;
+        let path = format!("/api/v1/organizations/{ORG_ID}/tasks");
+        let cmd_id = "0193a5c0-0000-7000-8000-000000000790";
+        let task_id = "0193a5c0-0000-7000-8000-000000000791";
+        let create_body = json!({
+            "command_id": cmd_id,
+            "task_id": task_id,
+            "team_id": "0193a5c0-0000-7000-8000-000000000010",
+            "title": "Committed task with dropped reply",
+            "body_markdown": ""
+        });
+
+        // 1. Committed write whose transport reply drops/times out -> 504 unknown (NEVER 503).
+        let (status, body, _) = read_json(
+            gateway
+                .respond(http_request(
+                    Method::POST,
+                    &path,
+                    Some((&cookie, &proof)),
+                    Some(create_body.clone()),
+                ))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
+        assert_eq!(body["outcome"], "unknown");
+        assert_eq!(body["operation_id"], cmd_id);
+        assert_eq!(committed.lock().unwrap().len(), 1);
+
+        // 2. Idempotent retry with the same command_id returns 200 with the original task.
+        *mode.lock().unwrap() = Mode::Normal;
+        let (status, body, _) = read_json(
+            gateway
+                .respond(http_request(
+                    Method::POST,
+                    &path,
+                    Some((&cookie, &proof)),
+                    Some(create_body.clone()),
+                ))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["task"]["id"], task_id);
+        assert_eq!(body["result"]["task"]["key"], "T-A1");
+        assert_eq!(
+            committed.lock().unwrap().len(),
+            1,
+            "idempotent retry must not create a duplicate task"
+        );
+
+        // 3. Ambiguous post-dispatch office errors (timeout, storage_error, unknown) -> 504, never 503.
+        for code in [
+            org_proto::ErrorCode::Timeout,
+            org_proto::ErrorCode::StorageError,
+            org_proto::ErrorCode::Unknown,
+        ] {
+            *mode.lock().unwrap() = Mode::Refuse(code);
+            let (status, body, _) = read_json(
+                gateway
+                    .respond(http_request(
+                        Method::POST,
+                        &path,
+                        Some((&cookie, &proof)),
+                        Some(create_body.clone()),
+                    ))
+                    .await,
+            )
+            .await;
+            assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{code:?}: {body}");
+            assert_eq!(body["outcome"], "unknown", "{code:?}");
+            assert_eq!(body["operation_id"], cmd_id, "{code:?}");
+        }
+
+        // 4. Genuine pre-dispatch failure still returns 503.
+        *mode.lock().unwrap() = Mode::BeforeDispatchUnavailable;
+        let (status, body, _) = read_json(
+            gateway
+                .respond(http_request(
+                    Method::POST,
+                    &path,
+                    Some((&cookie, &proof)),
+                    Some(create_body.clone()),
+                ))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+
+        // 5. Definite permanent refusal keeps its exact HTTP class (409 conflict).
+        *mode.lock().unwrap() = Mode::Refuse(org_proto::ErrorCode::OperationReused);
+        let (status, body, _) = read_json(
+            gateway
+                .respond(http_request(
+                    Method::POST,
+                    &path,
+                    Some((&cookie, &proof)),
+                    Some(create_body),
+                ))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"]["code"], "operation_reused");
+    });
+}

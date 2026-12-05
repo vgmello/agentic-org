@@ -30,6 +30,7 @@ pub mod move_person;
 pub mod move_team;
 pub mod offices;
 pub mod provider_pools;
+pub mod rename_handle;
 pub mod roles;
 pub(crate) mod shared;
 pub mod team_limit;
@@ -46,8 +47,8 @@ pub use super::ops::{Changed, Op, OrgRejection, RejectCode, NOT_AUTHORIZED};
 pub use super::authority::HIRE_DENIED;
 pub use add_person::AddPerson;
 pub use agent_lifecycle::{
-    CreateProviderConnection, MoveAgent, OffboardAgent, SetAgentStatus, SetWatchingModel,
-    UpdateAgent, UpsertAgentExecution,
+    CreateProviderConnection, MoveAgent, OffboardAgent, ProviderConnectionCreated, SetAgentStatus,
+    SetWatchingModel, UpdateAgent, UpsertAgentExecution,
 };
 pub use archive_team::ArchiveTeam;
 pub use create_organization::{CreateOrganization, Creator, OrganizationCreated};
@@ -62,6 +63,7 @@ pub use move_team::MoveTeam;
 pub use provider_pools::{
     validate_endpoint_url, CreateModelProfile, UpdateModelProfile, UpdateProviderConnection,
 };
+pub use rename_handle::RenameHandle;
 pub use roles::{CreateRole, UpdateRole};
 pub(crate) use team_limit::can_view_limit_request;
 pub use team_limit::{

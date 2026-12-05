@@ -1,6 +1,12 @@
 // Organization context, naming, sidebar, conversation views and times for Chat (CHAT-1..3, CHAT-8..12).
+import { isRawUuid } from '$lib/format';
 import type { OrgSnapshot } from '$lib/proto';
 import { isFormer } from '$lib/modules/organization/model';
+import {
+	PRESENCE_WORD,
+	type ExternalSessionSummary,
+	type LeaseState
+} from '$lib/platform/workspace/presence';
 import {
 	canRead,
 	isMember,
@@ -51,7 +57,7 @@ export function chatContext(
 		now: init.now,
 		actor: init.actor ?? owner,
 		surface: init.surface ?? 'app',
-		owner,
+		orgOwner: owner,
 		members,
 		teams: s.teams.map((t) => ({
 			id: t.id,
@@ -72,12 +78,13 @@ export function chatContext(
 /** Product notices show as System: display copy over `sender_kind: office`, never a member (chat-ux §4.2). */
 export const SYSTEM_NAME = 'System';
 
-export const nameOf = (ctx: ChatContext, id: string): string =>
-	id === 'default'
-		? 'Default'
-		: id === OFFICE
-			? SYSTEM_NAME
-			: (memberOf(ctx, id)?.name ?? 'Someone');
+export const nameOf = (ctx: ChatContext, id: string): string => {
+	if (!id.trim()) return '';
+	if (id === 'default') return 'Default';
+	if (id === OFFICE) return SYSTEM_NAME;
+	const name = memberOf(ctx, id)?.name?.trim();
+	return name && !isRawUuid(name) ? name : 'Former member';
+};
 
 /** "you" for the viewer, the name for anyone else (chat-ux §2.1: app copy uses you). */
 export const whoOf = (ctx: ChatContext, id: string): string =>
@@ -90,18 +97,22 @@ export function titleOf(c: Conversation, ctx: ChatContext, viewer: string): stri
 	return (others.length ? others : c.members).map((id) => nameOf(ctx, id)).join(', ');
 }
 
-export const PRESENCE_WORD: Record<Presence, string> = {
-	working: 'Working',
-	waiting: 'Waiting for an answer',
-	asleep: 'Available',
-	offline: 'Offline',
-	paused: 'Paused',
-	online: 'Online'
-};
+export { PRESENCE_WORD };
 
-/** The presence to show for a member, or none: people have no speculative runtime presence (CHAT-3). */
+/** The state with the office's live presence words and external sessions over the copy's. */
+export const withChatPresence = (
+	s: ChatState,
+	words: Readonly<Record<string, Presence>>,
+	externalSessions?: Readonly<Record<string, ExternalSessionSummary>>
+): ChatState => ({
+	...s,
+	presence: { ...s.presence, ...words },
+	...(externalSessions ? { external_sessions: externalSessions } : {})
+});
+
+/** The office's presence for an agent, or none: unknown is never guessed, and people have no runtime presence (CHAT-3). */
 export const presenceOf = (s: ChatState, member: ChatMember | undefined): Presence | undefined =>
-	member?.kind === 'agent' ? (s.presence[member.id] ?? 'offline') : undefined;
+	member?.kind === 'agent' ? s.presence[member.id] : undefined;
 
 export const KIND_WORD: Record<MessageKind, string> = {
 	msg: 'Message',
@@ -116,7 +127,7 @@ export const muteOf = (s: ChatState, conversationId: string, from: string) =>
 	s.mutes.find((x) => x.conversation_id === conversationId && x.member_id === from)?.mode ?? 'none';
 
 export const waitingOnOwner = (m: ChatMessage, ctx: ChatContext): boolean =>
-	m.addressed_to === ctx.owner &&
+	m.addressed_to === ctx.actor &&
 	((m.kind === 'request' && !m.answer && !m.withdrawn) ||
 		(m.kind === 'handoff' && !m.accepted_by && !m.handed_back));
 
@@ -126,9 +137,9 @@ export const needsYou = (s: ChatState, ctx: ChatContext): ChatMessage[] =>
 		.sort((a, b) => ms(b.created_at) - ms(a.created_at));
 
 const mentionsOwner = (m: ChatMessage, ctx: ChatContext, c: Conversation) =>
-	m.from !== ctx.owner &&
-	(mentionsIn(m.body, ctx).includes(ctx.owner) ||
-		(mentionsHere(m.body) && c.kind === 'channel' && isMember(c, ctx.owner)));
+	m.from !== ctx.actor &&
+	(mentionsIn(m.body, ctx).includes(ctx.actor) ||
+		(mentionsHere(m.body) && c.kind === 'channel' && isMember(c, ctx.actor)));
 
 export function mentionsOf(s: ChatState, ctx: ChatContext): ChatMessage[] {
 	return s.messages
@@ -144,7 +155,7 @@ export interface ThreadSummary {
 	conversation: Conversation;
 	replies: number;
 	last_at: string;
-	/** Replies from others since the owner last read the conversation. */
+	/** Replies from others since the viewer last read the conversation. */
 	new_replies: number;
 }
 
@@ -159,11 +170,11 @@ export function threadsOf(s: ChatState, ctx: ChatContext): ThreadSummary[] {
 		const replies = repliesTo(s, root.id);
 		if (!replies.length) continue;
 		const c = s.conversations.find((x) => x.id === root.conversation_id);
-		if (!c || !isMember(c, ctx.owner)) continue;
+		if (!c || !isMember(c, ctx.actor)) continue;
 		const inIt =
-			root.from === ctx.owner ||
-			replies.some((r) => r.from === ctx.owner || mentionsIn(r.body, ctx).includes(ctx.owner)) ||
-			mentionsIn(root.body, ctx).includes(ctx.owner);
+			root.from === ctx.actor ||
+			replies.some((r) => r.from === ctx.actor || mentionsIn(r.body, ctx).includes(ctx.actor)) ||
+			mentionsIn(root.body, ctx).includes(ctx.actor);
 		if (!inIt) continue;
 		const readAt = ms(s.read_at[c.id] ?? '1970-01-01T00:00:00Z');
 		out.push({
@@ -173,7 +184,7 @@ export function threadsOf(s: ChatState, ctx: ChatContext): ThreadSummary[] {
 			last_at: replies[replies.length - 1].created_at,
 			new_replies: replies.filter(
 				(r) =>
-					r.from !== ctx.owner && ms(r.created_at) > readAt && muteOf(s, c.id, r.from) === 'none'
+					r.from !== ctx.actor && ms(r.created_at) > readAt && muteOf(s, c.id, r.from) === 'none'
 			).length
 		});
 	}
@@ -187,6 +198,7 @@ export interface ConversationRow {
 	mentions: number;
 	other?: ChatMember;
 	presence?: Presence;
+	remote?: LeaseState;
 	readingAsOwner: boolean;
 }
 
@@ -199,7 +211,7 @@ export function unreadIn(
 	const fresh = s.messages.filter(
 		(m) =>
 			m.conversation_id === c.id &&
-			m.from !== ctx.owner &&
+			m.from !== ctx.actor &&
 			ms(m.created_at) > readAt &&
 			(muteOf(s, c.id, m.from) === 'none' || waitingOnOwner(m, ctx))
 	);
@@ -215,22 +227,27 @@ export interface Sidebar {
 	asOwner: ConversationRow[];
 }
 
+const isJoinedMember = (c: Conversation, actor: string) =>
+	c.is_member !== false && isMember(c, actor);
+
 const rowOf = (s: ChatState, ctx: ChatContext, c: Conversation): ConversationRow => {
 	const other =
 		c.kind === 'dm'
 			? memberOf(
 					ctx,
-					c.members.find((id) => id !== ctx.owner)
+					c.members.find((id) => id !== ctx.actor)
 				)
 			: undefined;
 	const presence = presenceOf(s, other);
+	const remote = other ? s.external_sessions?.[other.id]?.lease_state : undefined;
 	return {
 		conversation: c,
-		title: titleOf(c, ctx, ctx.owner),
+		title: titleOf(c, ctx, ctx.actor),
 		...unreadIn(s, ctx, c),
 		...(other ? { other } : {}),
 		...(presence ? { presence } : {}),
-		readingAsOwner: !isMember(c, ctx.owner)
+		...(remote ? { remote } : {}),
+		readingAsOwner: !isJoinedMember(c, ctx.actor)
 	};
 };
 
@@ -240,8 +257,8 @@ const lastAt = (s: ChatState, c: Conversation) =>
 		.reduce((t, m) => Math.max(t, ms(m.created_at)), ms(c.created_at));
 
 export function sidebar(s: ChatState, ctx: ChatContext): Sidebar {
-	const live = s.conversations.filter((c) => !c.archived && canRead(ctx, ctx.owner, c));
-	const mine = live.filter((c) => isMember(c, ctx.owner));
+	const live = s.conversations.filter((c) => !c.archived && canRead(ctx, ctx.actor, c));
+	const mine = live.filter((c) => isJoinedMember(c, ctx.actor));
 	const byName = (a: ConversationRow, b: ConversationRow) =>
 		a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
 	return {
@@ -257,7 +274,7 @@ export function sidebar(s: ChatState, ctx: ChatContext): Sidebar {
 			.sort((a, b) => lastAt(s, b) - lastAt(s, a))
 			.map((c) => rowOf(s, ctx, c)),
 		asOwner: live
-			.filter((c) => !isMember(c, ctx.owner))
+			.filter((c) => !isJoinedMember(c, ctx.actor))
 			.map((c) => rowOf(s, ctx, c))
 			.sort(byName)
 	};
@@ -274,14 +291,11 @@ export interface ConversationView {
 	digests: DigestGroup[];
 }
 
-/** Whether a message shows in `c`'s main timeline. DMs read as one flat conversation (prototype v6),
- * so their thread replies show inline too; a channel shows only replies also sent to it. */
+/** Whether a message shows in `c`'s main timeline: top-level messages and thread replies also sent to the conversation. */
 export const inMainTimeline = (
 	m: Pick<ChatMessage, 'conversation_id' | 'thread_root_id' | 'also_in_channel'>,
 	c: Conversation | undefined
-) =>
-	m.conversation_id === c?.id &&
-	(!m.thread_root_id || !!m.also_in_channel || c.kind === 'dm' || c.kind === 'group_dm');
+) => m.conversation_id === c?.id && (!m.thread_root_id || !!m.also_in_channel);
 
 export function conversationView(
 	s: ChatState,
@@ -294,7 +308,7 @@ export function conversationView(
 		.sort((a, b) => ms(a.created_at) - ms(b.created_at));
 	const view: ConversationView = { shown: [], muted: [], digests: [] };
 	for (const m of all) {
-		const mode = m.from === ctx.owner ? 'none' : muteOf(s, conversationId, m.from);
+		const mode = m.from === ctx.actor ? 'none' : muteOf(s, conversationId, m.from);
 		if (mode === 'none' || waitingOnOwner(m, ctx)) view.shown.push(m);
 		else if (mode === 'muted') view.muted.push(m);
 		else {
@@ -321,7 +335,7 @@ export function typingWords(
 	const names = typing
 		.filter(
 			(t) =>
-				t.conversation_id === conversationId && ms(t.until) > ms(now) && t.member_id !== ctx.owner
+				t.conversation_id === conversationId && ms(t.until) > ms(now) && t.member_id !== ctx.actor
 		)
 		.map((t) => nameOf(ctx, t.member_id));
 	if (!names.length) return undefined;

@@ -1,6 +1,7 @@
 import { isItemDone } from '$lib/format';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import { byName, memberById } from '$lib/modules/organization/model';
+import { formatCompactDuration, formatTaskEffort } from '$lib/modules/workitems';
 import type { Area, OrgSnapshot, ProjectSummary, WorkItemSummary } from '$lib/proto';
 import type {
 	AssemblyChip,
@@ -8,6 +9,7 @@ import type {
 	AssemblyMilestone,
 	AssemblyStage
 } from './assembly-types';
+import { assemblyChipProgress, itemElapsedSeconds, sumElapsedSeconds } from './assembly-progress';
 
 const TELEMETRY_HOURS = new Intl.NumberFormat('en-US', {
 	minimumFractionDigits: 1,
@@ -165,12 +167,6 @@ export function classifyAssemblyStage(
 	return 'queue';
 }
 
-function firstNameOf(name: string | undefined): string | undefined {
-	if (!name) return undefined;
-	const first = name.trim().split(/\s+/)[0];
-	return first || undefined;
-}
-
 export function compareItems(a: WorkItemSummary, b: WorkItemSummary): number {
 	const numDiff = (a.number ?? Number.MAX_SAFE_INTEGER) - (b.number ?? Number.MAX_SAFE_INTEGER);
 	if (numDiff !== 0) return numDiff;
@@ -185,10 +181,18 @@ function buildChipTooltip(
 	item: WorkItemSummary,
 	stage: AssemblyStage,
 	assigneeName: string | undefined,
-	linkedInbox: InboxItem | undefined
+	linkedInbox: InboxItem | undefined,
+	progressPct: number | undefined,
+	totalTimeLabel: string | undefined
 ): string {
 	const parts = [`${item.short_id} · ${item.title}`];
 	if (assigneeName) parts.push(`Assigned to ${assigneeName}`);
+	if ((stage === 'agents' || stage === 'ci') && progressPct !== undefined) {
+		parts.push(`${progressPct}% complete`);
+	}
+	const effortLabel = formatTaskEffort(item.effort);
+	if (effortLabel) parts.push(`Effort ${effortLabel}`);
+	if (totalTimeLabel) parts.push(`Total time ${totalTimeLabel}`);
 	if (stage === 'review' && linkedInbox) parts.push(`Inbox: ${linkedInbox.title}`);
 	else if (stage === 'ci') parts.push('Checklist complete · ready for checks');
 	else if (item.blocked_reason) parts.push(`Blocked: ${item.blocked_reason}`);
@@ -215,9 +219,11 @@ function buildLane(
 	items: readonly WorkItemSummary[],
 	snapshot: OrgSnapshot,
 	inboxByRef: ReadonlyMap<string, InboxItem>,
-	ownerId: string
+	ownerId: string,
+	nowMs: number
 ): AssemblyLane {
 	const stages = emptyStages();
+	const elapsedList: (number | undefined)[] = [];
 	for (const item of [...items].sort(compareItems)) {
 		const stage = classifyAssemblyStage(item, inboxByRef, ownerId);
 		if (!stage) continue;
@@ -227,6 +233,13 @@ function buildLane(
 			inboxByRef.get(item.short_id.toUpperCase()) ?? inboxByRef.get(item.id.toUpperCase());
 		const href =
 			stage === 'review' && linkedInbox ? inboxItemHref(linkedInbox.id) : workItemHref(item);
+		const progress = assemblyChipProgress(item, assignee);
+		const totalSeconds = itemElapsedSeconds(item, stage, nowMs);
+		const totalTimeLabel =
+			totalSeconds !== undefined && totalSeconds > 0
+				? formatCompactDuration(totalSeconds)
+				: undefined;
+		elapsedList.push(totalSeconds);
 
 		stages[stage].push({
 			id: item.id,
@@ -234,9 +247,19 @@ function buildLane(
 			title: item.title,
 			stage,
 			href,
-			agentFirstName: firstNameOf(assignee?.name),
+			...progress,
+			...(item.effort !== undefined ? { effort: item.effort } : {}),
+			...(totalSeconds !== undefined ? { totalSeconds } : {}),
+			...(totalTimeLabel ? { totalTimeLabel } : {}),
 			inboxId: linkedInbox?.id,
-			tooltip: buildChipTooltip(item, stage, assignee?.name, linkedInbox)
+			tooltip: buildChipTooltip(
+				item,
+				stage,
+				assignee?.name,
+				linkedInbox,
+				progress.progressPct,
+				totalTimeLabel
+			)
 		});
 	}
 
@@ -259,7 +282,8 @@ function buildLane(
 		doneCount,
 		totalCount,
 		pct,
-		isComplete
+		isComplete,
+		totalSeconds: sumElapsedSeconds(elapsedList)
 	};
 }
 
@@ -269,7 +293,8 @@ function buildAreaLanes(
 	activeAreas: readonly Area[],
 	snapshot: OrgSnapshot,
 	inboxByRef: ReadonlyMap<string, InboxItem>,
-	ownerId: string
+	ownerId: string,
+	nowMs: number
 ): AssemblyLane[] {
 	const byArea = new Map<string, WorkItemSummary[]>();
 	for (const area of activeAreas) byArea.set(area.id, []);
@@ -287,7 +312,8 @@ function buildAreaLanes(
 				byArea.get(a.id) ?? [],
 				snapshot,
 				inboxByRef,
-				ownerId
+				ownerId,
+				nowMs
 			)
 		);
 	if (populated.length > 0) return populated;
@@ -298,7 +324,8 @@ function buildAreaLanes(
 			[],
 			snapshot,
 			inboxByRef,
-			ownerId
+			ownerId,
+			nowMs
 		)
 	];
 }
@@ -309,7 +336,8 @@ export function buildLanesForProject(
 	areas: readonly Area[],
 	snapshot: OrgSnapshot,
 	inboxByRef: ReadonlyMap<string, InboxItem>,
-	ownerId: string
+	ownerId: string,
+	nowMs = Date.now()
 ): AssemblyLane[] {
 	const activeAreas = areas
 		.filter((a) => a.project_id === projectId && !a.deleted)
@@ -319,7 +347,7 @@ export function buildLanesForProject(
 		});
 
 	if (activeAreas.length > 1) {
-		return buildAreaLanes(projectId, items, activeAreas, snapshot, inboxByRef, ownerId);
+		return buildAreaLanes(projectId, items, activeAreas, snapshot, inboxByRef, ownerId, nowMs);
 	}
 
 	const tracks: { key: WorkItemSummary['kind']; label: string }[] = [
@@ -340,14 +368,17 @@ export function buildLanesForProject(
 					trackItems,
 					snapshot,
 					inboxByRef,
-					ownerId
+					ownerId,
+					nowMs
 				)
 			);
 		}
 	}
 
 	if (lanes.length === 0) {
-		lanes.push(buildLane(`${projectId}:track:task`, 'Tasks', [], snapshot, inboxByRef, ownerId));
+		lanes.push(
+			buildLane(`${projectId}:track:task`, 'Tasks', [], snapshot, inboxByRef, ownerId, nowMs)
+		);
 	}
 	return lanes;
 }
@@ -373,6 +404,7 @@ function summarizeMilestone(
 		totalCount,
 		pct,
 		isComplete,
+		totalSeconds: sumElapsedSeconds(lanes.map((l) => l.totalSeconds)),
 		lanes
 	};
 }
@@ -386,7 +418,9 @@ export function buildMilestones(input: {
 	snapshot: OrgSnapshot;
 	reviewInboxByRef: ReadonlyMap<string, InboxItem>;
 	ownerId: string;
+	nowMs?: number;
 }): AssemblyMilestone[] {
+	const nowMs = input.nowMs ?? Date.now();
 	const milestones: AssemblyMilestone[] = [];
 	for (const project of input.projectsToRender) {
 		const projItems = input.scopedWork.filter((i) => i.project_id === project.id);
@@ -396,7 +430,8 @@ export function buildMilestones(input: {
 			input.areas,
 			input.snapshot,
 			input.reviewInboxByRef,
-			input.ownerId
+			input.ownerId,
+			nowMs
 		);
 		milestones.push(summarizeMilestone(project.id, project.name, project.key, lanes));
 	}
@@ -412,7 +447,8 @@ export function buildMilestones(input: {
 				[],
 				input.snapshot,
 				input.reviewInboxByRef,
-				input.ownerId
+				input.ownerId,
+				nowMs
 			);
 			milestones.push(summarizeMilestone('__unassigned__', 'Organization', undefined, lanes));
 		}

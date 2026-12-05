@@ -1153,7 +1153,7 @@ fn note_adec3_autobind_standalone_turn40_recall_update_and_legacy_aliases() {
                         "owner": false,
                         "agent_status": "active",
                         "role_title": "Engineer",
-                        "presence": "online"
+                        "presence": "online", "revision": 1
                     }]
                 })),
                 "tasks.notes.add" => {
@@ -1570,6 +1570,20 @@ fn task_105_and_84_cli_list_defaults_blocking_transitions_and_history_filters() 
         env["data"]["task"]["unmet_blocking_dependencies"][0]["status"],
         "cancelled"
     );
+
+    let out = run(
+        &mut office,
+        &["task", "transition", "--task", "T-A2", "--status", "done"],
+    );
+    assert_eq!(out.exit_code, 0, "{}", out.stdout);
+    assert!(office
+        .0
+        .seen
+        .last()
+        .unwrap()
+        .1
+        .get("expected_revision")
+        .is_none());
 
     // 4. `task transition` primary `--reason`, aliases `--blocked-reason` / `--note`, `--waiting-on owner`, `--waiting-on-owner`.
     let out = run(

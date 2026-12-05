@@ -2,7 +2,9 @@
 
 use crate::live::Live;
 use org_proto::ask::{AskStatus, ChatAnswerParams};
-use org_proto::chat::{header_only_received, ChatSend, ChatSendParams, ChatSendResult, MsgAccept};
+use org_proto::chat::{
+    header_only_received, ChatSend, ChatSendParams, ChatSendResult, DeliveredBecause, MsgAccept,
+};
 use org_proto::msg::{MsgSend, SendResult};
 use org_proto::{ApiError, Call, ErrorCode, Request, Response};
 
@@ -16,9 +18,20 @@ impl ChatService {
     ) {
         if committed.inserted {
             let mut owner_touched = false;
-            for header in committed.delivered_headers() {
-                self.mailbox.notify_member(&header.to_member_id);
-                if header.to_member_id == self.owner_id {
+            let is_plain_chat = org_proto::msg::is_plain_chat_kind(&committed.message.kind);
+            let owner_urgent = committed.message.priority
+                == org_proto::msg::MessagePriority::Urgent
+                && member == self.office.effective_owner_member_id();
+            for (header, (_, state)) in committed
+                .delivered_headers()
+                .into_iter()
+                .zip(&committed.recipients)
+            {
+                let announcement = state.delivered_because == DeliveredBecause::Announcement;
+                if !announcement || owner_urgent {
+                    self.mailbox.notify_member(&header.to_member_id);
+                }
+                if header.to_member_id == self.owner_id && !is_plain_chat {
                     owner_touched = true;
                 }
                 self.live
@@ -74,6 +87,53 @@ impl ChatService {
         }
     }
 
+    /// Sends an urgent office-originated system alert (`SenderKind::Office`, `OFFICE_SENDER`) to
+    /// the organization lead (`effective_owner_member_id()`), surfacing in the lead's Inbox as a
+    /// non-replyable Problem and relaying cleanly from satellite worker hosts to HQ (`TASK-333.86`).
+    /// Returns `false` if deferred (e.g. satellite awaiting initial HQ snapshot) or storage fails.
+    pub(crate) fn send_system_alert_to_owner(
+        &self,
+        kind: &str,
+        subject: String,
+        body: String,
+    ) -> bool {
+        if self
+            .office
+            .sync_status()
+            .is_ok_and(|s| s.initial_snapshot_required)
+        {
+            return false;
+        }
+        let owner = self.office.effective_owner_member_id();
+        if owner.is_empty() {
+            return false;
+        }
+        match self.office.emit_office_notice(
+            &owner,
+            kind,
+            org_proto::msg::MessagePriority::Urgent,
+            subject,
+            body,
+        ) {
+            Ok(Ok(committed)) => {
+                if committed.inserted {
+                    self.mailbox.notify_member(&owner);
+                    if owner == self.owner_id {
+                        self.live.record_mailbox_change();
+                    }
+                    self.live
+                        .publish_live(Live::Received(Box::new(header_only_received(
+                            committed.stored.message.header,
+                        ))));
+                }
+                crate::federation::sync_native_message_relays(&self.office);
+                self.notify_sat_sync();
+                true
+            }
+            Ok(Err(_)) | Err(_) => false,
+        }
+    }
+
     pub(super) fn handle_chat_send(&self, member: &str, request: &Request) -> Response {
         let Ok(params) = request.params::<ChatSend>() else {
             return invalid_params(request.id, ChatSend::METHOD);
@@ -85,8 +145,9 @@ impl ChatService {
         }
     }
 
-    /// `msg.send` naming files (`TASK-98.2`): the bare mailbox binds none, so the message goes
-    /// as `chat.send` sends it and is answered as `msg.send`.
+    /// `msg.send` to another member or naming files (`TASK-98.2`, `TASK-333.90`): routed through
+    /// `chat.send` so recipient wakes, file bindings, and cross-office relays run, then answered
+    /// as `msg.send`.
     pub(super) fn handle_msg_send(&self, member: &str, request: &Request) -> Response {
         let Ok(params) = request.params::<MsgSend>() else {
             return invalid_params(request.id, MsgSend::METHOD);
@@ -150,8 +211,9 @@ impl ChatService {
 
     /// A text reply to an open ask is that ask's answer (`TASK-333.46`), so a free-text required
     /// ask resolves and its asker wakes with the body. `None` keeps it a plain reply: the target
-    /// is no open ask, or the office refuses the body as its answer (a choice question, another
+    /// is no open free-text ask, or the office refuses the body as its answer (an approval, another
     /// addressee, the asker itself), which `msg reply --answer` handles.
+    /// An explicitly mirrored reply stays a normal threaded message.
     /// shortcut: a retry of an answering reply finds the ask closed and posts the body as a
     /// plain reply; key the answer by the reply's command id if retries show up.
     fn reply_as_answer(
@@ -160,7 +222,7 @@ impl ChatService {
         id: u64,
         params: &org_proto::msg::MsgReplyParams,
     ) -> Option<Response> {
-        if params.body.trim().is_empty() {
+        if params.also_in_channel || params.body.trim().is_empty() {
             return None;
         }
         let open = matches!(
@@ -177,7 +239,7 @@ impl ChatService {
             text: Some(params.body.clone()),
             attachment_ids: params.attachment_ids.clone(),
         };
-        match self.office.chat_answer(member, answer) {
+        match self.office.answer_plain_reply(member, answer) {
             Ok(Ok(committed)) => {
                 self.finish_answer_committed(member, &committed);
                 let header = committed.reply_header.as_ref();
@@ -242,6 +304,7 @@ impl ChatService {
                             limit: Some(100),
                             has_file: None,
                             has_image: None,
+                            exclude_plain_chat: false,
                         },
                     )
                     .ok()

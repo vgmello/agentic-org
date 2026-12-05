@@ -11,6 +11,8 @@
 	import { Button } from '$lib/components/ui/button';
 	import { useAttachmentOrgId } from '$lib/components/attachments/context';
 	import { subscribeAttachmentsSessionEnded } from '$lib/platform/http/attachments-runtime';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
+	import type { OrgSnapshot } from '$lib/proto';
 	import {
 		titleOf,
 		useOptionalDraftStore,
@@ -25,35 +27,39 @@
 		type Sidebar
 	} from '$lib/modules/messaging';
 	import { Composer, MessageRow } from '$lib/modules/messaging/ui';
+	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import { chatApi } from '../../api';
 	import { pendingToMessage } from '../../helpers';
 	import type { PendingMessage } from '../../types';
 	import { jumpToLatestMessage, type FeedScrollState } from './chat-scroll';
+	import { collectConversationFiles, resolveConversationHeaderMeta } from './chat-header-model';
+	import type { ChatOverlayController } from './chat-overlays.svelte';
 	import type { ChatMessageActions } from './chat-workspace-actions';
 	import type { MessageLinkStatus } from './chat-location.svelte';
 	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
 	import ConversationHeader from './ConversationHeader.svelte';
 	import MessageFeed from './MessageFeed.svelte';
 
+	const chatOps = channelOps(chatApi);
+
 	let {
 		conversationEl = $bindable<HTMLElement | undefined>(),
 		listEl = $bindable<HTMLElement | undefined>(),
 		heading = $bindable<HTMLHeadingElement | undefined>(),
 		sidebarToggle = $bindable<HTMLButtonElement | HTMLAnchorElement | null>(null),
+		detailsToggle = $bindable<HTMLButtonElement | null>(null),
 		showMuted = $bindable(false),
 		openDigest = $bindable<string | undefined>(),
 		inert,
+		ui,
 		viewTitle,
-		subtitle,
+		snapshot,
 		conversation,
 		searching,
 		sample,
-		sidebarInline,
-		sidebarOpen,
 		conversationsId,
 		inboxCount,
 		pinCount,
-		showPins,
-		showMembers,
 		query,
 		bridgePreview,
 		officeRunning,
@@ -67,7 +73,6 @@
 		rows,
 		now,
 		newAt,
-		highlight,
 		typing,
 		compose,
 		leaveMissingThread,
@@ -80,36 +85,31 @@
 		cannotRun,
 		pendingHere,
 		actions,
-		rowIsActive,
-		onmenu,
 		channelRowLive,
-		onOpenSidebar,
-		onTogglePins,
-		onToggleMembers,
+		onJumpToMessage,
 		onQueryChange,
-		onOpenThread,
+		dialogs,
 		onOpenMessage,
-		onRemovePending
+		onRemovePending,
+		onCloseDm
 	}: {
 		conversationEl: HTMLElement | undefined;
 		listEl: HTMLElement | undefined;
 		heading: HTMLHeadingElement | undefined;
 		sidebarToggle: HTMLButtonElement | HTMLAnchorElement | null;
+		detailsToggle: HTMLButtonElement | null;
 		showMuted: boolean;
 		openDigest: string | undefined;
 		inert: boolean;
+		ui: ChatOverlayController;
 		viewTitle: string;
-		subtitle: string;
+		snapshot: OrgSnapshot;
 		conversation: Conversation | undefined;
 		searching: boolean;
 		sample: boolean;
-		sidebarInline: boolean;
-		sidebarOpen: boolean;
 		conversationsId: string;
 		inboxCount: number | undefined;
 		pinCount: number;
-		showPins: boolean;
-		showMembers: boolean;
 		query: string;
 		bridgePreview: boolean;
 		officeRunning: boolean;
@@ -123,7 +123,6 @@
 		rows: MessageRows;
 		now: string;
 		newAt: string | undefined;
-		highlight: string | undefined;
 		typing: string | undefined;
 		compose: ComposerState | undefined;
 		leaveMissingThread?: () => void;
@@ -136,19 +135,19 @@
 		cannotRun: readonly string[];
 		pendingHere: PendingMessage[];
 		actions: ChatMessageActions;
-		rowIsActive: (m: ChatMessage) => boolean;
-		onmenu: (message: ChatMessage, open: boolean, opener: HTMLElement) => void;
 		channelRowLive: (m: ChatMessage) => 'off' | undefined;
-		onOpenSidebar: () => void;
-		onTogglePins: (opener: HTMLElement) => void;
-		onToggleMembers: (opener: HTMLElement) => void;
+		onJumpToMessage: (messageId: string) => void;
 		onQueryChange: (value: string) => void;
-		onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
+		dialogs:
+			| { browseJoin: (id: string) => Promise<void>; browseRequest: (id: string) => Promise<void> }
+			| undefined;
 		onOpenMessage: (m: ChatMessage) => void;
 		onRemovePending: (key: number) => void;
+		onCloseDm?: (conversationId: string, source: 'row' | 'header') => void;
 	} = $props();
 
 	const draftStore = useOptionalDraftStore();
+	const shellData = maybeShellData();
 	const getAmbientOrgId = useAttachmentOrgId();
 	const activeOrgId = $derived(getAmbientOrgId?.() ?? '');
 	let draftEpoch = $state(0);
@@ -182,6 +181,25 @@
 	}
 	const convDrafts = $derived(draftsForConversation(conversationId, activeOrgId, draftEpoch));
 	const composerResetKey = $derived(conversationId ? `conversation:${conversationId}` : '');
+	const inboxItems = $derived(
+		shellData && (!activeOrgId || shellData.inboxLoadedOrganizationId === activeOrgId)
+			? shellData.inboxItems
+			: []
+	);
+	const headerMeta = $derived(
+		resolveConversationHeaderMeta({
+			view,
+			searching,
+			conversation,
+			chatState,
+			ctx,
+			snapshot,
+			inboxItems
+		})
+	);
+	const fileCount = $derived(
+		conversation ? collectConversationFiles(chatState.messages, conversation.id).length : 0
+	);
 	let feedScroll = $state<FeedScrollState>({ hasNewer: false, unseenCount: 0 });
 	const jumpLabel = $derived(
 		feedScroll.unseenCount > 0
@@ -199,24 +217,26 @@
 	<MessageRow
 		message={m}
 		{ctx}
+		channels={chatState.conversations}
 		rowData={rows.forMessage(m)}
 		{now}
 		readOnly={bridgePreview}
 		{officeRunning}
-		active={rowIsActive(m)}
+		active={ui.rowIsActive(m)}
 		askDraftFor={draftsForConversation(m.conversation_id, activeOrgId, draftEpoch)?.ask}
-		{onmenu}
+		onmenu={ui.menuChanged}
 		where={extra.where}
 		onreact={actions.react}
-		onthread={onOpenThread}
+		onthread={ui.openThread}
 		onturn={actions.turn}
 		onmute={actions.mute}
-		onpin={actions.pin}
+		onpin={chatOps.pin ? actions.pin : undefined}
 		onanswer={actions.answer}
 		onaccept={actions.accept}
-		onhandback={actions.handBack}
+		onhandback={chatOps.handBack ? actions.handBack : undefined}
 		onwithdraw={actions.withdraw}
 		onopen={extra.open ? onOpenMessage : undefined}
+		onselectchannel={actions.selectConversation}
 	/>
 {/snippet}
 
@@ -228,24 +248,34 @@
 >
 	<ConversationHeader
 		{viewTitle}
-		{subtitle}
+		meta={headerMeta}
 		{conversation}
 		{searching}
 		{sample}
-		{sidebarInline}
-		{sidebarOpen}
+		sidebarInline={ui.sidebarInline}
+		sidebarOpen={ui.sidebarOpen}
 		{conversationsId}
 		{inboxCount}
 		{pinCount}
-		{showPins}
-		{showMembers}
+		{fileCount}
+		showPins={ui.showPins}
+		showMembers={ui.showMembers}
+		showFiles={ui.showFiles}
+		showDetails={ui.showDetails}
 		{query}
+		resultCount={results.length}
 		bind:heading
 		bind:sidebarToggle
-		onopensidebar={onOpenSidebar}
-		ontogglepins={onTogglePins}
-		ontogglemembers={onToggleMembers}
+		bind:detailsToggle
+		bind:searchOpen={ui.searchOpen}
+		onopensidebar={ui.openSidebar}
+		ontogglepins={ui.togglePins}
+		ontogglemembers={ui.toggleMembers}
+		ontogglefiles={ui.toggleFiles}
+		ontoggledetails={ui.toggleDetails}
+		onjumptomessage={onJumpToMessage}
 		onquerychange={onQueryChange}
+		onclosedm={onCloseDm}
 	/>
 
 	{#if bridgePreview}
@@ -290,24 +320,33 @@
 		{rows}
 		{now}
 		{newAt}
-		{highlight}
+		highlight={ui.highlight}
+		pendingCount={pendingHere.length}
+		latestPendingKey={pendingHere.at(-1)?.key ?? 0}
 		bind:showMuted
 		bind:openDigest
 		{channelRowLive}
 		{rowFor}
-		onopenthread={onOpenThread}
+		onopenthread={ui.openThread}
+		{officeRunning}
+		onjoin={() => dialogs?.browseJoin(conversation!.id) ?? Promise.resolve()}
+		onrequest={chatOps.requestInvitation
+			? () => dialogs?.browseRequest(conversation!.id) ?? Promise.resolve()
+			: undefined}
 		onScrollStateChange={(next) => (feedScroll = next)}
 	>
 		{#snippet undelivered()}
 			{#each pendingHere as p (p.key)}
-				{@const message = pendingToMessage(p, ctx.owner, now)}
+				{@const message = pendingToMessage(p, ctx.actor, now)}
 				<MessageRow
 					{message}
 					{ctx}
+					channels={chatState.conversations}
 					rowData={rows.forMessage(message)}
 					{now}
 					{officeRunning}
 					delivery={{ status: p.status, error: p.error }}
+					onselectchannel={actions.selectConversation}
 					oncheck={() => void actions.checkStatus(p)}
 					onretry={(button) => void actions.deliver(p, true, button)}
 					ondismiss={() => onRemovePending(p.key)}
@@ -364,14 +403,16 @@
 		<Composer
 			placeholder={bridgePreview
 				? 'Read-only in the preview'
-				: `Message ${titleOf(conversation, ctx, ctx.owner)}`}
+				: `Message ${titleOf(conversation, ctx, ctx.actor)}`}
 			canWrite={!!compose?.canWrite && !bridgePreview}
 			note={compose?.note}
 			{cannotRun}
 			{conversation}
+			channels={chatState.conversations}
 			{ctx}
 			resetKey={composerResetKey}
 			draft={convDrafts?.reply}
+			allowAnnouncement
 			onsend={(t, o) => actions.submit(t, o, conversation, undefined)}
 		/>
 	{/if}

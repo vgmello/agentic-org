@@ -136,7 +136,7 @@ describe('createHttpAgentSetupApi', () => {
 							model_profile_id: 'prof-1',
 							effort: 'high',
 							revision: 2,
-							tools_config: ['shell'],
+							tools_config: [{ kind: 'stdio_mcp', name: 'lint', command: '/opt/lint' }],
 							system_prompt_markdown: 'Be helpful'
 						}
 					}
@@ -151,6 +151,35 @@ describe('createHttpAgentSetupApi', () => {
 							ready: true,
 							status: 'READY',
 							candidates: [{ connection_id: 'conn-1', eligible: true, priority: 1 }]
+						}
+					}
+				};
+			}
+			if (path.startsWith('/api/v1/organizations/org-1/cli-runtimes')) {
+				return {
+					status: 200,
+					body: {
+						result: {
+							office_id: 'off-hq',
+							runtimes: [
+								{
+									runtime_id: 'claude',
+									display_name: 'Claude Code',
+									binary_name: 'claude',
+									protocol: 'stream_json',
+									provider_type: 'anthropic',
+									installed: true,
+									binary_path: '/usr/local/bin/claude'
+								},
+								{
+									runtime_id: 'gemini',
+									display_name: 'Gemini CLI',
+									binary_name: 'gemini',
+									protocol: 'acp',
+									provider_type: 'google',
+									installed: false
+								}
+							]
 						}
 					}
 				};
@@ -191,6 +220,7 @@ describe('createHttpAgentSetupApi', () => {
 
 		const detail = await api.agent('org-1', 'm-ada');
 		expect(detail.execution?.revision).toBe(2);
+		expect(detail.execution?.tools).toEqual(['lint']);
 		expect(detail.execution?.connections[0]?.state).toBe('ready');
 		expect(detail.profiles[0]?.models?.[0]?.id).toBe('sonnet');
 
@@ -207,9 +237,13 @@ describe('createHttpAgentSetupApi', () => {
 				model_id: 'claude-opus-4-6',
 				effort: 'high',
 				expected_version: 2,
-				tools_config: ['shell'],
 				system_prompt_markdown: 'Be helpful'
 			})
+		);
+
+		expect(http.submit).not.toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ tools_config: expect.anything() })
 		);
 
 		await api.setRole('org-1', 'm-ada', { roleId: 'role-1', expectedRevision: 3 });
@@ -221,5 +255,47 @@ describe('createHttpAgentSetupApi', () => {
 				expected_version: 3
 			})
 		);
+	});
+
+	it('lists detected CLI runtimes with query options and AbortSignal', async () => {
+		const http = makeHttp();
+		const api = createHttpAgentSetupApi({
+			http,
+			orgApi: { view: async () => ({ snapshot, position: snapshot.position, sample: false }) },
+			session: () => ({ accountAdmin: true }),
+			now: () => '2026-11-26T04:00:00Z'
+		});
+		const ctrl = new AbortController();
+		const res = await api.listCliRuntimes('org-1', {
+			officeId: 'off-hq',
+			installed: true,
+			signal: ctrl.signal
+		});
+		expect(http.read).toHaveBeenCalledWith(
+			'/api/v1/organizations/org-1/cli-runtimes?office_id=off-hq&installed=true',
+			ctrl.signal
+		);
+		expect(res).toEqual({
+			officeId: 'off-hq',
+			runtimes: [
+				{
+					runtimeId: 'claude',
+					displayName: 'Claude Code',
+					binaryName: 'claude',
+					protocol: 'stream_json',
+					providerType: 'anthropic',
+					installed: true,
+					binaryPath: '/usr/local/bin/claude'
+				},
+				{
+					runtimeId: 'gemini',
+					displayName: 'Gemini CLI',
+					binaryName: 'gemini',
+					protocol: 'acp',
+					providerType: 'google',
+					installed: false
+				}
+			]
+		});
 	});
 });

@@ -246,6 +246,14 @@ impl ChatService {
         }
     }
 
+    pub(crate) fn sweep_default_asks(&self) {
+        if let Err(error) = self.office.sweep_default_asks(|answer| {
+            self.finish_answer_committed("default", &answer);
+        }) {
+            crate::logged("default ask sweep", &error);
+        }
+    }
+
     /// Everything after an answer commits: waiters, live events, the watcher, relays and the
     /// asker's wake (`chat.answer`, and a `msg.reply` that answers an ask).
     pub(super) fn finish_answer_committed(

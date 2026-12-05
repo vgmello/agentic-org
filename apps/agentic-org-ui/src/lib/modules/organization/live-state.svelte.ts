@@ -9,7 +9,7 @@ export const liveState = $state({
 	loadedAt: {} as Record<string, Date>
 });
 
-appSession.onSessionEnded(() => {
+appSession.onSessionEnded?.(() => {
 	liveState.paused = {};
 	liveState.loadedAt = {};
 });

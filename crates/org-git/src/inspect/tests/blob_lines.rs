@@ -145,6 +145,7 @@ fn submodule_entries_are_refused() {
     let cacheinfo = format!("160000,{},vendor/lib", fx.base);
     fx.git(&["update-index", "--add", "--cacheinfo", &cacheinfo]);
     fx.git(&["commit", "-q", "-m", "Gitlink"]);
+    fx.push();
     let head = fx.git(&["rev-parse", "HEAD"]);
     let err = read(&fx, &head, "vendor/lib", 1, 1).unwrap_err();
     assert!(

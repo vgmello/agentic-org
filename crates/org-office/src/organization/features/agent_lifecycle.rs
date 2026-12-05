@@ -7,25 +7,26 @@
 //! - `CreateProviderConnection` & `CreateModelProfile`
 
 use org_store::{Actor, Change, Engine, Id, OfficeIdentity, Refusal, UnitOfWork};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     authority::{
         admit_active_employee, check_team_capacity, is_owner, is_person_ancestor_lead,
         may_manage_employee, CapacityOp,
     },
-    changed, invalid,
+    changed, invalid, reply,
     shared::{
-        admit, check_revision, id_in_use, led_by, named, profile_file, reject, team_file, touched,
-        TOO_DEEP,
+        admit, check_revision, default_agent_manager, id_in_use, led_by, named, profile_file,
+        reject, reject_field, team_file, touched, TOO_DEEP,
     },
     stable, Feature, Op, RejectCode, NOT_AUTHORIZED,
 };
 use crate::organization::{
     ports::{OrganizationRead, TeamDependents},
     records::{
-        self, AgentExecutionConfig, Employee, EmployeeKind, EmployeeStatus, Meta, ModelProfile,
-        PermissionPreset, ProviderAuthMode, ProviderConnection, ReasoningEffort, Team,
+        self, AgentExecutionConfig, BuiltinKey, Employee, EmployeeKind, EmployeeStatus, Meta,
+        ModelProfile, PermissionPreset, ProviderAuthMode, ProviderConnection, ReasoningEffort,
+        Team,
     },
 };
 
@@ -84,11 +85,21 @@ impl Feature for UpdateAgent {
             return reject(RejectCode::InvalidRequest, "the agent is offboarded");
         }
         validate_agent_edits(view, &agent, self)?;
+        let cleared_reports_to = if self.clear_reports_to {
+            let fallback = default_agent_manager(view, &agent.id, agent.builtin_key)?;
+            if let Some(ref mgr_id) = fallback {
+                check_reporting_cycle(view, &agent.id, mgr_id)?;
+            }
+            fallback
+        } else {
+            None
+        };
         check_revision(agent.meta.revision, self.expected_revision)?;
         let Some(chain) = view.team_chain(&agent.home_team_id)? else {
             return invalid("the home team has no chain of parents to a top-level team");
         };
-        let updated = apply_agent_edits(agent, self, &admitted.by, admitted.now);
+        let updated =
+            apply_agent_edits(agent, self, cleared_reports_to, &admitted.by, admitted.now);
         let path = profile_file(&chain, EmployeeKind::Agent, &updated.id)?;
         let reply = changed(&updated.id, updated.meta.revision, admitted.generation);
         Ok(Change::new(Op::UpdateAgent.ack())
@@ -162,6 +173,12 @@ fn validate_agent_edits(
         }
     }
     if let Some(mgr_id) = &cmd.reports_to {
+        if agent.builtin_key == Some(BuiltinKey::ChiefOfStaff) {
+            return reject(
+                RejectCode::InvalidRequest,
+                "the built-in Chief of Staff always reports to the owner",
+            );
+        }
         validate_agent_manager(view, &agent.id, mgr_id)?;
     }
     Ok(())
@@ -198,17 +215,19 @@ fn apply_opt<T: Clone>(cur: Option<T>, set: &Option<T>, clear: bool) -> Option<T
 fn apply_agent_edits(
     agent: Employee,
     cmd: &UpdateAgent,
+    cleared_reports_to: Option<Id>,
     by: &records::By,
     now: org_store::Timestamp,
 ) -> Employee {
+    let reports_to_employee_id = match (&cmd.reports_to, cmd.clear_reports_to) {
+        (Some(mgr), _) => Some(mgr.clone()),
+        (None, true) => cleared_reports_to,
+        (None, false) => agent.reports_to_employee_id,
+    };
     Employee {
         name: cmd.name.clone().unwrap_or(agent.name),
         role_id: apply_opt(agent.role_id, &cmd.role_id, cmd.clear_role_id),
-        reports_to_employee_id: apply_opt(
-            agent.reports_to_employee_id,
-            &cmd.reports_to,
-            cmd.clear_reports_to,
-        ),
+        reports_to_employee_id,
         title: apply_opt(agent.title, &cmd.title, cmd.clear_title),
         focus: apply_opt(agent.focus, &cmd.focus, cmd.clear_focus),
         role_text: apply_opt(agent.role_text, &cmd.role_text, cmd.clear_role_text),
@@ -470,7 +489,7 @@ pub struct UpsertAgentExecution {
     pub expected_revision: Option<u64>,
     pub model_profile_id: Id,
     pub model_id: String,
-    pub tools_config: Vec<String>,
+    pub tools_config: Option<Vec<org_proto::hiring::ExecutionTool>>,
     /// `None` keeps the current preset; a first set defaults to `safe_ask`.
     pub permission_preset: Option<PermissionPreset>,
     /// Left out of the operation fingerprint when `None`, so a retry from before `TASK-181`
@@ -529,6 +548,14 @@ impl Feature for UpsertAgentExecution {
             );
         }
         let existing = view.agent_execution(&self.employee_id)?;
+        let prior_tools = existing
+            .as_ref()
+            .map(|prior| prior.tools_config.as_slice())
+            .unwrap_or_default();
+        let tools = self.tools_config.as_deref().unwrap_or(prior_tools);
+        if tools != prior_tools && !is_owner(owner, &admitted.actor) {
+            return invalid(NOT_AUTHORIZED);
+        }
         let meta = match (&existing, self.expected_revision) {
             (Some(prior), Some(expected)) => {
                 check_revision(prior.meta.revision, expected)?;
@@ -547,7 +574,7 @@ impl Feature for UpsertAgentExecution {
             employee_id: self.employee_id.clone(),
             model_profile_id: self.model_profile_id.clone(),
             model_id: self.model_id.clone(),
-            tools_config: self.tools_config.clone(),
+            tools_config: tools.to_vec(),
             permission_preset: self
                 .permission_preset
                 .or(existing.as_ref().map(|prior| prior.permission_preset))
@@ -574,7 +601,11 @@ impl Feature for UpsertAgentExecution {
 /// (`doc-88` §4: "Connection creation is one idempotent organization transaction").
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct CreateProviderConnection {
+    /// Minted by the office outside the retry fingerprint: a retry answers the first IDs.
+    #[serde(skip_serializing)]
     pub id: Id,
+    /// Minted by the office outside the retry fingerprint: a retry answers the first IDs.
+    #[serde(skip_serializing)]
     pub default_profile_id: Id,
     pub key: String,
     pub name: String,
@@ -584,6 +615,16 @@ pub struct CreateProviderConnection {
     pub runtime_driver: String,
     pub endpoint_url: Option<String>,
     pub max_concurrent_turns: u64,
+}
+
+/// Stored reply of [`CreateProviderConnection`], replayed identically on idempotent retries.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConnectionCreated {
+    pub connection_id: Id,
+    pub default_profile_id: Id,
+    pub revision: u64,
+    pub generation: u64,
 }
 
 impl Feature for CreateProviderConnection {
@@ -633,7 +674,12 @@ impl Feature for CreateProviderConnection {
             connection_ids: vec![self.id.clone()],
             meta,
         };
-        let reply = changed(&conn.id, conn.meta.revision, admitted.generation);
+        let reply = reply(&ProviderConnectionCreated {
+            connection_id: conn.id.clone(),
+            default_profile_id: profile.id.clone(),
+            revision: conn.meta.revision,
+            generation: admitted.generation,
+        });
         Ok(Change::new(Op::CreateProviderConnection.ack())
             .put(
                 records::provider_connection_path(&conn.id),
@@ -647,23 +693,62 @@ impl Feature for CreateProviderConnection {
     }
 }
 
+/// Validates provider connection create fields and attributes each refusal to its wire `field`.
+///
+/// Key pattern rule (single source of truth): `key` is validated via
+/// [`org_providers::validate_connection_slug`] (secret-prefix rejection first, then
+/// `^[a-z0-9][a-z0-9-]{1,47}$`), mirrored by `records::decode_provider_connection` on disk;
+/// `name` and `subscription_identity` also reject secret-shaped strings via
+/// [`org_providers::looks_like_secret`]. Organization-wide uniqueness across provider
+/// connections and model profiles is enforced in [`validate_provider_connection`].
 fn check_provider_fields(cmd: &CreateProviderConnection) -> Result<(), Refusal> {
-    if !records::is_line(&cmd.key) || !records::is_line(&cmd.name) {
-        return reject(
+    if let Err(err) = org_providers::validate_connection_slug(&cmd.key) {
+        return reject_field(RejectCode::InvalidName, "key", err.message());
+    }
+    if org_providers::looks_like_secret(&cmd.name) {
+        return reject_field(
             RejectCode::InvalidName,
-            "key and name are single lines of text",
+            "name",
+            org_providers::CREDENTIAL_IN_FIELD_MESSAGE,
         );
     }
-    if !records::is_line(&cmd.provider_type) || !records::is_line(&cmd.runtime_driver) {
-        return reject(
+    if !records::is_line(&cmd.name) {
+        return reject_field(
+            RejectCode::InvalidName,
+            "name",
+            "name must be a single line of text",
+        );
+    }
+    if !records::is_line(&cmd.provider_type) {
+        return reject_field(
             RejectCode::InvalidRequest,
-            "provider_type and runtime_driver are required",
+            "provider_type",
+            "provider_type is required",
+        );
+    }
+    if !records::is_line(&cmd.runtime_driver) {
+        return reject_field(
+            RejectCode::InvalidRequest,
+            "runtime_driver",
+            "runtime_driver is required",
         );
     }
     if !(1..=1000).contains(&cmd.max_concurrent_turns) {
-        return reject(
+        return reject_field(
             RejectCode::InvalidRequest,
+            "max_concurrent_turns",
             "max_concurrent_turns must be between 1 and 1000",
+        );
+    }
+    if cmd
+        .subscription_identity
+        .as_deref()
+        .is_some_and(org_providers::looks_like_secret)
+    {
+        return reject_field(
+            RejectCode::InvalidName,
+            "subscription_identity",
+            org_providers::CREDENTIAL_IN_FIELD_MESSAGE,
         );
     }
     let bad_sub = cmd
@@ -673,8 +758,9 @@ fn check_provider_fields(cmd: &CreateProviderConnection) -> Result<(), Refusal> 
         || (cmd.auth_mode == ProviderAuthMode::SubscriptionCli
             && cmd.subscription_identity.is_none());
     if bad_sub {
-        return reject(
+        return reject_field(
             RejectCode::InvalidRequest,
+            "subscription_identity",
             "subscription_identity must be a valid line and is required for subscription_cli",
         );
     }
@@ -683,8 +769,9 @@ fn check_provider_fields(cmd: &CreateProviderConnection) -> Result<(), Refusal> 
         .as_deref()
         .is_some_and(|u| !super::provider_pools::validate_endpoint_url(u))
     {
-        return reject(
+        return reject_field(
             RejectCode::InvalidRequest,
+            "endpoint_url",
             "endpoint_url must be a valid https:// or loopback http:// URL without credentials",
         );
     }
@@ -701,8 +788,9 @@ fn validate_provider_connection(
     if conns.iter().any(|c| c.key == cmd.key)
         || view.model_profiles()?.iter().any(|p| p.key == cmd.key)
     {
-        return reject(
+        return reject_field(
             RejectCode::AlreadyExists,
+            "key",
             "a provider connection or model profile with that key already exists",
         );
     }
@@ -712,7 +800,11 @@ fn validate_provider_connection(
         })
     });
     if sub_taken {
-        return reject(RejectCode::AlreadyExists, "SUBSCRIPTION_ALREADY_REGISTERED");
+        return reject_field(
+            RejectCode::AlreadyExists,
+            "subscription_identity",
+            "SUBSCRIPTION_ALREADY_REGISTERED",
+        );
     }
     if id_in_use(view, organization, &cmd.id)?
         || id_in_use(view, organization, &cmd.default_profile_id)?

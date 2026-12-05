@@ -62,6 +62,18 @@ impl ApprovedOfficeChannel {
     /// Sends one JSON-RPC call over the grant-bound host channel, minting a fresh
     /// `session.grant` per call.
     pub fn call_method(&mut self, method: &str, params: Value) -> Result<Value, ApiError> {
+        self.call_method_with_timeout(method, params, None)
+    }
+
+    /// Sends one JSON-RPC call over the grant-bound host channel, optionally overriding the
+    /// channel socket read timeout for held calls such as `msg.wait` and restoring the previous
+    /// timeout before returning.
+    pub fn call_method_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        read_timeout: Option<Duration>,
+    ) -> Result<Value, ApiError> {
         let handle = SessionHandle::new(self.session.expose().into()).expect("a live handle");
         let granted = self
             .wire
@@ -92,7 +104,16 @@ impl ApprovedOfficeChannel {
         };
         frame::write_message(self.reader.get_mut(), &request)
             .map_err(|_| ApiError::new(ErrorCode::Unavailable, "could not write office request"))?;
-        let reply: Response = frame::read_message(&mut self.reader)
+        let prev_timeout = read_timeout.and_then(|t| {
+            let prev = self.reader.get_ref().read_timeout().ok();
+            let _ = self.reader.get_ref().set_read_timeout(Some(t));
+            prev
+        });
+        let read_result = frame::read_message::<Response>(&mut self.reader);
+        if let Some(prev) = prev_timeout {
+            let _ = self.reader.get_ref().set_read_timeout(prev);
+        }
+        let reply: Response = read_result
             .map_err(|_| ApiError::new(ErrorCode::Unavailable, "could not read office reply"))?
             .ok_or_else(|| {
                 ApiError::new(

@@ -13,9 +13,9 @@ use crate::GitError;
 /// no proxy, no include, no alias, no filter, no hook path, no `extensions.worktreeConfig`).
 pub fn canonical_cache_config(shared_group: bool) -> &'static str {
     if shared_group {
-        "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n\tsharedRepository = group\n"
+        crate::guard::CANONICAL_CACHE_CONFIG_SHARED
     } else {
-        "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n"
+        crate::guard::CANONICAL_CACHE_CONFIG_PRIVATE
     }
 }
 
@@ -71,20 +71,28 @@ impl RepoLocks {
 pub fn verify_cache_integrity(cache_dir: &Path, shared_group: bool) -> Result<(), GitError> {
     let config_path = cache_dir.join("config");
     let expected = canonical_cache_config(shared_group);
-    let meta = fs::symlink_metadata(&config_path).map_err(|e| GitError::io(&config_path, e))?;
-    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-        let _ = fs::remove_file(&config_path);
-        let _ = fs::write(&config_path, expected);
-        return Err(GitError::SecurityViolation(
-            "hostile symlink or non-regular cache config detected and restored".into(),
-        ));
-    }
-    let actual = fs::read_to_string(&config_path).map_err(|e| GitError::io(&config_path, e))?;
-    if actual != expected {
-        let _ = fs::write(&config_path, expected);
-        return Err(GitError::SecurityViolation(
-            "hostile cache config detected and restored to canonical bytes".into(),
-        ));
+    match crate::guard::read_regular_file_bounded(&config_path, "cache config") {
+        Ok(Some(actual)) if actual == expected.as_bytes() => {}
+        Ok(Some(_)) => {
+            let _ = fs::write(&config_path, expected);
+            return Err(GitError::SecurityViolation(
+                "hostile cache config detected and restored to canonical bytes".into(),
+            ));
+        }
+        Ok(None) => {
+            return Err(GitError::io(
+                &config_path,
+                std::io::Error::new(std::io::ErrorKind::NotFound, "cache config missing"),
+            ));
+        }
+        Err(GitError::SecurityViolation(_)) => {
+            let _ = fs::remove_file(&config_path);
+            let _ = fs::write(&config_path, expected);
+            return Err(GitError::SecurityViolation(
+                "hostile symlink or non-regular cache config detected and restored".into(),
+            ));
+        }
+        Err(err) => return Err(err),
     }
     for forbidden in [
         "objects/info/alternates",
@@ -110,7 +118,11 @@ pub fn verify_cache_integrity(cache_dir: &Path, shared_group: bool) -> Result<()
             ));
         }
     }
-    let packed = cache_dir.join("packed-refs");
+    verify_packed_refs(cache_dir)
+}
+
+pub(crate) fn verify_packed_refs(dir: &Path) -> Result<(), GitError> {
+    let packed = dir.join("packed-refs");
     if let Ok(pmeta) = fs::symlink_metadata(&packed) {
         if pmeta.file_type().is_symlink() {
             return Err(GitError::SecurityViolation(
@@ -238,5 +250,5 @@ pub fn fetch_cache(
     if out.status != 0 {
         return Err(GitError::RemoteUnavailable(out.stderr.trim().to_owned()));
     }
-    Ok(())
+    crate::tracking::publish(runner, cache_dir)
 }

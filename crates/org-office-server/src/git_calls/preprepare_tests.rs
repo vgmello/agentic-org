@@ -84,14 +84,10 @@ fn hire_sandboxed_agent(
     handle: &str,
     seq_base: u64,
 ) -> (String, String) {
-    let conn_id = test_uuid(seq_base);
-    let prof_id = test_uuid(seq_base + 1);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: test_uuid(seq_base + 2),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: format!("{handle}-conn"),
             name: format!("{handle} conn"),
             provider_type: "anthropic".into(),
@@ -103,13 +99,13 @@ fn hire_sandboxed_agent(
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(owner), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let created = office
+        .dispatch_hiring_rpc(Some(owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap();
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     office
         .provider_binding_set(
             owner,
@@ -309,8 +305,10 @@ impl AgentRuntime for StubSandboxedRuntime {
             host_credential_files: &[],
             uses_host_oauth_token_injection: false,
             uses_mount_mask_sandbox: false,
+            keeps_allow_on_mount_mask_prune: false,
             needs_explicit_sandbox_ro_dirs: false,
             sandbox_settings_file: Some("stub-settings.json"),
+            ..RuntimeHostProfile::default()
         }
     }
     fn capabilities(&self) -> Capabilities {
@@ -326,6 +324,7 @@ impl AgentRuntime for StubSandboxedRuntime {
             session_id_known_up_front: false,
             resume_ignores_cwd: false,
             resume_applies_instructions: false,
+            native_resume_scope: org_agent_runtime::NativeResumeScope::SameHarnessApiKey,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: false,
             take_over: false,
@@ -594,6 +593,7 @@ fn task135_assign_and_self_claim_auto_preprepare_worktrees_and_allow_real_git_wo
     .unwrap();
     let resp = h.tasks.dispatch(Some(&h.owner), &create_req).unwrap();
     assert!(matches!(resp.outcome, Outcome::Result(_)));
+    h.tasks.flush_post_commit();
 
     let state = OfficeGitState::load(h.office.runtime_root(), &h.office.info().office_id).unwrap();
     let rec = state
@@ -606,7 +606,7 @@ fn task135_assign_and_self_claim_auto_preprepare_worktrees_and_allow_real_git_wo
         .expect("assigning repo-linked task must auto-pre-prepare worktree in git-state.json");
     assert_eq!(rec.state, "active");
     let wt_path = PathBuf::from(&rec.worktree_path);
-    assert!(wt_path.join(".git").is_file());
+    assert!(wt_path.join(".git").is_dir());
     verify_real_git_workflow(&wt_path, "preprepared.txt");
 
     // 2. Unassigned task does NOT pre-prepare; self-claiming via `tasks.assign` DOES!
@@ -670,6 +670,7 @@ fn task135_assign_and_self_claim_auto_preprepare_worktrees_and_allow_real_git_wo
             .outcome,
         Outcome::Result(_)
     ));
+    h.tasks.flush_post_commit();
     let after_claim =
         OfficeGitState::load(h.office.runtime_root(), &h.office.info().office_id).unwrap();
     let rec2 = after_claim
@@ -812,7 +813,7 @@ fn task135_auto_preprepare_fails_closed_on_unauthorized_closed_projectless_and_b
                 blocked_reason: None,
                 waiting_on_owner: None,
                 note: None,
-                expected_revision: 1,
+                expected_revision: Some(1),
                 done_anyway_reason: None,
                 final_summary: None,
             },
@@ -833,7 +834,7 @@ fn task135_auto_preprepare_fails_closed_on_unauthorized_closed_projectless_and_b
                 blocked_reason: None,
                 waiting_on_owner: None,
                 note: None,
-                expected_revision: t_rev,
+                expected_revision: Some(t_rev),
                 done_anyway_reason: None,
                 final_summary: Some("done".into()),
             },
@@ -979,20 +980,18 @@ fn assert_midturn_settings_isolation(h: &TestHarness, self_task_id: &str, peer_a
             &h.self_agent,
         ))
         .unwrap()
-        .admin_dir_name
+        .worktree_path
         .clone();
     assert_ne!(self_admin, peer_admin);
-    let self_suffix = format!("/worktrees/{self_admin}");
-    let peer_suffix = format!("/worktrees/{peer_admin}");
+    let self_suffix = self_admin;
+    let peer_suffix = peer_admin.to_owned();
     assert!(allow_write.iter().any(|p| p.ends_with(&self_suffix)));
     assert!(!allow_write.iter().any(|p| p.ends_with("/worktrees")));
     assert!(!allow_write
         .iter()
         .any(|p| p.ends_with(&peer_suffix) || p.contains(&h.peer_agent)));
     assert!(!allow_write.iter().any(|p| p.contains(&h.repo2_id)));
-    assert!(deny_read
-        .iter()
-        .any(|p| p.ends_with(&peer_suffix) || p.ends_with(&format!("{peer_suffix}/**"))));
+    assert!(deny_read.iter().any(|p| p.contains(&h.peer_agent)));
     assert!(deny_read.iter().any(|p| p.contains(&h.repo2_id)));
     assert!(!deny_read
         .iter()
@@ -1056,7 +1055,7 @@ fn setup_midturn_peer_and_untargeted_repo(h: &TestHarness) -> String {
         .values()
         .find(|w| w.employee_id == h.peer_agent)
         .unwrap()
-        .admin_dir_name
+        .worktree_path
         .clone()
 }
 
@@ -1244,7 +1243,19 @@ fn task160_idle_warm_handle_auto_preprepare_does_not_race_async_recycle() {
     let peer_admin = setup_midturn_peer_and_untargeted_repo(&h);
     warm_up_peer_and_self_idle(&h);
 
-    // Assign a repository-linked task while BOTH `peer_agent` (holding an `r1` worktree) and
+    // Clone a new untargeted bare cache after `peer_agent` warmed up so `peer_agent`'s idle
+    // handle becomes stale (with isolated `.git` clones, a sibling preparing on an already-known
+    // repo no longer dirties `<cache>/worktrees`).
+    std::fs::create_dir_all(
+        h.office
+            .runtime_root()
+            .join(&h.office.info().office_id)
+            .join("repositories")
+            .join("01a212a8-982e-71ca-a6de-322dba762f99.git"),
+    )
+    .unwrap();
+
+    // Assign a repository-linked task while BOTH `peer_agent` (holding a stale idle handle) and
     // `self_agent` have idle warm handles -> auto-pre-prepare must reap `peer_agent` synchronously
     // (clearing `reg.starting` before `enforce_sibling_isolation`) and let `self_agent` recycle
     // and launch Turn 2 with ZERO `AdmissionRefused` holds!
@@ -1309,4 +1320,74 @@ fn task160_idle_warm_handle_auto_preprepare_does_not_race_async_recycle() {
     );
     assert_midturn_settings_isolation(&h, &t_new, &peer_admin);
     let _ = h.sessions.stop_session(&h.self_agent, "done");
+}
+
+/// `TASK-333.26`: post-commit worktree pre-prepare (which may block on repo lock contention or
+/// network fetch) must run asynchronously so `tasks.create` replies immediately after commit
+/// instead of blocking past the web gateway's 5s RPC deadline.
+#[test]
+fn task_create_returns_before_blocked_post_commit_worktree_preprepare() {
+    let h = build_harness(None, false);
+    let repo_id = org_store::Id::parse(&h.repo1_id).unwrap();
+    let bare_path = org_office::git::bare_cache_path(
+        h.office.runtime_root(),
+        &h.office.info().office_id,
+        &repo_id,
+    );
+    let (locked_tx, locked_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let git_for_blocker = Arc::clone(&h.git);
+    let bare_for_blocker = bare_path.clone();
+    let blocker = std::thread::spawn(move || {
+        let _ = git_for_blocker.locks.with_lock(&bare_for_blocker, || {
+            let _ = locked_tx.send(());
+            let _ = release_rx.recv();
+            Ok(())
+        });
+    });
+    locked_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("blocker thread acquires repo lock");
+
+    let task_id = test_uuid(790);
+    let create_req = Request::new::<TasksCreate>(
+        1,
+        &project_task_params(
+            791,
+            &task_id,
+            &h.project_id,
+            Some(&h.self_agent),
+            "Non-blocking post-commit pre-prepare",
+            1,
+        ),
+    )
+    .unwrap();
+    let started = Instant::now();
+    let resp = h.tasks.dispatch(Some(&h.owner), &create_req).unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        matches!(resp.outcome, Outcome::Result(_)),
+        "committed tasks.create must succeed immediately: {resp:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "tasks.create blocked for {elapsed:?} while repo lock was held by post-commit pre-prepare"
+    );
+
+    // Releasing the repo lock lets the background worker finish pre-preparing the worktree.
+    let _ = release_tx.send(());
+    blocker.join().unwrap();
+    h.tasks.flush_post_commit();
+
+    let state = OfficeGitState::load(h.office.runtime_root(), &h.office.info().office_id).unwrap();
+    assert!(
+        state
+            .workspaces
+            .contains_key(&OfficeGitState::workspace_key(
+                &task_id,
+                &h.repo1_id,
+                &h.self_agent,
+            )),
+        "background post-commit worker must still pre-prepare worktree once lock clears"
+    );
 }

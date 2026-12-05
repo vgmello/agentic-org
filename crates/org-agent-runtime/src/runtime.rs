@@ -33,6 +33,14 @@ pub struct RuntimeHostProfile {
     /// Unix-socket path filtering is unavailable, requiring absent-path deny pruning and sibling
     /// directory masks.
     pub uses_mount_mask_sandbox: bool,
+    /// Whether pruning absent mount-mask denies preserves `spec.policy.allow` and
+    /// `PermissionMode::AcceptEdits` instead of narrowing them to approval-bridge mode
+    /// (`TASK-333.92`). Defaults to `false` (fail-closed: narrows to `Ask` with empty allowlist,
+    /// as Claude requires). Set to `true` only for mount-mask runtimes (such as Codex) without a
+    /// catch-all tool approval bridge that use `policy.allow` and `AcceptEdits` as binary
+    /// shell/write capability gates while relying on pre-created `bwrap` directory masks for
+    /// confinement.
+    pub keeps_allow_on_mount_mask_prune: bool,
     /// Whether this runtime's sandbox requires explicit read-only directory mounts (e.g.
     /// `--add-dir`) for `agent-os`, the office socket folder, and host Rust toolchain caches.
     pub needs_explicit_sandbox_ro_dirs: bool,
@@ -41,6 +49,28 @@ pub struct RuntimeHostProfile {
     /// worktree sandbox refreshes can rewrite it atomically without branching on runtime IDs
     /// (`TASK-160`).
     pub sandbox_settings_file: Option<&'static str>,
+    /// Whether this runtime is wrapped in an office-owned outer OS sandbox when host-native
+    /// socket path filtering is unavailable (`T-A681`).
+    pub uses_outer_os_sandbox: bool,
+    /// Vendor CLI flag (e.g. `Some("--sandbox")`) stripped from `LaunchPlan::args` when the
+    /// office-owned outer OS sandbox wraps the runtime process.
+    pub outer_sandbox_superseded_flag: Option<&'static str>,
+    /// Credential file paths relative to `host_config_subdir` that the runtime process itself
+    /// must read (mounted read-only inside the ephemeral config overlay) when host subscription
+    /// auth is active under an outer OS sandbox (remaining denied in tool-approval `policy.deny`).
+    pub outer_sandbox_required_config_files: &'static [&'static str],
+    /// `runtime_dir`-relative state subdirectory shadowed by an ephemeral overlay when running
+    /// under an outer OS sandbox without host subscription auth (e.g. `Some("gemini")`).
+    pub outer_sandbox_isolated_state_rel: Option<&'static str>,
+    /// Subdirectories relative to the runtime state directory persisted inside the agent's own
+    /// `<home>/<host_config_subdir>/` on writable presets (e.g. `brain`, `conversations`) so
+    /// per-agent resume and transcript export work without ever writing to the host config dir.
+    pub outer_sandbox_persist_subdirs: &'static [&'static str],
+    /// Relative path inside the runtime's isolated config directory where a `subscription_cli`
+    /// vault credential is materialized as an owner-only `0600` file (with `0700` parent dirs)
+    /// when the runtime reads its OAuth token from disk rather than an environment variable
+    /// (e.g. `Some("antigravity-cli/antigravity-oauth-token")` for Agy).
+    pub vault_config_credential_rel: Option<&'static str>,
 }
 
 /// Workspace-relative operator execpolicy folder managed by a runtime adapter (`TASK-80.1`).
@@ -158,6 +188,13 @@ pub trait AgentRuntime: Send + Sync {
 
     /// Sans-I/O conversation transcript parser and layout descriptor for this runtime, if any.
     fn transcript_parser(&self) -> Option<&dyn TranscriptParser> {
+        None
+    }
+
+    /// Most bytes of a session's opening message the runtime's CLI reads whole, when it
+    /// silently cuts longer ones; the office trims an imported conversation to fit
+    /// (`TASK-391.1`). `None` means no limit below the office's own.
+    fn max_opening_bytes(&self) -> Option<usize> {
         None
     }
 

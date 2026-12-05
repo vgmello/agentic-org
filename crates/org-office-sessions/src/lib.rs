@@ -19,11 +19,20 @@
 #![forbid(unsafe_code)]
 
 pub mod binding;
-pub mod credentials;
+pub mod credentials {
+    pub(crate) use org_session_auth::credentials::{
+        format_rfc3339_ms, is_safe_id, now_ms, random_hex, rfc3339_now,
+    };
+    pub use org_session_auth::credentials::{
+        redact_secrets, validate_pasted_code, CliEnrollmentDriver, CredentialMetadata,
+        CredentialVault, EnrollmentDriver, EnrollmentManager, EnrollmentOutcome, EnrollmentPrompt,
+        EnrollmentVaultError, UnwrappedCredential, DEFAULT_ENROLLMENT_TIMEOUT,
+    };
+}
 mod employee_locks;
 mod external;
 mod external_sessions;
-mod host_auth;
+pub(crate) use org_session_auth::host_auth;
 pub(crate) use org_session_instructions as instructions;
 mod lifecycle;
 pub mod manager;
@@ -34,12 +43,27 @@ mod pump;
 pub mod recovery;
 pub(crate) use org_redact as redact;
 pub mod router;
-pub mod runtime_registry;
-pub mod stream_hub;
+pub mod runtime_registry {
+    pub use org_session_auth::runtime_registry::{RuntimeRegistry, RuntimeRegistryError};
+}
+pub mod stream_hub {
+    pub(crate) use org_session_telemetry::stream_hub::StreamPublisher;
+    pub use org_session_telemetry::stream_hub::{
+        coarse_tool_name, SessionActivity, SessionStreamEvent, SessionStreamFrame,
+        SessionStreamHub, SessionStreamKey, SessionStreamSubscription, StreamFilter, TurnEnd,
+        MAX_SUBSCRIBERS, MAX_TOOL_NAME_BYTES, SUBSCRIBER_QUEUE,
+    };
+}
 pub mod subagents;
 pub(crate) use org_subscription_usage as subscription_usage;
-pub mod telemetry;
-pub mod transcript;
+pub mod telemetry {
+    pub(crate) use org_session_telemetry::telemetry::PumpTelemetry;
+    pub use org_session_telemetry::telemetry::{
+        average_u64, compute_cache_hit_ratio, percentile_u64, AgentTelemetrySnapshot,
+        TelemetryCollector, MAX_RECENT_TURNS_PER_AGENT, MAX_TRACKED_AGENTS,
+    };
+}
+pub(crate) use org_context_projection as transcript;
 pub(crate) use org_turn_attachments as turn_attachments;
 mod turn_attachments_adapter;
 pub mod wake;
@@ -59,16 +83,17 @@ pub use host_auth::{
 };
 pub use lifecycle::spawn_wake_retry_loop;
 pub use manager::{
-    ApprovalChangeHook, LocalOsSandbox, PendingToolApproval, PreparedWorktreeNotice,
-    SandboxConfinementMode, SandboxPlan, SandboxPrepareContext, SandboxRunner,
-    SandboxVerifyContext, SessionManager, SessionManagerConfig, TaskWorktreePreparer,
-    WorktreeSandboxRefreshOutcome, MID_TURN_SANDBOX_REFRESH_HINT,
+    AirlockDeltaDeliveryMode, ApprovalChangeHook, LocalOsSandbox, MergedAirlockDeltaDelivery,
+    PendingToolApproval, PreparedWorktreeNotice, SandboxConfinementMode, SandboxPlan,
+    SandboxPrepareContext, SandboxRunner, SandboxVerifyContext, SessionManager,
+    SessionManagerConfig, TaskWorktreePreparer, WorktreeSandboxRefreshOutcome,
+    MID_TURN_SANDBOX_REFRESH_HINT,
 };
-pub use pump::is_allow_always_eligible;
+pub use pump::{is_allow_always_eligible, DEFAULT_APPROVAL_TIMEOUT};
 pub use recovery::{
     ActiveTurnRecord, PendingStartRecord, ProcessExitOracle, RecoveryAction, RecoveryReport,
     SessionAffinityEntry, SessionStore, StallWatchdog, DEFAULT_STALL_TIMEOUT,
-    MAX_CONSECUTIVE_STALLS, MAX_RESUME_ATTEMPTS,
+    DEFAULT_STALL_WARNING_AFTER, MAX_CONSECUTIVE_STALLS, MAX_RESUME_ATTEMPTS,
 };
 pub use router::{
     is_task_routing_label, parse_task_routing_labels, parse_task_routing_labels_or_default,
@@ -106,3 +131,19 @@ pub use wake::{
 
 #[cfg(test)]
 mod tests;
+
+/// Lowercase hex of `bytes`.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
+/// Lowercase hex SHA-256 of `bytes`.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
+}

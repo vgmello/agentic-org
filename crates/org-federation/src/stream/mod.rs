@@ -1,20 +1,20 @@
 //! Event-driven persistent mTLS federation transport primitives (`TASK-140`) and
 //! HQ-to-satellite session-control RPC proxy (`TASK-143` AC #3).
 //!
-//! Keeps `#![forbid(unsafe_code)]` intact by pairing safe non-blocking `UnixStream::pair()`
-//! self-pipes with [`org_socket::poll_readable_either`] for sub-millisecond bidirectional wakeups
-//! and zero idle polling CPU.
+//! Keeps `#![forbid(unsafe_code)]` intact by pairing [`org_socket::WakePipe`] self-pipes with
+//! [`org_socket::poll_readable_either`] for sub-millisecond bidirectional wakeups and zero idle
+//! polling CPU.
 
 mod peer_registry;
 mod persistent;
 mod satellite_rpc;
 
-use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, RawFd};
-use std::os::unix::net::UnixStream;
+use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+use org_socket::WakePipe;
 
 pub use self::peer_registry::HqFederationHandle;
 #[cfg(any(test, feature = "testkit"))]
@@ -53,47 +53,6 @@ pub fn is_proxied_session_method(method: &str) -> bool {
             | "member.session_clear_stall"
             | "member.session_grants"
     )
-}
-
-/// Safe, non-blocking self-pipe used to interrupt `poll_readable_either` immediately when local
-/// outbox items, org deltas, relays, or proxied RPC requests arrive.
-pub(crate) struct WakePipe {
-    read: UnixStream,
-    write: Mutex<UnixStream>,
-}
-
-impl WakePipe {
-    pub(crate) fn new() -> io::Result<Self> {
-        let (read, write) = UnixStream::pair()?;
-        read.set_nonblocking(true)?;
-        write.set_nonblocking(true)?;
-        Ok(Self {
-            read,
-            write: Mutex::new(write),
-        })
-    }
-
-    pub(crate) fn notify(&self) {
-        if let Ok(mut w) = self.write.lock() {
-            let _ = w.write(&[1u8]);
-        }
-    }
-
-    pub(crate) fn drain(&self) {
-        let mut buf = [0u8; 64];
-        loop {
-            match (&self.read).read(&mut buf) {
-                Ok(0) => break,
-                Ok(_) => continue,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
-            }
-        }
-    }
-
-    pub(crate) fn read_fd(&self) -> RawFd {
-        self.read.as_raw_fd()
-    }
 }
 
 /// Combined condvar + self-pipe wake signal for the satellite persistent mTLS loop (`TASK-140`).

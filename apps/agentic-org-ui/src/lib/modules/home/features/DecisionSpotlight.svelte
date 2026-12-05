@@ -9,13 +9,17 @@
 	import { openPersonOnClick } from '$lib/platform/workspace/person-panel.svelte';
 	import { useShellAi } from '$lib/platform/workspace/shell-ai';
 	import HomeDayOne from './HomeDayOne.svelte';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { SpotlightController } from './spotlight-controller.svelte';
 	import SpotlightActionBar from './SpotlightActionBar.svelte';
 	import SpotlightContextPanel from './SpotlightContextPanel.svelte';
 	import SpotlightHeaderBar from './SpotlightHeaderBar.svelte';
 	import SpotlightRecommendation from './SpotlightRecommendation.svelte';
+	import type { InboxRequest } from '$lib/modules/inbox/types';
 	import SpotlightRiskStrip from './SpotlightRiskStrip.svelte';
 	import SpotlightSessionReceipt from './SpotlightSessionReceipt.svelte';
+	import ApprovalCommandPreview from '$lib/components/ApprovalCommandPreview.svelte';
 
 	interface Props {
 		spotlight: readonly SpotlightDecision[];
@@ -38,6 +42,7 @@
 	}: Props = $props();
 
 	const shellAi = useShellAi();
+	const access = $derived(viewerAccess(appSession.state, organizationId, snapshot));
 	const controller = new SpotlightController({
 		getOrgId: () => organizationId,
 		navigate: (href) => goto(resolve(href as '/work')),
@@ -214,6 +219,11 @@
 		});
 		if (handled) await focusAfterHandle();
 	}
+
+	async function submitInline(request: InboxRequest) {
+		const decision = currentDecision;
+		if (decision && (await controller.submitInline(decision, request))) await focusAfterHandle();
+	}
 </script>
 
 <article
@@ -248,9 +258,9 @@
 		{/if}
 
 		<div class="spot-main flex flex-col gap-3.5">
-			<div class="flex flex-wrap items-center gap-2 text-xs text-[var(--exec-muted)]">
+			<div class="flex flex-wrap items-center gap-2 text-[0.8125rem] text-[var(--exec-muted)]">
 				<span
-					class="avatar-chip inline-flex size-6 items-center justify-center rounded-full text-[10px] font-bold text-[var(--exec-ink)]"
+					class="avatar-chip inline-flex size-6 items-center justify-center rounded-full text-[0.6875rem] font-semibold text-[var(--exec-ink)]"
 				>
 					{currentDecision.actorInitials}
 				</span>
@@ -271,7 +281,7 @@
 				<span aria-hidden="true">·</span>
 				<span>{currentDecision.kindLabel}</span>
 				<span aria-hidden="true">·</span>
-				<span>{currentDecision.ageLabel}</span>
+				<span class="tabular-nums">{currentDecision.ageLabel}</span>
 				{#if currentDecision.projectId}
 					<span aria-hidden="true">·</span>
 					<a
@@ -289,12 +299,31 @@
 				{currentDecision.title}
 			</h3>
 
+			{#if currentDecision.workRef || currentDecision.commandPreview}
+				<dl class="grid min-w-0 gap-2 text-sm [overflow-wrap:anywhere]">
+					{#if currentDecision.workRef}
+						<div>
+							<dt class="font-semibold">Work item</dt>
+							<dd>{currentDecision.workRef.key} · {currentDecision.workRef.title}</dd>
+						</div>
+					{/if}
+					{#if currentDecision.commandPreview}
+						<div>
+							<dt class="font-semibold">Command preview</dt>
+							<dd><ApprovalCommandPreview preview={currentDecision.commandPreview} /></dd>
+						</div>
+					{/if}
+				</dl>
+			{/if}
+
 			{#if !currentReceipt}
-				<SpotlightRecommendation
-					tone={currentDecision.recTone}
-					riskLabel={currentDecision.recRiskLabel}
-					recommendation={currentDecision.recommendation}
-				/>
+				{#if currentDecision.recommendation}
+					<SpotlightRecommendation
+						tone={currentDecision.recTone}
+						riskLabel={currentDecision.recRiskLabel}
+						recommendation={currentDecision.recommendation}
+					/>
+				{/if}
 
 				<SpotlightRiskStrip
 					cells={[currentDecision.risk, currentDecision.impact, currentDecision.proof].filter(
@@ -317,6 +346,7 @@
 			decision={currentDecision}
 			totalCount={spotlight.length}
 			busy={isCurrentBusy}
+			onInline={submitInline}
 			receipt={currentReceipt}
 			declining={decliningId === currentDecision.id}
 			bind:declineReason
@@ -342,6 +372,7 @@
 				nested={Boolean(ariaLabelledby)}
 				sessionHandledCount={controller.sessionHandledCount}
 				lastReceipt={controller.lastReceipt}
+				canManageMembers={access.canHire() || access.canAddPerson}
 			/>
 		</div>
 	{/if}
@@ -366,9 +397,7 @@
 		box-shadow: var(--exec-panel-shadow-hover);
 	}
 	.spot-panel.is-pulse {
-		box-shadow:
-			inset 0 0 0 1.5px var(--tone-accent),
-			var(--exec-panel-shadow-hover);
+		box-shadow: inset 0 0 0 1.5px var(--tone-accent-ring);
 	}
 	@media (min-width: 640px) {
 		.spot-panel {
@@ -397,10 +426,13 @@
 		background: linear-gradient(90deg, var(--tone-ok) 0%, transparent 60%);
 	}
 	.spot-title {
+		font-family: var(--font-display);
 		font-size: var(--exec-spot-title-size);
-		line-height: 1.3;
+		line-height: 1.26;
 		font-weight: var(--exec-spot-title-weight);
-		letter-spacing: -0.02em;
+		letter-spacing: var(--ls-display);
+		font-optical-sizing: auto;
+		text-wrap: balance;
 		color: var(--exec-ink);
 		max-width: 48ch;
 	}

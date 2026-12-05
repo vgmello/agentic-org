@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { resolve } from '$app/paths';
 	import {
 		Sheet,
 		SheetContent,
@@ -8,28 +7,29 @@
 		SheetTitle,
 		SheetDescription
 	} from '$lib/components/ui/sheet';
+	import { ModalTooltip } from '$lib/components/ui/tooltip';
+	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
 	import HeroIcon from '$lib/components/HeroIcon.svelte';
-	import { icons } from '$lib/components/icons';
 	import type { ChatContext } from '$lib/modules/messaging/engine';
-	import {
-		PRESENCE_WORD,
-		type ChatView,
-		type ConversationRow,
-		type Sidebar
-	} from '$lib/modules/messaging/model';
+	import type { ChatView, Sidebar } from '$lib/modules/messaging/model';
 	import Avatar from '$lib/modules/messaging/components/Avatar.svelte';
 	import {
 		isTextEntryTarget,
 		nextSidebarIndex,
 		sidebarNavAction
 	} from '$lib/modules/messaging/sidebar-nav';
+	import { buildChannelTree } from './chat-channel-tree';
 	import { filterChatSidebar } from './chat-sidebar-filter';
+	import ChatSidebarRow from './ChatSidebarRow.svelte';
+	import ChatSidebarViews from './ChatSidebarViews.svelte';
 
 	/**
-	 * The left column (CHAT-1): Inbox (a link, with the common owner-waiting count: Chat keeps no second queue), Mentions,
-	 * Threads, channels, direct messages, and Between agents (what the owner reads as the owner).
+	 * Full-height Chat rail (prototype v6 `cfdbffe40`): pinned Find + compose icon at top,
+	 * Inbox/Mentions/Threads, Channels (`+` trigger + one-level foldable hyphenated nesting),
+	 * and Direct messages (with hover/focus Close DM). Agent-to-agent (`!is_member`) DMs stay
+	 * off the main rail.
 	 */
 	let {
 		bar,
@@ -37,6 +37,7 @@
 		view,
 		ctx,
 		officeRunning,
+		closedDmIds,
 		container,
 		id,
 		inline = $bindable(true),
@@ -46,7 +47,8 @@
 		onnewchannel,
 		onnewmessage,
 		onbrowse,
-		onopendm
+		onopendm,
+		onclosedm
 	}: {
 		bar: Sidebar;
 		/** The Inbox count the navigation shows; undefined while unknown. */
@@ -54,6 +56,7 @@
 		view: ChatView;
 		ctx: ChatContext;
 		officeRunning: boolean;
+		closedDmIds?: ReadonlySet<string>;
 		container?: HTMLElement;
 		id: string;
 		inline?: boolean;
@@ -64,18 +67,32 @@
 		onnewmessage: (opener: HTMLElement) => void;
 		onbrowse: (opener: HTMLElement) => void;
 		onopendm?: (memberId: string) => void;
+		onclosedm?: (conversationId: string, source: 'row' | 'header') => void;
 	} = $props();
 
 	const item =
-		'flex w-full items-start gap-x-[min(.75rem,12px)] rounded-md px-[min(.5rem,8px)] py-1.5 text-left text-sm/6 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
+		'flex w-full items-start gap-x-[min(.75rem,12px)] rounded-md px-[min(.5rem,8px)] py-1.5 text-left text-sm/6 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none';
 	const off = 'text-fg-secondary hover:bg-surface-raised hover:text-fg';
-	const here = (v: ChatView, conversationId?: string) =>
-		view.type === v.type &&
-		(v.type !== 'conversation' || (view.type === 'conversation' && view.id === conversationId));
+	const activeConversationId = $derived(view.type === 'conversation' ? view.id : undefined);
 	const unreadThreads = $derived(bar.threads.reduce((n, t) => n + t.new_replies, 0));
 	let findQuery = $state('');
+	let collapsedParents = $state<Record<string, boolean>>({});
+	let pendingFocusFind = false;
 	const trimmedFind = $derived(findQuery.trim().toLowerCase());
-	const filtered = $derived(filterChatSidebar(bar, ctx.members, findQuery));
+	const filtered = $derived(filterChatSidebar(bar, ctx.members, findQuery, ctx.actor, closedDmIds));
+	const channelTree = $derived(trimmedFind ? [] : buildChannelTree(filtered.channels));
+
+	function isParentExpanded(parentId: string, kidIds: readonly string[]): boolean {
+		return (
+			!collapsedParents[parentId] ||
+			(!!activeConversationId && kidIds.includes(activeConversationId))
+		);
+	}
+
+	function toggleFold(parentId: string, currentlyExpanded: boolean) {
+		collapsedParents = { ...collapsedParents, [parentId]: currentlyExpanded };
+	}
+
 	function handleFindKeydown(event: KeyboardEvent) {
 		if (event.isComposing) return;
 		if (event.key === 'Escape' && findQuery) {
@@ -84,7 +101,7 @@
 			findQuery = '';
 		} else if (event.key === 'Enter' && trimmedFind) {
 			event.preventDefault();
-			const first = filtered.channels[0] ?? filtered.dms[0] ?? filtered.asOwner[0];
+			const first = filtered.channels[0] ?? filtered.dms[0];
 			if (first) {
 				findQuery = '';
 				onselect({ type: 'conversation', id: first.conversation.id });
@@ -95,7 +112,9 @@
 			}
 		}
 	}
+
 	let nav = $state<HTMLElement | undefined>();
+	let findInput = $state<HTMLInputElement | undefined>();
 	let bounds = $state({ left: 0, top: 0, width: 0, height: 0 });
 	function placeSheet(rect: DOMRect) {
 		const top = Math.max(0, rect.top);
@@ -137,6 +156,7 @@
 			window.removeEventListener('resize', measure);
 		};
 	});
+
 	export function focusSelected(preferred?: HTMLElement) {
 		const target =
 			preferred && nav?.contains(preferred)
@@ -144,6 +164,33 @@
 				: (nav?.querySelector<HTMLElement>('[aria-current="true"]') ??
 					nav?.querySelector<HTMLElement>('button'));
 		target?.focus();
+	}
+
+	export function focusFind() {
+		if (!inline && !open) {
+			pendingFocusFind = true;
+			open = true;
+			return;
+		}
+		pendingFocusFind = false;
+		void tick().then(() => findInput?.focus());
+	}
+
+	export function focusNeighbourAfterClose(previousIndex: number) {
+		void tick().then(() => {
+			const dmButtons = [
+				...(nav?.querySelectorAll<HTMLElement>('[data-testid="dms"] [data-chat-nav-item]') ?? [])
+			];
+			const target = dmButtons[previousIndex] ?? dmButtons[previousIndex - 1] ?? findInput;
+			target?.focus();
+		});
+	}
+
+	function handleRowCloseDm(conversationId: string, index: number) {
+		if (!onclosedm) return;
+		const wasOpen = activeConversationId === conversationId;
+		onclosedm(conversationId, 'row');
+		if (!wasOpen) focusNeighbourAfterClose(index);
 	}
 
 	function handleNavKeydown(event: KeyboardEvent) {
@@ -166,275 +213,208 @@
 	}
 </script>
 
-{#snippet row(r: ConversationRow)}
-	{@const active = view.type === 'conversation' && view.id === r.conversation.id}
-	<li>
-		<button
-			type="button"
-			class={[item, active ? 'chat-nav-on font-medium text-fg' : off]}
-			aria-current={active ? 'true' : undefined}
-			aria-label={r.other && r.presence
-				? `${r.title}, ${PRESENCE_WORD[r.presence]}${r.mentions ? `, ${r.mentions} mentions` : r.unread ? `, ${r.unread} unread` : ''}`
-				: undefined}
-			data-chat-nav-item
-			data-testid="conversation-link"
-			data-conversation={r.conversation.id}
-			onclick={() => onselect({ type: 'conversation', id: r.conversation.id })}
-		>
-			{#if r.conversation.kind === 'channel'}
-				<HeroIcon class="size-[min(1.5rem,32px)] text-current" variant="outline" name="hashtag" />
-			{:else if r.other}
-				<span class="flex shrink-0" aria-hidden="true"
-					><Avatar name={r.other.name} kind={r.other.kind} presence={r.presence} size="sm" /></span
-				>
-			{:else}
-				<HeroIcon
-					class="size-[min(1.5rem,32px)] text-current"
-					variant="outline"
-					name="user-group"
-				/>
-			{/if}
-			<span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-				<span
-					class="min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere] {r.unread
-						? 'font-semibold text-fg'
-						: ''}">{r.conversation.kind === 'channel' ? r.title.slice(1) : r.title}</span
-				>
-				{#if r.other && r.presence}<span
-						class="max-w-full shrink-0 text-xs/5 text-fg-secondary"
-						data-testid="dm-status">{PRESENCE_WORD[r.presence]}</span
-					>{/if}
-				{#if r.mentions > 0}
-					<span
-						class="shrink-0 rounded-full bg-primary px-1.5 text-xs/5 font-semibold text-on-emphasis tabular-nums"
-						aria-label="{r.mentions} mentions"
-						data-testid="mention-count">{r.mentions}</span
-					>
-				{:else if r.unread > 0}
-					<span
-						class="chat-unread-pill shrink-0 rounded-full px-1.5 text-xs/5 font-semibold tabular-nums"
-						aria-label="{r.unread} unread"
-						data-testid="unread-count">{r.unread}</span
-					>
-				{/if}
-			</span>
-		</button>
-	</li>
-{/snippet}
-
 {#snippet navigation()}
 	<!-- keyboard roving handler delegated at nav landmark -->
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<nav
 		bind:this={nav}
 		onkeydown={handleNavKeydown}
-		class="chat-rail flex h-full w-full min-w-0 shrink-0 flex-col gap-y-4 overflow-y-auto border-r border-line p-[min(.75rem,12px)]"
+		class="chat-rail flex h-full w-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-line p-[min(.75rem,12px)]"
 		aria-label="Chat"
 	>
-		<ul class="flex flex-col gap-0.5">
-			<li>
-				<a
-					href={resolve('/inbox')}
-					class="{item} {off}"
-					aria-label={inboxCount
-						? `Inbox, ${inboxCount} ${inboxCount === 1 ? 'needs' : 'need'} you`
-						: 'Inbox'}
-					data-chat-nav-item
-					data-testid="inbox-link"
-				>
-					<svg
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="1.5"
-						aria-hidden="true"
-						class="size-[min(1.5rem,32px)] shrink-0 text-current"
-						><path d={icons.inbox} stroke-linecap="round" stroke-linejoin="round" /></svg
-					>
-					<span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-						<span
-							class="max-w-full whitespace-normal [overflow-wrap:normal] [word-break:normal] {inboxCount
-								? 'font-semibold text-fg'
-								: ''}">Inbox</span
+		<div class="shrink-0 pb-3">
+			<div class="relative flex items-center">
+				<label class="sr-only" for="{id}-find">Find a conversation</label>
+				<Search
+					class="pointer-events-none absolute left-2.5 z-1 size-4 text-fg-muted"
+					aria-hidden="true"
+				/>
+				<input
+					bind:this={findInput}
+					id="{id}-find"
+					data-testid="chat-find"
+					type="search"
+					bind:value={findQuery}
+					onkeydown={handleFindKeydown}
+					placeholder="Find"
+					autocomplete="off"
+					aria-describedby="{id}-find-status"
+					class="block h-9 w-full rounded-md bg-surface-raised pr-10 pl-8 text-sm/6 text-fg outline-1 -outline-offset-1 outline-line placeholder:text-fg-muted focus:outline-2 focus:-outline-offset-2 focus:outline-focus"
+				/>
+				<span class="absolute right-1 z-1 inline-flex">
+					<ModalTooltip label="New message" side="bottom">
+						<button
+							type="button"
+							data-testid="chat-new-message"
+							aria-label="New message"
+							disabled={!officeRunning}
+							onclick={(event) => onnewmessage(event.currentTarget)}
+							class="inline-grid size-7 place-items-center rounded text-fg-secondary transition-colors hover:bg-surface-overlay hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus disabled:opacity-50 disabled:hover:bg-transparent motion-reduce:transition-none"
 						>
-						{#if inboxCount}<span
-								class="t-amber shrink-0 rounded-full px-1.5 text-xs/5 font-semibold tabular-nums"
-								aria-hidden="true"
-								data-testid="inbox-count">{inboxCount}</span
-							>{/if}
-					</span>
-				</a>
-			</li>
-			<li>
-				<button
-					type="button"
-					class={[item, here({ type: 'mentions' }) ? 'chat-nav-on font-medium text-fg' : off]}
-					aria-current={here({ type: 'mentions' }) ? 'true' : undefined}
-					data-chat-nav-item
-					data-testid="mentions-link"
-					onclick={() => onselect({ type: 'mentions' })}
-				>
-					<HeroIcon
-						class="size-[min(1.5rem,32px)] text-current"
-						variant="outline"
-						name="at-symbol"
-					/>
-					<span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-						<span class="max-w-full whitespace-normal [overflow-wrap:normal] [word-break:normal]"
-							>Mentions</span
-						>
-						{#if bar.mentions.length}<span
-								class="shrink-0 text-xs/5 font-semibold text-fg-body tabular-nums"
-								>{bar.mentions.length}</span
-							>{/if}
-					</span>
-				</button>
-			</li>
-			<li>
-				<button
-					type="button"
-					class={[item, here({ type: 'threads' }) ? 'chat-nav-on font-medium text-fg' : off]}
-					aria-current={here({ type: 'threads' }) ? 'true' : undefined}
-					data-chat-nav-item
-					data-testid="threads-link"
-					onclick={() => onselect({ type: 'threads' })}
-				>
-					<HeroIcon
-						class="size-[min(1.5rem,32px)] text-current"
-						variant="outline"
-						name="chat-bubble-left-right"
-					/>
-					<span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-						<span class="max-w-full whitespace-normal [overflow-wrap:normal] [word-break:normal]"
-							>Threads</span
-						>
-						{#if unreadThreads}<span
-								class="shrink-0 text-xs/5 font-semibold text-fg-body tabular-nums"
-								>{unreadThreads}</span
-							>{/if}
-					</span>
-				</button>
-			</li>
-		</ul>
-
-		<div class="relative">
-			<label class="sr-only" for="{id}-find">Find a conversation</label>
-			<Search
-				class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-fg-muted"
-				aria-hidden="true"
-			/>
-			<input
-				id="{id}-find"
-				data-testid="chat-find"
-				type="search"
-				bind:value={findQuery}
-				onkeydown={handleFindKeydown}
-				placeholder="Find a conversation"
-				autocomplete="off"
-				aria-describedby="{id}-find-status"
-				class="block h-9 w-full rounded-md bg-surface-raised pr-2.5 pl-8 text-sm/6 text-fg outline-1 -outline-offset-1 outline-line placeholder:text-fg-muted focus:outline-2 focus:-outline-offset-2 focus:outline-focus"
-			/>
+							<Pencil class="size-4" aria-hidden="true" />
+						</button>
+					</ModalTooltip>
+				</span>
+			</div>
 			<p class="sr-only" id="{id}-find-status" role="status">
 				{#if trimmedFind}{filtered.total}
 					{filtered.total === 1 ? 'conversation' : 'conversations'} matching {findQuery.trim()}{/if}
 			</p>
 		</div>
 
-		{#if trimmedFind && filtered.total === 0}
-			<div class="space-y-2 px-1" data-testid="chat-find-empty">
-				<p class="px-1 text-xs/5 text-fg-muted">No conversations match “{findQuery.trim()}”.</p>
-				{#if filtered.quickDmCandidates.length && onopendm}
-					<h2 class="px-1 text-xs/6 font-semibold tracking-wider text-fg-muted uppercase">
-						Start a conversation
-					</h2>
-					<ul class="flex flex-col gap-0.5">
-						{#each filtered.quickDmCandidates as m (m.id)}
-							<li>
-								<button
-									type="button"
-									class="{item} {off}"
-									disabled={!officeRunning}
-									data-testid="chat-quick-dm"
-									onclick={() => {
-										findQuery = '';
-										onopendm(m.id);
-									}}
-								>
-									<Avatar name={m.name} kind={m.kind} size="sm" />
-									<span class="min-w-0 flex-1 truncate">{m.name}</span>
-									<span class="shrink-0 text-xs/5 text-fg-muted"
-										>{m.kind === 'agent' ? 'Agent' : 'Person'}</span
-									>
-								</button>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</div>
-		{:else}
-			<div>
-				<h2 class="px-2 text-xs/6 font-semibold tracking-wider text-fg-muted uppercase">
-					Channels
-				</h2>
-				<ul class="mt-1 flex flex-col gap-0.5" data-testid="channels">
-					{#each filtered.channels as r (r.conversation.id)}{@render row(r)}{/each}
-				</ul>
-				{#if !trimmedFind}
-					<button
-						type="button"
-						class="{item} {off} mt-1"
-						data-testid="browse-channels"
-						onclick={(event) => onbrowse(event.currentTarget)}
-						><HeroIcon
-							class="size-[min(1.5rem,32px)] text-current"
-							variant="outline"
-							name="hashtag"
-						/><span class="min-w-0 flex-1 whitespace-normal">Browse channels</span></button
-					>
-					<button
-						type="button"
-						class="{item} {off} disabled:opacity-50 disabled:hover:bg-transparent"
-						disabled={!officeRunning}
-						onclick={(event) => onnewchannel(event.currentTarget)}
-						><Plus class="size-[min(1.5rem,32px)] shrink-0 text-current" aria-hidden="true" /><span
-							class="min-w-0 flex-1 whitespace-normal">Add channel</span
-						></button
-					>
-				{/if}
-			</div>
-
-			<div>
-				<h2 class="px-2 text-xs/6 font-semibold tracking-wider text-fg-muted uppercase">
-					Direct messages
-				</h2>
-				<ul class="mt-1 flex flex-col gap-0.5" data-testid="dms">
-					{#each filtered.dms as r (r.conversation.id)}{@render row(r)}{/each}
-				</ul>
-				{#if !trimmedFind}
-					<button
-						type="button"
-						class="{item} {off} mt-1 disabled:opacity-50 disabled:hover:bg-transparent"
-						disabled={!officeRunning}
-						onclick={(event) => onnewmessage(event.currentTarget)}
-						><Plus class="size-[min(1.5rem,32px)] shrink-0 text-current" aria-hidden="true" /><span
-							class="min-w-0 flex-1 whitespace-normal">New message</span
-						></button
-					>
-				{/if}
-			</div>
-
-			{#if filtered.asOwner.length}
-				<div data-testid="as-owner">
-					<h2 class="px-2 text-xs/6 font-semibold tracking-wide text-fg-muted uppercase">
-						Between agents
-					</h2>
-					<p class="px-2 text-xs/5 text-fg-muted">You read these as the owner.</p>
-					<ul class="mt-1 flex flex-col gap-0.5">
-						{#each filtered.asOwner as r (r.conversation.id)}{@render row(r)}{/each}
-					</ul>
-				</div>
+		<div class="-mx-1 flex min-h-0 flex-1 flex-col gap-y-4 overflow-y-auto px-1 pb-2">
+			{#if !trimmedFind}
+				<ChatSidebarViews
+					{view}
+					{inboxCount}
+					mentionsCount={bar.mentions.length}
+					{unreadThreads}
+					{onselect}
+				/>
 			{/if}
-		{/if}
+
+			{#if trimmedFind && filtered.total === 0}
+				<div class="space-y-2 px-1" data-testid="chat-find-empty">
+					<p class="px-1 text-xs/5 text-fg-muted">No conversations match “{findQuery.trim()}”.</p>
+					{#if filtered.quickDmCandidates.length && onopendm}
+						<h2 class="px-1 text-xs/6 font-medium text-fg-muted">Start a conversation</h2>
+						<ul class="flex flex-col gap-0.5">
+							{#each filtered.quickDmCandidates as m (m.id)}
+								<li>
+									<button
+										type="button"
+										class="{item} {off}"
+										disabled={!officeRunning}
+										data-testid="chat-quick-dm"
+										onclick={() => {
+											findQuery = '';
+											onopendm(m.id);
+										}}
+									>
+										<Avatar name={m.name} kind={m.kind} size="sm" />
+										<span class="min-w-0 flex-1 truncate">{m.name}</span>
+										<span class="shrink-0 text-xs/5 text-fg-muted"
+											>{m.kind === 'agent' ? 'Agent' : 'Person'}</span
+										>
+									</button>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</div>
+			{:else}
+				{#if !trimmedFind || filtered.channels.length}
+					<div>
+						<div class="flex items-center justify-between gap-2 pl-2">
+							<h2 class="text-xs/6 font-medium text-fg-muted">Channels</h2>
+							{#if !trimmedFind}
+								<ModalTooltip label="Add channel" side="left">
+									<button
+										type="button"
+										data-testid="chat-add-channel"
+										aria-label="Add channel"
+										disabled={!officeRunning}
+										onclick={(event) => onnewchannel(event.currentTarget)}
+										class="inline-grid size-6 place-items-center rounded text-fg-muted transition-colors hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus disabled:opacity-50 disabled:hover:bg-transparent motion-reduce:transition-none"
+									>
+										<Plus class="size-4" aria-hidden="true" />
+									</button>
+								</ModalTooltip>
+							{/if}
+						</div>
+						<ul class="mt-1 flex flex-col gap-0.5" data-testid="channels">
+							{#if trimmedFind}
+								{#each filtered.channels as r (r.conversation.id)}
+									<ChatSidebarRow
+										row={r}
+										active={activeConversationId === r.conversation.id}
+										onselect={() => {
+											findQuery = '';
+											onselect({ type: 'conversation', id: r.conversation.id });
+										}}
+									/>
+								{/each}
+							{:else}
+								{#each channelTree as node (node.row.conversation.id)}
+									{@const kidIds = node.kids.map((k) => k.row.conversation.id)}
+									{@const expanded =
+										node.kids.length > 0 && isParentExpanded(node.row.conversation.id, kidIds)}
+									{@const foldId = `${id}-fold-${node.row.conversation.id}`}
+									<ChatSidebarRow
+										row={node.row}
+										active={activeConversationId === node.row.conversation.id}
+										hasKids={node.kids.length > 0}
+										foldExpanded={expanded}
+										foldControlsId={node.kids.length > 0 ? foldId : undefined}
+										kidsCount={node.kids.length}
+										onselect={() =>
+											onselect({ type: 'conversation', id: node.row.conversation.id })}
+										ontogglefold={node.kids.length > 0
+											? () => toggleFold(node.row.conversation.id, expanded)
+											: undefined}
+									/>
+									{#if expanded}
+										<li class="list-none">
+											<ul
+												id={foldId}
+												data-testid="channel-kids"
+												data-parent-channel={node.row.conversation.id}
+												class="mb-0.5 ml-5 flex flex-col gap-0.5 border-l border-line pl-2"
+											>
+												{#each node.kids as kid (kid.row.conversation.id)}
+													<ChatSidebarRow
+														row={kid.row}
+														displayName={kid.displayName}
+														active={activeConversationId === kid.row.conversation.id}
+														onselect={() =>
+															onselect({ type: 'conversation', id: kid.row.conversation.id })}
+													/>
+												{/each}
+											</ul>
+										</li>
+									{/if}
+								{/each}
+							{/if}
+						</ul>
+						{#if !trimmedFind}
+							<button
+								type="button"
+								class="{item} {off} mt-1"
+								data-testid="browse-channels"
+								onclick={(event) => onbrowse(event.currentTarget)}
+								><HeroIcon
+									class="size-[min(1.5rem,32px)] text-current"
+									variant="outline"
+									name="hashtag"
+								/><span class="min-w-0 flex-1 whitespace-normal">Browse channels</span></button
+							>
+						{/if}
+					</div>
+				{/if}
+
+				{#if !trimmedFind || filtered.dms.length}
+					<div>
+						<h2 class="px-2 text-xs/6 font-medium text-fg-muted">Direct messages</h2>
+						<ul class="mt-1 flex flex-col gap-0.5" data-testid="dms">
+							{#each filtered.dms as r, index (r.conversation.id)}
+								<ChatSidebarRow
+									row={r}
+									active={activeConversationId === r.conversation.id}
+									closable={!trimmedFind && !!onclosedm && r.conversation.kind === 'dm'}
+									onselect={() => {
+										if (trimmedFind) findQuery = '';
+										onselect({ type: 'conversation', id: r.conversation.id });
+									}}
+									onclosedm={onclosedm
+										? () => handleRowCloseDm(r.conversation.id, index)
+										: undefined}
+								/>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+			{/if}
+		</div>
 	</nav>
 {/snippet}
 
@@ -451,7 +431,13 @@
 				event.preventDefault();
 				// On short screens the shell can scroll before the list opens.
 				if (container) placeSheet(container.getBoundingClientRect());
-				void tick().then(() => open && focusSelected());
+				const wantFind = pendingFocusFind;
+				pendingFocusFind = false;
+				void tick().then(() => {
+					if (!open) return;
+					if (wantFind) findInput?.focus();
+					else focusSelected();
+				});
 			}}
 			onCloseAutoFocus={(event) => {
 				event.preventDefault();
@@ -474,14 +460,5 @@
 <style>
 	.chat-rail {
 		background: var(--exec-sidebar-bg);
-	}
-	.chat-nav-on {
-		background: var(--tone-accent-bg);
-		color: var(--exec-ink);
-		box-shadow: inset 0 0 0 1px var(--tone-accent-ring);
-	}
-	.chat-unread-pill {
-		background: var(--tone-accent-bg);
-		color: var(--tone-accent-ink);
 	}
 </style>

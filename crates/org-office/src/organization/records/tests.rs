@@ -91,6 +91,7 @@ fn every_record_reads_back_as_it_was_written() {
         organization_repository_id: id(3),
         state_branch: "org/state".into(),
         default_dod: None,
+        retired_handles: Vec::new(),
         meta: meta(),
     };
     let bytes = encode_organization(&organization);
@@ -663,7 +664,7 @@ fn execution(effort: Option<ReasoningEffort>) -> AgentExecutionConfig {
         employee_id: id(7),
         model_profile_id: id(8),
         model_id: "opus".into(),
-        tools_config: vec!["Read".into()],
+        tools_config: vec![],
         permission_preset: PermissionPreset::WorkspaceEdits,
         effort,
         enabled: true,
@@ -724,4 +725,44 @@ fn an_execution_file_with_an_unknown_effort_is_refused_by_field() {
         let err = decode_agent_execution(&with_line(&bytes, "effort", line)).unwrap_err();
         assert_eq!(err.field, "effort", "{line}: {err:?}");
     }
+}
+
+#[test]
+fn decode_provider_connection_rejects_invalid_slugs_and_secret_shaped_fields() {
+    let conn = ProviderConnection {
+        id: id(41),
+        key: "claude-team".into(),
+        name: "Claude Team".into(),
+        provider_type: "anthropic".into(),
+        auth_mode: ProviderAuthMode::SubscriptionCli,
+        subscription_identity: Some("team@example.com".into()),
+        runtime_driver: "claude".into(),
+        endpoint_url: None,
+        enabled: true,
+        archived: false,
+        max_concurrent_turns: 2,
+        meta: Meta::created(&By::System, Timestamp(1_732_000_000_000)),
+    };
+    let bytes = encode_provider_connection(&conn);
+    assert_eq!(decode_provider_connection(&bytes).unwrap(), conn);
+
+    for bad_key in ["key: sk-ant-secret-999\n", "key: Bad_Slug\n", "key: a\n"] {
+        let err = decode_provider_connection(&with_line(&bytes, "key", bad_key)).unwrap_err();
+        assert_eq!(err.field, "key", "{bad_key}: {err:?}");
+        assert!(!err.reason.contains("sk-ant-secret-999"));
+    }
+
+    let err = decode_provider_connection(&with_line(&bytes, "name", "name: ghp_SecretName123\n"))
+        .unwrap_err();
+    assert_eq!(err.field, "name");
+    assert!(!err.reason.contains("ghp_SecretName123"));
+
+    let err = decode_provider_connection(&with_line(
+        &bytes,
+        "subscription_identity",
+        "subscription_identity: Bearer secret-sub-tok\n",
+    ))
+    .unwrap_err();
+    assert_eq!(err.field, "subscription_identity");
+    assert!(!err.reason.contains("secret-sub-tok"));
 }

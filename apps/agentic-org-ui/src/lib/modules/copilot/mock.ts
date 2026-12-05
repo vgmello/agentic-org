@@ -162,7 +162,7 @@ export function createMockCopilot({
 			context: ContextItem[] = []
 		) {
 			if (scenario === 'off')
-				fail('copilot_unavailable', 'No agent runtime is set up on this Mac.');
+				fail('copilot_unavailable', 'No agent runtime is set up on this computer.');
 			if (!FEATURES.some((f) => f.id === feature))
 				fail('copilot_unavailable', 'The copilot does not offer that.');
 			check(feature, input);

@@ -1,6 +1,9 @@
 //! Regression & negative security tests for `TASK-135` AC #4 (auto-pre-prepare before Turn 1)
 //! and `TASK-160` (mid-turn `worktree.prepare` sandbox refresh + deferred recycle/resume).
 
+#[path = "worktree_binding.rs"]
+mod binding;
+
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -28,14 +31,10 @@ fn hire_sandboxed_claude_agent(
     root_team_id: &str,
     handle: &str,
 ) -> (String, String) {
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: format!("{handle}-conn"),
             name: format!("{handle} conn"),
             provider_type: "anthropic".into(),
@@ -47,10 +46,13 @@ fn hire_sandboxed_claude_agent(
         },
     )
     .unwrap();
-    let resp = office
+    let created = office
         .dispatch_hiring_rpc(Some(owner_id), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
         .unwrap();
-    assert!(matches!(resp.outcome, org_proto::Outcome::Result(_)));
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     bind_and_refresh_test_connection(office, owner_id, &conn_id, "claude-sonnet-4-6");
 
     let hire_req = Request::new::<HrHire>(
@@ -108,14 +110,12 @@ fn seed_worktree_record(
     task_id: &str,
     task_key: &str,
     repo_id: &str,
-    admin_dir_name: &str,
 ) -> PathBuf {
     let office_id = office.info().office_id.clone();
     let office_rt = office.runtime_root().join(&office_id);
     let cache_dir = office_rt
         .join("repositories")
         .join(format!("{repo_id}.git"));
-    fs::create_dir_all(cache_dir.join("worktrees").join(admin_dir_name)).unwrap();
     fs::create_dir_all(cache_dir.join("objects")).unwrap();
     let wt_path = office_rt
         .join("teams")
@@ -126,15 +126,7 @@ fn seed_worktree_record(
         .join(task_id)
         .join("repositories")
         .join(repo_id);
-    fs::create_dir_all(&wt_path).unwrap();
-    fs::write(
-        wt_path.join(".git"),
-        format!(
-            "gitdir: {}\n",
-            cache_dir.join("worktrees").join(admin_dir_name).display()
-        ),
-    )
-    .unwrap();
+    fs::create_dir_all(wt_path.join(".git")).unwrap();
     let mut state = OfficeGitState::load(office.runtime_root(), &office_id).unwrap_or_default();
     state.workspaces.insert(
         OfficeGitState::workspace_key(task_id, repo_id, employee_id),
@@ -147,7 +139,7 @@ fn seed_worktree_record(
             repository_key: Some("repo".into()),
             branch: format!("task/{task_key}-work"),
             worktree_path: wt_path.display().to_string(),
-            admin_dir_name: admin_dir_name.to_owned(),
+            admin_dir_name: ".git".into(),
             base_commit: "deadbeef".into(),
             pushed_head: None,
             state: "active".into(),
@@ -179,8 +171,7 @@ fn assert_settings_grant_self_and_deny_peer_and_r2(
     office: &Office,
     settings: &serde_json::Value,
     self_wt: &Path,
-    self_admin: &str,
-    peer_admin: &str,
+    peer_emp_id: &str,
     untargeted_repo_id: &str,
 ) {
     assert_eq!(
@@ -199,29 +190,19 @@ fn assert_settings_grant_self_and_deny_peer_and_r2(
         "allowWrite must cover self worktree `{}`: {allow_write:?}",
         wt_canon.display()
     );
-    assert!(
-        allow_write
-            .iter()
-            .any(|p| p.ends_with(&format!("/worktrees/{self_admin}"))),
-        "allowWrite must include concrete self bare-cache admin dir: {allow_write:?}"
-    );
-    assert!(
-        allow_write.iter().any(|p| p.ends_with("/objects")),
-        "allowWrite must include targeted bare-cache objects dir: {allow_write:?}"
-    );
-    assert!(
-        !allow_write.iter().any(|p| p.ends_with("/worktrees")),
-        "parent <bare>/worktrees must NEVER be writable: {allow_write:?}"
-    );
+    assert!(allow_write.iter().any(|p| Path::new(p) == wt_canon));
+    assert!(!allow_write
+        .iter()
+        .any(|p| p.ends_with("/objects") || p.ends_with("/worktrees")));
     assert!(
         !allow_write
             .iter()
-            .any(|p| p.contains(peer_admin) || p.contains(untargeted_repo_id)),
-        "allowWrite must NEVER include peer admin or untargeted repo: {allow_write:?}"
+            .any(|p| p.contains(peer_emp_id) || p.contains(untargeted_repo_id)),
+        "allowWrite must NEVER include peer agent or untargeted repo: {allow_write:?}"
     );
     assert!(
-        deny_read.iter().any(|p| p.contains(peer_admin)),
-        "denyRead must deny sibling worktree admin dir `{peer_admin}`: {deny_read:?}"
+        deny_read.iter().any(|p| p.contains(peer_emp_id)),
+        "denyRead must deny sibling agent `{peer_emp_id}`: {deny_read:?}"
     );
     assert!(
         deny_read.iter().any(|p| p.contains(untargeted_repo_id)),
@@ -240,11 +221,7 @@ fn assert_settings_grant_self_and_deny_peer_and_r2(
         "runtime bare-cache root must be narrowed once self worktree exists: {deny_read:?}"
     );
     assert!(
-        !deny_read.iter().any(|p| p.contains(self_admin)),
-        "denyRead must NOT deny self bare-cache admin dir: {deny_read:?}"
-    );
-    assert!(
-        perm_deny.iter().any(|p| p.contains(peer_admin))
+        perm_deny.iter().any(|p| p.contains(peer_emp_id))
             && perm_deny.iter().any(|p| p.contains(untargeted_repo_id)),
         "permissions.deny must mirror sibling & untargeted repo denies: {perm_deny:?}"
     );
@@ -270,7 +247,6 @@ impl TaskWorktreePreparer for StubTaskPreparer {
                 "t-135",
                 "T-135",
                 REPO_1_ID,
-                "self-admin-135",
             );
             *self.created_wt.lock().unwrap() = Some(wt);
         }
@@ -298,7 +274,6 @@ fn task135_preprepare_before_turn1_grants_exact_bare_cache_and_denies_sibling_an
         "t-peer",
         "T-PEER",
         REPO_1_ID,
-        "peer-admin-135",
     );
     let untargeted_cache = office
         .runtime_root()
@@ -376,12 +351,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"turn1-ok"
     let settings: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&captured_settings).unwrap()).unwrap();
     assert_settings_grant_self_and_deny_peer_and_r2(
-        &office,
-        &settings,
-        &self_wt,
-        "self-admin-135",
-        "peer-admin-135",
-        REPO_2_ID,
+        &office, &settings, &self_wt, &peer_emp, REPO_2_ID,
     );
     let _ = mgr.stop_session(&self_emp, "done");
 }
@@ -405,7 +375,6 @@ fn task160_mid_turn_worktree_prepare_refreshes_live_policy_settings_and_recycles
         "t-peer",
         "T-PEER",
         REPO_1_ID,
-        "peer-admin-160",
     );
     let untargeted_cache = office
         .runtime_root()
@@ -521,7 +490,6 @@ fi
         "t-160",
         "T-160",
         REPO_1_ID,
-        "self-admin-160",
     );
     let notice = PreparedWorktreeNotice {
         employee_id: &self_emp,
@@ -530,7 +498,7 @@ fi
         task_id: "t-160",
         task_key: "T-160",
         repository_id: REPO_1_ID,
-        admin_dir_name: "self-admin-160",
+        admin_dir_name: ".git",
         branch: "task/T-160-work",
         worktree_path: self_wt.to_str().unwrap(),
     };
@@ -562,13 +530,13 @@ fi
         assert!(
             st.writable_roots
                 .iter()
-                .any(|p| p.as_str().ends_with("/worktrees/self-admin-160")),
-            "live approval writable_roots must include new self admin dir"
+                .any(|p| Path::new(p.as_str()) == self_wt.canonicalize().unwrap()),
+            "live approval writable_roots must include the new task clone"
         );
         assert!(
             !st.writable_roots
                 .iter()
-                .any(|p| p.as_str().contains("peer-admin-160") || p.as_str().contains(REPO_2_ID)),
+                .any(|p| p.as_str().contains(&peer_emp) || p.as_str().contains(REPO_2_ID)),
             "live approval writable_roots must NEVER expose sibling or untargeted repo"
         );
     }
@@ -584,12 +552,7 @@ fi
     let rewritten: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&live_settings_path).unwrap()).unwrap();
     assert_settings_grant_self_and_deny_peer_and_r2(
-        &office,
-        &rewritten,
-        &self_wt,
-        "self-admin-160",
-        "peer-admin-160",
-        REPO_2_ID,
+        &office, &rewritten, &self_wt, &peer_emp, REPO_2_ID,
     );
     let queued = mgr
         .store()
@@ -618,12 +581,7 @@ fi
     let settings2: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&turn2_settings).unwrap()).unwrap();
     assert_settings_grant_self_and_deny_peer_and_r2(
-        &office,
-        &settings2,
-        &self_wt,
-        "self-admin-160",
-        "peer-admin-160",
-        REPO_2_ID,
+        &office, &settings2, &self_wt, &peer_emp, REPO_2_ID,
     );
     assert!(
         wait_until(Duration::from_secs(3), || {
@@ -695,7 +653,6 @@ fn task160_mid_turn_settings_rewrite_defeats_symlink_escape() {
         "t-sym",
         "T-SYM",
         REPO_1_ID,
-        "self-admin-sym",
     );
     let outcome = mgr.on_worktree_prepared(&PreparedWorktreeNotice {
         employee_id: &self_emp,
@@ -704,7 +661,7 @@ fn task160_mid_turn_settings_rewrite_defeats_symlink_escape() {
         task_id: "t-sym",
         task_key: "T-SYM",
         repository_id: REPO_1_ID,
-        admin_dir_name: "self-admin-sym",
+        admin_dir_name: ".git",
         branch: "task/T-SYM",
         worktree_path: self_wt.to_str().unwrap(),
     });
@@ -756,33 +713,32 @@ fn assert_worktree_digest_staleness_for_profile(
         &format!("t-self-{label}"),
         "T-SELF",
         REPO_1_ID,
-        &format!("self-admin-{label}"),
     );
     assert!(runner.is_plan_stale(office, self_emp, &plan0));
 
     let plan1 = prepare();
     assert!(!runner.is_plan_stale(office, self_emp, &plan1));
 
+    let extra_repo = format!("01a212a8-982e-71ca-a6de-322dba76{suffix:04x}");
     let _ = seed_worktree_record(
         office,
         root_team_id,
         peer_emp,
         &format!("t-peer-{label}"),
         "T-PEER",
-        REPO_1_ID,
-        &format!("peer-admin-{label}"),
+        &extra_repo,
     );
     assert!(runner.is_plan_stale(office, self_emp, &plan1));
 
     let plan2 = prepare();
     assert!(!runner.is_plan_stale(office, self_emp, &plan2));
 
-    let extra_repo = format!("01a212a8-982e-71ca-a6de-322dba76{suffix:04x}");
+    let extra_repo2 = format!("01a212a8-982e-71ca-a6de-322dba77{suffix:04x}");
     let extra_cache = office
         .runtime_root()
         .join(&office.info().office_id)
         .join("repositories")
-        .join(format!("{extra_repo}.git"));
+        .join(format!("{extra_repo2}.git"));
     fs::create_dir_all(&extra_cache).unwrap();
     assert!(runner.is_plan_stale(office, self_emp, &plan2));
 }
@@ -802,8 +758,13 @@ fn task160_sandbox_plan_worktree_digest_detects_staleness_on_host_native_and_lin
     let codex = org_agent_runtime_codex::CodexRuntime::new();
 
     for (label, profile, suffix) in [
-        ("host_native", codex.host_profile(), 10u16),
+        (
+            "host_native",
+            org_agent_runtime::RuntimeHostProfile::default(),
+            10u16,
+        ),
         ("linux_bwrap", claude.host_profile(), 11u16),
+        ("codex_bwrap", codex.host_profile(), 12u16),
     ] {
         assert_worktree_digest_staleness_for_profile(
             &office,
@@ -837,7 +798,7 @@ fn task160_sandbox_plan_worktree_digest_detects_staleness_on_host_native_and_lin
         task_id: "t-self-linux_bwrap",
         task_key: "T-SELF",
         repository_id: REPO_1_ID,
-        admin_dir_name: "self-admin-linux_bwrap",
+        admin_dir_name: ".git",
         branch: "task/T-SELF",
         worktree_path: "/tmp/unused",
     });
@@ -864,7 +825,11 @@ fn task160_corrupt_git_state_fails_closed_for_worktree_digest() {
     let codex = org_agent_runtime_codex::CodexRuntime::new();
 
     let mut plans = Vec::new();
-    for profile in [codex.host_profile(), claude.host_profile()] {
+    for profile in [
+        org_agent_runtime::RuntimeHostProfile::default(),
+        codex.host_profile(),
+        claude.host_profile(),
+    ] {
         let plan = runner
             .prepare_launch(&SandboxPrepareContext {
                 office: &office,
@@ -935,7 +900,6 @@ fn task160_mid_turn_settings_rewrite_respects_allow_host_auth_false_and_refreshe
         "t-peer-sib",
         "T-PSIB",
         REPO_1_ID,
-        "peer-admin-sib",
     );
     let (mut self_handle, _) = spawn_stub_bwrap_handle(
         &office.info().office_id,
@@ -961,15 +925,14 @@ fn task160_mid_turn_settings_rewrite_respects_allow_host_auth_false_and_refreshe
         reg.live.insert(peer_emp.clone(), peer_handle);
     }
 
-    // Prepare `self_emp`'s worktree on the same `REPO_1_ID` bare cache.
+    // Prepare `self_emp`'s worktree on a new `REPO_2_ID` bare cache.
     let self_wt = seed_worktree_record(
         &office,
         &root_team_id,
         &self_emp,
         "t-self-sib",
         "T-SSIB",
-        REPO_1_ID,
-        "self-admin-sib",
+        REPO_2_ID,
     );
     let outcome = mgr.on_worktree_prepared(&PreparedWorktreeNotice {
         employee_id: &self_emp,
@@ -977,8 +940,8 @@ fn task160_mid_turn_settings_rewrite_respects_allow_host_auth_false_and_refreshe
         recycle_idle_target: true,
         task_id: "t-self-sib",
         task_key: "T-SSIB",
-        repository_id: REPO_1_ID,
-        admin_dir_name: "self-admin-sib",
+        repository_id: REPO_2_ID,
+        admin_dir_name: ".git",
         branch: "task/T-SSIB",
         worktree_path: self_wt.to_str().unwrap(),
     });
@@ -1027,8 +990,13 @@ fn task160_mid_turn_settings_rewrite_respects_allow_host_auth_false_and_refreshe
                 .policy
                 .deny
                 .iter()
-                .any(|rule| format!("{rule:?}").contains("self-admin-sib")),
-            "busy sibling live policy.deny must immediately deny newly prepared peer worktree: {:?}",
+                .any(|rule| format!("{rule:?}").contains(REPO_2_ID))
+                && peer_st
+                    .policy
+                    .deny
+                    .iter()
+                    .any(|rule| format!("{rule:?}").contains(&self_emp)),
+            "busy sibling live policy.deny must immediately deny newly prepared untargeted repo and peer dir: {:?}",
             peer_st.policy.deny
         );
     }

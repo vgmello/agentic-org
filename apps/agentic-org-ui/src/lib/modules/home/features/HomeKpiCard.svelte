@@ -142,11 +142,10 @@
 		}
 	}
 	.pillar-name {
-		font-size: 0.7rem;
-		line-height: 1rem;
-		font-weight: 650;
-		letter-spacing: 0.11em;
-		text-transform: uppercase;
+		font-size: var(--fs-sm);
+		line-height: 1.25rem;
+		font-weight: 500;
+		letter-spacing: 0;
 		color: var(--exec-pillar-name-ink);
 		transition: color 0.14s ease;
 	}
@@ -156,7 +155,8 @@
 	.status-pill {
 		padding: 2px 8px;
 		border-radius: var(--exec-pill-radius);
-		font-size: 0.7rem;
+		font-size: var(--fs-xs);
+		line-height: 1.15;
 		font-weight: 600;
 		white-space: nowrap;
 	}

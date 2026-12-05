@@ -12,10 +12,17 @@ test-support = ["org-host/test-support", "dep:org-host-sqlite", "org-host-sqlite
 
 [dependencies]
 libc.workspace = true
+hyper = { workspace = true, features = ["client"] }
+hyper-util.workspace = true
+http-body-util.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
 org-host = { path = "../org-host" }
 org-host-control = { path = "../org-host-control" }
 org-host-sqlite = { path = "../org-host-sqlite", optional = true }
+org-host-tls = { path = "../org-host-tls" }
 org-local-ingress = { path = "../org-local-ingress" }
+org-local-router = { path = "../org-local-router" }
 org-office-launch = { path = "../org-office-launch" }
 org-platform = { path = "../org-platform" }
 org-platform-host = { path = "../org-platform-host" }
@@ -25,6 +32,7 @@ rustls = { version = "=0.23.46", default-features = false, features = ["ring", "
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+zeroize = "=1.9.1"
 
 [dev-dependencies]
 org-agent-cli = { path = "../org-agent-cli" }

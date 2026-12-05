@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { InboxRequest } from '../../types';
 	import { onDestroy, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
@@ -36,8 +37,7 @@
 		onSecondaryAction,
 		onArmDeny,
 		onCancelDeny,
-		onChoose,
-		onReply,
+		onInboxRequest,
 		onDefer,
 		onOpenCustomSnooze,
 		onUnsnooze
@@ -63,8 +63,7 @@
 		onSecondaryAction: (item: TriageItem) => void;
 		onArmDeny: (id: string) => void;
 		onCancelDeny: () => void;
-		onChoose: (item: TriageItem, choiceId: string, choiceLabel: string) => void;
-		onReply: (item: TriageItem, text: string) => void;
+		onInboxRequest: (item: TriageItem, request: InboxRequest) => void;
 		onDefer: (item: TriageItem, untilIso: string, note?: string) => void;
 		onOpenCustomSnooze: (item: TriageItem, from: HTMLElement | null) => void;
 		onUnsnooze: (item: TriageItem) => void;
@@ -75,8 +74,6 @@
 	let readingEl = $state<HTMLElement | null>(null);
 	let copiedKey = $state<string | undefined>(undefined);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
-
-	// Hover/focus member preview card dismissal & collision clamping (WCAG 1.4.13)
 	let memberHovered = $state(false);
 	let memberFocused = $state(false);
 	let previewFlipAbove = $state(false);
@@ -89,7 +86,6 @@
 		return false;
 	});
 
-	// Device-local notes version counter & status announcement (cleared on sign-out)
 	let commentVersion = $state(0);
 	let lastCommentNotice = $state<{ key: string; text: string } | undefined>(undefined);
 	const commentScopeKey = $derived(`${organizationId}:${item?.id ?? ''}`);
@@ -334,7 +330,7 @@
 					<span class="triage-from-time">{item.ageLabel}</span>
 				</p>
 
-				<h2 id="triage-detail-heading" tabindex="-1" class="triage-detail-title font-bold">
+				<h2 id="triage-detail-heading" tabindex="-1" class="triage-detail-title">
 					{@render highlighted(item.title)}
 				</h2>
 			</header>
@@ -354,6 +350,7 @@
 			/>
 
 			<InboxDetailDecisionActions
+				{highlighted}
 				{item}
 				{isBusy}
 				{controlsDisabled}
@@ -372,8 +369,7 @@
 				{onSecondaryAction}
 				{onArmDeny}
 				{onCancelDeny}
-				{onChoose}
-				{onReply}
+				{onInboxRequest}
 				{onDefer}
 				{onOpenCustomSnooze}
 				{onUnsnooze}
@@ -460,11 +456,11 @@
 		flex-wrap: wrap;
 		gap: 3px 6px;
 		color: var(--exec-body);
-		font-size: 0.875rem;
 	}
 	.triage-from-time {
 		color: var(--exec-muted);
-		font-size: 0.75rem;
+		font-size: var(--fs-xs);
+		font-variant-numeric: tabular-nums;
 	}
 	.triage-from-member {
 		position: relative;
@@ -541,9 +537,12 @@
 	}
 	.triage-detail-title {
 		color: var(--exec-ink);
-		font-size: clamp(1.5rem, 3.5cqi, 1.875rem);
-		line-height: 1.22;
-		letter-spacing: -0.025em;
+		font-family: var(--font-display);
+		font-size: var(--fs-xl);
+		font-weight: var(--fw-display);
+		line-height: 1.2;
+		letter-spacing: var(--ls-display);
+		font-optical-sizing: auto;
 		overflow-wrap: anywhere;
 	}
 	.triage-detail-title:focus {

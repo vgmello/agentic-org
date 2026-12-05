@@ -224,6 +224,17 @@ impl Supervisor {
         self
     }
     pub(crate) fn endpoint(&self, office: &str) -> Option<Arc<channels::Endpoint>> {
+        // Only hand out channel endpoints once the supervised office has reported `Ready`
+        // (`Active`). Opening a channel while a worker is still `Starting` (e.g. rebuilding its
+        // derived SQLite projections after a schema format change) blocks for `DEADLINE` (5 s)
+        // waiting on a receipt, then calls `Endpoint::fail()` — killing the worker mid-rebuild
+        // and tripping `agentic-org-web`'s 5 s control deadline.
+        if !self
+            .state(office)
+            .is_some_and(|s| s.status == org_proto::OfficeStatus::Active)
+        {
+            return None;
+        }
         self.spawner.as_ref()?.broker.endpoint(office)
     }
     pub(crate) fn with_writers(mut self, writers: Arc<crate::writer::Writers>) -> Self {

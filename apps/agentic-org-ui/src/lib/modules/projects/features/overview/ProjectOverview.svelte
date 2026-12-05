@@ -15,7 +15,7 @@
 	import { devProcessHref } from '$lib/modules/processes';
 	import { accountZone } from '$lib/modules/preferences/account-zone.svelte';
 	import { formatDate } from '$lib/modules/preferences/time';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { projectsApi } from '../../api';
 	import { computeProjectCycleTime } from '../../cycle-time';
 	import { investmentResource, investmentWords } from '../../investment';
@@ -42,12 +42,7 @@
 	const frame = projectFrame();
 	const p = $derived(frame.project);
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 
 	const activity = new Resource((signal) =>
 		projectsApi.activity(frame.organizationId, frame.projectId, signal)
@@ -82,7 +77,7 @@
 		archived: 'var(--quiet)'
 	};
 
-	const h4 = 'text-xs/5 font-semibold tracking-wider uppercase text-fg-muted';
+	const h4 = 'text-xs/5 font-medium text-fg-muted';
 	/** Read between a figure's qualifiers, which are shown apart by space alone. */
 	const separator = ', ';
 </script>
@@ -95,7 +90,7 @@
 	bar?: { pct: number; fill: string }
 )}
 	<div class="ov-figure flex flex-col gap-1">
-		<dt class="text-xs/5 font-semibold tracking-wider text-fg-muted uppercase">{label}</dt>
+		<dt class="text-xs/5 font-medium text-fg-muted">{label}</dt>
 		<dd class="text-2xl/8 font-bold tracking-tight text-fg tabular-nums">{value}</dd>
 		{#if bar}
 			<dd class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-bar-track" aria-hidden="true">
@@ -127,10 +122,7 @@
 <div class="flex flex-col gap-5 px-4 py-5 min-[640px]:px-6 min-[1024px]:px-8">
 	{#if goalSummary}
 		<p class="pj-goal text-sm/6 text-[var(--exec-body)]">
-			<span
-				class="pj-goal-lbl mr-2 text-xs font-semibold tracking-wider text-[var(--exec-dim)] uppercase"
-				>Goal</span
-			>
+			<span class="pj-goal-lbl mr-2 text-xs font-medium text-[var(--exec-dim)]">Goal</span>
 			<span>{goalSummary}</span>
 		</p>
 	{/if}
@@ -171,7 +163,7 @@
 		)}
 		<!-- The features line, word for word (features-ux "Overview tile"). -->
 		<div class="ov-figure flex flex-col gap-1" data-testid="features-line">
-			<dt class="text-xs/5 font-semibold tracking-wider text-fg-muted uppercase">
+			<dt class="text-xs/5 font-medium text-fg-muted">
 				Features<span class="sr-only">:</span>
 			</dt>
 			<dd class="mt-0.5 text-base/7 font-semibold text-fg [overflow-wrap:anywhere]">

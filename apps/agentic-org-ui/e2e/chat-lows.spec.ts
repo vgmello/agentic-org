@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { visit } from './ready';
+import { openChatSearch, resolveMembersOpener } from './chat-header-helpers';
+import { openOrgNav, visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
 
@@ -77,7 +78,7 @@ test('CHAT-34 CHAT-35 BUG-63: stopped office disables channel and DM management'
 	await open(page, '?chat=offline');
 	await channel(page, 'c-release-v1', '#release-v1');
 	await expect(page.getByTestId('office-down')).toBeVisible();
-	await page.getByRole('button', { name: 'Members', exact: true }).click();
+	await (await resolveMembersOpener(page)).click();
 	const members = page.getByTestId('members-panel');
 	const controls = [
 		side(page).getByRole('button', { name: 'Add channel', exact: true }),
@@ -114,6 +115,7 @@ for (const kind of ['channel', 'DM'] as const) {
 		page
 	}) => {
 		await open(page);
+		await openOrgNav(page);
 		await mainNav(page).getByRole('link', { name: 'Teams', exact: true }).click();
 		await expect(page).toHaveURL(/\/teams$/);
 		await page.evaluate(async () => {
@@ -241,6 +243,7 @@ test('CHAT-27: thread draft survives same-tab navigation, then send and reload c
 	await openReleaseThread(page);
 	const composer = thread(page).getByTestId('composer');
 	await composer.fill('Still here on return');
+	await openOrgNav(page);
 	await mainNav(page).getByRole('link', { name: 'Teams', exact: true }).click();
 	await expect(page).toHaveURL(/\/teams$/);
 	await mainNav(page).getByRole('link', { name: 'Chat', exact: true }).click();
@@ -299,7 +302,7 @@ test(
 		await channel(page, 'c-general', '#general');
 		await expect(page).toHaveURL(/\?c=c-general$/);
 		const initialLength = await page.evaluate(() => history.length);
-		const search = page.getByRole('searchbox', { name: 'Search chat' });
+		const search = await openChatSearch(page);
 		await search.pressSequentially('has:ask');
 		await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('has:ask');
 		await expect(page).toHaveTitle(fullTitle('Search'));
@@ -332,7 +335,7 @@ test(
 		await result.getByRole('button', { name: 'Open in conversation', exact: true }).click();
 		await expect(page).toHaveTitle(fullTitle('#atlas'));
 		await expect(page).toHaveURL(/c=c-project-atlas.*m=/);
-		await expect(search).toHaveValue('');
+		await expect(search).toBeHidden();
 		await page.goBack();
 		await expect(search).toHaveValue(query);
 		await expect(result).toBeVisible();
@@ -347,7 +350,7 @@ test(
 		await open(page);
 		await channel(page, 'c-general', '#general');
 		await expect(page).toHaveURL(/\?c=c-general$/);
-		const search = page.getByRole('searchbox', { name: 'Search chat' });
+		const search = await openChatSearch(page);
 		await search.fill('has:ask');
 		await expect(page).toHaveTitle(fullTitle('Search'));
 		await search.fill('');
@@ -388,6 +391,7 @@ test(
 for (const action of ['Reply', 'Reject'] as const) {
 	test(`CHAT-27: a refresh keeps the thread ask ${action} form and focus`, async ({ page }) => {
 		await open(page);
+		await openOrgNav(page);
 		await mainNav(page).getByRole('link', { name: 'Teams', exact: true }).click();
 		await expect(page).toHaveURL(/\/teams$/);
 		await page.evaluate(async () => {

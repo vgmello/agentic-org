@@ -115,6 +115,15 @@ pub fn require_project_scope<C: ReviewContextRead>(
     Ok(proj)
 }
 
+pub(crate) fn is_leads_member<C: ReviewContextRead>(
+    ctx: &C,
+    caller: &ReviewActorInfo,
+) -> Result<bool, Refusal> {
+    let leads = ctx.leads_team().map_err(storage_refusal)?;
+    Ok(leads
+        .is_some_and(|(id, lead)| caller.home_team_id == id || lead.as_ref() == Some(&caller.id)))
+}
+
 pub fn may_see_review<C: ReviewContextRead>(
     ctx: &C,
     caller: &ReviewActorInfo,
@@ -125,6 +134,7 @@ pub fn may_see_review<C: ReviewContextRead>(
         return Ok(true);
     };
     if caller.is_person
+        || is_leads_member(ctx, caller)?
         || r.created_by == caller.id
         || rrs.iter().any(|rr| {
             rr.round_number == r.current_round && !rr.removed && rr.reviewer_id == caller.id
@@ -399,8 +409,8 @@ fn pick_seed<T>(mut items: Vec<T>, seed: u64) -> Option<T> {
     (!items.is_empty()).then(|| items.swap_remove((seed.saturating_sub(1) as usize) % items.len()))
 }
 
-fn is_excluded_independent(id: &Id, excluded: &[&Id], ind: bool) -> bool {
-    ind && excluded.iter().any(|ex| **ex == *id)
+fn is_excluded_author(id: &Id, excluded: &[&Id]) -> bool {
+    excluded.iter().any(|ex| **ex == *id)
 }
 
 fn load_reviewer<C: ReviewContextRead>(
@@ -408,7 +418,6 @@ fn load_reviewer<C: ReviewContextRead>(
     raw: &str,
     proj: Option<&ReviewProjectInfo>,
     excluded: &[&Id],
-    ind: bool,
     agent: bool,
 ) -> Result<Id, Refusal> {
     let id = validate_uuid(raw, "reviewer_id")?;
@@ -419,9 +428,9 @@ fn load_reviewer<C: ReviewContextRead>(
     if !emp.active || (agent && emp.is_person) {
         return Err(bad_req("reviewer is not an eligible active employee"));
     }
-    if is_excluded_independent(&emp.id, excluded, ind) {
+    if is_excluded_author(&emp.id, excluded) {
         return Err(bad_req(
-            "independent review forbids author or round submitter as reviewer",
+            "author or round submitter cannot be assigned as reviewer",
         ));
     }
     if !proj.map_or(Ok(true), |p| may_see_project(ctx, &emp, p))? {
@@ -434,7 +443,6 @@ fn pick_default_agent<C: ReviewContextRead>(
     ctx: &C,
     proj: Option<&ReviewProjectInfo>,
     excluded: &[&Id],
-    ind: bool,
     seed: u64,
 ) -> Result<Option<Id>, Refusal> {
     let mut eligible: Vec<_> = ctx
@@ -442,10 +450,7 @@ fn pick_default_agent<C: ReviewContextRead>(
         .map_err(storage_refusal)?
         .into_iter()
         .filter(|e| {
-            e.active
-                && !e.is_person
-                && !e.is_builtin
-                && !is_excluded_independent(&e.id, excluded, ind)
+            e.active && !e.is_person && !e.is_builtin && !is_excluded_author(&e.id, excluded)
         })
         .collect();
     eligible.sort_by(|a, b| a.id.cmp(&b.id));
@@ -464,32 +469,70 @@ fn pick_default_agent<C: ReviewContextRead>(
     ))
 }
 
+fn pick_default_reviewer<C: ReviewContextRead>(
+    ctx: &C,
+    proj: Option<&ReviewProjectInfo>,
+    excluded: &[&Id],
+    seed: u64,
+) -> Result<Option<(RoutingMode, Id)>, Refusal> {
+    if let Some(agent_id) = pick_default_agent(ctx, proj, excluded, seed)? {
+        return Ok(Some((RoutingMode::SingleAgent, agent_id)));
+    }
+    if let Some(p) = proj {
+        if let Some(lead_id) = ctx.team_lead(&p.owner_team_id).map_err(storage_refusal)? {
+            if let Some(lead) = ctx.employee_info(&lead_id).map_err(storage_refusal)? {
+                if lead.active
+                    && !lead.is_builtin
+                    && !is_excluded_author(&lead.id, excluded)
+                    && may_see_project(ctx, &lead, p)?
+                {
+                    return Ok(Some((RoutingMode::Explicit, lead.id)));
+                }
+            }
+        }
+    }
+    let mut owners: Vec<_> = ctx
+        .all_employees()
+        .map_err(storage_refusal)?
+        .into_iter()
+        .filter(|e| e.is_owner && e.active && !is_excluded_author(&e.id, excluded))
+        .map(|e| e.id)
+        .collect();
+    owners.sort();
+    Ok(owners
+        .into_iter()
+        .next()
+        .map(|id| (RoutingMode::Explicit, id)))
+}
+
 pub fn resolve_routing<C: ReviewContextRead>(
     ctx: &C,
     spec: Option<&ReviewRoutingSpec>,
     proj: Option<&ReviewProjectInfo>,
     excluded: &[&Id],
-    ind: bool,
     seed: u64,
 ) -> Result<ResolvedRouting, Refusal> {
     let Some(spec) = spec else {
-        let ids = pick_default_agent(ctx, proj, excluded, ind, seed)?
-            .into_iter()
-            .collect();
+        let (mode, reviewer_ids) = match pick_default_reviewer(ctx, proj, excluded, seed)? {
+            Some((mode, id)) => (mode, vec![id]),
+            None => (RoutingMode::SingleAgent, Vec::new()),
+        };
         return Ok(ResolvedRouting {
-            mode: RoutingMode::SingleAgent,
+            mode,
             team_id: None,
-            reviewer_ids: ids,
+            reviewer_ids,
         });
     };
     spec.check().map_err(bad_req)?;
     let mut team_id = None;
-    let reviewer_ids = match spec.mode {
-        RoutingMode::Explicit => spec
-            .reviewer_ids
-            .iter()
-            .map(|r| load_reviewer(ctx, r, proj, excluded, ind, false))
-            .collect::<Result<Vec<_>, _>>()?,
+    let (mode, reviewer_ids) = match spec.mode {
+        RoutingMode::Explicit => (
+            RoutingMode::Explicit,
+            spec.reviewer_ids
+                .iter()
+                .map(|r| load_reviewer(ctx, r, proj, excluded, false))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         RoutingMode::Pool => {
             let tid = validate_uuid(
                 spec.team_id
@@ -505,7 +548,7 @@ pub fn resolve_routing<C: ReviewContextRead>(
                 if e.active
                     && !e.is_builtin
                     && e.home_team_id == tid
-                    && !is_excluded_independent(&e.id, excluded, ind)
+                    && !is_excluded_author(&e.id, excluded)
                     && proj.map_or(Ok(true), |p| may_see_project(ctx, &e, p))?
                 {
                     cands.push(e.id);
@@ -513,16 +556,26 @@ pub fn resolve_routing<C: ReviewContextRead>(
             }
             cands.sort();
             team_id = Some(tid);
-            vec![pick_seed(cands, seed).ok_or_else(|| bad_req("no eligible reviewer in pool"))?]
+            (
+                RoutingMode::Pool,
+                vec![pick_seed(cands, seed)
+                    .ok_or_else(|| bad_req("no eligible reviewer in pool"))?],
+            )
         }
-        RoutingMode::SingleAgent => vec![match spec.reviewer_ids.first() {
-            Some(raw) => load_reviewer(ctx, raw, proj, excluded, ind, true)?,
-            None => pick_default_agent(ctx, proj, excluded, ind, seed)?
-                .ok_or_else(|| bad_req("no eligible reviewer agent"))?,
-        }],
+        RoutingMode::SingleAgent => match spec.reviewer_ids.first() {
+            Some(raw) => (
+                RoutingMode::SingleAgent,
+                vec![load_reviewer(ctx, raw, proj, excluded, true)?],
+            ),
+            None => {
+                let (mode, id) = pick_default_reviewer(ctx, proj, excluded, seed)?
+                    .ok_or_else(|| bad_req("no eligible reviewer"))?;
+                (mode, vec![id])
+            }
+        },
     };
     Ok(ResolvedRouting {
-        mode: spec.mode,
+        mode,
         team_id,
         reviewer_ids,
     })

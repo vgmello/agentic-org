@@ -46,7 +46,7 @@
 
 <header
 	data-shell-header
-	class="exec-topbar flex min-h-14 shrink-0 items-center gap-2 px-4 min-[640px]:hidden"
+	class="exec-topbar flex min-h-14 shrink-0 items-center gap-2 px-4 py-1.5 min-[640px]:hidden"
 >
 	<MobileNavigation
 		bind:open
@@ -63,7 +63,8 @@
 		{onToggleTess}
 		{onWiden}
 	/>
-	<span class="min-w-0 flex-1 truncate text-sm font-semibold">{areaLabel}</span>
+	<span class="min-w-0 flex-1 text-sm/snug font-semibold [overflow-wrap:anywhere]">{areaLabel}</span
+	>
 	{#if onOpenSearch}
 		<Tooltip.Provider delayDuration={150}>
 			<Tooltip.Root>

@@ -1,7 +1,7 @@
 //! Declarative per-vendor ACP profile schema shared by the generic JSON-RPC 2.0 ACP engine.
 
 use org_agent_runtime::transcript::TranscriptParser;
-use org_agent_runtime::{PermissionMode, PlanError, RuntimeHostProfile};
+use org_agent_runtime::{NativeResumeScope, PermissionMode, PlanError, RuntimeHostProfile};
 
 /// Expected ACP execution mode (never `yolo`, `auto`, `dontAsk`, or any bypass mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,10 +165,15 @@ pub struct AcpProfile {
     pub state_dir: StateDirStrategy,
     /// CLI flag repeated per `spec.read_only_dirs` entry, if supported.
     pub read_only_dir_flag: Option<&'static str>,
+    /// CLI flag repeated per additional `spec.sandbox.writable_roots` entry (excluding `workspace`,
+    /// which is already the process `cwd`), if supported.
+    pub writable_dir_flag: Option<&'static str>,
     /// How standing system prompts are passed into the runtime.
     pub system_prompt: SystemPromptDelivery,
     /// JSON-RPC method used when resuming an existing session (`session/resume` or `session/load`).
     pub resume_method: &'static str,
+    /// Native resume boundary across provider connection swaps (`TASK-433.2`).
+    pub native_resume_scope: NativeResumeScope,
     /// Allowed execution modes (`Ask`, `AcceptEdits`, `Plan`) — never bypass/yolo.
     pub modes: ModeMapping,
     /// Whether interactive PTY take-over is supported.
@@ -187,8 +192,9 @@ pub struct AcpProfile {
     pub secret_env_names: &'static [&'static str],
     /// Optional custom base-URL environment variable name.
     pub endpoint_env_var: Option<&'static str>,
-    /// Auth env var selected for subscription CLI credentials.
-    pub subscription_auth_env_var: &'static str,
+    /// Auth env var selected for subscription CLI credentials, or `None` when the runtime reads
+    /// its subscription credential from a materialized config file instead of an env var.
+    pub subscription_auth_env_var: Option<&'static str>,
     /// Auth env var selected for API-key credentials.
     pub api_key_auth_env_var: &'static str,
     /// Host config directory, credential deny files, and sandbox hints.
@@ -203,4 +209,7 @@ pub struct AcpProfile {
     pub stderr_error_prefix: Option<&'static str>,
     /// Sans-I/O conversation transcript parser owned by this vendor profile.
     pub transcript_parser: &'static dyn TranscriptParser,
+    /// Most bytes of an opening message the CLI takes whole (see
+    /// [`org_agent_runtime::AgentRuntime::max_opening_bytes`]).
+    pub max_opening_bytes: Option<usize>,
 }

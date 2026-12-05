@@ -12,7 +12,7 @@
 	import { uiPrefs } from '$lib/platform/workspace/ui-preferences.svelte';
 	import { captureOverlayOpener } from '$lib/components/focus';
 	import LiveBanner from '$lib/components/LiveBanner.svelte';
-	import { Toaster } from '$lib/components/ui/sonner';
+	import type { Toaster as ToasterType } from '$lib/components/ui/sonner';
 
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { afterNavigate, goto, invalidate } from '$app/navigation';
@@ -21,7 +21,7 @@
 	import { navigating, page } from '$app/state';
 	import { clearInboxDeviceComments } from '$lib/modules/inbox/device-comments';
 	import { orgApi } from '$lib/modules/organization/api';
-	import { noteChanged } from '$lib/modules/organization/live';
+	import { noteChanged, noteResync } from '$lib/modules/organization/live';
 	import { liveState } from '$lib/modules/organization/live-state.svelte';
 	import { areaFor } from '$lib/nav';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
@@ -41,6 +41,7 @@
 	import { layerOffices } from '$lib/modules/offices/layer';
 	import type PersonSidePanelType from '$lib/modules/shell/features/person-panel/PersonSidePanel.svelte';
 	import type { PersonPanelDataSource } from '$lib/modules/shell/features/person-panel/types';
+	import RemoteMemberTooltipHost from '$lib/modules/shell/features/remote-tip/RemoteMemberTooltipHost.svelte';
 
 	let { data, children } = $props();
 	const organizationId = $derived(data.connection.organization.id);
@@ -69,6 +70,14 @@
 	const stopCommentCleanup = appSession.onSessionEnded(() => clearInboxDeviceComments());
 	onDestroy(() => stopCommentCleanup());
 	provideNotifications();
+	// The toaster is not needed for first paint; toasts raised before it mounts stay queued in svelte-sonner's state.
+	let Toaster = $state.raw<typeof ToasterType | undefined>(undefined);
+	onMount(() => {
+		import('$lib/components/ui/sonner').then(
+			(m) => (Toaster = m.Toaster),
+			(e) => console.error('Toast notifications failed to load', e)
+		);
+	});
 	let shortcutsOpen = $state(false);
 	let commandBar = $state<ReturnType<typeof ExecutiveCommandBar> | undefined>();
 
@@ -241,8 +250,7 @@
 			while (navigating.to) await new Promise((resolve) => setTimeout(resolve, 50));
 			if (page.url.href !== from) return;
 		}
-		await invalidate('app:org');
-		void shellData.refresh();
+		await Promise.all([invalidate('app:org'), shellData.refresh()]);
 	}
 
 	let cannotListen = $state(false);
@@ -260,7 +268,10 @@
 					liveNotices[notice.organization_id] = (liveNotices[notice.organization_id] ?? 0) + 1;
 					liveState.paused[notice.organization_id] = !notice.live;
 					if (notice.live && notice.organization_id === organizationId) retrying = false;
-				} else if (notice.organization_id === organizationId) noteChanged(notice, reload);
+				} else if (notice.organization_id === organizationId) {
+					if (notice.kind === 'resync') noteResync(notice.organization_id, reload);
+					else noteChanged(notice, reload);
+				}
 			})
 			.then((unlisten) => {
 				if (leaving) unlisten();
@@ -437,7 +448,12 @@
 		<ShortcutsDialog bind:open={shortcutsOpen} />
 	</div>
 </div>
-<Toaster position="bottom-right" />
+{#if Toaster}<Toaster position="bottom-right" />{/if}
+<RemoteMemberTooltipHost
+	{organizationId}
+	snapshot={shellData.snapshot}
+	routeKey={page.url.pathname}
+/>
 {#if navKeys.hint}
 	<div
 		role="status"

@@ -19,6 +19,7 @@
 
 mod attachment_calls;
 mod bounded;
+mod build_cache;
 mod chat_calls;
 mod chief_of_staff_port;
 mod copilot_calls;
@@ -36,7 +37,7 @@ mod federation_runtime;
 pub(crate) use org_federation::stream as federation_stream;
 mod follow;
 mod git_calls;
-mod github_calls;
+pub(crate) use org_office_github as github_calls;
 mod grant;
 mod hq_creation;
 pub mod inbox;
@@ -56,6 +57,7 @@ mod provider_refresh;
 mod resume_calls;
 mod review_calls;
 mod revocations;
+mod runtime_detect;
 mod search_calls;
 mod serve;
 mod session_proxy;

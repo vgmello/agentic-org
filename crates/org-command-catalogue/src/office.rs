@@ -3,7 +3,7 @@
 use org_command::{Command, Example, Field, Kind, Type};
 use org_proto::ErrorCode;
 
-use crate::shared::{JSON_TYPE, STRING_TYPE};
+use crate::shared::JSON_TYPE;
 
 const READ_ERRORS: &[ErrorCode] = &[
     ErrorCode::InvalidRequest,
@@ -23,6 +23,12 @@ const OFFICE_SUMMARY_FIELDS: &[Field] = &[
     Field::required("slug", Type::String, "Office slug"),
     Field::required("role", Type::String, "hq or satellite"),
 ];
+
+const QUARANTINED_WORK: Type = Type::Object(&[
+    Field::required("ordinal", Type::Integer, "Native journal ordinal"),
+    Field::required("task_id", Type::String, "Affected task"),
+    Field::required("reason", Type::String, "Permanent publication failure"),
+]);
 
 const OFFICE_SYNC_OUTPUT: &[Field] = &[
     Field::required("org_id", Type::String, "Organization UUIDv7"),
@@ -50,6 +56,11 @@ const OFFICE_SYNC_OUTPUT: &[Field] = &[
         "pending_work_count",
         Type::Integer,
         "Queued outbound work mutations",
+    ),
+    Field::required(
+        "quarantined_work",
+        Type::List(&QUARANTINED_WORK),
+        "Unpublishable work entries",
     ),
     Field::required(
         "pending_message_count",
@@ -99,8 +110,13 @@ const INBOX_ITEM_FIELDS: &[Field] = &[
     Field::optional("recommendation", Type::String, "Recommended action"),
     Field::optional(
         "options",
-        Type::List(&STRING_TYPE),
+        Type::List(&JSON_TYPE),
         "Structured answer choices, when applicable",
+    ),
+    Field::optional(
+        "questions",
+        Type::List(&JSON_TYPE),
+        "Structured ask questions",
     ),
     Field::optional(
         "created_at_ms",
@@ -150,7 +166,7 @@ pub const COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: "{}",
-            output: r#"{"org_id":"0193a5c0-0000-7000-8000-000000000000","local_office":"0193a5c0-0000-7000-8000-000000000001","hq_office":"0193a5c0-0000-7000-8000-000000000001","epoch":1,"seq":10,"highest_epoch":1,"protocol_level":1,"restore_pending":false,"initial_snapshot_required":false,"pending_work_count":0,"pending_message_count":0}"#,
+            output: r#"{"org_id":"0193a5c0-0000-7000-8000-000000000000","local_office":"0193a5c0-0000-7000-8000-000000000001","hq_office":"0193a5c0-0000-7000-8000-000000000001","epoch":1,"seq":10,"highest_epoch":1,"protocol_level":1,"restore_pending":false,"initial_snapshot_required":false,"pending_work_count":0,"quarantined_work":[],"pending_message_count":0}"#,
         },
     },
     Command {

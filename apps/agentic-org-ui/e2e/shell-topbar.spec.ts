@@ -248,12 +248,28 @@ test(
 	}
 );
 
+test(
+	'Escape after asking Tess a question returns focus to the opener',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		await enterMockedOrganization(page, 'Topbar reference');
+		const opener = page.getByRole('button', { name: /^Tess — Chief of staff/ });
+		await opener.click();
+		const tessPanel = page.getByTestId('tess-panel');
+		await tessPanel.getByRole('button', { name: 'Budget, offices & active agents' }).click();
+		await expect(tessPanel).toContainText('agents active');
+		await page.keyboard.press('Escape');
+		await expect(tessPanel).toBeHidden();
+		await expect(opener).toBeFocused();
+	}
+);
+
 // ExecutiveCommandBar replaces the retired ShellTopbar & New menu: Cmd+K search/commands and Tess Side Panel.
 test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions with focus return', async ({
 	page
 }) => {
 	await enterMockedOrganization(page, 'Topbar reference');
-	const cmdTrigger = page.getByRole('button', { name: /Search, run a command, or ask Tess/ });
+	const cmdTrigger = page.getByRole('button', { name: 'Search (⌘K)' });
 	await expect(cmdTrigger).toBeVisible();
 	await page.keyboard.press('ControlOrMeta+k');
 	const dialog = page.getByRole('dialog', { name: 'Command palette' });
@@ -265,7 +281,8 @@ test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions wi
 	await expect(page).toHaveURL(/\/work$/);
 	await expect(page.locator('#shell-page-title')).toContainText('Work');
 
-	const askButton = page.getByRole('button', { name: 'Ask', exact: true });
+	// Tess opens from the sidebar's Chief of staff button (the dock pill is hidden by default).
+	const askButton = page.getByRole('button', { name: /^Tess — Chief of staff/ });
 	await askButton.click();
 	const tessPanel = page.getByTestId('tess-panel');
 	await expect(tessPanel).toBeVisible();
@@ -274,7 +291,6 @@ test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions wi
 	await expect(tessPanel).toContainText('Offline quick summary · Local data only');
 	await page.keyboard.press('Escape');
 	await expect(tessPanel).toBeHidden();
-	await expect(askButton).toBeFocused();
 
 	// Hire page retains its heading, document title and non-dialog form directly from Members.
 	await visit(page, '/teams/members');
@@ -294,25 +310,24 @@ test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions wi
 
 for (const width of [720, 960]) {
 	test(
-		`BUG-70 chrome: the Executive command bar keeps its height and controls at ${width}px`,
+		`BUG-70 chrome: desktop hides the mobile header and keeps sidebar controls at ${width}px`,
 		{ tag: '@webkit' },
 		async ({ page }) => {
 			await page.setViewportSize({ width, height: 900 });
 			await openOffice(page);
-			const header = page.locator('header.exec-topbar');
-			await expect(header).toBeVisible();
+			await expect(page.locator('header.exec-topbar')).toBeHidden();
 			await expect(page.locator('#shell-page-title')).toHaveText('Activity');
 			await shot(page, `bug70-chrome-${width}`);
-			const box = (await header.boundingBox())!;
-			expect(box.height).toBe(68);
-			expect(box.x).toBeGreaterThanOrEqual(264);
-			expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
-			// The command bar holds the Cmd+K trigger and Ask button, with no inline nav links.
-			await expect(
-				header.getByRole('button', { name: /Search, run a command, or ask Tess/ })
-			).toBeVisible();
-			await expect(header.getByRole('button', { name: 'Ask', exact: true })).toBeVisible();
-			await expect(header.locator('a[href]')).toHaveCount(0);
+			const aside = page.getByRole('complementary', { name: 'Sidebar', exact: true });
+			await expect(aside).toBeVisible();
+			const asideBox = (await aside.boundingBox())!;
+			expect(Math.round(asideBox.width)).toBe(264);
+			// Desktop Search and Tess live in the sidebar; <main> sits beside it with no horizontal overflow.
+			await expect(aside.getByTestId('sidebar-search-trigger')).toBeVisible();
+			await expect(aside.getByRole('button', { name: /^Tess — Chief of staff/ })).toBeVisible();
+			const mainBox = (await page.getByRole('main').boundingBox())!;
+			expect(mainBox.x).toBeGreaterThanOrEqual(264 - 0.5);
+			expect(mainBox.x + mainBox.width).toBeLessThanOrEqual(width + 0.5);
 		}
 	);
 }
@@ -328,8 +343,9 @@ test(
 		await expect(menu.locator('..')).toContainText('Activity');
 		await expect(page.locator('#shell-page-title')).toHaveText('Activity');
 		const header = page.locator('header.exec-topbar');
+		await expect(header.getByTestId('mobile-search-trigger')).toBeVisible();
 		const bounds = (await header.boundingBox())!;
-		expect(bounds.height).toBeGreaterThanOrEqual(60);
+		expect(bounds.height).toBeGreaterThanOrEqual(56);
 		expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
 		await menu.press('Enter');
 		await expect(page.getByRole('dialog', { name: 'Main navigation' })).toBeVisible();
@@ -373,7 +389,7 @@ const shellRoutes = [
 	['/projects', 'Projects', 'Projects'],
 	['/projects/beacon', 'Projects', 'Beacon'],
 	['/work', 'Work', 'h1'],
-	['/chat', 'Chat', 'Needs you'],
+	['/chat', 'Chat', 'Chat'],
 	['/activity', 'Activity', 'h1'],
 	['/teams', 'Teams', 'Teams'],
 	['/teams/members', 'Teams', 'Members'],
@@ -389,15 +405,30 @@ async function expectHeaderFits(
 	textScale: number
 ) {
 	const header = page.locator('header.exec-topbar');
-	await expect(header).toBeVisible();
-	await expect
-		.poll(async () => (await header.boundingBox())?.x ?? -1)
-		.toBeGreaterThanOrEqual(width >= 640 ? 264 - 0.5 : 0);
-	const box = (await header.boundingBox())!;
-	expect(box.height).toBeGreaterThanOrEqual(44);
-	expect(box.height).toBeLessThanOrEqual(315);
-	expect(box.x).toBeGreaterThanOrEqual(width >= 640 ? 264 - 0.5 : 0);
-	expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+	const aside = page.getByRole('complementary', { name: 'Sidebar', exact: true });
+	const main = page.getByRole('main');
+	if (width < 640) {
+		await expect(header).toBeVisible();
+		const box = (await header.boundingBox())!;
+		expect(box.height).toBeGreaterThanOrEqual(44);
+		expect(box.height).toBeLessThanOrEqual(315);
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+	} else {
+		// Desktop hides MobileHeaderBar (`min-[640px]:hidden`) and docks the sidebar beside <main>.
+		// At 200% text (< 40rem = 1280px), the sidebar reflows to a 4rem rail (SHELL-30).
+		const expectedSidebarWidth = width >= 640 * textScale ? 264 : 64 * textScale;
+		await expect(header).toBeHidden();
+		await expect(aside).toBeVisible();
+		await expect
+			.poll(async () => Math.round((await aside.boundingBox())?.width ?? 0))
+			.toBe(expectedSidebarWidth);
+		await expect
+			.poll(async () => (await main.boundingBox())?.x ?? -1)
+			.toBeGreaterThanOrEqual(expectedSidebarWidth - 0.5);
+		const mainBox = (await main.boundingBox())!;
+		expect(mainBox.x + mainBox.width).toBeLessThanOrEqual(width + 0.5);
+	}
 	const heading =
 		headingKind === 'h1'
 			? page.locator('#shell-page-title')
@@ -496,7 +527,6 @@ async function expectHeaderFits(
 		expect(labelGlyphs.fitsBar).toBe(true);
 	} else {
 		await expect(menu).not.toBeVisible();
-		if (textScale === 1) expect(box.height).toBe(68);
 	}
 }
 
@@ -518,7 +548,12 @@ for (const width of [320, 640, 960, 1280]) {
 					await shot(
 						page,
 						`bug70-${path.slice(1).replaceAll('/', '-')}-${width}-text${textScale * 100}`,
-						{ context: page.locator('header.exec-topbar') }
+						{
+							context:
+								width < 640
+									? page.locator('header.exec-topbar')
+									: page.getByRole('complementary', { name: 'Sidebar', exact: true })
+						}
 					);
 				}
 			}
@@ -550,13 +585,8 @@ for (const [path, area, headingKind, state] of [
 				const composer = page.getByTestId('composer').first();
 				await composer.fill('Header failure fixture');
 				await composer.press('Control+Enter');
-				await expect(page.getByTestId('not-confirmed')).toContainText('Delivery not confirmed');
-				await page
-					.getByTestId('not-confirmed')
-					.getByRole('button', { name: 'Check status' })
-					.click();
 				await expect(page.getByTestId('not-delivered')).toContainText(
-					'Not delivered: the office has no record of it. Retry sends it once.'
+					"Couldn't deliver this message"
 				);
 			}
 			await expectHeaderFits(page, area, headingKind, 320, 1);
@@ -589,18 +619,21 @@ test(
 );
 
 test(
-	'BUG-70 chrome: breakpoint boundaries, fixed top frame and 264px sidebar preserve navigation geometry',
+	'BUG-70 chrome: breakpoint boundaries, fixed chrome and 264px sidebar preserve navigation geometry',
 	{ tag: '@webkit' },
 	async ({ page }) => {
 		await openOffice(page);
 		for (const width of [639, 640, 959, 960, 1023, 1024]) {
 			await page.setViewportSize({ width, height: 600 });
 			await expectHeaderFits(page, 'Activity', 'h1', width, 1);
-			const header = page.locator('header.exec-topbar');
-			const box = (await header.boundingBox())!;
+			const pinnedChrome =
+				width < 640
+					? page.locator('header.exec-topbar')
+					: page.getByRole('complementary', { name: 'Sidebar', exact: true });
+			const box = (await pinnedChrome.boundingBox())!;
 			expect(box.y).toBeGreaterThanOrEqual(0);
-			expect(box.y).toBeLessThanOrEqual(width < 640 ? 60 : 1);
-			// Verify <main> genuinely scrolls via user mouse wheel while the command bar stays pinned outside <main>.
+			expect(box.y).toBeLessThanOrEqual(1);
+			// Verify <main> genuinely scrolls via user mouse wheel while the shell chrome stays pinned outside <main>.
 			await expect(page.locator('main header.exec-topbar')).toHaveCount(0);
 			const main = page.getByRole('main');
 			await main.evaluate((el) => {
@@ -611,7 +644,7 @@ test(
 				el.scrollTop = 0;
 			});
 			try {
-				const beforeTop = (await header.boundingBox())!.y;
+				const beforeTop = (await pinnedChrome.boundingBox())!.y;
 				const mainBox = (await main.boundingBox())!;
 				await page.mouse.move(
 					mainBox.x + mainBox.width / 2,
@@ -619,7 +652,7 @@ test(
 				);
 				await page.mouse.wheel(0, 600);
 				await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-				const afterTop = (await header.boundingBox())!.y;
+				const afterTop = (await pinnedChrome.boundingBox())!.y;
 				expect(Math.abs(afterTop - beforeTop)).toBeLessThanOrEqual(1);
 			} finally {
 				await main.evaluate((el) => {
@@ -628,12 +661,11 @@ test(
 				});
 			}
 			if (width >= 640) {
-				const aside = page.getByRole('complementary', { name: 'Sidebar', exact: true });
 				await expect
-					.poll(async () => Math.round((await aside.boundingBox())?.width ?? 0))
+					.poll(async () => Math.round((await pinnedChrome.boundingBox())?.width ?? 0))
 					.toBe(264);
 			}
-			await shot(page, `bug70-boundary-${width}`, { context: header });
+			await shot(page, `bug70-boundary-${width}`, { context: pinnedChrome });
 		}
 	}
 );

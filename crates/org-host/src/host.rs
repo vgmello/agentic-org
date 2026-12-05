@@ -61,6 +61,44 @@ pub struct Host {
     pub(crate) shutdown_grace: std::time::Duration,
 }
 
+fn web_swap_template(
+    cfg: crate::web::Configuration,
+    service: &Arc<Service>,
+    gateway_state: &Arc<std::sync::Mutex<org_host_control::WebState>>,
+) -> WebSwapTemplate {
+    let announcing = Arc::downgrade(service);
+    let retrying = Arc::downgrade(service);
+    let swapping = Arc::downgrade(service);
+    let reading_tls = Arc::downgrade(service);
+    WebSwapTemplate {
+        program: cfg.program,
+        instance: cfg.instance,
+        runtime: cfg.runtime,
+        check: cfg.check,
+        critical_paths: cfg.critical_paths,
+        release: cfg.release,
+        gateway_state: Arc::clone(gateway_state),
+        handler: Arc::clone(service) as Arc<dyn control_listener::Handler>,
+        eligible: service.web_eligibility(),
+        on_tls_renew: Arc::new(move || {
+            if let Some(svc) = announcing.upgrade() {
+                svc.announce_tls_renewal();
+            }
+        }),
+        on_renewal_kept: Arc::new(move |_| {
+            if let Some(svc) = retrying.upgrade() {
+                svc.schedule_tls_renewal_retry();
+            }
+        }),
+        on_listen_swapped: Arc::new(move |listen, tls| {
+            if let Some(svc) = swapping.upgrade() {
+                svc.apply_live_listen_swap(listen, tls);
+            }
+        }),
+        current_tls: Arc::new(move || reading_tls.upgrade().and_then(|svc| svc.web_tls())),
+    }
+}
+
 impl Host {
     /// Starts the host: chooses its key store, checks the socket paths fit, makes the office
     /// home owner-only, takes `host.lock` and binds `host.sock`. This legacy entry has no
@@ -276,7 +314,19 @@ impl Host {
         maybe_init_local_authless(instance.as_ref(), authentication.as_ref());
         let instance = instance.map(Arc::new);
         let creating = provisioning.clone();
-        let local_domain = Arc::new(LocalDomainController::new(&layout.run));
+        let state_dir = instance
+            .as_ref()
+            .map(|i| i.locator_dir().join("local-ingress"))
+            .unwrap_or_else(|| layout.home.join("local-ingress"));
+        let local_domain = Arc::new(LocalDomainController::new(
+            &layout.run,
+            state_dir,
+            instance
+                .as_ref()
+                .map(|i| i.id().to_owned())
+                .unwrap_or_default(),
+            instance.as_ref().map(|i| i.name().to_owned()),
+        ));
         let service = Arc::new(
             Service::new(
                 Arc::clone(&offices),
@@ -293,39 +343,7 @@ impl Host {
             .with_web_state(Arc::clone(&gateway_state)),
         );
         service.install_local_domain(Arc::clone(&local_domain));
-        let web_template = web_config.map(|cfg| {
-            let announcing = Arc::downgrade(&service);
-            let retrying = Arc::downgrade(&service);
-            let swapping = Arc::downgrade(&service);
-            let reading_tls = Arc::downgrade(&service);
-            WebSwapTemplate {
-                program: cfg.program,
-                instance: cfg.instance,
-                runtime: cfg.runtime,
-                check: cfg.check,
-                critical_paths: cfg.critical_paths,
-                release: cfg.release,
-                gateway_state: Arc::clone(&gateway_state),
-                handler: Arc::clone(&service) as Arc<dyn control_listener::Handler>,
-                eligible: service.web_eligibility(),
-                on_tls_renew: Arc::new(move || {
-                    if let Some(svc) = announcing.upgrade() {
-                        svc.announce_tls_renewal();
-                    }
-                }),
-                on_renewal_kept: Arc::new(move |_| {
-                    if let Some(svc) = retrying.upgrade() {
-                        svc.schedule_tls_renewal_retry();
-                    }
-                }),
-                on_listen_swapped: Arc::new(move |listen, tls| {
-                    if let Some(svc) = swapping.upgrade() {
-                        svc.apply_live_listen_swap(listen, tls);
-                    }
-                }),
-                current_tls: Arc::new(move || reading_tls.upgrade().and_then(|svc| svc.web_tls())),
-            }
-        });
+        let web_template = web_config.map(|cfg| web_swap_template(cfg, &service, &gateway_state));
         let listener = startup_listener(bound, &service, &offices, config.max_connections)?;
         // A create that reserved its identity before the host last stopped continues now,
         // with no client asking; later ones start from the browser's request. This follows

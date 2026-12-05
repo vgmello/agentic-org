@@ -38,7 +38,7 @@ export interface OfficeInfo {
 }
 
 /**
- * What the shell's live status feed sends (`office-status`): the whole list of this Mac's offices (when the feed
+ * What the shell's live status feed sends (`office-status`): the whole list of this computer's offices (when the feed
  * starts and after it reconnects), or one office's updated record (`office.status_changed`).
  */
 export type StatusUpdate =
@@ -173,6 +173,7 @@ export interface OrgChangedNotice {
  */
 export type OrgFeedNotice =
 	| ({ kind: 'changed' } & OrgChangedNotice)
+	| { kind: 'resync'; organization_id: string }
 	| { kind: 'live'; organization_id: string; live: boolean };
 
 /** A team. Teams own teams (a tree). Optional lead: a member of the team. */
@@ -186,6 +187,21 @@ export interface Team {
 
 /** A kind this build doesn't know decodes as `unknown` (a missing kind is an error on the wire). */
 export type MemberKind = 'agent' | 'person' | 'unknown';
+
+/** How the office knows a member is driven (`org_proto::external_auth::MemberSessionMode`). */
+export type MemberSessionMode = 'external' | 'office_managed' | 'local_human';
+
+/** Lease health of an external (BYOA) member session (`org_proto::external_auth::LeaseState`). */
+export type LeaseState = 'active' | 'expiring' | 'expired';
+
+/** Public lease summary for an external (BYOA) member. Host and workspace paths are excluded. */
+export interface ExternalSessionSummary {
+	harness?: string;
+	connected_office_id: string;
+	connected_office_name: string;
+	lease_state: LeaseState;
+	lease_expires_at: string;
+}
 
 /** What an agent runs on. A runtime this build doesn't know is `unknown` (or `{ other }` for a named one). */
 export type AgentRuntime = 'claude_code' | 'codex' | 'antigravity' | { other: string } | 'unknown';
@@ -232,6 +248,10 @@ export interface Member {
 	agent?: AgentProfile;
 	/** Built-in agent identifier ('hr' | 'chief_of_staff'), set by HQ when built-in. */
 	builtin_key?: string;
+	/** Absent when the answering office cannot establish the member's session mode. */
+	session_mode?: MemberSessionMode;
+	/** Public lease summary when `session_mode === 'external'`. */
+	external_session?: ExternalSessionSummary;
 	/** RFC 3339, set by HQ when the member was created; missing on older records. */
 	created_at?: string;
 	version: number;
@@ -355,3 +375,4 @@ export function toAppError(e: unknown): AppError {
 }
 
 export * from './proto-work';
+export * from './proto-work-calls';

@@ -1,4 +1,4 @@
-//! Declarative rows for `review request|route|finding|verdict|resubmit|close`.
+//! Declarative rows for `review request|route|finding|verdict|resubmit|close|merge`.
 
 use org_command::{Ack, Command, Example, Field, IfMatch, Kind, Type};
 
@@ -6,8 +6,9 @@ use crate::shared::{JSON_TYPE, STRING_TYPE};
 
 use super::schema::{
     ANCHOR_KIND_TYPE, FINDING_FIELDS, FINDING_ITEM_TYPE, FINDING_STATUS_TYPE, REVIEWER_ITEM_TYPE,
-    REVIEW_FIELDS, ROUND_FIELDS, SAMPLE_FINDING_JSON, SAMPLE_REVIEW_JSON, SAMPLE_ROUND_JSON,
-    SESSION_MODE_TYPE, SEVERITY_TYPE, TARGET_KIND_TYPE, VERDICT_FIELDS, VERDICT_TYPE, WRITE_ERRORS,
+    REVIEW_FIELDS, REVIEW_REF_INPUT, ROUND_FIELDS, SAMPLE_FINDING_JSON, SAMPLE_REVIEW_JSON,
+    SAMPLE_ROUND_JSON, SESSION_MODE_TYPE, SEVERITY_TYPE, TARGET_KIND_TYPE, VERDICT_FIELDS,
+    VERDICT_TYPE, WRITE_ERRORS,
 };
 
 const REVIEW_REQUEST_INPUT: &[Field] = &[
@@ -66,6 +67,11 @@ const REVIEW_REQUEST_INPUT: &[Field] = &[
         "criteria",
         Type::List(&STRING_TYPE),
         "Acceptance criteria to verify (repeatable)",
+    ),
+    Field::optional(
+        "checks",
+        Type::List(&STRING_TYPE),
+        "Local checks that passed (repeatable; code reviews need fmt and clippy)",
     ),
 ];
 
@@ -363,6 +369,42 @@ pub(super) const ROWS: &[Command] = &[
             output: r#"{"review":{"id":"018bce83-1200-7000-8000-000000000001","key":"RV-A1","office_code":"A","number":1,"organization_id":"018bce83-1200-7000-8000-000000000099","target_kind":"code","kind_slug":"code-review","title":"Add parser","independent":false,"status":"closed","current_round":1,"pin_stale":false,"open_findings":0,"closed_reason":"merged","revision":2,"created_by":"018bce83-1200-7000-8000-000000000010","created_at":"2026-11-27T00:00:00.000Z","updated_at":"2026-11-27T00:00:00.000Z"}}"#,
         },
     },
+    Command {
+        resource: "review",
+        verb: "merge",
+        summary: "Merge an approved code review into its integration branch",
+        call: "review.merge",
+        kind: Kind::Write {
+            ack: Ack::Durable,
+            if_match: IfMatch::No,
+        },
+        input: REVIEW_REF_INPUT,
+        content_field: None,
+        output: REVIEW_MERGE_OUTPUT,
+        errors: WRITE_ERRORS,
+        example: Example {
+            input: r#"{"review":"RV-A1"}"#,
+            output: r#"{"review":{"id":"018bce83-1200-7000-8000-000000000001","key":"RV-A1","office_code":"A","number":1,"organization_id":"018bce83-1200-7000-8000-000000000099","target_kind":"code","kind_slug":"code-review","title":"Add parser","independent":false,"status":"closed","current_round":1,"pin_stale":false,"open_findings":0,"closed_reason":"merged 0123456789abcdef0123456789abcdef01234567","revision":2,"created_by":"018bce83-1200-7000-8000-000000000010","created_at":"2026-11-27T00:00:00.000Z","updated_at":"2026-11-27T00:00:00.000Z"},"merge_commit":"0123456789abcdef0123456789abcdef01234567","integration_branch":"main"}"#,
+        },
+    },
+];
+
+const REVIEW_MERGE_OUTPUT: &[Field] = &[
+    Field::required(
+        "review",
+        Type::Object(REVIEW_FIELDS),
+        "Closed merged review",
+    ),
+    Field::required(
+        "merge_commit",
+        Type::String,
+        "Merge commit OID pushed to the integration branch",
+    ),
+    Field::required(
+        "integration_branch",
+        Type::String,
+        "Target integration branch",
+    ),
 ];
 
 const fn concat_round_example() -> &'static str {

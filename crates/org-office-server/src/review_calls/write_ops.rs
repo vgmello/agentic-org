@@ -45,17 +45,33 @@ pub(super) fn handle_request(
     deps: &WriteDeps<'_>,
     request_id: u64,
     member: &str,
-    params: ReviewRequestParams,
+    mut params: ReviewRequestParams,
 ) -> Response {
     let pin = if params.target_kind == ReviewTargetKind::Code {
-        if let Err(refusal) = verify_active_and_request_scope(
+        // Workspaces record the task UUID; resolve a task key (T-A33) to it before matching.
+        let resolved_task_id = match verify_active_and_request_scope(
             deps.office,
             member,
             params.project_id.as_deref(),
             params.task_id.as_deref(),
             params.repository_id.as_deref(),
         ) {
-            return Response::error(request_id, refusal);
+            Ok(id) => id,
+            Err(refusal) => return Response::error(request_id, refusal),
+        };
+        // The store keys reviews by task UUID; never persist a raw task key.
+        if resolved_task_id.is_some() {
+            params.task_id.clone_from(&resolved_task_id);
+        }
+        if params.repository_id.is_none() && params.branch.is_none() {
+            if let Some((r, b)) = params
+                .task_id
+                .as_deref()
+                .and_then(|t| deps.git.default_target_for_task(deps.office, member, t))
+            {
+                params.repository_id = Some(r);
+                params.branch = Some(b);
+            }
         }
         let (Some(repo_id), Some(branch)) =
             (params.repository_id.as_deref(), params.branch.as_deref())
@@ -74,7 +90,7 @@ pub(super) fn handle_request(
                 caller_id: member,
                 repository_id: repo_id.trim(),
                 branch: branch.trim(),
-                task_id: params.task_id.as_deref(),
+                task_id: resolved_task_id.as_deref(),
                 requested_base_oid: params.base_oid.as_deref(),
                 expected_head_oid: params.expected_head_oid.as_deref(),
             },
@@ -610,12 +626,10 @@ fn precheck_verdict_authz_and_blockers(
             "only an assigned reviewer may submit a verdict",
         ));
     }
-    if inspected.review.independent
-        && (member == inspected.review.created_by || member == round.submitted_by)
-    {
+    if member == inspected.review.created_by || member == round.submitted_by {
         return Err(ApiError::new(
             ErrorCode::NotAuthorized,
-            "author or round submitter cannot submit a verdict on an independent review",
+            "author or round submitter cannot submit a verdict on their own review",
         ));
     }
     let has_blocker = inspected

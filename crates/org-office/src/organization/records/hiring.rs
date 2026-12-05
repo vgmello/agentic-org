@@ -197,7 +197,7 @@ pub struct HireProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<ReasoningEffort>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<org_proto::hiring::ExecutionTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt_markdown: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -330,7 +330,7 @@ pub struct AgentExecutionConfig {
     pub employee_id: Id,
     pub model_profile_id: Id,
     pub model_id: String,
-    pub tools_config: Vec<String>,
+    pub tools_config: Vec<org_proto::hiring::ExecutionTool>,
     pub permission_preset: PermissionPreset,
     /// `None` keeps the runtime's default; the file then has no `effort` key at all, so a file
     /// written before `TASK-181` reads the same and encodes back to the same bytes.
@@ -392,7 +392,8 @@ pub fn decode_agent_execution(bytes: &[u8]) -> Result<AgentExecutionConfig, Reco
         employee_id: id(&mut reader, "employee_id")?,
         model_profile_id: id(&mut reader, "model_profile_id")?,
         model_id: line(&mut reader, "model_id")?,
-        tools_config: reader.strings("tools_config")?,
+        tools_config: serde_json::from_value(reader.take("tools_config")?)
+            .map_err(|_| reader.error("tools_config", "invalid execution tools"))?,
         permission_preset,
         effort,
         enabled: reader.flag("enabled")?,
@@ -454,14 +455,32 @@ pub fn decode_provider_connection(bytes: &[u8]) -> Result<ProviderConnection, Re
     let auth_text = reader.text("auth_mode")?;
     let auth_mode = ProviderAuthMode::parse(&auth_text)
         .ok_or_else(|| reader.error("auth_mode", "not a known auth mode"))?;
+    let key = line(&mut reader, "key")?;
+    if let Err(err) = org_providers::validate_connection_slug(&key) {
+        return Err(reader.error("key", err.message()));
+    }
+    let name = line(&mut reader, "name")?;
+    if org_providers::looks_like_secret(&name) {
+        return Err(reader.error("name", org_providers::CREDENTIAL_IN_FIELD_MESSAGE));
+    }
+    let subscription_identity = optional_line(&mut reader, "subscription_identity")?;
+    if subscription_identity
+        .as_deref()
+        .is_some_and(org_providers::looks_like_secret)
+    {
+        return Err(reader.error(
+            "subscription_identity",
+            org_providers::CREDENTIAL_IN_FIELD_MESSAGE,
+        ));
+    }
     let record = ProviderConnection {
         meta: Meta::read(&mut reader)?,
         id: id(&mut reader, "id")?,
-        key: line(&mut reader, "key")?,
-        name: line(&mut reader, "name")?,
+        key,
+        name,
         provider_type: line(&mut reader, "provider_type")?,
         auth_mode,
-        subscription_identity: optional_line(&mut reader, "subscription_identity")?,
+        subscription_identity,
         runtime_driver: line(&mut reader, "runtime_driver")?,
         endpoint_url: optional_line(&mut reader, "endpoint_url")?,
         enabled: reader.flag("enabled")?,

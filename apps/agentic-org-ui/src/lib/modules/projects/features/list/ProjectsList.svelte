@@ -363,7 +363,7 @@
 
 				<div class="exec-card @container overflow-hidden">
 					<div
-						class="hidden border-b border-line px-4 py-2.5 text-xs/5 font-semibold tracking-wider text-fg-muted uppercase min-[640px]:px-6 {amounts
+						class="hidden border-b border-line px-4 py-2.5 text-xs/5 font-medium text-fg-muted min-[640px]:px-6 {amounts
 							? withMoney
 							: withoutMoney}"
 						aria-hidden="true"
@@ -629,10 +629,8 @@
 		min-width: 0;
 	}
 	.proj-kpi-label {
-		font-size: 0.7rem;
-		font-weight: 650;
-		letter-spacing: 0.09em;
-		text-transform: uppercase;
+		font-size: 0.75rem;
+		font-weight: 500;
 		color: var(--exec-muted);
 	}
 	.proj-kpi-num {

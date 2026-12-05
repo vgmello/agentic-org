@@ -28,7 +28,6 @@
 
 	const notifications = useNotifications();
 	let selectedKey = $state<string | undefined>(undefined);
-
 	const needle = $derived(searchQuery.trim().toLowerCase());
 	const runningJobs = $derived(
 		(notifications?.runningJobs ?? []).filter((job) =>
@@ -43,10 +42,8 @@
 	const unreadNotices = $derived(allNotices.filter((n) => !n.read));
 	const earlierNotices = $derived(allNotices.filter((n) => n.read));
 	const totalVisible = $derived(runningJobs.length + allNotices.length);
-
 	type SelectedEntry =
 		{ kind: 'job'; job: BackgroundJob } | { kind: 'notice'; notice: ShellNotification };
-
 	const selectedEntry = $derived.by<SelectedEntry | undefined>(() => {
 		if (selectedKey?.startsWith('job:')) {
 			const id = selectedKey.slice(4);
@@ -393,7 +390,8 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		color: var(--exec-ink);
-		font-size: 0.875rem;
+		font-size: var(--fs-sm);
+		line-height: 1.4;
 		font-weight: 600;
 	}
 	.notif-row-time {
@@ -490,7 +488,7 @@
 	.notif-pill {
 		padding: 2px 8px;
 		border-radius: var(--exec-pill-radius);
-		font-size: 0.7rem;
+		font-size: var(--fs-xs);
 		font-weight: 600;
 	}
 	.notif-pill.tone-ok {
@@ -515,10 +513,11 @@
 	}
 	.notif-detail-title {
 		color: var(--exec-ink);
-		font-size: 1.25rem;
-		font-weight: 600;
-		line-height: 1.3;
-		letter-spacing: -0.02em;
+		font-family: var(--font-display);
+		font-size: var(--fs-xl);
+		font-weight: var(--fw-display);
+		line-height: 1.2;
+		letter-spacing: var(--ls-display);
 	}
 	.notif-detail-body {
 		color: var(--exec-body);

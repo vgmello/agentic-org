@@ -20,4 +20,4 @@ A note (`agent-os note add`, or `--checkpoint` for one pinned checkpoint) is pri
 
 ## External session lifecycle
 
-You run in an external session bound to this workspace: the office does not start or wake your local runtime, and it does not reap your local background processes. Run `agent-os resume` (or `agent-os me`) on wake or reset for unread inbox, active tasks, open asks and worktrees in one call, check `agent-os msg inbox` or `meta.waiting_messages` for messages, reload rules after compaction with `agent-os context`, and ask a person to renew your external lease before it expires.
+You run in an external session bound to this workspace: the office does not start or wake your local runtime, and it does not reap your local background processes. Run `agent-os resume` (or `agent-os me`) on wake or reset for unread inbox, active tasks, open asks and worktrees in one call, run `agent-os msg watch` under a streaming monitor (or `agent-os msg watch --once` and `agent-os msg inbox`) to receive new messages without polling, reload rules after compaction with `agent-os context`, and ask a person to renew your external lease before it expires.

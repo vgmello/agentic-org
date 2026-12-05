@@ -99,7 +99,7 @@
 		index={0}
 	>
 		{#snippet icon()}
-			<Folder class="size-3.5 text-[var(--exec-accent-ink)]" aria-hidden="true" />
+			<Folder class="size-3.5" aria-hidden="true" />
 		{/snippet}
 		{#snippet hero()}
 			<div class="flex items-baseline justify-between gap-2">
@@ -107,13 +107,13 @@
 					<span class="pillar-num">
 						{kpis.projectsTotal > 0 ? `${onTrackProjects}/${kpis.projectsTotal}` : '0'}
 					</span>
-					<span class="text-[0.8125rem] font-medium text-[var(--exec-muted)]">
+					<span class="text-[0.8125rem] font-normal text-[var(--exec-muted)] tabular-nums">
 						{kpis.projectsTotal > 0 ? 'on track' : 'projects'}
 					</span>
 				</div>
 				<span
 					class={[
-						'text-xs font-semibold tabular-nums',
+						'text-xs font-medium tabular-nums',
 						kpis.projectsTotal > 0 ? 'text-[var(--exec-dim)]' : 'text-[var(--exec-accent-ink)]'
 					]}
 				>
@@ -139,7 +139,9 @@
 				title="Portfolio health: {onTrackProjects} on track, {kpis.atRiskProjects} at risk, {kpis.offTrackProjects} off track"
 			>
 				<span class="sub-lbl truncate">Health</span>
-				<span class="truncate text-sm font-semibold text-[var(--exec-ink)] tabular-nums">
+				<span
+					class="truncate text-sm leading-tight font-medium text-[var(--exec-ink)] tabular-nums"
+				>
 					{#if kpis.projectsTotal === 0}
 						—
 					{:else}
@@ -159,15 +161,17 @@
 				title="Tasks currently blocked across active projects"
 			>
 				<span class="sub-lbl truncate">Blocked</span>
-				<span class="truncate text-sm font-semibold text-[var(--exec-ink)] tabular-nums">
+				<span
+					class="truncate text-sm leading-tight font-medium text-[var(--exec-ink)] tabular-nums"
+				>
 					{#if kpis.projectsTotal === 0 && kpis.blockedCount === 0}
 						—
 					{:else if kpis.blockedCount > 0}
 						{kpis.blockedCount}
-						<span class="ml-1 text-xs font-semibold text-[var(--exec-warn)]">blocked</span>
+						<span class="ml-1 text-xs font-medium text-[var(--exec-warn)]">blocked</span>
 					{:else}
 						0
-						<span class="ml-1 text-xs font-semibold text-[var(--exec-ok)]">clear</span>
+						<span class="ml-1 text-xs font-medium text-[var(--exec-ok)]">clear</span>
 					{/if}
 				</span>
 			</a>
@@ -187,13 +191,13 @@
 		index={1}
 	>
 		{#snippet icon()}
-			<CheckCircle2 class="size-3.5 text-[var(--exec-ok)]" aria-hidden="true" />
+			<CheckCircle2 class="size-3.5" aria-hidden="true" />
 		{/snippet}
 		{#snippet hero()}
 			<div class="flex items-end justify-between gap-2">
 				<div class="flex items-baseline gap-1.5">
 					<span class="pillar-num">{hasDeliveries ? `${deliveryHeadlinePct}%` : '—'}</span>
-					<span class="text-[0.8125rem] font-medium text-[var(--exec-muted)]">
+					<span class="text-[0.8125rem] font-normal text-[var(--exec-muted)] tabular-nums">
 						{kpis.doneCount > 0 ? 'first try' : 'complete'}
 					</span>
 				</div>
@@ -210,7 +214,9 @@
 				title="Median created → last update across ≥5 completed items"
 			>
 				<span class="sub-lbl truncate">Median lead (approx.)</span>
-				<span class="truncate text-sm font-semibold text-[var(--exec-ink)] tabular-nums">
+				<span
+					class="truncate text-sm leading-tight font-medium text-[var(--exec-ink)] tabular-nums"
+				>
 					{medianCycleLabel}
 				</span>
 			</a>
@@ -220,7 +226,9 @@
 				title="Items completed in the last 7 days"
 			>
 				<span class="sub-lbl truncate">Closed · 7d</span>
-				<span class="truncate text-sm font-semibold text-[var(--exec-ink)] tabular-nums">
+				<span
+					class="truncate text-sm leading-tight font-medium text-[var(--exec-ink)] tabular-nums"
+				>
 					{#if !hasDeliveries}
 						—
 					{:else if kpis.closedLast7d > 0}
@@ -228,7 +236,7 @@
 						{#if closedDelta !== null}
 							<span
 								class={[
-									'ml-1 text-xs font-semibold',
+									'ml-1 text-xs font-medium',
 									closedDelta >= 0 ? 'text-[var(--exec-ok)]' : 'text-[var(--exec-warn)]'
 								]}
 							>
@@ -265,15 +273,17 @@
 		index={2}
 	>
 		{#snippet icon()}
-			<Users class="size-3.5 text-[var(--exec-accent-ink)]" aria-hidden="true" />
+			<Users class="size-3.5" aria-hidden="true" />
 		{/snippet}
 		{#snippet hero()}
 			<div class="flex items-baseline justify-between gap-2">
 				<div class="flex items-baseline gap-1.5">
 					<span class="pillar-num">{kpis.totalAgents > 0 ? `${kpis.autonomyPct}%` : '—'}</span>
-					<span class="text-[0.8125rem] font-medium text-[var(--exec-muted)]">autonomous</span>
+					<span class="text-[0.8125rem] font-normal text-[var(--exec-muted)] tabular-nums"
+						>autonomous</span
+					>
 				</div>
-				<span class="text-xs font-semibold text-[var(--exec-dim)] tabular-nums">
+				<span class="text-xs font-medium text-[var(--exec-dim)] tabular-nums">
 					{#if kpis.totalAgents > 0}
 						{100 - kpis.autonomyPct}% you
 					{:else}
@@ -298,7 +308,9 @@
 					: 'Team capacity'}
 			>
 				<span class="sub-lbl truncate">{teamSubLabel}</span>
-				<span class="truncate text-sm font-semibold text-[var(--exec-ink)] tabular-nums">
+				<span
+					class="truncate text-sm leading-tight font-medium text-[var(--exec-ink)] tabular-nums"
+				>
 					{#if kpis.totalAgents === 0}
 						0 agents
 						<span class="ml-1 text-xs font-medium text-[var(--exec-muted)]">
@@ -308,10 +320,14 @@
 					{:else}
 						{kpis.activeAgents} active
 						{#if kpis.pausedAgents > 0}
-							<span class="ml-1 text-xs text-[var(--exec-warn)]">· {kpis.pausedAgents} idle</span>
+							<span class="ml-1 text-xs font-medium text-[var(--exec-warn)]"
+								>· {kpis.pausedAgents} idle</span
+							>
 						{/if}
 						{#if kpis.unplacedAgents > 0}
-							<span class="ml-1 text-xs text-[var(--exec-bad)]">· {kpis.unplacedAgents} off</span>
+							<span class="ml-1 text-xs font-medium text-[var(--exec-bad)]"
+								>· {kpis.unplacedAgents} off</span
+							>
 						{/if}
 					{/if}
 				</span>
@@ -324,7 +340,9 @@
 					: `${kpis.onlineOffices} online`}
 			>
 				<span class="sub-lbl truncate">Offices</span>
-				<span class="flex items-baseline gap-1.5 truncate text-sm font-semibold tabular-nums">
+				<span
+					class="flex items-baseline gap-1.5 truncate text-sm leading-tight font-medium tabular-nums"
+				>
 					<span class="text-[var(--exec-ok)]">{kpis.onlineOffices} on</span>
 					{#if kpis.offlineOffices > 0}
 						<span class="text-[var(--exec-dim)]" aria-hidden="true">·</span>
@@ -347,18 +365,18 @@
 		index={3}
 	>
 		{#snippet icon()}
-			<DollarSign class="size-3.5 text-[var(--exec-warn)]" aria-hidden="true" />
+			<DollarSign class="size-3.5" aria-hidden="true" />
 		{/snippet}
 		{#snippet hero()}
 			<div class="flex items-baseline justify-between gap-2">
 				<div class="flex items-baseline gap-1.5">
 					<span class="pillar-num">{kpis.financials.spentLabel}</span>
-					<span class="text-[0.8125rem] font-medium text-[var(--exec-muted)]">
+					<span class="text-[0.8125rem] font-normal text-[var(--exec-muted)] tabular-nums">
 						{kpis.financials.budgetLabel}
 					</span>
 				</div>
 				{#if kpis.financials.available && kpis.financials.budgetMicroUsd !== null}
-					<span class="text-xs font-semibold text-[var(--exec-dim)] tabular-nums">
+					<span class="text-xs font-medium text-[var(--exec-dim)] tabular-nums">
 						{kpis.financials.usagePct}% used
 					</span>
 				{/if}
@@ -374,7 +392,9 @@
 				title="Average AI spend per completed task"
 			>
 				<span class="sub-lbl truncate">Cost / task</span>
-				<span class="truncate text-sm font-semibold text-[var(--exec-ink)] tabular-nums">
+				<span
+					class="truncate text-sm leading-tight font-medium text-[var(--exec-ink)] tabular-nums"
+				>
 					{kpis.financials.costPerTaskLabel}
 				</span>
 			</a>
@@ -384,10 +404,12 @@
 				title="Remaining share of monthly organization budget"
 			>
 				<span class="sub-lbl truncate">Budget remaining</span>
-				<span class="truncate text-sm font-semibold text-[var(--exec-ink)] tabular-nums">
+				<span
+					class="truncate text-sm leading-tight font-medium text-[var(--exec-ink)] tabular-nums"
+				>
 					{#if kpis.budgetRemainingPct !== null}
 						{kpis.budgetRemainingPct}%
-						<span class="ml-1 text-xs font-semibold text-[var(--exec-ok)]">left</span>
+						<span class="ml-1 text-xs font-medium text-[var(--exec-ok)]">left</span>
 					{:else if kpis.financials.available}
 						No cap set
 					{:else}
@@ -409,6 +431,7 @@
 		background: var(--exec-accent-soft);
 	}
 	.pillar-num {
+		font-family: var(--font-sans);
 		font-size: var(--exec-kpi-num-size);
 		line-height: var(--exec-kpi-num-lh);
 		font-weight: var(--exec-kpi-num-weight);

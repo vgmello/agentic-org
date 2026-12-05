@@ -281,3 +281,25 @@ fn labels_shorten_the_home_folder() {
     assert_eq!(tilde_path(home, Some(home)), "~");
     assert_eq!(tilde_path(Path::new("/srv/app"), Some(home)), "/srv/app");
 }
+
+#[test]
+fn notice_marker_is_session_specific_and_never_follows_symlinks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = WorkspaceState::at(tmp.path().join("workspace"));
+    state.ensure().unwrap();
+    assert!(!state.notice_session_matches("ext-1").unwrap());
+    state.write_notice_session("ext-1").unwrap();
+    assert!(state.notice_session_matches("ext-1").unwrap());
+    assert!(!state.notice_session_matches("ext-2").unwrap());
+    state.write_notice_session("ext-2").unwrap();
+    assert!(state.notice_session_matches("ext-2").unwrap());
+    let marker = state.dir().join(NOTICE_FILE);
+    assert_eq!(mode(&marker), 0o600);
+    std::fs::remove_file(&marker).unwrap();
+    let target = tmp.path().join("target");
+    std::fs::write(&target, "unchanged").unwrap();
+    std::os::unix::fs::symlink(&target, &marker).unwrap();
+    assert!(state.notice_session_matches("ext-2").is_err());
+    state.remove().unwrap();
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "unchanged");
+}

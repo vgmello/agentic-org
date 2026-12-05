@@ -15,7 +15,8 @@ use org_office::organization_family::{
     },
 };
 
-/// A `default_dod_json` column: a JSON array of step texts, or null (`TASK-88`).
+/// A JSON array-of-texts column, or null: `default_dod_json` (`TASK-88`) and
+/// `retired_handles_json` (`TASK-389`).
 pub(crate) fn default_dod(row: &Row<'_>, col: usize) -> rusqlite::Result<Option<Vec<String>>> {
     let json: Option<String> = row.get(col)?;
     json.map(|json| serde_json::from_str(&json))
@@ -33,7 +34,8 @@ pub(super) fn organization_row(row: &Row<'_>) -> rusqlite::Result<Organization> 
         organization_repository_id: id(row, 3)?,
         state_branch: row.get(4)?,
         default_dod: default_dod(row, 5)?,
-        meta: meta(row, 6)?,
+        retired_handles: default_dod(row, 6)?.unwrap_or_default(),
+        meta: meta(row, 7)?,
     })
 }
 
@@ -203,7 +205,7 @@ pub(super) fn team_limit_request_row(row: &Row<'_>) -> rusqlite::Result<TeamLimi
 
 pub(super) fn agent_execution_row(row: &Row<'_>) -> rusqlite::Result<AgentExecutionConfig> {
     let tools_json: String = row.get(4)?;
-    let tools_config: Vec<String> =
+    let tools_config =
         serde_json::from_str(&tools_json).map_err(|_| foreign(4, "invalid tools_config_json"))?;
     let preset_text: String = row.get(5)?;
     let permission_preset = PermissionPreset::parse(&preset_text)

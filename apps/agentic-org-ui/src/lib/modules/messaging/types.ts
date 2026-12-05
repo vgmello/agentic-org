@@ -1,10 +1,18 @@
 // Chat as ADR-0003 section 6 sketches it (amended 2026-11-08: chat, proposed) and docs/specs/chat-ux.md specifies it. A mirror
 // to build against until the Rust types land in crates/org-proto; replace it with the real shapes then.
 // Unknown enum values from a newer office decode as 'unknown' and are never written.
+import type { ExternalSessionSummary, PresenceId } from '$lib/platform/workspace/presence';
 import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import type { AttachmentMeta } from '$lib/platform/http/attachments';
+import type { AskOption, AskQuestion, QuestionAnswer } from '$lib/platform/http/ask-questions';
 
 export type { AttachmentMeta };
+export type {
+	AskOption,
+	AskQuestion,
+	QuestionAnswer,
+	QuestionType
+} from '$lib/platform/http/ask-questions';
 
 export type ConversationKind = 'dm' | 'group_dm' | 'channel' | 'unknown';
 
@@ -25,6 +33,14 @@ export const ANNOUNCEMENT_REASONS = [
 	'decision_needed'
 ] as const;
 export type AnnouncementReason = (typeof ANNOUNCEMENT_REASONS)[number];
+export interface ComposerSendOptions {
+	alsoInChannel: boolean;
+	attachments: string[];
+	attachmentIds?: string[];
+	attachmentMeta?: AttachmentMeta[];
+	asMessage?: boolean;
+	announcementReason?: AnnouncementReason;
+}
 export const REASON_LABEL: Record<AnnouncementReason, string> = {
 	delivered: 'Delivered',
 	ready_for_review: 'Ready for review',
@@ -55,47 +71,22 @@ export interface Conversation {
 	invite_requests?: string[];
 	members: string[];
 	archived?: boolean;
+	/** Server-reported membership flag when present (`false` for owner-inspected A2A DMs). */
+	is_member?: boolean;
+	/** Monotonic activity sequence when supplied by the server. */
+	last_seq?: number;
+	/** Latest message identifier when supplied by the conversation summary. */
+	last_message_id?: string;
+	/** Latest message timestamp (RFC 3339) when supplied by the conversation summary. */
+	last_message_at?: string;
 	/** Set on the channels the office keeps in sync with the organization. */
 	auto?: AutoChannel;
 	created_at: string;
 }
 
-export interface AskOption {
-	id: string;
-	label: string;
-	/** REQ-04: one line under the label. */
-	description?: string;
-}
-
-export type QuestionType = 'choice' | 'yes_no' | 'free_text';
-
-/** One question of an ask (REQ-04, `card.questions[]`): an ask holds one to eight. */
-export interface AskQuestion {
-	id: string;
-	question_type: QuestionType;
-	prompt: string;
-	/** `choice` only. */
-	options?: AskOption[];
-	/** `choice` only: checkboxes instead of a radio group. */
-	allow_multiple?: boolean;
-	/** Preselected in the form; an option id, or `yes` / `no`. Never recorded as the person's answer. */
-	default_option?: string;
-	/** Wire alias for `default_option` (or prefilled default text on `free_text`). */
-	default_value?: string;
-	/** Not needed for Send answers. */
-	optional?: boolean;
-}
-
-/** The answer to one question: one option id, several for a multi-select, or text. */
-export interface QuestionAnswer {
-	question_id: string;
-	option_ids?: string[];
-	text?: string;
-}
-
 export type Reaction = 'seen' | 'looking';
 export const REACTIONS: { id: Reaction; label: string }[] = [
-	{ id: 'seen', label: 'Seen' },
+	{ id: 'seen', label: 'OK' },
 	{ id: 'looking', label: 'Looking' }
 ];
 
@@ -147,6 +138,7 @@ export interface ChatMessage {
 	created_at: string;
 	/** `announcement` only. */
 	reason?: AnnouncementReason;
+	delivered_because?: import('$lib/platform/http/delivery-reason').DeliveredBecause;
 	/** `request` and `handoff`: who is asked (a DM's other member when absent). */
 	addressed_to?: string;
 	/** `request` only. */
@@ -186,7 +178,8 @@ export interface ChatMessage {
 	queued?: boolean;
 }
 
-export type Presence = 'working' | 'waiting' | 'asleep' | 'offline' | 'paused' | 'online';
+/** The office's presence word for an agent (`$lib/platform/workspace/presence`). */
+export type Presence = PresenceId;
 
 export type MuteMode = 'none' | 'muted' | 'digest';
 /** The owner's setting for one agent in one conversation (per-viewer office data). */
@@ -211,6 +204,8 @@ export interface ChatState {
 	/** The owner's read marker per conversation (RFC 3339). */
 	read_at: Record<string, string>;
 	presence: Record<string, Presence>;
+	/** Validated external (BYOA) session summaries by member id, overlaid from live presence. */
+	external_sessions?: Readonly<Record<string, ExternalSessionSummary>>;
 	typing: Typing[];
 	/** Change ids already applied, oldest first: a repeated call changes nothing. */
 	applied: Record<string, ChatAccepted>;

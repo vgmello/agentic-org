@@ -161,7 +161,7 @@ impl SessionStore {
         Ok(report)
     }
 
-    pub(super) fn recover_employee(
+    pub(crate) fn recover_employee(
         &self,
         employee_id: &str,
         oracle: &dyn ProcessExitOracle,
@@ -183,16 +183,15 @@ impl SessionStore {
                 );
             }
             self.clear_pending_start(employee_id)?;
+            if active.is_none() {
+                // Gone before any turn was recorded: its turn permit may be released.
+                exited.push(employee_id.to_owned());
+            }
         }
 
         let Some(mut turn) = active else {
             return Ok(RecoveryAction::Clean);
         };
-        // Wakes are cleared only when a turn completes: a drained turn that still holds
-        // them was interrupted, so it resumes and its wakes are re-queued.
-        if !turn.active && turn.wakes.is_empty() && !turn.recovery_required && !turn.stall_locked {
-            return Ok(RecoveryAction::Clean);
-        }
         let gone = oracle
             .prove_exited(
                 &turn.mark,
@@ -204,6 +203,21 @@ impl SessionStore {
         if gone {
             // Also lets a turn permit the dead office held be released (`TASK-333.21`).
             exited.push(employee_id.to_owned());
+        }
+        // Wakes are cleared only when a turn completes: a drained turn that still holds
+        // them was interrupted, so it resumes and its wakes are re-queued. An idle record
+        // still probes exit first so a prior-generation permit is either released cleanly or
+        // held with a recorded recovery reason (`TASK-333.27`).
+        if !turn.active && turn.wakes.is_empty() && !turn.recovery_required && !turn.stall_locked {
+            if !gone {
+                return self.mark_recovery_required(
+                    employee_id,
+                    Some(turn),
+                    None,
+                    ACTIVE_NOT_PROVEN_EXITED,
+                );
+            }
+            return Ok(RecoveryAction::Clean);
         }
         if turn.stall_locked {
             return Ok(RecoveryAction::RecoveryRequired {

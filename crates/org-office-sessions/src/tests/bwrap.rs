@@ -14,7 +14,6 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
     let employees = office.list_employees().unwrap();
     assert!(!employees.is_empty());
     let me = employees[0].id.as_str().to_owned();
-    let unstarted_sibling = "01a212a8-982e-7000-8000-000000000166";
     let office_id = office.info().office_id.clone();
     let office_local = office
         .durable_root()
@@ -120,7 +119,10 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
 
     // Fail-closed: if a required deny directory is replaced by a regular file, `ensure_bwrap_deny_dirs`
     // MUST return `Err` instead of silently swallowing it with `let _ = ...`.
-    let tampered = office_local.join("agents").join(unstarted_sibling);
+    let tampered = office_local
+        .join("agents")
+        .join(sibling_ids.iter().next().unwrap());
+    std::fs::remove_dir(&tampered).unwrap();
     std::fs::write(&tampered, b"not-a-dir").unwrap();
     let err = crate::manager::ensure_bwrap_deny_dirs(&mgr, &me).unwrap_err();
     assert_eq!(err.code, org_proto::ErrorCode::StorageError);
@@ -586,6 +588,7 @@ fn task166_unrecovered_pre_pump_abort_persists_and_blocks_sibling_isolation() {
             tx: handle.tx,
             state: handle.state,
             connection_id: None,
+            auth_mode: None,
             route_digest: String::new(),
             oauth_expires_at_ms: None,
             workspace: None,
@@ -622,4 +625,176 @@ fn task166_unrecovered_pre_pump_abort_persists_and_blocks_sibling_isolation() {
     );
     mgr.clear_stall_lock(&owner_id, &hr_agent_id).unwrap();
     crate::manager::enforce_bwrap_sibling_isolation(&mgr, emp_c).unwrap();
+}
+
+#[test]
+fn t_a696_non_canonical_runtime_root_bwrap_git_guards_and_symlink_rejection() {
+    use org_office::git::{OfficeGitState, TaskWorkspaceRecord};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let real_base = tmp.path().join("real-base");
+    let link_base = tmp.path().join("link-base");
+    fs::create_dir_all(&real_base).unwrap();
+    std::os::unix::fs::symlink(&real_base, &link_base).unwrap();
+
+    let (office, _roots, _custody, _key) = Office::for_test_in(&link_base, TestOffice::default());
+    let office = Arc::new(office);
+    let owner_id = office.owner_member_id().to_owned();
+    let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
+    let hire_req = Request::new::<HrHire>(
+        701,
+        &HrHireParams {
+            command_id: new_uuid_v7(),
+            request_id: new_uuid_v7(),
+            employee_id: new_uuid_v7(),
+            home_team_id: root_team_id.clone(),
+            role_id: None,
+            proposal: HireProposalWire {
+                name: "Symlink Root Agent".into(),
+                handle: "sym-root-agent".into(),
+                title: Some("Engineer".into()),
+                focus: None,
+                role_text: None,
+                title_in_team: Some("Engineer".into()),
+                reports_to_employee_id: Some(owner_id.clone()),
+                office_id: None,
+                model_profile_id: None,
+                model_id: None,
+                permission_preset: Some("autonomous_sandboxed".into()),
+                tools_config: Vec::new(),
+                system_prompt_markdown: None,
+                body: Some("Work.".into()),
+                effort: None,
+            },
+            reason: "T-A696 R7 regression".into(),
+        },
+    )
+    .unwrap();
+    let emp_id = match office
+        .dispatch_hiring_rpc(Some(&owner_id), &hire_req)
+        .unwrap()
+        .outcome
+    {
+        org_proto::Outcome::Result(v) => {
+            serde_json::from_value::<org_proto::hiring::HireOpResult>(v)
+                .unwrap()
+                .employee_id
+                .unwrap()
+        }
+        org_proto::Outcome::Error(e) => panic!("hire failed: {e:?}"),
+    };
+
+    let office_id = office.info().office_id.clone();
+    let office_rt = office.runtime_root().join(&office_id);
+    let repo_id = "01a212a8-982e-71ca-a6de-322dba762f99";
+    let cache_dir = office_rt
+        .join("repositories")
+        .join(format!("{repo_id}.git"));
+    let cache_objects = cache_dir.join("objects");
+    fs::create_dir_all(&cache_objects).unwrap();
+
+    let emp_root = office_rt
+        .join("teams")
+        .join(&root_team_id)
+        .join("agents")
+        .join(&emp_id);
+    let wt_dir = emp_root.join("tasks/t-1/repositories").join(repo_id);
+    fs::create_dir_all(wt_dir.join(".git")).unwrap();
+    fs::write(wt_dir.join(".git/config"), "[core]\n").unwrap();
+
+    // Also plant a symlink leaf beneath canon_root to verify symlink leaves are rejected.
+    let sym_parent = emp_root.join("tasks/t-sym/repositories");
+    fs::create_dir_all(&sym_parent).unwrap();
+    let sym_wt = sym_parent.join(repo_id);
+    std::os::unix::fs::symlink(&wt_dir, &sym_wt).unwrap();
+
+    let mut gs = OfficeGitState::default();
+    gs.workspaces.insert(
+        OfficeGitState::workspace_key("t-1", repo_id, &emp_id),
+        TaskWorkspaceRecord {
+            office_id: office_id.clone(),
+            employee_id: emp_id.clone(),
+            task_id: "t-1".into(),
+            task_key: "T-1".into(),
+            repository_id: repo_id.into(),
+            repository_key: Some("org".into()),
+            branch: "task/T-1".into(),
+            // Deliberately uncanonicalized path via `link_base` (like macOS `/var -> /private/var`).
+            worktree_path: wt_dir.display().to_string(),
+            admin_dir_name: ".git".into(),
+            base_commit: "abc".into(),
+            pushed_head: None,
+            state: "active".into(),
+        },
+    );
+    gs.workspaces.insert(
+        OfficeGitState::workspace_key("t-sym", repo_id, &emp_id),
+        TaskWorkspaceRecord {
+            office_id: office_id.clone(),
+            employee_id: emp_id.clone(),
+            task_id: "t-sym".into(),
+            task_key: "T-SYM".into(),
+            repository_id: repo_id.into(),
+            repository_key: Some("org".into()),
+            branch: "task/T-SYM".into(),
+            worktree_path: sym_wt.display().to_string(),
+            admin_dir_name: ".git".into(),
+            base_commit: "abc".into(),
+            pushed_head: None,
+            state: "active".into(),
+        },
+    );
+    gs.save(office.runtime_root(), &office_id).unwrap();
+
+    let mgr = SessionManager::new(
+        Arc::clone(&office),
+        SessionManagerConfig::production(office.durable_root().join("sock")),
+    );
+
+    let canon_wt = wt_dir.canonicalize().unwrap();
+    assert_ne!(wt_dir, canon_wt, "fixture must exercise non-canonical root");
+    let (writable, write_denies) = mgr.worktree_sandbox_grants(&emp_id, false);
+    assert_eq!(
+        writable.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
+        vec![canon_wt.to_str().unwrap()],
+        "non-canonical runtime_root must still grant canonical worktree and reject symlink leaf"
+    );
+    for guard in ["config", "hooks", "info", "objects/info", "refs/replace"] {
+        let expected = canon_wt.join(".git").join(guard);
+        assert!(
+            write_denies
+                .iter()
+                .any(|p| Path::new(p.as_str()) == expected),
+            "missing write deny for .git/{guard}: {write_denies:?}"
+        );
+    }
+
+    // Lock bare cache read-only: `ensure_bwrap_deny_dirs` must NOT mutate bare cache, and MUST
+    // pre-create `<wt>/.git/{hooks,info,objects/info,refs/replace}` as 0700 guard dirs.
+    fs::set_permissions(&cache_objects, fs::Permissions::from_mode(0o500)).unwrap();
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let res = crate::manager::ensure_bwrap_deny_dirs(&mgr, &emp_id);
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&cache_objects, fs::Permissions::from_mode(0o700)).unwrap();
+    res.expect("ensure_bwrap_deny_dirs must succeed with read-only bare cache");
+
+    assert!(
+        !cache_objects.join("info").exists(),
+        "ensure_bwrap_repo_dirs must not create or mutate bare <cache>/objects/info"
+    );
+    for guard in ["hooks", "info", "objects/info", "refs/replace"] {
+        let path = canon_wt.join(".git").join(guard);
+        let meta = fs::symlink_metadata(&path).expect("guard dir pre-created");
+        assert!(meta.file_type().is_dir());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+    }
+
+    // Symlink planted at `<wt>/.git/hooks` must fail closed during bwrap guard setup.
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::remove_dir(canon_wt.join(".git/hooks")).unwrap();
+    std::os::unix::fs::symlink(&outside, canon_wt.join(".git/hooks")).unwrap();
+    let err = crate::manager::ensure_bwrap_deny_dirs(&mgr, &emp_id)
+        .expect_err("symlinked .git/hooks must fail closed");
+    assert_eq!(err.code, org_proto::ErrorCode::StorageError);
 }

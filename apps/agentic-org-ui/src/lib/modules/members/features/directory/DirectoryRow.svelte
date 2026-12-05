@@ -1,9 +1,9 @@
 <!--
   @component
   One divided row of the Members directory (offices-and-teams-ux §7.0, §7.2, PEOPLE-1): initials, the name (the row's
-  one link, to the member's profile, spoken "Nadia, agent"), the Owner badge, Agent or Person in words, role and
+  main link, to the member's profile, spoken "Nadia, agent"), the Owner badge, Agent or Person in words, role and
   @handle, Can sign in for a person with an account, the agent's office and freshness or Unplaced (a person's contact
-  instead), the one home team, "Working on" when known, and one presence pill when known (unknown is omitted,
+  instead), the one home team, "Working on" and the current task's key as a link when the office reports one, and one presence pill when known (unknown is omitted,
   AC-IA08).
 
   The row is a grid. Stacked (the default): the avatar in its own track and every fact below the name in the text
@@ -16,6 +16,7 @@
 	import { resolve } from '$app/paths';
 	import Avatar from '$lib/components/Avatar.svelte';
 	import StatusPill from '$lib/components/StatusPill.svelte';
+	import { taskHref } from '$lib/modules/workitems/present';
 	import PresenceBadge from '../../components/PresenceBadge.svelte';
 	import { kindWord, rowPresence } from '../../present';
 	import type { MemberRow } from '../../types';
@@ -35,9 +36,10 @@
 	const former = $derived(member.status === 'inactive');
 	const presence = $derived(former ? undefined : rowPresence(member));
 	const placement = $derived(former ? undefined : placementText(member));
-	const working = $derived(former ? undefined : member.workingOn);
+	const working = $derived(former ? undefined : member.currentTaskKey);
 	const owner = $derived(member.owner && !former);
 	const canSignIn = $derived(member.canSignIn && !former);
+	const remote = $derived(former ? undefined : member.externalSession?.lease_state);
 </script>
 
 <li
@@ -47,13 +49,14 @@
 	data-member={member.id}
 	data-kind={member.kind}
 >
-	<Avatar name={member.name} size="md" class="col-start-1 row-start-1" />
+	<Avatar name={member.name} size="md" {remote} class="col-start-1 row-start-1" />
 
 	<div class="col-start-2 row-start-1 min-w-0 @max-[20rem]:col-start-1 @max-[20rem]:row-start-2">
 		<p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm/6">
 			<a
 				href={resolve(`/members/${encodeURIComponent(member.id)}` as '/')}
 				data-member-link={member.id}
+				data-remote-tip={remote ? member.id : undefined}
 				aria-label="{member.name}, {kindWord(member.kind).toLowerCase()}"
 				class="rounded-sm font-semibold text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus [overflow-wrap:anywhere]"
 				><span class="absolute inset-0" aria-hidden="true"></span>{member.name}</a
@@ -111,11 +114,11 @@
 			class="col-start-2 text-xs/5 text-fg-muted [overflow-wrap:anywhere] @max-[20rem]:col-start-1 @min-[56rem]:col-start-4 @min-[56rem]:row-start-1 @min-[56rem]:text-sm/6"
 		>
 			<span class="@min-[56rem]:sr-only">Working on</span>
-			<span
-				class="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-xs/4 text-fg-muted tabular-nums ring-1 ring-line ring-inset"
-				>{working.ref}</span
+			<a
+				href={resolve(taskHref(working) as '/')}
+				class="relative z-10 rounded bg-surface-raised px-1.5 py-0.5 font-mono text-xs/4 text-fg-secondary tabular-nums ring-1 ring-line ring-inset hover:text-fg focus-visible:outline-2 focus-visible:outline-focus"
+				>{working}</a
 			>
-			<span class="ml-1 text-fg-secondary">{working.title}</span>
 		</p>
 	{/if}
 </li>

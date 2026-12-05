@@ -153,8 +153,8 @@ done
     );
     let inspect = mgr.inspect_session(&owner, Some(&agent)).unwrap();
     assert!(
-        inspect.spec_hash.contains(":route="),
-        "spec_hash must bind connection route digest: {}",
+        inspect.spec_hash.contains(":conn="),
+        "spec_hash must bind the connection: {}",
         inspect.spec_hash
     );
 

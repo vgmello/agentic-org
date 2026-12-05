@@ -103,37 +103,9 @@ pub trait ExternalAuthPort: Send + Sync {
 /// Most `auth.*` calls one office-socket connection may make; the next one closes it.
 pub(super) const MAX_AUTH_CALLS_PER_CONNECTION: u32 = 64;
 
-/// Calls an externally bound connection may make by exact name.
-const EXTERNAL_CALLS: &[&str] = &[
-    "agent.resume",
-    "who",
-    "status.set",
-    "org.snapshot",
-    "project.list",
-    "project.inspect",
-    "search.query",
-    "skill.list",
-    "skill.read",
-    "process.show",
-    "process.effective",
-    "budget.agent_own",
-    "subscribe",
-];
-
-/// Call families an externally bound connection may make: messages, chat, tasks and their
-/// files (`attachment.*`, each file decided by the office's policy; never a private one).
-/// External connections are never grant-backed (`via_grant == false`), so task routing label
-/// mutations (`model:*` / `effort:*`) remain refused inside `task_calls` (`TASK-136`).
-const EXTERNAL_FAMILIES: &[&str] = &["msg.", "chat.", "dm.", "tasks.", "attachment."];
-
 /// Whether an externally bound connection may call `method`: the organization's collaboration
-/// primitives only.
-pub(super) fn external_may_call(method: &str) -> bool {
-    EXTERNAL_CALLS.contains(&method)
-        || EXTERNAL_FAMILIES
-            .iter()
-            .any(|family| method.starts_with(family))
-}
+/// primitives only (single source of truth in [`org_proto::external_auth::external_may_call`]).
+pub(super) use org_proto::external_auth::external_may_call;
 
 /// The refusal an externally bound connection gets for anything else.
 pub(super) fn external_refusal(id: u64) -> Response {
@@ -141,7 +113,7 @@ pub(super) fn external_refusal(id: u64) -> Response {
         id,
         ApiError::new(
             ErrorCode::NotAuthorized,
-            "an external agent session may only use collaboration commands (messages, chat, tasks, attachments, directory, status)",
+            "an external agent session may only use collaboration commands (messages, chat, tasks, reviews, attachments, directory, status)",
         ),
     )
 }
@@ -544,4 +516,22 @@ pub(crate) fn close_after_approval(shared: &Shared, view: &ExternalSessionView) 
 /// Closes the connections bound with external lease `session_id` of `member_id`, only those.
 fn close_external_session(shared: &Shared, member_id: &str, session_id: &str) {
     revoke_bound_where(shared, member_id, |session| session == Some(session_id));
+}
+
+#[cfg(test)]
+mod review_family_tests {
+    use super::external_may_call;
+
+    #[test]
+    fn external_sessions_may_use_review_calls() {
+        for method in [
+            "review.list",
+            "review.inspect",
+            "review.verdict",
+            "review.finding",
+        ] {
+            assert!(external_may_call(method), "{method}");
+        }
+        assert!(!external_may_call("reviews"));
+    }
 }

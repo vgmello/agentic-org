@@ -177,6 +177,7 @@ fn attachment_only_messages_and_replies_carry_images_and_documents_on_both_engin
                 MsgReplyParams {
                     id: next_uuid(),
                     to_id: sent.result.id.clone(),
+                    also_in_channel: false,
                     priority: None,
                     subject: None,
                     body: String::new(),
@@ -472,5 +473,68 @@ fn a_channel_file_is_every_employees_to_read_but_only_members_post_files() {
         }
         let views = messages(office, &fx.other_person, &sent.result.conversation_id);
         assert_eq!(views.last().unwrap().attachments.len(), 1, "{engine:?}");
+    }
+}
+
+#[test]
+fn reply_mirroring_controls_main_timeline_and_exact_retries() {
+    for engine in engines() {
+        let fx = Fixture::new(engine.clone());
+        let office = &fx.office;
+        let root = send(office, &fx.agent, "#general", "Status", &[]).unwrap();
+        let reply = |also_in_channel| MsgReplyParams {
+            id: next_uuid(),
+            to_id: root.result.id.clone(),
+            also_in_channel,
+            priority: None,
+            subject: None,
+            body: "Update".into(),
+            meta: Default::default(),
+            attachment_ids: Vec::new(),
+        };
+        let plain = reply(false);
+        let mirrored = reply(true);
+        for params in [&plain, &mirrored] {
+            let committed = office
+                .chat_reply(&fx.owner, params.clone())
+                .unwrap()
+                .unwrap();
+            assert!(committed.inserted);
+            assert_eq!(committed.message.also_in_channel, params.also_in_channel);
+            assert_eq!(committed.result.thread_id, root.result.id);
+            let retry = office
+                .chat_reply(&fx.owner, params.clone())
+                .unwrap()
+                .unwrap();
+            assert!(!retry.inserted);
+            let changed = MsgReplyParams {
+                also_in_channel: !params.also_in_channel,
+                ..params.clone()
+            };
+            assert_eq!(
+                office
+                    .chat_reply(&fx.owner, changed)
+                    .unwrap()
+                    .unwrap_err()
+                    .code,
+                ErrorCode::AlreadyExists
+            );
+        }
+        let main = read_messages(
+            office,
+            &fx.owner,
+            ChatMessagesParams {
+                conversation: Some(root.result.conversation_id.clone()),
+                top_level_only: true,
+                ..Default::default()
+            },
+        );
+        assert!(main.iter().any(|m| m.id == root.result.id));
+        assert!(main
+            .iter()
+            .any(|m| m.id == mirrored.id && m.also_in_channel));
+        assert!(!main.iter().any(|m| m.id == plain.id));
+        let all = messages(office, &fx.owner, &root.result.conversation_id);
+        assert!(all.iter().any(|m| m.id == plain.id && !m.also_in_channel));
     }
 }

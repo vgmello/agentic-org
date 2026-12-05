@@ -43,6 +43,17 @@ fn refused(table: &CommandTable, line: &[&str]) -> String {
 }
 
 #[test]
+fn unknown_flag_suggests_the_enum_flag_that_accepts_its_value() {
+    let table = sample_table();
+    for flags in [vec!["--to", "closed"], vec!["--to=closed"]] {
+        let mut line = vec!["sample", "list"];
+        line.extend(flags);
+        assert!(refused(&table, &line).contains("Did you mean --state?"));
+    }
+    assert!(!refused(&table, &["sample", "list", "--to", "other"]).contains("Did you mean"));
+}
+
+#[test]
 fn the_contract_holds_for_every_row() {
     let snapshots = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
     check_contract(&sample_table(), &snapshots);
@@ -2000,6 +2011,79 @@ fn a_shorthand_is_its_command_for_a_call_its_help_its_schema_and_a_check() {
     );
     // Without the shorthands the same words are not a command.
     assert!(org_command::check(&sample_table(), "agent-os", &args(&["ls"]), &mut sources).is_err());
+}
+
+#[test]
+fn catalogue_where_filters_verbs_omits_empty_resources_and_drops_excluded_shorthands() {
+    const FILTERED_ALIASES: &[org_command::Alias] = &[
+        org_command::Alias {
+            words: &["ls"],
+            command: &["sample", "list"],
+        },
+        org_command::Alias {
+            words: &["s"],
+            command: &["sample"],
+        },
+    ];
+    let table = sample_table().with_aliases(FILTERED_ALIASES);
+
+    // Keep only `sample inspect`: `ls = sample list` is excluded, resource shorthand `s = sample` stays.
+    let inspect_only = table.catalogue_where(|cmd| cmd.verb == "inspect");
+    assert!(
+        inspect_only.contains("\nsample: inspect\n"),
+        "{inspect_only}"
+    );
+    assert!(!inspect_only.contains("ls = sample list"), "{inspect_only}");
+    assert!(
+        inspect_only.ends_with("\nShorthands: s = sample.\n"),
+        "{inspect_only}"
+    );
+
+    // Exclude everything: no resource lines and no Shorthands line remain.
+    let empty = table.catalogue_where(|_| false);
+    assert!(!empty.contains("sample:"), "{empty}");
+    assert!(!empty.contains("Shorthands:"), "{empty}");
+}
+
+#[test]
+fn missing_if_match_refusal_names_the_read_command_for_default_and_override() {
+    let table = sample_table();
+    let (out, office) = run_stub(
+        &table,
+        &args(&["sample", "update", "--id", "S-1"]),
+        &mut StubSources::default(),
+    );
+    assert_eq!(out.exit_code, 2, "{}", out.stdout);
+    assert!(office.calls.is_empty());
+    let env: Value = serde_json::from_str(&out.stdout).unwrap();
+    let hint = env["error"]["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("`agent-os sample inspect`"),
+        "default --if-match refusal must name `<program> <resource> inspect`: {hint}"
+    );
+
+    const OVERRIDES: &[org_command::RevisionSource] = &[org_command::RevisionSource {
+        resource: "sample",
+        verb: "update",
+        reads: &[("sample", "list")],
+    }];
+    let overridden = sample_table().with_revision_sources(OVERRIDES);
+    let mut office = StubOffice::default();
+    let out = org_command::run(
+        &overridden,
+        "agentic-org",
+        &args(&["sample", "update", "--id", "S-1"]),
+        &mut StubSources::default(),
+        &mut StubKeys::default(),
+        &mut office,
+    );
+    assert_eq!(out.exit_code, 2, "{}", out.stdout);
+    let env: Value = serde_json::from_str(&out.stdout).unwrap();
+    let hint = env["error"]["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("`agentic-org sample list`"),
+        "overridden --if-match refusal must name the override with program name: {hint}"
+    );
 }
 
 #[test]

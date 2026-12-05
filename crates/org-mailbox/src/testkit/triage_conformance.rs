@@ -19,7 +19,7 @@ use org_proto::msg::{
     MsgSendParams, MsgWaitResult, NotifyReason, SnoozeTarget, KIND_DELIVERY_FAILED, KIND_MSG,
     MAX_ID_BYTES, MAX_NOTE_BYTES, OFFICE_SENDER,
 };
-use org_proto::{ulid_time_ms, Member, Position};
+use org_proto::{uuid_v7_time_ms, Member, Position};
 
 use super::conformance::{
     commit, eventually, expired_request, far_deadline, ids, inbox_query, new_message, peek, send,
@@ -1466,11 +1466,16 @@ impl<S: MessageStore> MessageStore for StalePeek<S> {
         to_member_id: &str,
         from_member_id: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<PeekUnreadOutcome, StoreError> {
-        let mut outcome =
-            self.inner
-                .peek_next_unread(to_member_id, from_member_id, urgent_only, now_utc)?;
+        let mut outcome = self.inner.peek_next_unread(
+            to_member_id,
+            from_member_id,
+            urgent_only,
+            after_seq,
+            now_utc,
+        )?;
         let mut reported = self
             .reported
             .lock()
@@ -1555,9 +1560,9 @@ fn expect_notice(store: &impl MessageStore, ask: u32, asker: &str, asker_name: &
     assert_eq!(header.thread_id, request.thread_id);
     assert_eq!(header.state, State::Unread);
     assert_eq!(header.expires_at, None);
-    // A ULID timed at the request's deadline: the same request always gets the same id.
+    // A UUIDv7 timed at the request's deadline: the same request always gets the same id.
     assert_eq!(
-        ulid_time_ms(&header.id),
+        uuid_v7_time_ms(&header.id),
         request.expires_at.as_deref().and_then(parse_utc)
     );
     let meta = &notice.message.meta;

@@ -29,7 +29,8 @@
 		officeRunning?: boolean;
 		onclose: () => void;
 		onshow: (m: ChatMessage) => void;
-		onunpin: (m: ChatMessage) => void;
+		/** Absent when the office cannot unpin: the button is not offered. */
+		onunpin?: (m: ChatMessage) => void;
 	} = $props();
 
 	let closeButton = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
@@ -50,7 +51,7 @@
 	<div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
 		<h2 class="min-w-0 text-sm/6 font-semibold break-words text-fg">
 			Pinned <span class="font-normal text-fg-muted"
-				>in {titleOf(conversation, ctx, ctx.owner)}</span
+				>in {titleOf(conversation, ctx, ctx.actor)}</span
 			>
 		</h2>
 		<Tooltip.Provider delayDuration={150} ignoreNonKeyboardFocus>
@@ -82,7 +83,7 @@
 					)}
 					{clockTime(m.created_at)}
 				</p>
-				<div class="mt-1 line-clamp-4"><Rich body={m.body} /></div>
+				<div class="mt-1 line-clamp-4"><Rich body={m.body} members={ctx.members} /></div>
 				{#if m.attachment_meta?.length}
 					<AttachmentGallery attachments={m.attachment_meta} compact />
 				{/if}
@@ -92,12 +93,12 @@
 						class="text-xs/5 font-semibold text-brand-text hover:text-brand-text-strong"
 						onclick={() => onshow(m)}>Show in conversation</button
 					>
-					<button
-						type="button"
-						class="text-xs/5 text-fg-muted hover:text-fg disabled:opacity-50"
-						disabled={!officeRunning}
-						onclick={() => onunpin(m)}>Unpin</button
-					>
+					{#if onunpin}<button
+							type="button"
+							class="text-xs/5 text-fg-muted hover:text-fg disabled:opacity-50"
+							disabled={!officeRunning}
+							onclick={() => onunpin(m)}>Unpin</button
+						>{/if}
 				</div>
 			</li>
 		{:else}

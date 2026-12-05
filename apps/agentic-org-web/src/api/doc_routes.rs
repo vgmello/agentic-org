@@ -14,7 +14,12 @@
 //!
 //! The project and document in the path always win over any in the body.
 
-use hyper::{http::request::Parts, Method, StatusCode};
+use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
+use super::{failure, invalid, result, unavailable, Call, CallerAuth, Route, SessionApi};
+use crate::host::Failure;
+use crate::office::OfficeFailure;
+use crate::service::{ApiReply, PreparedCall};
+use hyper::{http::request::Parts, Method};
 use org_proto::docs::{
     DocStatusWire, DocsCreate, DocsCreateParams, DocsDelete, DocsDeleteParams, DocsIndex,
     DocsIndexParams, DocsInspect, DocsInspectParams, DocsList, DocsListParams, DocsMove,
@@ -22,14 +27,6 @@ use org_proto::docs::{
     DOC_KIND_MAX_BYTES, DOC_LIST_MAX_LIMIT, DOC_PATH_MAX_BYTES, DOC_REF_MAX_BYTES,
     DOC_SECTION_MAX_BYTES,
 };
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
-
-use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
-use super::{failure, invalid, result, unavailable, Call, CallerAuth, Route, SessionApi};
-use crate::host::Failure;
-use crate::office::OfficeFailure;
-use crate::service::{ApiReply, PreparedCall};
 
 pub enum DocRoute {
     List(CallerAuth, String, DocsListParams),
@@ -272,27 +269,10 @@ fn to_call(route: DocRoute, bytes: &[u8]) -> Result<DocCall, ApiReply> {
 
 /// An office refusal as the browser sees it: its code and message, with the HTTP class.
 pub(super) fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => StatusCode::NOT_FOUND,
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::default(),
+    )
 }
 
 pub(super) async fn run_office<C: org_proto::Call>(

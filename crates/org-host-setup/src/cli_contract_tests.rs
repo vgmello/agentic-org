@@ -179,6 +179,7 @@ fn the_satellite_enrollment_answers_keep_their_keys() {
         restore_pending: false,
         initial_snapshot_required: false,
         pending_work_count: 0,
+        quarantined_work: vec![],
         pending_message_count: 0,
     });
     assert_eq!(synced["local_office"], SATELLITE);

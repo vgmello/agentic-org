@@ -13,17 +13,19 @@ import {
 	type ProjectHealthOverlayUpdateOptions
 } from '$lib/platform/workspace/project-health';
 import {
+	maybeShellData,
 	setShellDataContext,
 	useShellData,
 	type ShellDataContext,
 	type ShellRefreshResult
 } from '$lib/platform/workspace/shell-data-context';
 import { orgApi } from '$lib/modules/organization/api';
+import { noteShown } from '$lib/modules/organization/live';
 import { owner } from '$lib/modules/organization/model';
 import { needsYou } from '$lib/modules/work/saved';
 import { loadShellWorkItems } from '$lib/modules/workitems/shell-summary';
 
-export { loadShellWorkItems, useShellData, type ShellRefreshResult };
+export { loadShellWorkItems, maybeShellData, useShellData, type ShellRefreshResult };
 
 export interface ShellDataOptions {
 	getOrganizationId: () => string;
@@ -50,10 +52,12 @@ export class ShellData implements ShellDataContext {
 	loadedOrganizationId = $state<string | undefined>(undefined);
 
 	#loadSeq = 0;
+	#inboxSeq = 0;
 	readonly #openInbox = new OpenInboxFence();
 	#volatileOverlayLoadSeq = -1;
 	#leaving = false;
 	#activeAbort: AbortController | undefined;
+	#inboxAbort: AbortController | undefined;
 	#live: { orgId: string; stop: () => void } | undefined;
 	#stopSessionWatch: () => void;
 	#latestLoad: { seq: number; orgId: string; promise: Promise<ShellRefreshResult> } | undefined =
@@ -174,6 +178,7 @@ export class ShellData implements ShellDataContext {
 	#applyLoadResults(
 		id: string,
 		seq: number,
+		inboxSeq: number,
 		baseOffices: OfficeInfo[],
 		settled: [
 			PromiseSettledResult<{ snapshot: OrgSnapshot }>,
@@ -183,7 +188,10 @@ export class ShellData implements ShellDataContext {
 		]
 	): ShellRefreshResult {
 		const [orgRes, workRes, inboxRes, officesRes] = settled;
-		if (orgRes.status === 'fulfilled') this.snapshot = orgRes.value.snapshot;
+		if (orgRes.status === 'fulfilled') {
+			this.snapshot = orgRes.value.snapshot;
+			if (orgRes.value.snapshot.position) noteShown(id, orgRes.value.snapshot.position);
+		}
 		const workUpdated = workRes.status === 'fulfilled';
 		if (workUpdated) {
 			this.workItems = workRes.value;
@@ -196,9 +204,9 @@ export class ShellData implements ShellDataContext {
 			this.workError = workRes.reason;
 			this.workErrorSeq += 1;
 		}
-		const inboxUpdated = inboxRes.status === 'fulfilled';
+		const inboxUpdated = inboxRes.status === 'fulfilled' && inboxSeq === this.#inboxSeq;
 		if (inboxUpdated) {
-			this.inboxItems = this.#openInbox.admit(seq, inboxRes.value);
+			this.inboxItems = this.#openInbox.admit(inboxSeq, inboxRes.value);
 			this.inboxLoadedOrganizationId = id;
 		}
 		this.#layeredOffices = officesRes.status === 'fulfilled' ? officesRes.value : baseOffices;
@@ -207,9 +215,53 @@ export class ShellData implements ShellDataContext {
 		return { inboxUpdated, workUpdated };
 	}
 
+	#onInboxDenial(id: string, generation: number) {
+		return (coverage: { denied?: boolean } | undefined) => {
+			if (
+				!coverage?.denied ||
+				this.#leaving ||
+				id !== this.organizationId ||
+				generation !== appSession.sessionGeneration
+			) {
+				return;
+			}
+			this.#openInbox.fence(this.#inboxSeq);
+			this.inboxItems = withoutOpenInbox(this.inboxItems);
+		};
+	}
+
+	#refreshInbox(id: string): void {
+		if (this.#leaving || id !== this.organizationId) return;
+		this.#inboxAbort?.abort();
+		const controller = new AbortController();
+		this.#inboxAbort = controller;
+		const inboxSeq = ++this.#inboxSeq;
+		const generation = untrack(() => appSession.sessionGeneration);
+		void inboxApi.list(id, controller.signal, this.#onInboxDenial(id, generation)).then(
+			(items) => {
+				if (this.#inboxAbort === controller) this.#inboxAbort = undefined;
+				if (
+					this.#leaving ||
+					controller.signal.aborted ||
+					id !== this.organizationId ||
+					generation !== appSession.sessionGeneration ||
+					inboxSeq !== this.#inboxSeq
+				) {
+					return;
+				}
+				this.inboxItems = this.#openInbox.admit(inboxSeq, items);
+				this.inboxLoadedOrganizationId = id;
+			},
+			() => {
+				if (this.#inboxAbort === controller) this.#inboxAbort = undefined;
+			}
+		);
+	}
+
 	/**
 	 * Opens the organization's Inbox subscription after its first settled load, from the earliest position that load's
 	 * data covers: the org view and the Inbox read run in parallel, and either may be older. Cursorless after a failure.
+	 * Live Inbox notifications refresh only `inboxItems` so workItems, orgSnapshot, and offices are not refetched.
 	 */
 	#listen(
 		id: string,
@@ -221,7 +273,7 @@ export class ShellData implements ShellDataContext {
 		const positions = inbox && earliestPositions(inbox, { org, messaging: inbox.messaging });
 		const stop = openLive((signal) =>
 			inboxApi.subscribe(id, positions, () => {
-				if (!signal.aborted && !this.#leaving) void this.refresh();
+				if (!signal.aborted && !this.#leaving) this.#refreshInbox(id);
 			})
 		);
 		this.#live = { orgId: id, stop };
@@ -245,9 +297,12 @@ export class ShellData implements ShellDataContext {
 		reset = false
 	): { promise: Promise<ShellRefreshResult>; cancel: () => void } {
 		this.#activeAbort?.abort();
+		this.#inboxAbort?.abort();
+		this.#inboxAbort = undefined;
 		const controller = new AbortController();
 		this.#activeAbort = controller;
 		const seq = ++this.#loadSeq;
+		const inboxSeq = ++this.#inboxSeq;
 		const generation = untrack(() => appSession.sessionGeneration);
 		let cancelled = false;
 		let inboxPositions: FeedPositions | undefined;
@@ -260,18 +315,7 @@ export class ShellData implements ShellDataContext {
 			inboxApi.list(
 				id,
 				controller.signal,
-				(coverage) => {
-					if (
-						!coverage?.denied ||
-						this.#leaving ||
-						id !== this.organizationId ||
-						generation !== appSession.sessionGeneration
-					) {
-						return;
-					}
-					this.#openInbox.fence(this.#loadSeq);
-					this.inboxItems = withoutOpenInbox(this.inboxItems);
-				},
+				this.#onInboxDenial(id, generation),
 				undefined,
 				(positions) => (inboxPositions = positions)
 			),
@@ -284,7 +328,7 @@ export class ShellData implements ShellDataContext {
 			if (controller.signal.aborted || seq !== this.#loadSeq) {
 				return await this.#awaitSuperseded(id, seq);
 			}
-			const result = this.#applyLoadResults(id, seq, baseOffices, settled);
+			const result = this.#applyLoadResults(id, seq, inboxSeq, baseOffices, settled);
 			const inboxRead = settled[2].status === 'fulfilled' ? inboxPositions : undefined;
 			this.#listen(id, settled[0], inboxRead);
 			return result;
@@ -310,6 +354,8 @@ export class ShellData implements ShellDataContext {
 		this.#stopLive();
 		this.#activeAbort?.abort();
 		this.#activeAbort = undefined;
+		this.#inboxAbort?.abort();
+		this.#inboxAbort = undefined;
 		this.#latestLoad = undefined;
 		this.inboxLoadedOrganizationId = undefined;
 	}

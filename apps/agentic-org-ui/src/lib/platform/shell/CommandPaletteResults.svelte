@@ -28,6 +28,7 @@
 		entries,
 		query,
 		isChannelQuery,
+		isPersonQuery,
 		listboxId,
 		optPrefix,
 		preventBlur,
@@ -39,6 +40,7 @@
 		entries: readonly CommandEntry[];
 		query: string;
 		isChannelQuery: boolean;
+		isPersonQuery: boolean;
 		listboxId: string;
 		optPrefix: string;
 		preventBlur: boolean;
@@ -92,9 +94,13 @@
 {#if entries.length === 0}
 	<div class="flex flex-col items-center gap-2 py-7 text-center">
 		<p class="text-sm text-[var(--exec-muted)]">
-			{isChannelQuery ? `No channels matching “${query.trim()}”.` : `No matches for “${query}”.`}
+			{isChannelQuery
+				? `No channels matching “${query.trim()}”.`
+				: isPersonQuery
+					? `No people or agents matching “${query.trim()}”.`
+					: `No matches for “${query}”.`}
 		</p>
-		{#if query.trim() && !isChannelQuery}
+		{#if query.trim() && !isChannelQuery && !isPersonQuery}
 			<button
 				type="button"
 				onmousedown={preventBlur ? (e) => e.preventDefault() : undefined}
@@ -153,12 +159,11 @@
 
 <style>
 	.exec-cmdk-grp {
-		padding: 9px 12px 4px;
+		padding: 8px 12px 4px;
 		font-size: 0.6875rem;
 		line-height: 1.714;
-		font-weight: 650;
-		letter-spacing: var(--exec-cmdk-grp-tracking, 0.08em);
-		text-transform: uppercase;
+		font-weight: 500;
+		letter-spacing: 0;
 		color: var(--exec-dim);
 	}
 	.exec-cmdk-grp.is-first {

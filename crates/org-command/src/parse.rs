@@ -81,6 +81,15 @@ pub(crate) enum Parsed {
     Call(Box<Invocation>),
 }
 
+/// Consumes one explicit JSON output option at the current option boundary.
+pub fn after_json_option(args: &[String]) -> Option<&[String]> {
+    match args {
+        [flag, rest @ ..] if flag == "--json" || flag == "--format=json" => Some(rest),
+        [flag, value, rest @ ..] if flag == "--format" && value == "json" => Some(rest),
+        _ => None,
+    }
+}
+
 /// Strips a leading `--json` switch before `<resource> <verb>` (e.g. `agent-os --json task list`).
 fn strip_leading_json<'a>(
     table: &CommandTable,
@@ -90,7 +99,7 @@ fn strip_leading_json<'a>(
     let mut leading_json = false;
     let mut rest = args;
     while let Some(first) = rest.first() {
-        if first == "--json" {
+        if let Some(tail) = after_json_option(rest) {
             if leading_json {
                 return Err(Usage {
                     message: "--json is given twice.".into(),
@@ -98,7 +107,7 @@ fn strip_leading_json<'a>(
                 });
             }
             leading_json = true;
-            rest = &rest[1..];
+            rest = tail;
         } else if first.starts_with("--json=") {
             return Err(Usage {
                 message: "--json is a yes-or-no flag for JSON output and takes no value; pass a JSON object with --input-json <object>.".into(),
@@ -175,7 +184,7 @@ pub(crate) fn parse(
             .map(|text| shape::field_paths(command, text))
             .transpose()?;
         let roots = field_roots(fields.as_deref());
-        let request = build(command, &scanned, sources, roots)?;
+        let request = build(table, program, command, &scanned, sources, roots)?;
         Ok(Parsed::Call(Box::new(Invocation {
             request,
             format,
@@ -272,6 +281,20 @@ impl Scanned {
     }
 }
 
+fn unknown_flag(command: &Command, name: &str, value: Option<&str>) -> Problem {
+    let mut message = format!("--{name} is not a flag of `{}`.", command.name());
+    if let Some(value) = value {
+        let mut candidates = command
+            .input
+            .iter()
+            .filter(|field| matches!(field.ty, Type::Enum(values) if values.contains(&value)));
+        if let (Some(field), None) = (candidates.next(), candidates.next()) {
+            message.push_str(&format!(" Did you mean --{}?", field.flag()));
+        }
+    }
+    Problem::from(message)
+}
+
 fn scan(command: &'static Command, rest: &[String]) -> Result<Scanned, Problem> {
     let mut scanned = Scanned {
         options: BTreeMap::new(),
@@ -305,7 +328,10 @@ fn scan(command: &'static Command, rest: &[String]) -> Result<Scanned, Problem> 
                 )))
             }
             (None, Some(field)) => field.ty != Type::Boolean,
-            (None, None) => return Err(Problem::from(format!("--{name} is not a flag of `{}`.", command.name()))),
+            (None, None) => {
+                let value = inline.or_else(|| rest.get(at).map(String::as_str));
+                return Err(unknown_flag(command, name, value));
+            }
         };
         let value = match (takes_value, inline) {
             (true, Some(value)) => value.to_owned(),
@@ -551,6 +577,8 @@ fn field_roots(paths: Option<&[FieldPath]>) -> Option<Vec<String>> {
 }
 
 fn build(
+    table: &CommandTable,
+    program: &str,
     command: &'static Command,
     scanned: &Scanned,
     sources: &mut dyn Sources,
@@ -666,9 +694,10 @@ fn build(
                 .map_err(|_| format!("--if-match is a revision number, not `{text}`."))?,
         ),
         None if command.if_match() == IfMatch::Required => {
-            return Err(Problem::from(
-                "--if-match is required: give the revision you last read.".to_owned(),
-            ))
+            return Err(Problem {
+                message: "--if-match is required: give the revision you last read.".to_owned(),
+                meant: table.if_match_read_hint(Some(program), command),
+            })
         }
         None => None,
     };

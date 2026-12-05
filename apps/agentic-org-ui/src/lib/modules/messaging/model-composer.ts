@@ -1,6 +1,7 @@
 // Composer state, mentions, slash commands and turn-into helpers (CHAT-7, CHAT-9, CHAT-14).
-import { isMember, memberOf, mentionsIn, type ChatContext, type ChatMember } from './engine';
+import { memberOf, mentionsIn, type ChatContext, type ChatMember } from './engine';
 import { plain } from './markdown';
+import { nonMemberView } from './model-asks';
 import { nameOf } from './model-sidebar';
 import type { ChatMessage, ChatState, Conversation } from './types';
 
@@ -10,8 +11,17 @@ export const foldText = (t: string) =>
 		.replace(/[\u0300-\u036f]/g, '')
 		.toLowerCase();
 
+/** Whether a keydown in the composer sends: Enter by default, never mid-composition, Shift+Enter is a new line. */
+export function sendsOnKey(
+	e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'isComposing' | 'keyCode'>,
+	enterSends: boolean
+): boolean {
+	if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return false;
+	return e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey);
+}
+
 export interface ComposerState {
-	/** Whether the owner can write here. */
+	/** Whether the viewer can write here. */
 	canWrite: boolean;
 	/** The line under or instead of the box. */
 	note?: string;
@@ -59,15 +69,21 @@ export function composerState(
 	const gone =
 		c.kind === 'dm' ? c.members.map((id) => memberOf(ctx, id)).find((m) => m?.former) : undefined;
 	if (gone) return { canWrite: false, note: `${gone.name} was offboarded.`, wakes: [] };
-	if (!isMember(c, ctx.owner)) {
+	const outside = nonMemberView(ctx, c);
+	if (outside) {
 		const agent = c.members.map((id) => memberOf(ctx, id)).find((m) => m?.kind === 'agent');
-		return {
-			canWrite: false,
-			note: `Reading as the owner. To weigh in, message ${agent?.name ?? 'a member'}.`,
-			wakes: []
-		};
+		const note = outside.owner
+			? `Reading as the owner. To weigh in, message ${agent?.name ?? 'a member'}.`
+			: outside.action === 'join'
+				? 'Join this channel to write here.'
+				: outside.action === 'request'
+					? 'Request an invitation to write here.'
+					: outside.action === 'requested'
+						? 'Invitation requested. You can write once a member adds you.'
+						: "You're not in this conversation.";
+		return { canWrite: false, note, wakes: [] };
 	}
-	const others = c.kind === 'dm' ? c.members.filter((id) => id !== ctx.owner) : [];
+	const others = c.kind === 'dm' ? c.members.filter((id) => id !== ctx.actor) : [];
 	const blocked = cannotRunFor(ctx, c, '', cannotRun);
 	if (blocked.length) return { canWrite: true, note: cannotRunWords(ctx, blocked[0]), wakes: [] };
 	const paused = others.filter((id) => s.presence[id] === 'paused');
@@ -82,49 +98,91 @@ export function composerState(
 
 export function wakesFor(s: ChatState, ctx: ChatContext, c: Conversation, body: string): string[] {
 	if (c.kind === 'dm')
-		return c.members.filter((id) => id !== ctx.owner && s.presence[id] === 'asleep');
+		return c.members.filter((id) => id !== ctx.actor && s.presence[id] === 'available');
 	return mentionsIn(body, ctx).filter(
-		(id) => memberOf(ctx, id)?.kind === 'agent' && s.presence[id] === 'asleep'
+		(id) => memberOf(ctx, id)?.kind === 'agent' && s.presence[id] === 'available'
 	);
 }
 
 export interface MentionQuery {
 	start: number;
 	query: string;
+	/** True when completing after `/ask @` or `/wake @`: only agents are offered, and never `@here`. */
+	agentsOnly?: boolean;
 }
 
-export function mentionAt(text: string, caret: number): MentionQuery | undefined {
-	const m = /(^|[^\w@])@([\w-]*)$/.exec(text.slice(0, caret));
-	return m ? { start: caret - m[2].length - 1, query: m[2] } : undefined;
+export function mentionAt(
+	text: string,
+	caret: number,
+	allowCommands = true
+): MentionQuery | undefined {
+	const before = text.slice(0, caret);
+	const m = /(^|[^\w@])@([\w-]*)$/.exec(before);
+	if (!m) return undefined;
+	const agentsOnly = allowCommands && /^\/(?:ask|wake)\s+@[\w-]*$/i.test(before);
+	return {
+		start: caret - m[2].length - 1,
+		query: m[2],
+		...(agentsOnly ? { agentsOnly: true } : {})
+	};
 }
 
 export interface MentionOption {
 	handle: string;
 	name: string;
 	kind: 'agent' | 'person' | 'here';
+	inConversation?: boolean;
 }
 
-export function mentionOptions(ctx: ChatContext, c: Conversation, query: string): MentionOption[] {
+/** Who the viewer can message or mention: every current member but the viewer (the owner included). */
+export const othersThan = (members: readonly ChatMember[], viewer: string | undefined) =>
+	members.filter((m) => !m.former && m.id !== viewer);
+
+/**
+ * Conversation members first, then other active org members; `@here` first in channels.
+ * When `agentsOnly` is set (e.g. `/ask @`), only active agents are offered and `@here` is omitted.
+ */
+export function mentionOptions(
+	ctx: ChatContext,
+	c: Conversation,
+	query: string,
+	options?: { agentsOnly?: boolean }
+): MentionOption[] {
 	const q = foldText(query);
-	const pool =
-		c.kind === 'channel' || c.kind === 'group_dm' ? c.members : ctx.members.map((m) => m.id);
-	const members = pool
-		.map((id) => memberOf(ctx, id))
-		.filter((m): m is ChatMember => !!m && !m.former && !m.owner);
-	const hits = members.filter(
-		(m) =>
-			q === '' ||
-			foldText(m.name)
-				.split(/\s+/)
-				.some((w) => w.startsWith(q)) ||
-			foldText(m.handle).startsWith(q) ||
-			foldText(m.name).startsWith(q)
+	const agentsOnly = options?.agentsOnly === true;
+	const hereIds = new Set(c.members.filter((id) => id !== ctx.actor));
+	const allActive = ctx.members.filter(
+		(m) => !m.former && m.id !== ctx.actor && (!agentsOnly || m.kind === 'agent')
 	);
-	const out: MentionOption[] = hits
+	const matches = (m: ChatMember) =>
+		q === '' ||
+		foldText(m.name)
+			.split(/\s+/)
+			.some((w) => w.startsWith(q)) ||
+		foldText(m.handle).startsWith(q) ||
+		foldText(m.name).startsWith(q);
+	const inConv = allActive
+		.filter((m) => hereIds.has(m.id) && matches(m))
 		.sort((a, b) => a.name.localeCompare(b.name))
-		.map((m) => ({ handle: m.handle, name: m.name, kind: m.kind }));
-	if (c.kind === 'channel' && 'here'.startsWith(q))
+		.map((m): MentionOption => ({
+			handle: m.handle,
+			name: m.name,
+			kind: m.kind,
+			inConversation: true
+		}));
+	const outside = allActive
+		.filter((m) => !hereIds.has(m.id) && matches(m))
+		.sort((a, b) => a.name.localeCompare(b.name))
+		.map((m): MentionOption => ({
+			handle: m.handle,
+			name: m.name,
+			kind: m.kind,
+			inConversation: false
+		}));
+	const out: MentionOption[] = [...inConv, ...outside];
+	if (c.kind === 'channel' && !agentsOnly && 'here'.startsWith(q)) {
 		out.unshift({ handle: 'here', name: "Everyone in this channel's members", kind: 'here' });
+	}
 	return out.slice(0, 8);
 }
 
@@ -134,20 +192,120 @@ export function applyMention(
 	caret: number,
 	handle: string
 ): { text: string; caret: number } {
-	const inserted = `@${handle} `;
+	const tail = /^[\w-]*/.exec(text.slice(caret))?.[0].length ?? 0;
+	const end = caret + tail;
+	const pad = /^\s/.test(text.slice(end)) ? '' : ' ';
+	const inserted = `@${handle}${pad}`;
 	return {
-		text: text.slice(0, at.start) + inserted + text.slice(caret),
+		text: text.slice(0, at.start) + inserted + text.slice(end),
 		caret: at.start + inserted.length
 	};
 }
 
-export type SlashName = 'bug' | 'request' | 'task' | 'status' | 'wake' | 'remind';
-export const SLASH_COMMANDS: { name: SlashName; usage: string; help: string }[] = [
+export interface ChannelQuery {
+	start: number;
+	query: string;
+}
+
+export interface ChannelOption {
+	id: string;
+	name: string;
+	purpose?: string;
+}
+
+/** `#query` just before the caret (at start of text or after whitespace). */
+export function channelAt(text: string, caret: number): ChannelQuery | undefined {
+	const m = /(^|\s)#([\w.-]*)$/.exec(text.slice(0, caret));
+	return m ? { start: caret - m[2].length - 1, query: m[2] } : undefined;
+}
+
+/** Non-archived channels matching `query`: current project's first, then prefix matches, then A–Z. */
+export function channelOptions(
+	conversations: readonly Conversation[],
+	current: Conversation,
+	query: string
+): ChannelOption[] {
+	const q = foldText(query);
+	const currentProjectId = current.auto?.type === 'project' ? current.auto.project_id : undefined;
+	return conversations
+		.filter(
+			(c): c is Conversation & { name: string } =>
+				c.kind === 'channel' && !c.archived && typeof c.name === 'string' && c.name.length > 0
+		)
+		.filter((c) => q === '' || foldText(c.name).includes(q))
+		.sort((a, b) => {
+			const aProj =
+				currentProjectId !== undefined &&
+				a.auto?.type === 'project' &&
+				a.auto.project_id === currentProjectId
+					? 1
+					: 0;
+			const bProj =
+				currentProjectId !== undefined &&
+				b.auto?.type === 'project' &&
+				b.auto.project_id === currentProjectId
+					? 1
+					: 0;
+			if (bProj !== aProj) return bProj - aProj;
+			const aPrefix = foldText(a.name).startsWith(q) ? 0 : 1;
+			const bPrefix = foldText(b.name).startsWith(q) ? 0 : 1;
+			if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+			return a.name.localeCompare(b.name);
+		})
+		.slice(0, 8)
+		.map((c) => ({ id: c.id, name: c.name, ...(c.purpose ? { purpose: c.purpose } : {}) }));
+}
+
+export function applyChannel(
+	text: string,
+	at: ChannelQuery,
+	caret: number,
+	name: string
+): { text: string; caret: number } {
+	const tail = /^[\w.-]*/.exec(text.slice(caret))?.[0].length ?? 0;
+	const end = caret + tail;
+	const pad = /^\s/.test(text.slice(end)) ? '' : ' ';
+	const inserted = `#${name}${pad}`;
+	return {
+		text: text.slice(0, at.start) + inserted + text.slice(end),
+		caret: at.start + inserted.length
+	};
+}
+
+export type SlashName = 'task' | 'ask' | 'files' | 'bug' | 'request' | 'status' | 'wake' | 'remind';
+
+export interface SlashCommandDef {
+	name: SlashName;
+	usage: string;
+	help: string;
+	/** Exact text inserted when picked from the listbox (defaults to `/<name> `). */
+	insert?: string;
+	/** Runs immediately without a trailing space when the composer has no other text. */
+	immediate?: true;
+}
+
+export const SLASH_COMMANDS: SlashCommandDef[] = [
+	{
+		name: 'task',
+		usage: '/task [@agent] [title]',
+		help: 'Create a task from this conversation'
+	},
+	{
+		name: 'ask',
+		usage: '/ask @agent [question]',
+		help: 'Ask an agent a structured question',
+		insert: '/ask @'
+	},
+	{
+		name: 'files',
+		usage: '/files',
+		help: "Show this conversation's files",
+		immediate: true
+	},
 	{ name: 'bug', usage: '/bug [what happened]', help: 'Report a bug, prefilled from your text' },
 	{ name: 'request', usage: '/request [what you need]', help: 'Send a feature request' },
-	{ name: 'task', usage: '/task @agent [title]', help: 'Assign a task' },
 	{ name: 'status', usage: '/status [project]', help: 'Post the live status card' },
-	{ name: 'wake', usage: '/wake @agent', help: 'Run an agent now' },
+	{ name: 'wake', usage: '/wake @agent', help: 'Run an agent now', insert: '/wake @' },
 	{ name: 'remind', usage: '/remind [in 30m] [what]', help: 'Remind you about this conversation' }
 ];
 
@@ -187,10 +345,18 @@ export function parseSlash(text: string): Slash | undefined {
 	}
 	const args = (m[2] ?? '').trim();
 	const who = /^@([\w-]+)\s*([\s\S]*)$/.exec(args);
-	if ((cmd.name === 'task' || cmd.name === 'wake') && !who)
-		return { ok: false, message: `Say which agent: ${cmd.usage}` };
-	if (cmd.name === 'task' && !who![2].trim())
-		return { ok: false, message: 'Give the task a title: /task @agent [title]' };
+	if (cmd.name === 'wake' && !who) return { ok: false, message: `Say which agent: ${cmd.usage}` };
+	if (cmd.name === 'ask' && !who)
+		return { ok: false, message: `Say which agent to ask: ${cmd.usage}` };
+	if (cmd.name === 'files') return { ok: true, name: 'files', args, rest: args };
+	if (cmd.name === 'task') {
+		return {
+			ok: true,
+			name: 'task',
+			args,
+			...(who ? { handle: who[1].toLowerCase(), rest: who[2].trim() } : { rest: args })
+		};
+	}
 	return {
 		ok: true,
 		name: cmd.name,

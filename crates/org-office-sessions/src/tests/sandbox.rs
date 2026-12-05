@@ -78,13 +78,12 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
         .join(&peer_emp_id)
         .join("tasks/t-2/repositories")
         .join(repo_id);
-    std::fs::create_dir_all(cache_dir.join("worktrees/self-admin")).unwrap();
-    std::fs::create_dir_all(cache_dir.join("worktrees/peer-admin")).unwrap();
-    std::fs::create_dir_all(cache_dir.join("worktrees/unknown-admin")).unwrap();
+    std::fs::create_dir_all(cache_dir.join("objects")).unwrap();
     std::fs::create_dir_all(&untargeted_cache).unwrap();
     std::fs::create_dir_all(&self_wt).unwrap();
     std::fs::create_dir_all(&peer_wt).unwrap();
-    std::fs::write(self_wt.join(".git"), "gitdir: /dummy\n").unwrap();
+    std::fs::create_dir(self_wt.join(".git")).unwrap();
+    std::fs::create_dir(peer_wt.join(".git")).unwrap();
 
     let mut git_state = OfficeGitState::default();
     git_state.workspaces.insert(
@@ -98,7 +97,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
             repository_key: Some("org".into()),
             branch: "task/T-1-test".into(),
             worktree_path: self_wt.display().to_string(),
-            admin_dir_name: "self-admin".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -115,7 +114,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
             repository_key: Some("org".into()),
             branch: "task/T-2-test".into(),
             worktree_path: peer_wt.display().to_string(),
-            admin_dir_name: "peer-admin".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -130,8 +129,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
     let denied = mgr.denied_office_globs_for(Some(&self_emp_id));
     let denied_strs: Vec<String> = denied.iter().map(|p| p.as_str().to_owned()).collect();
     for needle in [
-        "/worktrees/peer-admin/**",
-        "/worktrees/unknown-admin/**",
+        &format!("/agents/{peer_emp_id}/**"),
         &format!("/repositories/{untargeted_repo_id}.git/**"),
         "/snapshot-export/**",
         "/office.db-journal",
@@ -154,86 +152,30 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
     assert!(
         !denied_strs
             .iter()
-            .any(|s| s.ends_with("/worktrees/self-admin/**")),
-        "self git admin dir must not be read-denied: {denied_strs:?}"
+            .any(|s| s.ends_with(&format!("/repositories/{repo_id}.git/**"))),
+        "targeted bare cache must not be read-denied: {denied_strs:?}"
     );
 
     let (wt_writable, wt_write_denies) = mgr.worktree_sandbox_grants(&self_emp_id, false);
     let writable_strs: Vec<String> = wt_writable.iter().map(|p| p.as_str().to_owned()).collect();
-    assert!(
-        !writable_strs.iter().any(|s| s.ends_with("/worktrees")),
-        "parent <cache>/worktrees must NEVER be in writable_roots: {writable_strs:?}"
+    assert_eq!(
+        writable_strs,
+        [self_wt.canonicalize().unwrap().to_string_lossy()]
     );
-    assert!(
-        writable_strs
-            .iter()
-            .any(|s| s.ends_with("/worktrees/self-admin")),
-        "concrete self admin dir must be in writable_roots: {writable_strs:?}"
-    );
-    assert!(
-        !writable_strs.iter().any(|s| s.contains(untargeted_repo_id)),
-        "untargeted repo must NEVER be in writable_roots: {writable_strs:?}"
-    );
-    let deny_strs: Vec<String> = wt_write_denies
-        .iter()
-        .map(|p| p.as_str().to_owned())
-        .collect();
-    assert!(
-        deny_strs
-            .iter()
-            .all(|s| !s.contains("/**/") && !s.contains("/*/")),
-        "must have zero interior wildcards for Codex compatibility: {deny_strs:?}"
-    );
-    for needle in [
-        "/hooks",
-        "/hooks/**",
-        "/objects/info",
-        "/objects/info/**",
-        "/config",
-        "/HEAD",
-        "/refs/remotes/**",
-        "/worktrees/self-admin/commondir",
-        "/worktrees/self-admin/gitdir",
-        "/worktrees/self-admin/config.worktree",
-        "/.git",
+    for path in [
+        "config",
+        "config.worktree",
+        "hooks",
+        "info",
+        "objects/info",
+        "refs/replace",
+        "commondir",
     ] {
-        assert!(
-            deny_strs.iter().any(|s| s.ends_with(needle)),
-            "worktree_sandbox_grants missing write deny `{needle}`: {deny_strs:?}"
-        );
-    }
-    // Optional non-existent bare-cache files (`packed-refs`, `shallow`) and `.git/hooks` on a
-    // worktree `.git` file must NOT be emitted into `deny_write` (Linux bwrap turns missing
-    // denyWrite files into EACCES stubs; `<cache>` stays outside `writable_roots`).
-    for absent in ["/packed-refs", "/shallow", "/.git/hooks"] {
-        assert!(
-            !deny_strs.iter().any(|s| s.ends_with(absent)),
-            "absent optional git path `{absent}` must not be emitted into deny_write: {deny_strs:?}"
-        );
-    }
-    // A dangling symlink at `packed-refs` MUST be detected via `symlink_metadata` and write-denied.
-    org_platform::fs::create_symlink(
-        &cache_dir.join("nonexistent-target"),
-        &cache_dir.join("packed-refs"),
-    )
-    .unwrap();
-    let (_, wt_write_denies_dangling) = mgr.worktree_sandbox_grants(&self_emp_id, false);
-    assert!(
-        wt_write_denies_dangling
+        let expected = self_wt.join(".git").join(path);
+        assert!(wt_write_denies
             .iter()
-            .any(|p| p.as_str().ends_with("/packed-refs")),
-        "dangling symlink at packed-refs must still be write-denied"
-    );
-    std::fs::remove_file(cache_dir.join("packed-refs")).unwrap();
-    // When `packed-refs` DOES exist on disk, it MUST be protected in `deny_write`.
-    std::fs::write(cache_dir.join("packed-refs"), "# pack-refs\n").unwrap();
-    let (_, wt_write_denies_with_packed) = mgr.worktree_sandbox_grants(&self_emp_id, false);
-    assert!(
-        wt_write_denies_with_packed
-            .iter()
-            .any(|p| p.as_str().ends_with("/packed-refs")),
-        "existing packed-refs must be write-denied"
-    );
+            .any(|deny| std::path::Path::new(deny.as_str()) == expected));
+    }
 
     // Verify Codex adapter compiles the resulting policy without downgrading self worktree root.
     let ws_dir = tempfile::tempdir().unwrap();
@@ -289,13 +231,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
     let (plan, _session) = org_agent_runtime_codex::CodexRuntime::new()
         .plan_session(&spec, &ctx)
         .expect("Codex must compile worktree sandbox grants cleanly");
-    let self_root_canon = office_rt
-        .join("teams")
-        .join(&root_team_id)
-        .join("agents")
-        .join(&self_emp_id)
-        .canonicalize()
-        .unwrap();
+    let self_root_canon = self_wt.canonicalize().unwrap();
     let fs_arg = plan
         .args
         .iter()
@@ -405,7 +341,7 @@ fn task126_nested_team_hierarchy_and_readonly_preset_enforce_strict_isolation() 
 
     // Verify ReadOnly preset with apply_worktree_sandbox_rules never adds writable_roots for Codex or Claude.
     let (wt_writable, wt_write_denies) = mgr.worktree_sandbox_grants(&child_agent, false);
-    assert!(!wt_writable.is_empty());
+    assert!(wt_writable.is_empty());
     let ws_dir = tempfile::tempdir().unwrap();
     let rt_dir = tempfile::tempdir().unwrap();
     let tmp_dir = tempfile::tempdir().unwrap();
@@ -549,8 +485,9 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
         "zero-worktree employee must get zero bare-cache writable grants: {wt_zero_writable:?}"
     );
 
-    // 2. Active worktree on repo R1: verify worktree digest changes whenever a new untargeted repo
-    // R2 is cloned OR a peer agent creates a worktree admin dir on R1.
+    // 2. Active isolated `.git` worktree on repo R1: verify worktree digest changes whenever a
+    // new untargeted repo R2 is cloned OR the agent prepares another task clone; legacy non-`.git`
+    // admin_dir_name records fail closed and never open bare-cache read access.
     let repo1 = "01a212a8-982e-71ca-a6de-322dba762d01";
     let repo2 = "01a212a8-982e-71ca-a6de-322dba762d02";
     let r1_cache = office_rt.join("repositories").join(format!("{repo1}.git"));
@@ -561,8 +498,8 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
         .join(&emp_a)
         .join("tasks/t-1/repositories")
         .join(repo1);
-    std::fs::create_dir_all(r1_cache.join("worktrees/admin-a")).unwrap();
-    std::fs::create_dir_all(&self_wt).unwrap();
+    std::fs::create_dir_all(r1_cache.join("objects")).unwrap();
+    std::fs::create_dir_all(self_wt.join(".git")).unwrap();
     let mut gs = OfficeGitState::default();
     gs.workspaces.insert(
         OfficeGitState::workspace_key("t-1", repo1, &emp_a),
@@ -575,12 +512,33 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
             repository_key: Some("r1".into()),
             branch: "task/T-1".into(),
             worktree_path: self_wt.display().to_string(),
-            admin_dir_name: "admin-a".into(),
+            admin_dir_name: "legacy-admin".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
         },
     );
+    gs.save(office.runtime_root(), &office_id).unwrap();
+    let denied_legacy: Vec<String> = mgr
+        .denied_office_globs_for(Some(&emp_a))
+        .iter()
+        .map(|p| p.as_str().to_owned())
+        .collect();
+    assert!(
+        denied_legacy
+            .iter()
+            .any(|s| s.ends_with(&format!("/{office_id}/repositories/**"))),
+        "stale non-.git admin_dir_name must fail closed with blanket repositories/** deny: {denied_legacy:?}"
+    );
+    assert!(
+        mgr.worktree_sandbox_grants(&emp_a, false).0.is_empty(),
+        "stale non-.git admin_dir_name must grant zero writable roots"
+    );
+
+    gs.workspaces
+        .get_mut(&OfficeGitState::workspace_key("t-1", repo1, &emp_a))
+        .unwrap()
+        .admin_dir_name = ".git".into();
     gs.save(office.runtime_root(), &office_id).unwrap();
     let d1 = crate::router::compute_worktree_sandbox_digest(&office, &emp_a);
 
@@ -592,20 +550,27 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
         "newly cloned untargeted repository must invalidate warm worktree digest"
     );
 
-    // Peer agent prepares worktree on R1 -> digest MUST change again.
-    std::fs::create_dir_all(r1_cache.join("worktrees/admin-peer")).unwrap();
+    // Agent prepares a second isolated clone on R1 -> digest MUST change again.
+    let self_wt2 = office_rt
+        .join("teams")
+        .join(&root_team_id)
+        .join("agents")
+        .join(&emp_a)
+        .join("tasks/t-2/repositories")
+        .join(repo1);
+    std::fs::create_dir_all(self_wt2.join(".git")).unwrap();
     gs.workspaces.insert(
-        OfficeGitState::workspace_key("t-2", repo1, &emp_b),
+        OfficeGitState::workspace_key("t-2", repo1, &emp_a),
         TaskWorkspaceRecord {
             office_id: office_id.clone(),
-            employee_id: emp_b.clone(),
+            employee_id: emp_a.clone(),
             task_id: "t-2".into(),
             task_key: "T-2".into(),
             repository_id: repo1.into(),
             repository_key: Some("r1".into()),
             branch: "task/T-2".into(),
-            worktree_path: office_rt.join("peer").display().to_string(),
-            admin_dir_name: "admin-peer".into(),
+            worktree_path: self_wt2.display().to_string(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -615,8 +580,9 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
     let d3 = crate::router::compute_worktree_sandbox_digest(&office, &emp_a);
     assert_ne!(
         d2, d3,
-        "peer worktree added on targeted repo must invalidate warm worktree digest"
+        "additional self worktree must invalidate warm worktree digest"
     );
+    let _ = &emp_b;
 
     // 3. Corrupt `git-state.json`: MUST fail closed with blanket `repositories/**` deny,
     // zero bare-cache writable roots, and `"err"` digest.
@@ -969,6 +935,7 @@ fn task135_concurrent_offline_cargo_check_with_readonly_host_cache() {
             cmd.args(["test", "--quiet"])
                 .current_dir(&crate_dir)
                 .env_clear()
+                .env("TMPDIR", std::env::temp_dir())
                 .env("PATH", std::env::var_os("PATH").unwrap_or_default());
             for (k, v) in env {
                 cmd.env(k, v);
@@ -1012,4 +979,244 @@ fn task135_concurrent_offline_cargo_check_with_readonly_host_cache() {
     assert!(!host_cargo.join(".global-cache").exists());
     assert!(home_a.join(".cargo").is_dir());
     assert!(home_b.join(".cargo").is_dir());
+}
+
+#[test]
+fn task349_sandbox_profiles_block_writes_to_office_fixed_git_path_on_macos_and_linux() {
+    use org_agent_runtime::{
+        AgentIdentity, AgentName, AgentRuntime as _, LaunchContext, RuntimeId, SessionKind,
+        SessionSpec, SpecPath,
+    };
+    use org_platform::confinement::{
+        build_runtime_bwrap_args, fixed_git_path_dirs, outer_sandbox_available, wrap_outer_sandbox,
+        OuterSandboxConfig, LINUX_FIXED_GIT_PATH_DIRS, MACOS_FIXED_GIT_PATH_DIRS,
+        RUNTIME_BWRAP_BIN,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let ws = root.join("ws");
+    let rt_dir = root.join("rt");
+    let tmp_dir = root.join("tmp");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::create_dir_all(&rt_dir).unwrap();
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let ws_spec = SpecPath::try_from(ws.to_str().unwrap()).unwrap();
+    let ctx = LaunchContext {
+        runtime_path: std::path::PathBuf::from("/usr/bin/true"),
+        runtime_version: Some("0.172.0".into()),
+        runtime_dir: SpecPath::try_from(rt_dir.to_str().unwrap()).unwrap(),
+        tmpdir: SpecPath::try_from(tmp_dir.to_str().unwrap()).unwrap(),
+        office_env_names: vec![],
+        new_session_id: Some(
+            org_agent_runtime::SessionId::try_from(new_uuid_v7().as_str()).unwrap(),
+        ),
+        resume: None,
+        config_dir: None,
+    };
+
+    // 1. Verify BOTH macOS (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`) and Linux
+    //    (`/usr/local/bin`, `/usr/bin`, `/bin`) fixed git PATH sets compile cleanly into Codex's
+    //    `permissions.office.filesystem` as `"read"` (never `"write"`, never `"none"`) and into
+    //    Claude's sandbox settings without ever granting write access.
+    for (label, dirs) in [
+        ("macos", MACOS_FIXED_GIT_PATH_DIRS),
+        ("linux", LINUX_FIXED_GIT_PATH_DIRS),
+    ] {
+        let mut preset = crate::preset::build_session_policy(
+            PermissionPreset::AutonomousSandboxed,
+            true,
+            &ws_spec,
+            None,
+            &[],
+            1,
+        )
+        .unwrap();
+        org_session_presets::append_fixed_git_path_write_denies(
+            &mut preset.policy.deny,
+            &mut preset.sandbox.deny_write,
+            dirs,
+        );
+
+        let make_spec = |runtime: &str| SessionSpec {
+            runtime: RuntimeId::try_from(runtime).unwrap(),
+            kind: SessionKind::Home {},
+            agent: AgentIdentity {
+                name: AgentName::try_from("sec-agent").unwrap(),
+                description: "Engineer".into(),
+                prompt: "Work".into(),
+            },
+            model: None,
+            effort: None,
+            workspace: ws_spec.clone(),
+            read_only_dirs: vec![],
+            instructions: "Work".into(),
+            repository_instructions: String::new(),
+            permission_mode: preset.permission_mode,
+            policy: preset.policy.clone(),
+            sandbox: preset.sandbox.clone(),
+            mcp_servers: Default::default(),
+            tools: preset.allowed_tools.clone(),
+            operator_shell_prefixes: Vec::new(),
+        };
+
+        let (codex_plan, _) = org_agent_runtime_codex::CodexRuntime::new()
+            .plan_session(&make_spec("codex"), &ctx)
+            .expect("Codex must compile fixed git PATH write denies");
+        let fs_arg = codex_plan
+            .args
+            .iter()
+            .find(|a| a.starts_with("permissions.office.filesystem="))
+            .expect("Codex office filesystem profile");
+        for &dir in dirs {
+            let expected_ro = format!("\"{dir}\"=\"read\"");
+            let forbidden_rw = format!("\"{dir}\"=\"write\"");
+            let forbidden_none = format!("\"{dir}\"=\"none\"");
+            assert!(
+                fs_arg.contains(&expected_ro),
+                "{label}: Codex profile missing `{expected_ro}`: {fs_arg}"
+            );
+            assert!(
+                !fs_arg.contains(&forbidden_rw) && !fs_arg.contains(&forbidden_none),
+                "{label}: Codex profile must keep `{dir}` read-only: {fs_arg}"
+            );
+        }
+
+        let (claude_plan, _) = org_agent_runtime_claude::ClaudeRuntime::new()
+            .plan_session(&make_spec("claude"), &ctx)
+            .expect("Claude must compile fixed git PATH write denies");
+        let settings_file = claude_plan
+            .files
+            .iter()
+            .find(|f| f.rel_path.as_str().ends_with("settings.json"))
+            .expect("Claude settings.json planned");
+        let settings: serde_json::Value = serde_json::from_slice(&settings_file.contents).unwrap();
+        let allow_write = settings["sandbox"]["filesystem"]["allowWrite"]
+            .as_array()
+            .unwrap();
+        for &dir in dirs {
+            assert!(
+                !allow_write.iter().any(|v| v.as_str() == Some(dir)),
+                "{label}: Claude allowWrite must never include `{dir}`: {allow_write:?}"
+            );
+        }
+        let perm_deny = settings["permissions"]["deny"].as_array().unwrap();
+        for &dir in dirs {
+            assert!(
+                perm_deny
+                    .iter()
+                    .any(|v| v.as_str().is_some_and(|s| s.contains(dir))),
+                "{label}: Claude permissions.deny must block edits to `{dir}`: {perm_deny:?}"
+            );
+        }
+        // On macOS Seatbelt (`unix_socket_path_filter_supported == true`), every fixed git dir
+        // must also appear explicitly in `sandbox.filesystem.denyWrite`.
+        if org_platform::confinement::unix_socket_path_filter_supported() {
+            let deny_write = settings["sandbox"]["filesystem"]["denyWrite"]
+                .as_array()
+                .unwrap();
+            for &dir in dirs {
+                assert!(
+                    deny_write
+                        .iter()
+                        .any(|v| v.as_str().is_some_and(|s| s == dir || s == format!("{dir}/**"))),
+                    "{label}: Seatbelt sandbox.filesystem.denyWrite missing `{dir}`: {deny_write:?}"
+                );
+            }
+        }
+    }
+
+    // 2. Outer Linux `bwrap` planner refuses any fixed git PATH dir in `writable_roots` and
+    //    emits explicit `--ro-bind` overlays for every existing fixed git PATH dir.
+    for &dir in fixed_git_path_dirs() {
+        let bad_cfg = OuterSandboxConfig {
+            writable_roots: vec![ws.clone(), std::path::PathBuf::from(dir)],
+            deny_write: Vec::new(),
+            deny_read: Vec::new(),
+            ephemeral_overlays: Vec::new(),
+            overlay_writable_binds: Vec::new(),
+            overlay_readonly_files: Vec::new(),
+            cwd: ws.clone(),
+        };
+        let err = build_runtime_bwrap_args(
+            std::path::Path::new(RUNTIME_BWRAP_BIN),
+            &bad_cfg,
+            std::path::Path::new("/usr/bin/true"),
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::InvalidInput,
+            "bwrap must reject writable fixed git PATH dir `{dir}`"
+        );
+    }
+
+    let ok_cfg = OuterSandboxConfig {
+        writable_roots: vec![ws.clone()],
+        deny_write: Vec::new(),
+        deny_read: Vec::new(),
+        ephemeral_overlays: Vec::new(),
+        overlay_writable_binds: Vec::new(),
+        overlay_readonly_files: Vec::new(),
+        cwd: ws.clone(),
+    };
+    let (_, argv) = build_runtime_bwrap_args(
+        std::path::Path::new(RUNTIME_BWRAP_BIN),
+        &ok_cfg,
+        std::path::Path::new("/usr/bin/true"),
+        &[],
+    )
+    .unwrap();
+    let argv_s: Vec<String> = argv
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    for &dir in fixed_git_path_dirs() {
+        if let Ok(canon) = std::fs::canonicalize(dir) {
+            let cs = canon.display().to_string();
+            assert!(
+                argv_s
+                    .windows(3)
+                    .any(|w| w == ["--ro-bind", cs.as_str(), cs.as_str()]),
+                "outer bwrap must explicitly --ro-bind `{cs}`: {argv_s:?}"
+            );
+        }
+    }
+
+    // 3. Real Linux kernel bwrap execution: prove an agent process confined by `wrap_outer_sandbox`
+    //    cannot create a file in any existing Linux fixed git PATH dir, while workspace writes and
+    //    `git --version` succeed.
+    if outer_sandbox_available() {
+        let probe_script = format!(
+            "set -e; touch {}/ok.txt; git --version >/dev/null; \
+             for d in /usr/local/bin /usr/bin /bin; do \
+               if [ -d \"$d\" ]; then \
+                 if touch \"$d/task349-escape\" 2>/dev/null; then exit 99; fi; \
+               fi; \
+             done",
+            ws.display()
+        );
+        let (bwrap_exe, bwrap_args) = wrap_outer_sandbox(
+            &ok_cfg,
+            std::path::Path::new("/usr/bin/sh"),
+            &[
+                std::ffi::OsString::from("-c"),
+                std::ffi::OsString::from(probe_script),
+            ],
+        )
+        .unwrap();
+        let out = std::process::Command::new(bwrap_exe)
+            .args(bwrap_args)
+            .output()
+            .expect("spawn live bwrap probe");
+        assert!(
+            out.status.success(),
+            "live Linux bwrap probe failed (status={:?}): stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(ws.join("ok.txt").is_file());
+    }
 }

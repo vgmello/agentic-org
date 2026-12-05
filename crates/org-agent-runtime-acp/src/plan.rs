@@ -144,12 +144,7 @@ pub(crate) fn build_headless_plan(
         }
     }
     let dirs = append_state_dir_args(profile, ctx, &mut args);
-    if let Some(ro_flag) = profile.read_only_dir_flag {
-        for dir in &spec.read_only_dirs {
-            args.push(ro_flag.to_owned());
-            args.push(dir.as_str().to_owned());
-        }
-    }
+    append_workspace_dir_args(profile, spec, &mut args);
 
     let mut env_add = profile_env_add(profile, ctx);
     let mut files = Vec::new();
@@ -244,12 +239,7 @@ pub(crate) fn build_take_over_plan(
         args.push("--model".to_owned());
         args.push(model.as_str().to_owned());
     }
-    if let Some(ro_flag) = profile.read_only_dir_flag {
-        for dir in &spec.read_only_dirs {
-            args.push(ro_flag.to_owned());
-            args.push(dir.as_str().to_owned());
-        }
-    }
+    append_workspace_dir_args(profile, spec, &mut args);
 
     Ok(LaunchPlan {
         program: ctx.runtime_path.clone(),
@@ -293,6 +283,37 @@ fn profile_env_add(profile: &'static AcpProfile, ctx: &LaunchContext) -> Vec<(En
         ));
     }
     env
+}
+
+fn append_workspace_dir_args(
+    profile: &'static AcpProfile,
+    spec: &SessionSpec,
+    args: &mut Vec<String>,
+) {
+    let mut emitted: Vec<(&str, &str)> = Vec::new();
+    if let Some(ro_flag) = profile.read_only_dir_flag {
+        for dir in &spec.read_only_dirs {
+            let path = dir.as_str();
+            if !emitted.contains(&(ro_flag, path)) {
+                emitted.push((ro_flag, path));
+                args.push(ro_flag.to_owned());
+                args.push(path.to_owned());
+            }
+        }
+    }
+    if spec.sandbox.enabled {
+        if let Some(rw_flag) = profile.writable_dir_flag {
+            let workspace = spec.workspace.as_str();
+            for dir in &spec.sandbox.writable_roots {
+                let path = dir.as_str();
+                if path != workspace && !emitted.contains(&(rw_flag, path)) {
+                    emitted.push((rw_flag, path));
+                    args.push(rw_flag.to_owned());
+                    args.push(path.to_owned());
+                }
+            }
+        }
+    }
 }
 
 fn append_state_dir_args(
@@ -468,6 +489,86 @@ mod plan_unit_tests {
     }
 
     #[test]
+    fn acp_plan_mounts_granted_writable_roots_and_deduplicates_workspace_and_ro_dirs() {
+        let mut spec = minimal_spec("agy");
+        spec.sandbox.writable_roots = vec![
+            SpecPath::try_from("/workspace").unwrap(),
+            SpecPath::try_from("/readonly").unwrap(),
+            SpecPath::try_from("/office/runtime/agents/eng-1").unwrap(),
+            SpecPath::try_from("/office/runtime/repos/r1.git/objects").unwrap(),
+            SpecPath::try_from("/office/agents/eng-1/cache/cargo-target").unwrap(),
+            SpecPath::try_from("/office/runtime/agents/eng-1").unwrap(),
+        ];
+        let mut ctx = minimal_ctx("/usr/local/bin/agy");
+        ctx.resume = Some(SessionId::try_from("conv-1").unwrap());
+        let caps = AgyRuntime::new().capabilities();
+
+        let (headless, _) = build_headless_plan(&AGY_PROFILE, &spec, &ctx, &caps).unwrap();
+        let takeover = build_take_over_plan(&AGY_PROFILE, &spec, &ctx, &caps, 120, 40).unwrap();
+
+        for plan in [&headless, &takeover] {
+            let add_dirs: Vec<&str> = plan
+                .args
+                .windows(2)
+                .filter(|w| w[0] == "--add-dir")
+                .map(|w| w[1].as_str())
+                .collect();
+            assert_eq!(
+                add_dirs,
+                vec![
+                    "/readonly",
+                    "/office/runtime/agents/eng-1",
+                    "/office/runtime/repos/r1.git/objects",
+                    "/office/agents/eng-1/cache/cargo-target",
+                ]
+            );
+        }
+
+        // When sandboxing is disabled, writable_roots must not be emitted.
+        let mut unsandboxed = spec.clone();
+        unsandboxed.sandbox.enabled = false;
+        let (headless_off, _) =
+            build_headless_plan(&AGY_PROFILE, &unsandboxed, &ctx, &caps).unwrap();
+        let takeover_off =
+            build_take_over_plan(&AGY_PROFILE, &unsandboxed, &ctx, &caps, 120, 40).unwrap();
+        for plan in [&headless_off, &takeover_off] {
+            let add_dirs: Vec<&str> = plan
+                .args
+                .windows(2)
+                .filter(|w| w[0] == "--add-dir")
+                .map(|w| w[1].as_str())
+                .collect();
+            assert_eq!(add_dirs, vec!["/readonly"]);
+        }
+
+        // Gemini emits repeatable `--include-directories` for additional writable_roots too.
+        let mut gemini_spec = minimal_spec("gemini");
+        gemini_spec.sandbox.writable_roots = spec.sandbox.writable_roots;
+        let (gemini_plan, _) = build_headless_plan(
+            &GEMINI_PROFILE,
+            &gemini_spec,
+            &minimal_ctx("/usr/local/bin/gemini"),
+            &GeminiRuntime::new().capabilities(),
+        )
+        .unwrap();
+        let gemini_dirs: Vec<&str> = gemini_plan
+            .args
+            .windows(2)
+            .filter(|w| w[0] == "--include-directories")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(
+            gemini_dirs,
+            vec![
+                "/readonly",
+                "/office/runtime/agents/eng-1",
+                "/office/runtime/repos/r1.git/objects",
+                "/office/agents/eng-1/cache/cargo-target",
+            ]
+        );
+    }
+
+    #[test]
     fn gemini_kimi_and_pi_plans_use_vendor_specific_flags_and_system_prompt_strategies() {
         let gemini_caps = GeminiRuntime::new().capabilities();
         let (g_plan, g_cfg) = build_headless_plan(
@@ -577,5 +678,80 @@ mod plan_unit_tests {
         assert!(p_plan_agent.env_add.iter().any(|(k, v)| {
             k.as_str() == "PI_CODING_AGENT_DIR" && v == "/agents/emp-1/home/.pi/agent"
         }));
+    }
+
+    #[test]
+    fn agy_sets_agy_cli_disable_auto_update_and_forbids_legacy_env_vars() {
+        let rt = AgyRuntime::new();
+        let spec = minimal_spec("agy");
+        let mut ctx = minimal_ctx("/usr/local/bin/agy");
+        ctx.resume = Some(SessionId::try_from("conv-1").unwrap());
+        let caps = rt.capabilities();
+
+        let (headless, _) = build_headless_plan(&AGY_PROFILE, &spec, &ctx, &caps).unwrap();
+        let takeover = build_take_over_plan(&AGY_PROFILE, &spec, &ctx, &caps, 120, 40).unwrap();
+
+        for plan in [&headless, &takeover] {
+            assert!(
+                plan.env_add
+                    .iter()
+                    .any(|(k, v)| k.as_str() == "AGY_CLI_DISABLE_AUTO_UPDATE" && v == "1"),
+                "agy launch plan must set AGY_CLI_DISABLE_AUTO_UPDATE=1"
+            );
+            assert!(
+                !plan
+                    .env_add
+                    .iter()
+                    .any(|(k, _)| k.as_str() == "AGY_DISABLE_AUTOUPDATE"),
+                "legacy AGY_DISABLE_AUTOUPDATE must not be emitted"
+            );
+            assert!(
+                !plan
+                    .auth_env_names
+                    .iter()
+                    .any(|k| k.as_str() == "AGY_AUTH_TOKEN"),
+                "legacy AGY_AUTH_TOKEN must not be in auth_env_names"
+            );
+            assert!(
+                !plan
+                    .secret_env_names
+                    .iter()
+                    .any(|k| k.as_str() == "AGY_AUTH_TOKEN"),
+                "legacy AGY_AUTH_TOKEN must not be in secret_env_names"
+            );
+        }
+
+        let pctx = org_agent_runtime::ProbeContext::new(PathBuf::from("/usr/local/bin/agy"));
+        for probe in [
+            org_agent_runtime::Probe::Version,
+            org_agent_runtime::Probe::Auth,
+        ] {
+            let org_agent_runtime::ProbeRun::OneShot(pplan) =
+                rt.plan_probe(probe, &pctx).expect("agy probe planned")
+            else {
+                panic!("expected one-shot probe for agy");
+            };
+            assert!(
+                pplan
+                    .env_add
+                    .iter()
+                    .any(|(k, v)| k.as_str() == "AGY_CLI_DISABLE_AUTO_UPDATE" && v == "1"),
+                "agy {probe:?} probe must set AGY_CLI_DISABLE_AUTO_UPDATE=1"
+            );
+            assert!(
+                !pplan
+                    .env_add
+                    .iter()
+                    .any(|(k, _)| k.as_str() == "AGY_DISABLE_AUTOUPDATE"),
+                "agy {probe:?} probe must not set legacy AGY_DISABLE_AUTOUPDATE"
+            );
+        }
+
+        assert_eq!(rt.auth_env_var(true, "any-token"), None);
+        assert_eq!(rt.auth_env_var(false, "AIza-key"), Some("GEMINI_API_KEY"));
+        assert_eq!(
+            rt.host_profile().vault_config_credential_rel,
+            Some("antigravity-cli/antigravity-oauth-token")
+        );
     }
 }

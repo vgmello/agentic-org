@@ -168,6 +168,18 @@ pub(super) fn clear_stall_lock_impl(
                 .unwrap_or_else(|p| p.into_inner())
                 .live
                 .contains_key(employee_id);
+            if !live_handle_remains {
+                // Release the permit only on proven exit; the owner's clear still requeues the
+                // interrupted wakes, which the next spawn would otherwise drop.
+                let mut exited = Vec::new();
+                let _ = mgr.store.recover_employee(
+                    employee_id,
+                    &crate::recovery::NativeProcessExitOracle,
+                    &mut exited,
+                );
+                mgr.release_dead_holders_permits(&exited);
+                mgr.requeue_after_recovery(employee_id, None, true);
+            }
             clear_persisted_recovery_state(mgr, employee_id, true, !live_handle_remains);
             drop(slot_guard);
         }
@@ -325,12 +337,16 @@ impl SessionManager {
         partition: &crate::partition::PartitionKey,
         reason: &str,
     ) -> Result<bool, ApiError> {
-        self.partitions.clear_partition(employee_id, partition);
-        let _ = self
-            .store
-            .take_resumable_session(employee_id, partition.as_str());
         let removed = {
             let mut reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+            self.partitions.clear_partition(employee_id, partition);
+            // Bump the reset epoch, clear stored state, and detach any matching live handle
+            // under one registry lock: a concurrent hibernation or shutdown reap cannot snapshot
+            // the bumped epoch on the pre-reset live handle and resurrect it after clear.
+            reg.record_partition_reset(employee_id, partition.as_str());
+            let _ = self
+                .store
+                .take_resumable_session(employee_id, partition.as_str());
             let matches_partition = reg
                 .live
                 .get(employee_id)
@@ -407,9 +423,10 @@ pub(super) fn stop_session_for_shutdown(
             reg.starting.insert(employee_id.to_owned());
         }
         // A host shutdown keeps an idle conversation for the restart (`TASK-333.35`).
-        let resume = handle.as_ref().filter(|_| permanent).and_then(|h| {
-            super::hibernation::shutdown_resume(mgr, employee_id, h, reg.stop_epoch(employee_id))
-        });
+        let resume = handle
+            .as_ref()
+            .filter(|_| permanent)
+            .and_then(|h| super::hibernation::shutdown_resume(mgr, employee_id, h, &reg));
         (handle, resume)
     };
     if let Some(handle) = removed {

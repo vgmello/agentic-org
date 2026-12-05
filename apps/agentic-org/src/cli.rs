@@ -9,7 +9,7 @@ use crate::args::{FormatArg, PassArgs};
 use crate::features::{
     admin, backup, completion, context, diagnostics, domain, instance, office, org, project,
 };
-use crate::features::{provider, release, repo, service, sign_in, status};
+use crate::features::{provider, release, repo, service, setup, sign_in, status};
 
 const ABOUT: &str = "Agentic Org\n\
 Use when: operating a computer's Agentic Org host, organizations, offices, or signed-in \
@@ -57,6 +57,12 @@ pub(crate) enum ColorArg {
 #[derive(Args, Debug, Default)]
 #[command(next_help_heading = "Global Options")]
 pub(crate) struct GlobalArgs {
+    /// Remote API server origin (for office commands)
+    #[arg(long, value_name = "ORIGIN")]
+    pub(crate) server: Option<String>,
+    /// Match the saved remote TLS certificate fingerprint
+    #[arg(long, value_name = "FINGERPRINT")]
+    pub(crate) tls_pin: Option<String>,
     /// Print the result as JSON on standard output, and errors as JSON on standard error
     #[arg(long, global = true)]
     pub(crate) json: bool,
@@ -99,11 +105,18 @@ pub(crate) enum TopCommand {
     /// Set up this computer's instance and register its service
     /// Use when: initializing a new instance, registering its OS service, or enabling HQ mTLS federation.
     #[command(verbatim_doc_comment, disable_help_flag = true)]
-    Setup(PassArgs),
-    /// Sign in from this terminal via a browser approval link (no password)
-    /// Use when: authenticating a terminal or running one office command (`-- <cmd...>`) without passwords.
+    Setup(setup::SetupPassArgs),
+    /// Sign in locally or persist a pinned remote HTTPS human session
+    /// Use when: authenticating a terminal locally, or saving a remote human session for office commands.
     #[command(verbatim_doc_comment)]
     SignIn(sign_in::SignInArgs),
+    /// Revoke and remove the saved remote human session
+    /// Use when: signing out of a remote account on this terminal.
+    #[command(
+        verbatim_doc_comment,
+        after_help = "Examples:\n  agentic-org logout\n  agentic-org logout --json"
+    )]
+    Logout,
     /// Show, pin or clear the saved default instance and office
     /// Use when: viewing, pinning, or clearing your default `--name`/`--office` target.
     #[command(verbatim_doc_comment)]
@@ -366,8 +379,9 @@ impl TopCommand {
             Self::Restore(args) => args.reads_a_secret(),
             Self::Repo(pass) => repo::reads_a_secret(&pass.args),
             Self::SignIn(args) => {
-                args.command().first().map(String::as_str) == Some("repo")
-                    && repo::reads_a_secret(&args.command()[1..])
+                args.server.is_some()
+                    || args.command().first().map(String::as_str) == Some("repo")
+                        && repo::reads_a_secret(&args.command()[1..])
             }
             _ => false,
         }

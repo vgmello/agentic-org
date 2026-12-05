@@ -5,8 +5,8 @@
 #                  Claude Code's SessionStart hook.
 #   --gate         Claude Code PreToolUse hook on file edits: allows the edit when
 #                  the tools are present and blocks it (exit 2) with the same list.
-#   --codex        For Codex: same report, checking the Codex only item
-#                  (mcp-language-server) instead of the Claude Code only one
+#   --codex        For Codex: same report, checking the repository LSP-MCP bridge
+#                  (scripts/lsp-mcp-bridge.mjs) instead of the Claude Code only
 #                  (.claude/skills links).
 # A green Claude Code result is remembered in .agents/.tools-ready until the next
 # run without an argument, so the gate re-runs the check only while something is
@@ -120,8 +120,8 @@ if has typescript-language-server; then
 	fi
 fi
 if [ -z "$claude" ]; then
-has mcp-language-server || need mcp-language-server "Codex's bridge to rust-analyzer, typescript-language-server and svelteserver (.codex/config.toml)" \
-	"\`go install github.com/isaacphi/mcp-language-server@v0.1.1\`"
+[ -f "$root/scripts/lsp-mcp-bridge.mjs" ] || need "scripts/lsp-mcp-bridge.mjs" "Codex's repo-committed LSP-MCP bridge for rust-analyzer, typescript-language-server and svelteserver (.codex/config.toml)" \
+	"\`git checkout -- scripts/lsp-mcp-bridge.mjs\`"
 fi
 
 has python3 || need python3 "runs repository schema and tooling verification scripts" "install Python 3"

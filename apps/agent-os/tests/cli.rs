@@ -156,6 +156,8 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
                                 version: 1,
                             }],
                             members: vec![Member {
+                                session_mode: None,
+                                external_session: None,
                                 id: "0193a5c0-0000-7000-8000-000000000002".into(),
                                 kind: MemberKind::Person,
                                 name: "Owner".into(),
@@ -181,6 +183,8 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
                         req.id,
                         &WhoResult {
                             members: vec![DirectoryCard {
+                                session_mode: None,
+                                external_session: None,
                                 id: "0193a5c0-0000-7000-8000-000000000002".into(),
                                 name: "Owner".into(),
                                 handle: Some("owner".into()),
@@ -192,6 +196,7 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
                                 reports_to: None,
                                 office: None,
                                 presence: MemberPresence::Offline,
+                                revision: 1,
                                 last_seen_at: None,
                                 status: None,
                                 status_expires_at: None,
@@ -701,7 +706,7 @@ fn session_inspect_grant_list_who_and_run_binding_refusals() {
                             },
                             "accepted_commands_count": 2,
                             "spec_hash": "0123456789abcdef",
-                            "presence": "busy"
+                            "presence": "busy", "revision": 1
                         })),
                         waiting_messages: None,
                     },
@@ -731,7 +736,7 @@ fn session_inspect_grant_list_who_and_run_binding_refusals() {
                                 "owner": false,
                                 "agent_status": "active",
                                 "role_title": "Engineer",
-                                "presence": "busy",
+                                "presence": "busy", "revision": 1,
                                 "teams": []
                             }]
                         })),

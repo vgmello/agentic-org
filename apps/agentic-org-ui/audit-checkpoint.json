@@ -1,14 +1,14 @@
 {
-	"lastPassSha": "3f651ea2d",
+	"lastPassSha": "e8cddfcb0",
 	"lastPassDate": "2026-12-03",
 	"auditor": "claude-opus-5-5 (xhigh)",
-	"overall": 9.08,
+	"overall": 9.1,
 	"scores": {
 		"security": 9.3,
-		"reactivity": 9.1,
-		"architecture": 9.0,
-		"bundle": 9.0,
-		"designA11y": 9.1,
+		"reactivity": 9.0,
+		"architecture": 9.1,
+		"bundle": 9.2,
+		"designA11y": 9.0,
 		"maintainability": 9.0
 	},
 	"cadence": {

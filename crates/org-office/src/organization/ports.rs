@@ -54,7 +54,7 @@ pub trait OrganizationRead: CoreRead {
     fn employee(&self, id: &Id) -> Result<Option<Employee>, EngineError>;
     /// In order of ID.
     fn employees(&self) -> Result<Vec<Employee>, EngineError>;
-    /// Whether any employee, of any status, has this handle.
+    /// Whether any employee, of any status, has this handle, or it is retired (`TASK-389`).
     fn handle_in_use(&self, handle: &str) -> Result<bool, EngineError>;
     fn hire_request(&self, id: &Id) -> Result<Option<HireRequest>, EngineError>;
     /// In order of ID.

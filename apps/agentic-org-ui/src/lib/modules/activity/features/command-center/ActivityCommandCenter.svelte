@@ -8,6 +8,8 @@
 	import type { ActivityEntry } from '$lib/modules/members';
 	import { accountZone } from '$lib/modules/preferences';
 	import type { ReleaseMilestone } from '$lib/modules/releases/types';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
 	import { openLive } from '$lib/platform/workspace/live-subscription';
 	import type { OrgSnapshot } from '$lib/proto';
@@ -26,6 +28,7 @@
 		mergeProjectStreamEntries,
 		moveProjectViewTabFocus,
 		observeScrollOverflow,
+		restoreFocusFromDismissedBanner,
 		scrollPanelByPage
 	} from './activity-project-merge';
 	import {
@@ -104,23 +107,14 @@
 	);
 
 	function restoreFocusIfBannerDismissing(id: string) {
-		if (destroyed || typeof document === 'undefined' || id !== organizationId) return;
-		if (feed.isBannerStillVisible(id)) return;
-		const active = document.activeElement;
-		if (active instanceof HTMLElement && active.closest('.cmd-live-banner')) {
-			const fallbackTarget =
-				active
-					.closest('.cmd-page')
-					?.querySelector<HTMLElement>(
-						'.cmd-status-slot, .assembly-view, .stream-body, .activity-panel-scroll'
-					) ?? document.getElementById('project-view-tab-assembly');
-			fallbackTarget?.focus();
-		}
+		if (!destroyed)
+			restoreFocusFromDismissedBanner(id, organizationId, (v) => feed.isBannerStillVisible(v));
 	}
 	const feed = new ActivityFeedController({
 		getOrganizationId: () => organizationId,
 		getActiveAllQuery: () => activeAllQuery,
 		getActiveDecisionQuery: () => activeDecisionQuery,
+		viewerIsOwner: () => viewerAccess(appSession.state, organizationId, snapshot).owner,
 		isDecisionTabActive: () => viewMode === 'feed' && streamFilter === 'decision',
 		refreshShell: () => shellData.refresh(),
 		onBannerMayDismiss: restoreFocusIfBannerDismissing
@@ -154,7 +148,7 @@
 	});
 
 	$effect(() => {
-		if (!panelOpen || typeof window === 'undefined') return;
+		if (typeof window === 'undefined') return;
 		const timer = window.setInterval(() => {
 			feed.nowMs = Date.now();
 		}, 30_000);

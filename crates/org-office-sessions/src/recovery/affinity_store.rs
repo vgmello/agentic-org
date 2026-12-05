@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 
+use org_office::organization_family::records::ProviderAuthMode;
 use serde::{Deserialize, Serialize};
 
 use crate::credentials::rfc3339_now;
@@ -22,24 +23,26 @@ const MAX_AFFINITY_ENTRIES: usize = 64;
 
 /// Recorded launch context of one runtime session ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SessionAffinityEntry {
     pub runtime_session_id: String,
     pub runtime_id: String,
     pub workspace: String,
     pub spec_hash: String,
+    pub connection_id: Option<String>,
+    pub auth_mode: Option<ProviderAuthMode>,
     pub recorded_at: String,
 }
 
 /// Durable per-employee bounded list of recorded runtime session affinities.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SessionAffinityRecord {
     pub version: u32,
     pub employee_id: String,
-    #[serde(default)]
     pub entries: Vec<SessionAffinityEntry>,
     /// The conversation each partition (`""` when unpartitioned) resumes on its next cold start,
     /// saved when its idle session hibernates or the host shuts down (`TASK-333.35`).
-    #[serde(default)]
     pub resumable: BTreeMap<String, SessionAffinityEntry>,
     pub updated_at: String,
 }
@@ -131,8 +134,16 @@ impl SessionStore {
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let dir = self.employee_dir(employee_id)?;
         let path = self.session_affinity_path(employee_id)?;
-        let mut record = read_optional_json::<SessionAffinityRecord>(&path)?
-            .unwrap_or_else(|| SessionAffinityRecord::empty(employee_id));
+        let mut record = match read_optional_json::<SessionAffinityRecord>(&path)? {
+            Some(rec) if rec.version == 1 => rec,
+            Some(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unsupported session affinity record version",
+                ));
+            }
+            None => SessionAffinityRecord::empty(employee_id),
+        };
         if !f(&mut record) {
             return Ok(());
         }
@@ -151,6 +162,12 @@ impl SessionStore {
         let Some(record) = read_optional_json::<SessionAffinityRecord>(&path)? else {
             return Ok(None);
         };
+        if record.version != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unsupported session affinity record version",
+            ));
+        }
         Ok(record
             .entries
             .into_iter()

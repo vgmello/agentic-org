@@ -329,6 +329,7 @@ impl AgentRuntime for MultimodalScriptedRuntime {
             session_id_known_up_front: false,
             resume_ignores_cwd: false,
             resume_applies_instructions: false,
+            native_resume_scope: org_agent_runtime::NativeResumeScope::SameHarnessApiKey,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: false,
             take_over: false,
@@ -548,13 +549,10 @@ fn create_driver_connection(
     model_id: &str,
     capabilities_json: &str,
 ) -> String {
-    let conn_id = next_id();
     let req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: next_id(),
-            connection_id: conn_id.clone(),
-            default_profile_id: next_id(),
             key: key.into(),
             name: key.into(),
             provider_type: provider_type.into(),
@@ -566,8 +564,12 @@ fn create_driver_connection(
         },
     )
     .unwrap();
-    let resp = office.dispatch_hiring_rpc(Some(owner), &req).unwrap();
-    assert!(matches!(resp.outcome, org_proto::Outcome::Result(_)));
+    let conn_id = office
+        .dispatch_hiring_rpc(Some(owner), &req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .connection_id;
     office
         .provider_binding_set(
             owner,
@@ -659,7 +661,7 @@ fn hire_agent_on_profile(
             expected_version: None,
             model_profile_id: profile_id.into(),
             model_id: model_id.into(),
-            tools_config: Vec::new(),
+            tools_config: Some(Vec::new()),
             permission_preset: Some("safe_ask".into()),
             enabled: true,
             system_prompt_markdown: "Be helpful.".into(),
@@ -1904,6 +1906,7 @@ fn control_send_unsupported_retries_text_only_and_logs_persistent_dispatch_error
                 session_id_known_up_front: false,
                 resume_ignores_cwd: false,
                 resume_applies_instructions: false,
+                native_resume_scope: org_agent_runtime::NativeResumeScope::SameHarnessApiKey,
                 reads_workspace_instruction_files: false,
                 tools_detach_from_group: false,
                 take_over: false,

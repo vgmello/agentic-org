@@ -1,7 +1,7 @@
 /*
  * Agentic Org — Work Board & Insights Chart Theme Tokens (TASK-229 / TASK-194 / TASK-193)
  *
- * Scoped across all 7 themes (`ocean`, `classic`, `graphite`, `graphite-light`, `cozy`, `report`, `report-dark`)
+ * Scoped across all 6 themes (`ocean`, `classic`, `graphite`, `cozy`, `report`, `report-dark`)
  * so tinted board lanes, borderless raised canonical cards, checklist rings, and gradient SVG insight charts
  * hold WCAG AA contrast on every theme without hardcoding hex colours inside Svelte components.
  */
@@ -35,11 +35,13 @@
 }
 
 html[data-ui-theme='ocean'] {
-	--bd-canvas: #12233a;
-	--bd-card: #1d3250;
-	--bd-card-hover: #213958;
-	--chart-accent: #56a8f5;
-	--chart-tint: #93c5fd;
+	--bd-canvas: #08101e;
+	--bd-card: #0f1a2e;
+	--bd-card-hover: #14223a;
+	--bd-radius-lane: 7px;
+	--bd-radius-card: 5px;
+	--chart-accent: #38bdf8;
+	--chart-tint: #7dd3fc;
 }
 
 html[data-ui-theme='classic'],
@@ -70,8 +72,7 @@ html[data-ui-theme='cozy'] {
 	--chart-tint: #9edfe0;
 }
 
-html[data-ui-theme='report'],
-html[data-ui-theme='graphite-light'] {
+html[data-ui-theme='report'] {
 	--bd-lane: #f3f4f6;
 	--bd-card: #ffffff;
 	--bd-card-hover: #ffffff;
@@ -90,12 +91,4 @@ html[data-ui-theme='report'] {
 	--bd-ring: var(--tone-accent);
 	--chart-accent: #3b6d9c;
 	--chart-tint: #608bb5;
-}
-
-html[data-ui-theme='graphite-light'] {
-	--bd-canvas: #fafafa;
-	--bd-lane: #f1f2f4;
-	--bd-ring: #3f3f46;
-	--chart-accent: #3f5e7d;
-	--chart-tint: #64748b;
 }

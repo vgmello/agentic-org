@@ -90,7 +90,7 @@
 				{/each}
 			</div>
 
-			<span class="text-xs font-semibold text-[var(--exec-muted)] tabular-nums">
+			<span class="hb-step-ctr text-xs font-semibold text-[var(--exec-muted)] tabular-nums">
 				Priority {safeIdx + 1} of {spotlight.length}
 			</span>
 
@@ -157,7 +157,8 @@
 	.spot-badge {
 		padding: 4px 11px;
 		border-radius: 999px;
-		font-size: 0.75rem;
+		font-size: var(--fs-xs);
+		line-height: 1rem;
 		font-weight: 600;
 		background: var(--exec-sky-bg);
 		color: var(--exec-sky);

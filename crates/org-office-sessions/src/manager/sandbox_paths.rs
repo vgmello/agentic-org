@@ -17,10 +17,9 @@ use super::rust_toolchain::{
     canonicalize_with_tail, prepare_agent_cargo_target, prepare_isolated_cargo_home,
 };
 use super::sandbox_rules::{
-    append_bare_cache_sandbox_rules, append_cargo_credential_denies,
-    append_privileged_socket_patterns, append_runtime_credential_denies,
-    collect_agy_read_only_dirs, collect_existing_worktree_dirs, collect_non_self_admin_names,
-    collect_self_active_admins, push_exact_pattern, push_glob_pattern,
+    append_cargo_credential_denies, append_privileged_socket_patterns,
+    append_runtime_credential_denies, collect_agy_read_only_dirs, collect_self_active_repos,
+    is_safe_worktree_admin_name, push_exact_pattern, push_glob_pattern, push_raw_pattern,
 };
 use super::SessionManager;
 
@@ -50,6 +49,7 @@ impl SessionManager {
             Some(&self.config.office_socket),
             std::env::var_os("RUSTUP_HOME"),
             std::env::var_os("CARGO_HOME"),
+            std::env::var_os("BUN_INSTALL"),
             std::env::var_os("HOME"),
             &forbidden,
         )
@@ -221,10 +221,10 @@ impl SessionManager {
             push_glob_pattern(out, &repos_root);
             return;
         };
-        let self_admins_by_repo = collect_self_active_admins(&git_state, emp_id);
-        if self_admins_by_repo.is_empty() {
-            // Zero active worktrees: blanket-deny `<office_rt>/repositories/**` so repositories
-            // cloned after session launch can never be read by this session (`doc-35`).
+        let self_repos = collect_self_active_repos(&git_state, emp_id);
+        if self_repos.is_empty() {
+            // Zero active isolated `.git` worktrees: blanket-deny `<office_rt>/repositories/**` so
+            // repositories cloned after session launch can never be read by this session (`doc-35`).
             push_glob_pattern(out, &repos_root);
             return;
         }
@@ -243,16 +243,9 @@ impl SessionManager {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .and_then(|n| n.strip_suffix(".git"));
-            let Some(self_admins) = repo_id.and_then(|rid| self_admins_by_repo.get(rid)) else {
+            if !repo_id.is_some_and(|rid| self_repos.contains(rid)) {
                 // Untargeted repository cache: deny all read and write access (`doc-35`).
                 push_glob_pattern(out, &cache_dir);
-                continue;
-            };
-            let wt_dir = cache_dir.join("worktrees");
-            for other in collect_non_self_admin_names(&wt_dir, repo_id, &git_state, self_admins) {
-                let p = wt_dir.join(other);
-                push_exact_pattern(out, &p);
-                push_glob_pattern(out, &p);
             }
         }
     }
@@ -305,6 +298,7 @@ impl SessionManager {
         resolve_employee_team_chain_and_ids_in_office(&self.office, employee_id)
     }
 
+    #[cfg(test)]
     pub(crate) fn resolve_employee_team_chain(&self, employee_id: &str) -> Vec<String> {
         self.resolve_employee_team_chain_and_ids(employee_id)
             .map(|(chain, _)| chain)
@@ -316,69 +310,29 @@ impl SessionManager {
         employee_id: &str,
         create_root: bool,
     ) -> (Vec<SpecPath>, Vec<PathPattern>) {
-        let office_rt = self
-            .office
-            .runtime_root()
-            .join(&self.office.info().office_id);
         let mut writable = Vec::new();
         let mut write_denies = Vec::new();
-        let git_state = org_office::git::OfficeGitState::load(
-            self.office.runtime_root(),
-            &self.office.info().office_id,
-        )
-        .ok();
-        let chain = self.resolve_employee_team_chain(employee_id);
-        if !chain.is_empty() {
-            let mut my_root = office_rt.clone();
-            for tid in &chain {
-                my_root = my_root.join("teams").join(tid);
-            }
-            my_root = my_root.join("agents").join(employee_id);
-            if create_root {
-                let _ = ensure_owner_only_dir(&my_root);
-            }
-            let canon_root = canonicalize_with_tail(&my_root);
-            if let Ok(spec) = SpecPath::try_from(canon_root.to_string_lossy().as_ref()) {
-                writable.push(spec);
-            }
-            // Emit concrete per-worktree `.git` / `.git/hooks/**` denies (no interior `**`
-            // wildcards, which would cause Codex `path_pattern_base` to downgrade `canon_root`
-            // to read-only).
-            let mut wt_dirs = std::collections::BTreeSet::new();
-            if let Some(gs) = &git_state {
-                for ws in gs.workspaces.values() {
-                    let p = Path::new(&ws.worktree_path);
-                    if ws.employee_id == employee_id && ws.state == "active" && p.is_absolute() {
-                        wt_dirs.insert(canonicalize_with_tail(p));
+        for dir in verified_active_worktree_dirs(&self.office, employee_id, create_root) {
+            let dot_git = dir.join(".git");
+            if let Some(dir_str) = dir.to_str() {
+                if let Ok(spec) = SpecPath::try_from(dir_str) {
+                    for name in [
+                        "config",
+                        "config.worktree",
+                        "hooks",
+                        "info",
+                        "objects/info",
+                        "refs/replace",
+                        "commondir",
+                        "shallow",
+                    ] {
+                        push_exact_pattern(&mut write_denies, &dot_git.join(name));
+                        if matches!(name, "info" | "objects/info" | "hooks" | "refs/replace") {
+                            push_glob_pattern(&mut write_denies, &dot_git.join(name));
+                        }
                     }
+                    writable.push(spec);
                 }
-            }
-            collect_existing_worktree_dirs(&canon_root, 0, &mut wt_dirs);
-            for wt_dir in wt_dirs {
-                let dot_git = wt_dir.join(".git");
-                push_exact_pattern(&mut write_denies, &dot_git);
-                // Worktrees have a regular `.git` file (not a directory); only deny `.git/hooks`
-                // when `.git` is a directory so Linux `bwrap` never tries to mask under a file.
-                if dot_git.is_dir() {
-                    push_exact_pattern(&mut write_denies, &dot_git.join("hooks"));
-                    push_glob_pattern(&mut write_denies, &dot_git.join("hooks"));
-                }
-            }
-        }
-        // Scope bare-cache writable grants strictly to repositories targeted by `employee_id`'s
-        // concrete active worktrees (`doc-35` §Sandbox / `FC-103`). Never grant `<cache>/worktrees`
-        // parent directory as writable.
-        if let Some(gs) = &git_state {
-            let repos_root = office_rt.join("repositories");
-            let self_admins_by_repo = collect_self_active_admins(gs, employee_id);
-            for (repo_id, self_admins) in &self_admins_by_repo {
-                let cache_dir = repos_root.join(format!("{repo_id}.git"));
-                append_bare_cache_sandbox_rules(
-                    &cache_dir,
-                    self_admins,
-                    &mut writable,
-                    &mut write_denies,
-                );
             }
         }
         (writable, write_denies)
@@ -431,6 +385,20 @@ impl SessionManager {
         for other in &sibling_ids {
             push_glob_pattern(out, &agents_root.join(other));
         }
+        // Any other directory in `agents/` stays masked. Files are skipped: a mask bound to a
+        // file that later vanishes fails every `bwrap` call (TASK-333.73).
+        if let Ok(entries) = std::fs::read_dir(&agents_root) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if entry.file_type().is_ok_and(|t| t.is_dir())
+                    && self_employee_id != Some(&*name)
+                    && !sibling_ids.contains(&*name)
+                {
+                    push_exact_pattern(out, &entry.path());
+                }
+            }
+        }
         // `host.sock`, `r/` and `t/` sit in the runtime folder, beside (never inside) the office
         // sockets folder `o/` that holds the office socket.
         if let Some(runtime) = crate::host_auth::office_runtime_dir(&self.config.office_socket) {
@@ -441,6 +409,20 @@ impl SessionManager {
                 }
             }
             push_glob_pattern(out, &runtime.join("r"));
+            // Mask every sibling office socket directory under `<run>/o/` (never our own) so
+            // Linux `allow_all_unix_sockets` cannot connect to another office on the same host
+            // (`TASK-333.95`). Gated on the strict `<run>/o/<handle>/s.sock` shape, never follows
+            // leaf symlinks, omits links targeting own socket dir or `/`, and skips bare files
+            // (`TASK-333.73`).
+            if org_proto::location::runtime_dir_of_office_socket(&self.config.office_socket)
+                .is_some()
+            {
+                append_sibling_office_socket_denies(
+                    out,
+                    &runtime.join("o"),
+                    &self.config.office_socket,
+                );
+            }
             let short_root = runtime.join("t");
             let own_slug =
                 self_employee_id.map(|emp| crate::host_auth::agent_tmpdir_slug(office_id, emp));
@@ -468,6 +450,111 @@ impl SessionManager {
     ) -> std::collections::BTreeSet<String> {
         collect_sibling_agent_ids_in_office(&self.office, agents_root, self_employee_id)
     }
+}
+
+pub(super) fn verified_active_worktree_dirs(
+    office: &org_office::Office,
+    employee_id: &str,
+    create_root: bool,
+) -> Vec<PathBuf> {
+    let office_id = &office.info().office_id;
+    let Ok(git_state) = org_office::git::OfficeGitState::load(office.runtime_root(), office_id)
+    else {
+        return Vec::new();
+    };
+    let Some((chain, _)) = resolve_employee_team_chain_and_ids_in_office(office, employee_id)
+    else {
+        return Vec::new();
+    };
+    if chain.is_empty() {
+        return Vec::new();
+    }
+    let mut my_root = office.runtime_root().join(office_id);
+    for tid in &chain {
+        my_root = my_root.join("teams").join(tid);
+    }
+    my_root = my_root.join("agents").join(employee_id);
+    if create_root {
+        let _ = ensure_owner_only_dir(&my_root);
+    }
+    let canon_root = canonicalize_with_tail(&my_root);
+    let mut dirs = Vec::new();
+    for ws in git_state.workspaces.values() {
+        if ws.employee_id != employee_id
+            || ws.office_id != *office_id
+            || ws.state != "active"
+            || ws.admin_dir_name != ".git"
+            || !is_safe_worktree_admin_name(&ws.repository_id)
+        {
+            continue;
+        }
+        let expected_tail = Path::new("tasks")
+            .join(&ws.task_id)
+            .join("repositories")
+            .join(&ws.repository_id);
+        let Some(canon_dir) =
+            verified_worktree_dir_under(&canon_root, Path::new(&ws.worktree_path), &expected_tail)
+        else {
+            continue;
+        };
+        if std::fs::symlink_metadata(canon_dir.join(".git"))
+            .is_ok_and(|meta| meta.file_type().is_dir())
+        {
+            dirs.push(canon_dir);
+        }
+    }
+    dirs
+}
+
+fn verified_worktree_dir_under(
+    canon_root: &Path,
+    raw: &Path,
+    expected_tail: &Path,
+) -> Option<PathBuf> {
+    if !raw.is_absolute()
+        || raw
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        || !std::fs::symlink_metadata(raw)
+            .ok()
+            .is_some_and(|m| m.file_type().is_dir())
+    {
+        return None;
+    }
+    let canon_dir = std::fs::canonicalize(raw).ok()?;
+    if !canon_dir.starts_with(canon_root)
+        || canon_dir == canon_root
+        || !canon_dir.ends_with(expected_tail)
+    {
+        return None;
+    }
+    let rel = canon_dir.strip_prefix(canon_root).ok()?;
+    if !raw.ends_with(rel) {
+        return None;
+    }
+    let mut prefix = raw.to_path_buf();
+    for _ in rel.components() {
+        if !prefix.pop() {
+            return None;
+        }
+    }
+    if std::fs::canonicalize(&prefix).ok().as_deref() != Some(canon_root) {
+        return None;
+    }
+    let mut cur = canon_root.to_path_buf();
+    for comp in rel.components() {
+        let std::path::Component::Normal(seg) = comp else {
+            return None;
+        };
+        cur.push(seg);
+        if !std::fs::symlink_metadata(&cur)
+            .ok()
+            .is_some_and(|m| m.file_type().is_dir())
+        {
+            return None;
+        }
+    }
+    Some(canon_dir)
 }
 
 pub(super) fn resolve_employee_team_chain_and_ids_in_office(
@@ -501,6 +588,16 @@ pub(super) fn resolve_employee_team_chain_and_ids_in_office(
     Some((chain, all_team_ids))
 }
 
+/// The employee ID an `agents/` entry is the folder of: a real (unfollowed) directory with a
+/// UUIDv7 name. Runtimes leave other entries there, such as Claude's `.mcp.json` (TASK-333.73).
+pub(super) fn agent_dir_name(entry: &std::fs::DirEntry) -> std::io::Result<Option<String>> {
+    let name = entry.file_name();
+    let Some(name) = name.to_str().filter(|n| org_proto::is_uuid_v7(n)) else {
+        return Ok(None);
+    };
+    Ok(entry.file_type()?.is_dir().then(|| name.to_owned()))
+}
+
 pub(super) fn collect_sibling_agent_ids_in_office(
     office: &org_office::Office,
     agents_root: &Path,
@@ -508,11 +605,11 @@ pub(super) fn collect_sibling_agent_ids_in_office(
 ) -> std::collections::BTreeSet<String> {
     let mut ids = std::collections::BTreeSet::new();
     if let Ok(entries) = std::fs::read_dir(agents_root) {
-        for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str() {
-                ids.insert(name.to_owned());
-            }
-        }
+        ids.extend(
+            entries
+                .flatten()
+                .filter_map(|e| agent_dir_name(&e).ok().flatten()),
+        );
     }
     if let Ok(employees) = office.list_employees() {
         for emp in employees {
@@ -614,5 +711,96 @@ impl SessionManager {
             apply_worktree_sandbox_rules(&mut cfg, &cargo_writable, &[]);
         }
         Ok(cfg)
+    }
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() && path.is_absolute() {
+        PathBuf::from("/")
+    } else {
+        out
+    }
+}
+
+fn names_match_for_os(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    if a == b {
+        return true;
+    }
+    if org_platform::fs::paths_case_insensitive_by_default() {
+        if let (Some(sa), Some(sb)) = (a.to_str(), b.to_str()) {
+            return sa.eq_ignore_ascii_case(sb);
+        }
+    }
+    false
+}
+
+fn sibling_socket_link_overlaps_own_or_root(
+    link: &Path,
+    parent_canon: &Path,
+    own_dir_canon: &Path,
+) -> bool {
+    let target = std::fs::canonicalize(link).ok().or_else(|| {
+        std::fs::read_link(link).ok().map(|raw| {
+            let joined = if raw.is_absolute() {
+                raw
+            } else {
+                parent_canon.join(raw)
+            };
+            canonicalize_with_tail(&normalize_lexical(&joined))
+        })
+    });
+    match target {
+        Some(t) => {
+            t == Path::new("/") || own_dir_canon.starts_with(&t) || t.starts_with(own_dir_canon)
+        }
+        None => true,
+    }
+}
+
+fn append_sibling_office_socket_denies(
+    out: &mut Vec<PathPattern>,
+    offices_sock_root: &Path,
+    office_socket: &Path,
+) {
+    let Some(own_dir) = office_socket.parent() else {
+        return;
+    };
+    let Some(own_name) = own_dir.file_name() else {
+        return;
+    };
+    let own_dir_canon = canonicalize_with_tail(own_dir);
+    let parent_canon = canonicalize_with_tail(offices_sock_root);
+    let Ok(entries) = std::fs::read_dir(offices_sock_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if names_match_for_os(&name, own_name) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if ft.is_dir() {
+            push_glob_pattern(out, &path);
+        } else if ft.is_symlink()
+            && !sibling_socket_link_overlaps_own_or_root(&path, &parent_canon, &own_dir_canon)
+        {
+            if let Some(link_str) = parent_canon.join(&name).to_str() {
+                push_raw_pattern(out, link_str);
+            }
+        }
     }
 }

@@ -12,7 +12,7 @@
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { useNotifications } from '$lib/platform/workspace/notifications.svelte';
 	import { useShellAi } from '$lib/platform/workspace/shell-ai';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { toAppError } from '$lib/proto';
 	import {
 		TASK_ATTACHMENTS_MAX,
@@ -87,12 +87,7 @@
 	const notifications = useNotifications();
 	const getActiveOrgId = useAttachmentOrgId();
 	let mounted = true;
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 
 	const captureAttempts = useWorkCaptureAttempts();
 	const captureKey = $derived(
@@ -573,7 +568,7 @@
 						bind:this={descField}
 						{uid}
 						{type}
-						employees={choices?.employees ?? []}
+						employees={draft.presentChoices(organizationId)?.employees ?? []}
 						disabled={draftLocked}
 						bind:description={draft.description}
 						bind:mentionedIds={draft.mentionedIds}
@@ -604,7 +599,7 @@
 
 				<CaptureScopeFields
 					{uid}
-					{choices}
+					choices={draft.presentChoices(organizationId)}
 					{choicesUnavailable}
 					disabled={draftLocked}
 					{selectedProject}

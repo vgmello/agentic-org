@@ -560,3 +560,144 @@ fn stored_events_at_sequence_zero_or_with_epochs_going_back_fail_closed() {
     // The same events in epoch order open.
     open_inline(vec![one, two]).unwrap();
 }
+
+#[test]
+fn quarantined_work_survives_reopen_and_retries_without_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    store
+        .quarantine_work_entry("journal", 12, "task", "too large")
+        .unwrap();
+    drop(store);
+    let store = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    store
+        .quarantine_work_entry("journal", 12, "task", "too large")
+        .unwrap();
+    let entries = store.sync_status().unwrap().quarantined_work;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].ordinal, 12);
+    assert_eq!(entries[0].task_id, "task");
+    assert_eq!(entries[0].reason, "too large");
+}
+
+#[test]
+fn quarantined_work_evicts_oldest_at_cap_and_fits_in_sync_status_frame() {
+    use crate::replication::memory::MAX_QUARANTINED_WORK;
+    use org_proto::federation::{OfficeSyncStatus, OfficeSyncStatusResult, QuarantinedWorkEntry};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    let long_reason = "x".repeat(1024);
+    let total = MAX_QUARANTINED_WORK + 10;
+    for i in 1..=(total as u64) {
+        store
+            .quarantine_work_entry(
+                "journal",
+                i,
+                &format!("01a23582-017d-749b-b5ba-{i:012}"),
+                &long_reason,
+            )
+            .unwrap();
+    }
+    let status = store.sync_status().unwrap();
+    assert_eq!(status.quarantined_work.len(), MAX_QUARANTINED_WORK);
+    assert_eq!(status.quarantined_work[0].ordinal, 11);
+    assert_eq!(
+        status.quarantined_work.last().unwrap().ordinal,
+        total as u64
+    );
+    assert!(status
+        .quarantined_work
+        .iter()
+        .all(|e| e.reason.len() <= 512));
+
+    let wire = OfficeSyncStatusResult {
+        org_id: status.org_id,
+        local_office: status.local_office,
+        hq_office: status.hq_office,
+        epoch: status.epoch,
+        seq: status.seq,
+        highest_epoch: status.highest_epoch,
+        protocol_level: status.protocol_level,
+        restore_pending: status.restore_pending,
+        initial_snapshot_required: status.initial_snapshot_required,
+        pending_work_count: status.pending_work_count,
+        quarantined_work: status.quarantined_work,
+        pending_message_count: status.pending_message_count,
+    };
+    let frame = org_proto::Response::ok::<OfficeSyncStatus>(1, &wire).unwrap();
+    let encoded = serde_json::to_vec(&frame).unwrap();
+    assert!(
+        encoded.len() < org_proto::MAX_FRAME_BYTES,
+        "full-capacity sync_status frame {} >= MAX_FRAME_BYTES {}",
+        encoded.len(),
+        org_proto::MAX_FRAME_BYTES
+    );
+
+    // Loading a state file with more than MAX_QUARANTINED_WORK entries trims to newest on open.
+    drop(store);
+    let state_path = replication_dir(dir.path()).join("state.v1.json");
+    let mut state = read_json(&state_path);
+    let oversize: Vec<QuarantinedWorkEntry> = (1..=((MAX_QUARANTINED_WORK + 5) as u64))
+        .map(|ordinal| QuarantinedWorkEntry {
+            ordinal,
+            task_id: format!("task-{ordinal}"),
+            reason: long_reason.clone(),
+        })
+        .collect();
+    state["quarantined_work"] = serde_json::to_value(oversize).unwrap();
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+
+    let reopened = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    let loaded = reopened.sync_status().unwrap().quarantined_work;
+    assert_eq!(loaded.len(), MAX_QUARANTINED_WORK);
+    assert_eq!(loaded[0].ordinal, 6);
+    assert_eq!(
+        loaded.last().unwrap().ordinal,
+        (MAX_QUARANTINED_WORK + 5) as u64
+    );
+    assert!(loaded.iter().all(|e| e.reason.len() <= 512));
+}
+
+#[test]
+fn quarantined_work_truncates_multibyte_utf8_fields_at_char_boundaries() {
+    use org_proto::federation::QuarantinedWorkEntry;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    // 1 ASCII byte + 4-byte emoji forces byte 128 to fall inside the 32nd emoji (bytes 125..129).
+    let long_utf8_task_id = format!("a{}", "🦀".repeat(40));
+    // 1 ASCII byte + 3-byte CJK forces byte 512 to fall inside the 171st char (bytes 511..514).
+    let long_utf8_reason = format!("b{}", "中".repeat(200));
+
+    store
+        .quarantine_work_entry("journal", 1, &long_utf8_task_id, &long_utf8_reason)
+        .unwrap();
+    let entries = store.sync_status().unwrap().quarantined_work;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].task_id.len(), 125);
+    assert_eq!(entries[0].task_id, format!("a{}", "🦀".repeat(31)));
+    assert_eq!(entries[0].reason.len(), 511);
+    assert_eq!(entries[0].reason, format!("b{}", "中".repeat(170)));
+
+    // Verify load-time truncation in core_from_file also preserves UTF-8 boundaries.
+    drop(store);
+    let state_path = replication_dir(dir.path()).join("state.v1.json");
+    let mut state = read_json(&state_path);
+    state["quarantined_work"] = serde_json::to_value(vec![QuarantinedWorkEntry {
+        ordinal: 2,
+        task_id: long_utf8_task_id,
+        reason: long_utf8_reason,
+    }])
+    .unwrap();
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+
+    let reopened = DurableReplicationStore::open_unprojected(params(dir.path())).unwrap();
+    let loaded = reopened.sync_status().unwrap().quarantined_work;
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].ordinal, 2);
+    assert_eq!(loaded[0].task_id.len(), 125);
+    assert_eq!(loaded[0].task_id, format!("a{}", "🦀".repeat(31)));
+    assert_eq!(loaded[0].reason.len(), 511);
+    assert_eq!(loaded[0].reason, format!("b{}", "中".repeat(170)));
+}

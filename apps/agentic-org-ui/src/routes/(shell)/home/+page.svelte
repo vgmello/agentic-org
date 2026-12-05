@@ -17,6 +17,8 @@
 	import { officesApi } from '$lib/modules/offices/api';
 	import { layerOffices } from '$lib/modules/offices/layer';
 	import { useTessPanel } from '$lib/modules/tess/tess-panel.svelte';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
 	import {
 		deriveCatchUpDigest,
@@ -26,7 +28,6 @@
 		deriveProjectCards,
 		deriveTaskTimeBreakdown,
 		deriveUpcomingMilestones,
-		greetingForHour,
 		type BriefLens,
 		type HomeDomainData,
 		type HomeInboxState
@@ -45,6 +46,7 @@
 	const live = new HomeLiveState({
 		overview: (id, signal) => officesApi.overview(id, signal),
 		layer: layerOffices,
+		viewerIsOwner: () => viewerAccess(appSession.state, organizationId, snapshot).owner,
 		onProjectHealthOverlays: (id, overlays, options) =>
 			shellData.setProjectHealthOverlays(id, overlays, options),
 		onClearVolatileProjectHealthCounts: (id) => shellData.clearVolatileProjectHealthCounts(id)
@@ -178,7 +180,6 @@
 	const taskTime = $derived(
 		deriveTaskTimeBreakdown(workItems, ownerId, kpis.offlineOffices, domain)
 	);
-	const greeting = $derived(greetingForHour(new Date(live.nowMs).getHours()));
 	const isDayOne = $derived(
 		usableWorkItems !== undefined &&
 			hydratedInboxLoaded &&
@@ -201,34 +202,32 @@
 <svelte:head><title>{pageTitle('Home')}</title></svelte:head>
 
 <div class="home-page mx-auto flex w-full flex-col px-6 pt-3 pb-12 sm:px-8">
-	<!-- Zone 1: Executive Greeting Header -->
+	<!-- Zone 1: Executive Briefing Header -->
 	<section class="home-hero flex flex-wrap justify-between gap-4">
 		<div class="home-brief flex min-w-0 flex-col gap-1">
 			<h1 id="shell-page-title" tabindex="-1" class="home-h1 focus:outline-none">
 				{#if liveLoadError}
-					{greeting} <em class="tone-bad">Office unreachable.</em>
+					<em class="tone-bad">Office unreachable</em>
 				{:else if loading}
-					{greeting} Preparing your briefing…
+					Preparing your briefing…
 				{:else if isDayOne}
-					{greeting} <em class="tone-calm">Welcome</em> to {data.connection.organization.name}.
+					Set up {data.connection.organization.name}
 				{:else if urgentSpotlightCount > 0}
-					{greeting}
 					<em class="tone-warn">
 						{urgentSpotlightCount}
 						{urgentSpotlightCount === 1 ? 'time-sensitive decision' : 'time-sensitive decisions'}
 					</em>
-					{urgentSpotlightCount === 1 ? 'needs' : 'need'} you.
+					{urgentSpotlightCount === 1 ? 'needs' : 'need'} you
 				{:else if spotlight.length > 0}
-					{greeting}
 					<em class="tone-calm">
 						{spotlight.length}
 						{spotlight.length === 1 ? 'item' : 'items'}
 					</em>
-					waiting when you're ready.
+					waiting when you're ready
 				{:else if usableWorkItems !== undefined && hydratedInboxLoaded}
-					{greeting} <em class="tone-ok">All clear</em> across your organization.
+					<em class="tone-ok">All clear</em> across your organization
 				{:else}
-					{greeting}
+					Executive overview
 				{/if}
 			</h1>
 		</div>
@@ -294,7 +293,7 @@
 					{#snippet action()}
 						<a
 							href={resolve('/inbox')}
-							class="inline-flex items-center gap-0.5 text-xs font-semibold text-[var(--exec-accent-ink)] hover:underline"
+							class="inline-flex items-center gap-0.5 text-[0.8125rem] font-medium text-[var(--exec-accent-ink)] hover:underline"
 						>
 							<span>Open inbox</span>
 							<ChevronRight class="size-3.5" aria-hidden="true" />
@@ -366,17 +365,20 @@
 		border-bottom: var(--exec-hero-border);
 	}
 	.home-h1 {
+		font-family: var(--font-display);
 		font-size: var(--exec-h1-size);
-		line-height: 1.2;
+		line-height: 1.18;
 		font-weight: var(--exec-h1-weight);
 		letter-spacing: var(--exec-h1-tracking);
+		font-optical-sizing: auto;
 		color: var(--exec-ink);
 	}
 	.home-h1 em {
-		font-style: normal;
+		font-style: var(--em-style, normal);
+		font-weight: 500;
 		text-decoration: var(--exec-h1-em-decoration);
-		text-decoration-thickness: 2.5px;
-		text-underline-offset: 5px;
+		text-decoration-thickness: 1.5px;
+		text-underline-offset: 6px;
 	}
 	.home-h1 em.tone-warn {
 		color: var(--exec-h1-em-warn);

@@ -3,7 +3,7 @@
   Spend trend over the selected period (costs-and-insights-ux §1 Charts, §3 By-period output; TASK-193 / TASK-229):
   accessible gradient SVG area + Bezier curve + subtle bucket bars, clean Y-axis ticks & hairline gridlines,
   roving-tabindex arrow-key focus points with hover/focus readout, incomplete/partial bucket indicators
-  (never colour-only), and a Chart / Table twin toggle across all 7 themes.
+  (never colour-only), and a Chart / Table twin toggle across all 6 themes.
 -->
 <script lang="ts">
 	import { gutters, mobileButton } from '$lib/components/classes';
@@ -32,7 +32,6 @@
 	} = $props();
 
 	const headingId = $props.id();
-	const gradId = $derived(`${headingId}-area-grad`);
 
 	const maxMicro = $derived(
 		buckets.reduce((max, b) => Math.max(max, b.totals.knownCostMicroUsd ?? 0), 0)
@@ -213,13 +212,6 @@
 							: 'unknown'}. Arrow keys inspect points; switch to Table view for exact figures."
 						data-testid="trend-svg"
 					>
-						<defs>
-							<linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-								<stop offset="0%" stop-color="var(--chart-accent)" stop-opacity="0.32" />
-								<stop offset="100%" stop-color="var(--chart-accent)" stop-opacity="0" />
-							</linearGradient>
-						</defs>
-
 						{#each yTicksUsd as tickVal (tickVal)}
 							{@const ratio = yTopMicro > 0 ? (tickVal * 1_000_000) / yTopMicro : 0}
 							{@const gy = BASELINE_Y - ratio * PLOT_H}
@@ -267,7 +259,7 @@
 
 						{#each curvePaths as seg, segIdx (segIdx)}
 							{#if seg.area}
-								<path d={seg.area} fill="url(#{gradId})" />
+								<path d={seg.area} fill="var(--chart-accent)" fill-opacity="0.12" />
 							{/if}
 							{#if seg.line}
 								<path
@@ -315,7 +307,7 @@
 											: pt.index === points.length - 1
 												? 'end'
 												: 'middle'}
-									class="trend-axis-text text-[11px]"
+									class="trend-axis-text text-[11px] tabular-nums"
 									data-axis-level={pt.axisVisibility}
 								>
 									{pt.bucket.label}{pt.bucket.partial ? '*' : ''}

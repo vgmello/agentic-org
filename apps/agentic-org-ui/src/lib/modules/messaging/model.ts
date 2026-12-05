@@ -15,6 +15,7 @@ export {
 	nameOf,
 	needsYou,
 	presenceOf,
+	withChatPresence,
 	repliesTo,
 	sidebar,
 	threadsOf,
@@ -32,21 +33,29 @@ export {
 } from './model-sidebar';
 export {
 	SLASH_COMMANDS,
+	applyChannel,
 	applyMention,
 	cannotRunFor,
 	cannotRunWords,
+	channelAt,
+	channelOptions,
+	othersThan,
 	composerState,
 	mentionAt,
 	mentionOptions,
 	parseSlash,
 	remindDelay,
+	sendsOnKey,
 	slashSuggestions,
 	turnInto,
 	wakesFor,
+	type ChannelOption,
+	type ChannelQuery,
 	type ComposerState,
 	type MentionOption,
 	type MentionQuery,
 	type Slash,
+	type SlashCommandDef,
 	type SlashName
 } from './model-composer';
 export {
@@ -57,12 +66,14 @@ export {
 	collapse,
 	deadlineWords,
 	handoffOutcome,
+	nonMemberView,
 	outcomeWords,
 	pinsIn,
 	requiredWords,
 	waitingFor,
 	type BrowseRow,
-	type DeadlineWords
+	type DeadlineWords,
+	type NonMemberView
 } from './model-asks';
 export {
 	activityRows,

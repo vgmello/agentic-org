@@ -262,6 +262,9 @@ pub struct TaskView {
     pub work_steps_done: u64,
     pub comment_count: u64,
     pub watcher_count: u64,
+    /// `tasks.list` rows only: the assignee agent's live run on this task (`TASK-333.52`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<TaskRunSummary>,
 }
 
 /// Full inspected task with checklist, comments, attachments, watchers, history, and dependency summaries.
@@ -283,25 +286,38 @@ pub struct TaskInspectResult {
     pub dependent_tasks: Vec<TaskRefSummary>,
     #[serde(default)]
     pub history: Vec<TaskEventWire>,
-    /// The assignee agent's queued run for this task, when one waits (`TASK-333.44`).
+    /// The assignee agent's run for this task: its live turn, or a queued wake (`TASK-333.44`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<TaskRunView>,
 }
 
-/// A run queued for a task's assignee agent: `blocked` (with the blocker) while that agent's
-/// session waits on something, otherwise `queued` (`TASK-333.44`).
+/// The assignee agent's run for a task: `running` while its live turn serves the task, `queued`
+/// while a wake for it waits, and `blocked` (with the blocker) when either waits on something
+/// (`TASK-333.44`, `TASK-333.52`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskRunView {
     pub member_id: String,
     pub state: TaskRunState,
+    /// What the live turn serving the task is doing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_phase: Option<crate::sessions::ActivityPhase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocker: Option<crate::sessions::Blocker>,
+}
+
+/// A `tasks.list` row's run: the state, and the blocker's kind only (`TASK-333.52`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRunSummary {
+    pub state: TaskRunState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskRunState {
     Queued,
+    Running,
     Blocked,
 }
 

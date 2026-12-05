@@ -3,6 +3,7 @@
 	import Check from '@lucide/svelte/icons/check';
 	import Copy from '@lucide/svelte/icons/copy';
 	import { splitHref, type TriageItem } from './triage-model';
+	import ApprovalCommandPreview from '$lib/components/ApprovalCommandPreview.svelte';
 
 	let {
 		item,
@@ -97,6 +98,13 @@
 			</div>
 		{/if}
 
+		{#if item.commandPreview}
+			<div class="command-field">
+				<dt>Command preview</dt>
+				<dd><ApprovalCommandPreview preview={item.commandPreview} /></dd>
+			</div>
+		{/if}
+
 		{#if item.state === 'snoozed'}
 			<div>
 				<dt>Snoozed until</dt>
@@ -145,7 +153,7 @@
 	}
 	.triage-context h3 {
 		color: var(--exec-ink);
-		font-size: 0.875rem;
+		font-size: var(--item-title-size);
 		font-weight: 600;
 	}
 	.triage-fields {
@@ -157,6 +165,9 @@
 		min-width: 0;
 		align-content: start;
 		gap: 2px;
+	}
+	.command-field {
+		grid-column: 1 / -1;
 	}
 	@container inbox-reading (max-width: 29.99rem) {
 		.triage-fields > div {
@@ -187,7 +198,6 @@
 		gap: 4px 8px;
 		min-width: 0;
 		color: var(--exec-ink);
-		font-size: 0.875rem;
 		overflow-wrap: anywhere;
 	}
 	.triage-fields dd.triage-expiry {
@@ -214,7 +224,7 @@
 		border-radius: 6px;
 		background: transparent;
 		color: var(--exec-ink);
-		font-size: 0.75rem;
+		font-size: var(--fs-sm);
 		font-weight: 500;
 		cursor: pointer;
 	}

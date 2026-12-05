@@ -39,6 +39,12 @@ pub trait OfficeTransport {
         true
     }
 
+    /// Whether the caller is an `agent-os` agent session (not the human operator CLI), so
+    /// agent-only workflow preconditions apply.
+    fn is_agent_session(&self) -> bool {
+        false
+    }
+
     /// The bound caller's employee ID, when the transport knows it without asking the office.
     fn caller_member_id(&self) -> Option<String> {
         None
@@ -85,6 +91,10 @@ impl<T: OfficeTransport + ?Sized> OfficeTransport for &mut T {
 
     fn is_bound(&self) -> bool {
         (**self).is_bound()
+    }
+
+    fn is_agent_session(&self) -> bool {
+        (**self).is_agent_session()
     }
 
     fn caller_member_id(&self) -> Option<String> {

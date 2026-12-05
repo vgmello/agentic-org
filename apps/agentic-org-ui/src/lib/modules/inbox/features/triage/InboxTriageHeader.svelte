@@ -252,10 +252,12 @@
 	}
 	.triage-h1 {
 		color: var(--exec-ink);
-		font-size: clamp(1.375rem, 2.2vw, 1.875rem);
-		line-height: 1.22;
-		font-weight: 600;
-		letter-spacing: -0.03em;
+		font-family: var(--font-display);
+		font-size: var(--page-title-size);
+		line-height: 1.18;
+		font-weight: var(--fw-display);
+		letter-spacing: var(--ls-display);
+		font-optical-sizing: auto;
 	}
 	.triage-h1:focus {
 		outline: none;
@@ -269,8 +271,9 @@
 		align-items: center;
 		gap: 7px;
 		color: var(--exec-muted);
-		font-size: 0.8125rem;
-		font-weight: 500;
+		font-size: var(--fs-base);
+		font-weight: 400;
+		line-height: 1.5;
 	}
 	.queue-count i {
 		display: inline-block;

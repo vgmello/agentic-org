@@ -9,11 +9,24 @@ const controller = vi.hoisted(() => ({
 		vi.fn<(subs: readonly Subscription[], handlers: EventStreamHandlers) => () => void>()
 }));
 
+const sessionHooks = vi.hoisted(() => ({
+	stateListeners: new Set<(state: { kind: string }) => void>(),
+	endedListeners: new Set<() => void>()
+}));
+
 vi.mock('$lib/platform/auth/app-session.svelte', () => ({
 	appSession: {
 		state: { kind: 'signed-in', session: { instance_id: 'instance-1', organizations: [] } },
 		controller: () => controller,
-		sessionGeneration: 1
+		sessionGeneration: 1,
+		onStateChanged: (fn: (state: { kind: string }) => void) => {
+			sessionHooks.stateListeners.add(fn);
+			return () => sessionHooks.stateListeners.delete(fn);
+		},
+		onSessionEnded: (fn: () => void) => {
+			sessionHooks.endedListeners.add(fn);
+			return () => sessionHooks.endedListeners.delete(fn);
+		}
 	}
 }));
 
@@ -75,4 +88,22 @@ it('subscribes from the positions its first load reports, so a change made durin
 		data: {}
 	});
 	expect(listener).toHaveBeenCalledOnce();
+});
+
+it('clears cachedSnapshot immediately on sign-out and session end', async () => {
+	const ok = (result: unknown) => ({ status: 200, body: { result } });
+	controller.read.mockImplementation(async (path) =>
+		path.endsWith('/conversations') ? ok({ conversations: [{ id: 'c' }] }) : ok({ channels: [] })
+	);
+	controller.submit.mockResolvedValue(ok({ messages: [] }));
+
+	await chatApi.snapshot('org-1');
+	expect(chatApi.cachedSnapshot?.('org-1')).toBeDefined();
+	for (const fn of sessionHooks.stateListeners) fn({ kind: 'signed-out' });
+	expect(chatApi.cachedSnapshot?.('org-1')).toBeUndefined();
+
+	await chatApi.snapshot('org-1');
+	expect(chatApi.cachedSnapshot?.('org-1')).toBeDefined();
+	for (const fn of sessionHooks.endedListeners) fn();
+	expect(chatApi.cachedSnapshot?.('org-1')).toBeUndefined();
 });

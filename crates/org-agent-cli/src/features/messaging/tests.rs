@@ -654,6 +654,43 @@ fn msg_send_reply_ask_attach_flags_and_zero_overhead_when_omitted() {
         let reply = t.0.calls.last().unwrap();
         assert_eq!(reply.0, "msg.reply");
         assert_eq!(reply.1["attachment_ids"], json!([STAGED_ID]));
+        assert!(reply.1.get("also_in_channel").is_none());
+
+        let mut t = TransportOffice(AttachMock { calls: vec![] });
+        let out = crate::execute_with_office(
+            "agent-os",
+            &[
+                "msg".into(),
+                "reply".into(),
+                "--id".into(),
+                M0.into(),
+                "--body".into(),
+                "Visible update".into(),
+                "--also-in-channel".into(),
+            ],
+            &mut t,
+        );
+        assert_eq!(out.exit_code, 0, "{}", out.stdout);
+        let reply = t.0.calls.last().unwrap();
+        assert_eq!(reply.0, "msg.reply");
+        assert_eq!(reply.1["also_in_channel"], true);
+
+        let mut t = TransportOffice(AttachMock { calls: vec![] });
+        let out = crate::execute_with_office(
+            "agent-os",
+            &[
+                "msg".into(),
+                "reply".into(),
+                "--id".into(),
+                M0.into(),
+                "--answer".into(),
+                "[]".into(),
+                "--also-in-channel".into(),
+            ],
+            &mut t,
+        );
+        assert_ne!(out.exit_code, 0, "{}", out.stdout);
+        assert!(t.0.calls.is_empty());
 
         // 5. `msg reply --answer` with `--attach`.
         let mut t = TransportOffice(AttachMock { calls: vec![] });
@@ -930,4 +967,400 @@ fn msg_attach_aborts_staged_uploads_on_downstream_error_and_accounts_for_answer_
             MESSAGE_ATTACHMENTS_MAX
         );
     });
+}
+
+#[test]
+fn msg_watch_once_coalesces_burst_truncates_utf8_body_and_validates_flags() {
+    use org_command::Refusal;
+    use org_proto::ErrorCode;
+
+    struct QueueWatchMock {
+        calls: Vec<(String, Value, Duration)>,
+        responses: std::collections::VecDeque<Result<Value, Refusal>>,
+    }
+
+    impl OfficeTransport for QueueWatchMock {
+        fn call_method(&mut self, method: &str, params: Value) -> Result<Value, Refusal> {
+            self.call_method_with_timeout(method, params, Duration::from_secs(30))
+        }
+
+        fn call_method_with_timeout(
+            &mut self,
+            method: &str,
+            params: Value,
+            timeout: Duration,
+        ) -> Result<Value, Refusal> {
+            self.calls.push((method.to_owned(), params, timeout));
+            self.responses
+                .pop_front()
+                .unwrap_or_else(|| Ok(json!({ "message": null })))
+        }
+    }
+
+    fn wire_msg(id: &str, seq: u64, body: &str) -> Value {
+        json!({
+            "message": {
+                "header": {
+                    "id": id,
+                    "thread_id": id,
+                    "from_member_id": M0,
+                    "from_display_name": "Owner",
+                    "to_member_id": M2,
+                    "to_display_name": "Ada",
+                    "kind": "msg",
+                    "priority": "normal",
+                    "urgent": false,
+                    "subject": "Ping",
+                    "created_at": "2026-12-04T08:00:00.000Z",
+                    "body_bytes": body.len() + 2,
+                    "local_seq": seq,
+                    "state": "unread"
+                },
+                "body": body
+            }
+        })
+    }
+
+    // 1. Over-limit `--coalesce-ms 5001` is refused before any RPC.
+    let mut bad_t = TransportOffice(QueueWatchMock {
+        calls: Vec::new(),
+        responses: Default::default(),
+    });
+    let bad_out = crate::execute_with_office(
+        "agent-os",
+        &[
+            "msg".into(),
+            "watch".into(),
+            "--once".into(),
+            "--coalesce-ms".into(),
+            "5001".into(),
+        ],
+        &mut bad_t,
+    );
+    assert_eq!(bad_out.exit_code, 1, "{}", bad_out.stdout);
+    assert!(bad_t.0.calls.is_empty());
+
+    // 2. Burst of 2 messages (after an initial empty 90s hold) coalesces cleanly, advances
+    //    `after_seq`, and truncates a >4 KiB multi-byte UTF-8 body on a valid char boundary.
+    let big_emoji_body = "🚀".repeat(1_100); // 4,400 UTF-8 bytes
+    let mut mock = TransportOffice(QueueWatchMock {
+        calls: Vec::new(),
+        responses: std::collections::VecDeque::from([
+            Ok(json!({ "message": null })),
+            Ok(wire_msg(M0, 10, &big_emoji_body)),
+            Ok(wire_msg(M2, 11, "second")),
+            Ok(json!({ "message": null })),
+        ]),
+    });
+    let out = crate::execute_with_office(
+        "agent-os",
+        &[
+            "msg".into(),
+            "watch".into(),
+            "--once".into(),
+            "--coalesce-ms".into(),
+            "500".into(),
+            "--from".into(),
+            "@owner".into(),
+            "--urgent-only".into(),
+            "--after-seq".into(),
+            "5".into(),
+        ],
+        &mut mock,
+    );
+    assert_eq!(out.exit_code, 0, "{}", out.stdout);
+    let env: Value = serde_json::from_str(&out.stdout).unwrap();
+    let items = env["data"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{env}");
+    assert_eq!(items[0]["id"], M0);
+    assert_eq!(items[0]["local_seq"], 10);
+    assert_eq!(items[0]["truncated"], true);
+    assert_eq!(items[0]["body_bytes"], 4_400);
+    assert_eq!(items[0]["body"].as_str().unwrap().len(), 4_096);
+    assert_eq!(items[1]["id"], M2);
+    assert_eq!(items[1]["local_seq"], 11);
+    assert_eq!(items[1]["truncated"], false);
+    assert_eq!(items[1]["body"], "second");
+    assert_eq!(items[1]["body_bytes"], 6);
+
+    // Verify zero-poll cursored `after_seq` progression across calls.
+    assert_eq!(mock.0.calls[0].0, "msg.wait");
+    assert_eq!(mock.0.calls[0].1["after_seq"], 5);
+    assert_eq!(mock.0.calls[0].1["from"], "@owner");
+    assert_eq!(mock.0.calls[0].1["urgent_only"], true);
+    assert_eq!(mock.0.calls[1].1["after_seq"], 5);
+    assert_eq!(mock.0.calls[2].1["after_seq"], 10);
+    assert_eq!(mock.0.calls[3].1["after_seq"], 11);
+
+    // 3. Continuous stream emits one escaped NDJSON line per message and exits cleanly on
+    //    `BrokenPipe` (exit 0) and on lease revoke/office stop (exit 1 + failure envelope).
+    let hostile_body = "hi\u{2028}\u{202e}line";
+    let mut stream_mock = QueueWatchMock {
+        calls: Vec::new(),
+        responses: std::collections::VecDeque::from([
+            Ok(wire_msg(M0, 20, hostile_body)),
+            Ok(json!({ "message": null })),
+            Err(Refusal::new(
+                ErrorCode::NotAuthorized,
+                "External session revoked.",
+                "Run `agent-os login` again.",
+            )),
+        ]),
+    };
+    let plan = crate::prepare_msg_watch_stream(
+        "agent-os",
+        &[
+            "msg".into(),
+            "watch".into(),
+            "--after-seq".into(),
+            "19".into(),
+        ],
+        None,
+    );
+    let crate::MsgWatchPlan::Stream(opts) = plan else {
+        panic!("expected continuous stream plan");
+    };
+    let mut buf = Vec::new();
+    let code = crate::run_msg_watch_stream(&opts, &mut buf, &mut stream_mock);
+    assert_eq!(code, 1);
+    let text = String::from_utf8(buf).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(
+        !lines[0].contains('\u{2028}') && !lines[0].contains('\u{202e}'),
+        "NDJSON line must escape line-separator and bidi controls: {}",
+        lines[0]
+    );
+    let first: Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(first["id"], M0);
+    assert_eq!(first["local_seq"], 20);
+    assert_eq!(first["body"], hostile_body);
+    let err_env: Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(err_env["ok"], false);
+    assert_eq!(err_env["error"]["code"], "not_authorized");
+
+    // BrokenPipe exits 0 cleanly without error noise.
+    struct BrokenPipeWriter;
+    impl std::io::Write for BrokenPipeWriter {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut pipe_mock = QueueWatchMock {
+        calls: Vec::new(),
+        responses: std::collections::VecDeque::from([Ok(wire_msg(M0, 30, "hello"))]),
+    };
+    let pipe_code = crate::run_msg_watch_stream(&opts, &mut BrokenPipeWriter, &mut pipe_mock);
+    assert_eq!(pipe_code, 0);
+
+    // `prepare_msg_watch_stream` returns NotStream for `--once` and Finished for `--help`/`--dry-run`.
+    assert!(matches!(
+        crate::prepare_msg_watch_stream(
+            "agent-os",
+            &["msg".into(), "watch".into(), "--once".into()],
+            None,
+        ),
+        crate::MsgWatchPlan::NotStream
+    ));
+    let crate::MsgWatchPlan::Finished(help_out) = crate::prepare_msg_watch_stream(
+        "agent-os",
+        &["msg".into(), "watch".into(), "--help".into()],
+        None,
+    ) else {
+        panic!("expected Finished for --help");
+    };
+    assert_eq!(help_out.exit_code, 0);
+    assert!(help_out.stdout.contains("--coalesce-ms"));
+    let crate::MsgWatchPlan::Finished(dry_out) = crate::prepare_msg_watch_stream(
+        "agent-os",
+        &["msg".into(), "watch".into(), "--dry-run".into()],
+        None,
+    ) else {
+        panic!("expected Finished for --dry-run");
+    };
+    assert_eq!(dry_out.exit_code, 2);
+}
+
+#[test]
+fn msg_read_and_list_surface_attachments_metadata() {
+    const ATT_ID: &str = "0193a5c0-0000-7000-8000-000000000555";
+    struct AttachmentMsgMock;
+    impl OfficeTransport for AttachmentMsgMock {
+        fn call_method(
+            &mut self,
+            method: &str,
+            _params: Value,
+        ) -> Result<Value, org_command::Refusal> {
+            match method {
+                "msg.read" => Ok(json!({
+                    "message": {
+                        "header": {
+                            "id": M0,
+                            "thread_id": M0,
+                            "from_member_id": "0193a5c0-0000-7000-8000-000000000001",
+                            "from_display_name": "Owner",
+                            "to_member_id": "0193a5c0-0000-7000-8000-000000000002",
+                            "to_display_name": "Vega",
+                            "kind": "msg",
+                            "priority": "normal",
+                            "urgent": false,
+                            "created_at": "2026-12-03T07:00:00.000Z",
+                            "body_bytes": 12,
+                            "meta_bytes": 0,
+                            "local_seq": 1,
+                            "state": "read"
+                        },
+                        "body": "see attached",
+                        "attachments": [{
+                            "id": ATT_ID,
+                            "title": "Mockup",
+                            "filename": "mockup.png",
+                            "artifact_status": "final",
+                            "mime_type": "image/png",
+                            "byte_count": 4096,
+                            "width": 640,
+                            "height": 480,
+                            "uploaded_by_employee_id": "0193a5c0-0000-7000-8000-000000000001",
+                            "created_at": "2026-12-03T07:00:00.000Z"
+                        }]
+                    }
+                })),
+                "chat.messages" => Ok(json!({
+                    "conversation_id": "0193a5c0-0000-7000-8000-000000000777",
+                    "messages": [{
+                        "id": M0,
+                        "conversation_id": "0193a5c0-0000-7000-8000-000000000777",
+                        "thread_id": M0,
+                        "sender_kind": "person",
+                        "sender_employee_id": "0193a5c0-0000-7000-8000-000000000001",
+                        "sender_display_name": "Owner",
+                        "kind": "msg",
+                        "priority": "normal",
+                        "body": "see attached",
+                        "created_at": "2026-12-03T07:00:00.000Z",
+                        "origin_sequence": 1,
+                        "attachment_count": 1,
+                        "attachments": [{
+                            "id": ATT_ID,
+                            "title": "Mockup",
+                            "filename": "mockup.png",
+                            "artifact_status": "final",
+                            "mime_type": "image/png",
+                            "byte_count": 4096,
+                            "width": 640,
+                            "height": 480,
+                            "uploaded_by_employee_id": "0193a5c0-0000-7000-8000-000000000001",
+                            "created_at": "2026-12-03T07:00:00.000Z"
+                        }]
+                    }]
+                })),
+                other => panic!("unexpected RPC {other}"),
+            }
+        }
+    }
+
+    let mut office = TransportOffice(AttachmentMsgMock);
+    let read_out = crate::execute_with_office(
+        "agent-os",
+        &["msg".into(), "read".into(), "--id".into(), M0.into()],
+        &mut office,
+    );
+    assert_eq!(read_out.exit_code, 0, "{}", read_out.stdout);
+    let read_env: Value = serde_json::from_str(&read_out.stdout).unwrap();
+    assert_eq!(read_env["data"]["attachments"][0]["id"], ATT_ID);
+    assert_eq!(read_env["data"]["attachments"][0]["filename"], "mockup.png");
+    assert_eq!(read_env["data"]["attachments"][0]["mime_type"], "image/png");
+    assert_eq!(read_env["data"]["attachments"][0]["byte_count"], 4096);
+
+    let list_out = crate::execute_with_office(
+        "agent-os",
+        &[
+            "msg".into(),
+            "list".into(),
+            "--conversation".into(),
+            "0193a5c0-0000-7000-8000-000000000777".into(),
+        ],
+        &mut office,
+    );
+    assert_eq!(list_out.exit_code, 0, "{}", list_out.stdout);
+    let list_env: Value = serde_json::from_str(&list_out.stdout).unwrap();
+    assert_eq!(list_env["data"][0]["attachment_count"], 1);
+    assert_eq!(list_env["data"][0]["attachments"][0]["id"], ATT_ID);
+    assert_eq!(
+        list_env["data"][0]["attachments"][0]["filename"],
+        "mockup.png"
+    );
+}
+
+#[test]
+fn msg_send_surfaces_mentions_outside_conversation_only_when_non_empty() {
+    struct OutsideMentionMock {
+        outside: Vec<&'static str>,
+    }
+    impl OfficeTransport for OutsideMentionMock {
+        fn call_method(
+            &mut self,
+            method: &str,
+            _params: Value,
+        ) -> Result<Value, org_command::Refusal> {
+            assert_eq!(method, "chat.send");
+            Ok(json!({
+                "id": M0,
+                "conversation_id": M2,
+                "thread_id": M0,
+                "local_seq": 1,
+                "origin_seq": 1,
+                "mentions": [],
+                "mentions_outside_conversation": self.outside,
+                "unmatched_mentions": []
+            }))
+        }
+    }
+
+    let mut with_outside = TransportOffice(OutsideMentionMock {
+        outside: vec!["ui-eng", "ui-eng2"],
+    });
+    let out = crate::execute_with_office(
+        "agent-os",
+        &[
+            "msg".into(),
+            "send".into(),
+            "--to".into(),
+            "owner".into(),
+            "--body".into(),
+            "Synced with @ui-eng and @ui-eng2".into(),
+        ],
+        &mut with_outside,
+    );
+    assert_eq!(out.exit_code, 0, "{}", out.stdout);
+    let env: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(
+        env["data"]["mentions_outside_conversation"],
+        json!(["ui-eng", "ui-eng2"])
+    );
+    assert_eq!(env["data"]["unmatched_mentions"], json!([]));
+
+    let mut empty_outside = TransportOffice(OutsideMentionMock { outside: vec![] });
+    let out_empty = crate::execute_with_office(
+        "agent-os",
+        &[
+            "msg".into(),
+            "send".into(),
+            "--to".into(),
+            "owner".into(),
+            "--body".into(),
+            "Plain DM".into(),
+        ],
+        &mut empty_outside,
+    );
+    assert_eq!(out_empty.exit_code, 0, "{}", out_empty.stdout);
+    let env_empty: Value = serde_json::from_str(&out_empty.stdout).unwrap();
+    assert!(env_empty["data"]
+        .as_object()
+        .unwrap()
+        .get("mentions_outside_conversation")
+        .is_none());
 }

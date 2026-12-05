@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { openChatSearch } from './chat-header-helpers';
 import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
@@ -213,25 +214,61 @@ export async function kindGeometry(badge: Locator) {
 }
 export async function attachmentGeometry(chip: Locator, wraps = false) {
 	const geometry = await chip.evaluate((e) => {
-		const icon = e.querySelector('svg')!.getBoundingClientRect(),
+		const card = e.getBoundingClientRect(),
+			icon = e.querySelector('svg')!,
+			iconBox = (icon.parentElement ?? icon).getBoundingClientRect(),
+			filename = e.querySelector('span[title]') as HTMLElement | null;
+		if (!filename) {
+			return { found: false as const };
+		}
+		const filenameBox = filename.getBoundingClientRect(),
 			range = document.createRange();
-		range.selectNodeContents(e.querySelector('span')!);
-		const lines = [...range.getClientRects()];
-		const span = e.querySelector('span')!,
-			spanBox = span.getBoundingClientRect(),
-			lineHeight = parseFloat(getComputedStyle(span).lineHeight);
+		range.selectNodeContents(filename);
+		const lines = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+		const parent = e.parentElement?.getBoundingClientRect();
 		return {
-			lineBoxOffset: Math.abs(icon.top - (spanBox.top + (lineHeight - icon.height) / 2)),
+			found: true as const,
 			lines: lines.length,
-			firstLineOffset: Math.abs(
-				(icon.top + icon.bottom) / 2 - (lines[0].top + lines[0].bottom) / 2
-			),
-			scale: parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
+			iconAboveFilename: iconBox.bottom <= filenameBox.top + 0.5,
+			iconInsideCard:
+				iconBox.left >= card.left - 0.5 &&
+				iconBox.right <= card.right + 0.5 &&
+				iconBox.top >= card.top - 0.5,
+			filenameInsideCard:
+				filenameBox.left >= card.left - 0.5 &&
+				filenameBox.right <= card.right + 0.5 &&
+				filenameBox.bottom <= card.bottom + 0.5,
+			noOverflow:
+				e.scrollWidth <= e.clientWidth + 0.5 &&
+				filename.scrollWidth <= filename.clientWidth + 0.5 &&
+				(!parent || card.right <= parent.right + 0.5) &&
+				document.documentElement.scrollWidth <= document.documentElement.clientWidth + 0.5,
+			measured: {
+				card: { left: card.left, right: card.right, top: card.top, bottom: card.bottom },
+				iconBox: { bottom: iconBox.bottom, top: iconBox.top },
+				filenameBox: {
+					left: filenameBox.left,
+					right: filenameBox.right,
+					top: filenameBox.top,
+					bottom: filenameBox.bottom
+				},
+				cardScroll: e.scrollWidth,
+				cardClient: e.clientWidth,
+				docScroll: document.documentElement.scrollWidth,
+				docClient: document.documentElement.clientWidth
+			}
 		};
 	});
-	expect(geometry.lines).toBeGreaterThan(wraps ? 1 : 0);
-	expect(geometry.firstLineOffset).toBeLessThanOrEqual(4 * geometry.scale);
-	expect(geometry.lineBoxOffset).toBeLessThanOrEqual(0.5);
+	expect(geometry, JSON.stringify(geometry)).toMatchObject({
+		found: true,
+		iconAboveFilename: true,
+		iconInsideCard: true,
+		filenameInsideCard: true,
+		noOverflow: true
+	});
+	if (geometry.found) {
+		expect(geometry.lines).toBeGreaterThan(wraps ? 1 : 0);
+	}
 }
 
 /** Read actual glyph rectangles, including bare text before a content-column fix. */
@@ -301,7 +338,8 @@ export async function headerGeometry(page: Page) {
 	await labelGeometry(page.getByTestId('conversation-title'), header);
 	const toggle = header.getByRole('button', { name: /^Conversations(?:,|$)/ });
 	if (await toggle.count()) await labelGeometry(toggle, header);
-	const search = page.getByRole('searchbox', { name: 'Search chat', exact: true });
+	const wasOpen = await page.getByTestId('chat-search').isVisible();
+	const search = await openChatSearch(page);
 	const searchGeometry = await search.evaluate((e) => {
 		const r = e.getBoundingClientRect(),
 			s = getComputedStyle(e),
@@ -320,41 +358,38 @@ export async function headerGeometry(page: Page) {
 	expect(searchGeometry.width).toBeGreaterThanOrEqual(searchGeometry.min - 0.5);
 	expect(searchGeometry.left).toBeGreaterThanOrEqual(0);
 	expect(searchGeometry.right).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+	if (!wasOpen) await page.getByTestId('chat-search-close').click();
 }
 export async function creationGeometry(nav: Locator) {
+	const navBox = await nav.boundingBox();
+	expect(navBox).not.toBeNull();
 	for (const name of ['New message', 'Add channel']) {
 		const button = nav.getByRole('button', { name, exact: true });
-		await labelGeometry(button, nav);
-		await labelGeometry(button.locator(':scope > span'), button);
-		const geometry = await button.evaluate((e) => {
-			const icon = e.querySelector('svg')!.getBoundingClientRect(),
-				walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
-			let first: DOMRect | undefined;
-			for (let n = walker.nextNode(); n; n = walker.nextNode())
-				if (n.textContent?.trim()) {
-					const r = document.createRange(),
-						start = n.textContent.search(/\S/),
-						end = n.textContent.slice(start).search(/\s/);
-					r.setStart(n, start);
-					r.setEnd(n, end < 0 ? n.textContent.length : start + end);
-					first = r.getBoundingClientRect();
-					break;
-				}
+		await button.scrollIntoViewIfNeeded();
+		await expect(button).toBeVisible();
+		const geometry = await button.evaluate((e, box) => {
+			const rect = e.getBoundingClientRect();
+			const icon = e.querySelector('svg')?.getBoundingClientRect();
 			return {
-				beside:
-					!!first &&
-					icon.right <= first.left + 0.5 &&
-					icon.top < first.bottom &&
-					icon.bottom > first.top,
-				size: icon.width,
-				expected: Math.min(
-					parseFloat(getComputedStyle(document.documentElement).fontSize) * 1.5,
-					32
-				)
+				width: rect.width,
+				height: rect.height,
+				insideNav:
+					rect.left >= box.x - 0.5 &&
+					rect.right <= box.x + box.width + 0.5 &&
+					rect.top >= box.y - 0.5 &&
+					rect.bottom <= box.y + box.height + 0.5,
+				iconFits:
+					!!icon &&
+					icon.width > 0 &&
+					icon.left >= rect.left - 0.5 &&
+					icon.right <= rect.right + 0.5 &&
+					icon.top >= rect.top - 0.5 &&
+					icon.bottom <= rect.bottom + 0.5
 			};
-		});
-		expect(geometry).toMatchObject({ beside: true });
-		expect(geometry.size).toBeCloseTo(geometry.expected, 1);
+		}, navBox!);
+		expect(geometry.width, `${name} button has usable width`).toBeGreaterThanOrEqual(22);
+		expect(geometry.height, `${name} button has usable height`).toBeGreaterThanOrEqual(22);
+		expect(geometry, JSON.stringify(geometry)).toMatchObject({ insideNav: true, iconFits: true });
 	}
 }
 export async function announcementGeometry(

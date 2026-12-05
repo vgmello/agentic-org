@@ -97,7 +97,12 @@ fn data_root(office: &Office) -> PathBuf {
 /// The agent's own trees: its private home and its worktree root (made here).
 fn own_trees(mgr: &SessionManager, office: &Office, me: &str) -> Vec<PathBuf> {
     let (writable, _) = mgr.worktree_sandbox_grants(me, true);
-    let worktree = PathBuf::from(writable.first().expect("a worktree root").as_str());
+    assert!(writable.is_empty());
+    let mut worktree = office.runtime_root().join(&office.info().office_id);
+    for team in mgr.resolve_employee_team_chain(me) {
+        worktree = worktree.join("teams").join(team);
+    }
+    let worktree = worktree.join("agents").join(me);
     let home = office
         .durable_root()
         .canonicalize()
@@ -614,8 +619,8 @@ fn co_hosted_masks_reach_claude_codex_agy_and_the_approval_bridge_and_the_worksp
     let org_b = data_root(&office).join(ORG_B);
     let notes = org_b.join("durable/private/task-notes.db");
     write_secret(&notes);
-    let (writable, _) = mgr.worktree_sandbox_grants(&me, true);
-    let workspace = writable[0].clone();
+    let home = own_trees(&mgr, &office, &me).remove(0);
+    let workspace = SpecPath::try_from(home.to_str().unwrap()).unwrap();
     let preset = build_session_policy(
         PermissionPreset::AutonomousSandboxed,
         true,
@@ -755,4 +760,44 @@ fn co_hosted_masks_reach_claude_codex_agy_and_the_approval_bridge_and_the_worksp
         read(&Path::new(workspace.as_str()).join("README.md")),
         EscalationDisposition::AllowByPolicy
     ));
+}
+
+/// TASK-333.73: Claude's empty `agents/.mcp.json`, a dotfile or a non-agent directory in
+/// `agents/` never blocks a session start; the file becomes a stable private directory, and a
+/// stray directory stays masked without becoming a sibling.
+#[test]
+fn stray_entries_in_agents_never_block_a_session_start() {
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let mgr = manager(&office);
+    let me = first_employee(&office);
+    let agents = office
+        .durable_root()
+        .canonicalize()
+        .unwrap()
+        .join("local/offices")
+        .join(&office.info().office_id)
+        .join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    let mcp = agents.join(".mcp.json");
+    std::fs::write(&mcp, b"").unwrap();
+    std::fs::write(agents.join(".hidden"), b"x").unwrap();
+    let stray = agents.join("not-an-agent");
+    std::fs::create_dir(&stray).unwrap();
+
+    let siblings = crate::manager::ensure_bwrap_deny_dirs(&mgr, &me).expect("session start");
+    assert!(
+        siblings.iter().all(|id| org_proto::is_uuid_v7(id)),
+        "{siblings:?}"
+    );
+    assert!(std::fs::symlink_metadata(&mcp).unwrap().is_dir());
+    let plan = crate::manager::SandboxPlan::linux_bwrap(siblings);
+    assert!(!crate::manager::SandboxRunner::is_plan_stale(
+        &crate::manager::LocalOsSandbox,
+        &office,
+        &me,
+        &plan
+    ));
+    let denied = denies(&mgr, &me);
+    assert!(denied.contains(&stray.display().to_string()), "{denied:?}");
+    assert!(!denied.iter().any(|d| d.contains(".hidden")), "{denied:?}");
 }

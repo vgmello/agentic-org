@@ -132,6 +132,7 @@
 			member={record}
 			{snapshot}
 			{session}
+			{organizationId}
 			organization={organizationName}
 			onCloseAutoFocus={onRestore}
 			ondone={(r) => {

@@ -104,6 +104,7 @@ pub(crate) fn new_message(
             },
             body,
             meta,
+            attachments: Vec::new(),
         },
         origin_office_id: OFFICE_ID.into(),
         origin_incarnation: INCARNATION.into(),
@@ -160,7 +161,7 @@ pub(crate) fn state_of(store: &impl MessageStore, id: &str) -> State {
 
 pub(crate) fn peek(store: &impl MessageStore, member: &str) -> PeekUnreadOutcome {
     store
-        .peek_next_unread(member, None, false, NOW_UTC)
+        .peek_next_unread(member, None, false, None, NOW_UTC)
         .expect("peek_next_unread")
 }
 
@@ -203,11 +204,16 @@ impl<S: MessageStore> MessageStore for HookedStore<S> {
         to_member_id: &str,
         from_member_id: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<PeekUnreadOutcome, StoreError> {
-        let outcome =
-            self.inner
-                .peek_next_unread(to_member_id, from_member_id, urgent_only, now_utc);
+        let outcome = self.inner.peek_next_unread(
+            to_member_id,
+            from_member_id,
+            urgent_only,
+            after_seq,
+            now_utc,
+        );
         run_once(&self.after_peek);
         outcome
     }
@@ -292,6 +298,7 @@ pub(crate) fn wait_params(timeout_ms: u64) -> MsgWaitParams {
         timeout_ms,
         from: None,
         urgent_only: false,
+        after_seq: None,
     }
 }
 
@@ -510,10 +517,12 @@ pub fn store_peek_is_read_only_and_oldest_first(backend: impl OpenBackend) {
         assert!(outcome.expired_ids.is_empty());
     }
     let from_owner = store
-        .peek_next_unread(ADA_ID, Some(OWNER_ID), false, NOW_UTC)
+        .peek_next_unread(ADA_ID, Some(OWNER_ID), false, None, NOW_UTC)
         .unwrap();
     assert_eq!(from_owner.message.unwrap().message.header.id, msg_id(2));
-    let urgent = store.peek_next_unread(ADA_ID, None, true, NOW_UTC).unwrap();
+    let urgent = store
+        .peek_next_unread(ADA_ID, None, true, None, NOW_UTC)
+        .unwrap();
     assert_eq!(urgent.message.unwrap().message.header.id, msg_id(2));
     assert_eq!(peek(&store, REMY_ID).message, None);
     for n in 1..=3 {
@@ -559,7 +568,7 @@ pub fn store_peek_filters_expired_ids(backend: impl OpenBackend) {
     );
     let peek_with = |from: Option<&str>, urgent_only: bool| {
         let outcome = store
-            .peek_next_unread(ADA_ID, from, urgent_only, NOW_UTC)
+            .peek_next_unread(ADA_ID, from, urgent_only, None, NOW_UTC)
             .expect("peek_next_unread");
         (
             outcome.message.map(|stored| stored.message.header.id),
@@ -602,7 +611,7 @@ pub fn store_peek_unreadable_now_passes_every_deadline(backend: impl OpenBackend
     );
     assert!(outcome.expired_ids.is_empty());
     let outcome = store
-        .peek_next_unread(ADA_ID, None, false, "not a time")
+        .peek_next_unread(ADA_ID, None, false, None, "not a time")
         .expect("peek_next_unread");
     assert_eq!(
         outcome.message.map(|stored| stored.message.header.id),
@@ -747,7 +756,7 @@ pub fn store_claim_read_k_barrier_claimers_all_get_distinct(backend: impl OpenBa
                     // backend can strand the other threads waiting at it. One claim each:
                     // bounded, never a spin.
                     let warmed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        store.peek_next_unread(ADA_ID, None, false, NOW_UTC)
+                        store.peek_next_unread(ADA_ID, None, false, None, NOW_UTC)
                     }));
                     barrier.wait();
                     match warmed {
@@ -924,7 +933,7 @@ pub fn store_claim_read_selects_and_marks_atomically(backend: impl OpenBackend) 
                     // Fail only after the barrier, so neither an error nor a panic in the
                     // backend can strand the other threads waiting at it.
                     let warmed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        store.peek_next_unread(ADA_ID, None, false, NOW_UTC)
+                        store.peek_next_unread(ADA_ID, None, false, None, NOW_UTC)
                     }));
                     barrier.wait();
                     let warmed = match warmed {
@@ -1685,6 +1694,7 @@ pub fn mailbox_wait_returns_unread_without_claiming(backend: impl OpenBackend) {
     assert_eq!(waited.message.unwrap().header.id, msg_id(2));
     let urgent = MsgWaitParams {
         urgent_only: true,
+        after_seq: None,
         ..wait_params(0)
     };
     assert_eq!(

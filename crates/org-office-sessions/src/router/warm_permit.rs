@@ -40,12 +40,9 @@ pub(crate) fn compute_worktree_sandbox_digest(office: &Office, employee_id: &str
     let mut self_entries = Vec::new();
     let mut targeted_repos = std::collections::BTreeSet::new();
     for ws in git_state.workspaces.values() {
-        if ws.employee_id == employee_id && ws.state == "active" {
+        if ws.employee_id == employee_id && ws.state == "active" && ws.admin_dir_name == ".git" {
             targeted_repos.insert(ws.repository_id.as_str());
-            self_entries.push(format!(
-                "{}:{}:{}",
-                ws.repository_id, ws.admin_dir_name, ws.worktree_path
-            ));
+            self_entries.push(format!("{}:{}", ws.repository_id, ws.worktree_path));
         }
     }
     if targeted_repos.is_empty() {
@@ -64,12 +61,10 @@ pub(crate) fn compute_worktree_sandbox_digest(office: &Office, employee_id: &str
         &git_state,
         &repos_root,
     );
-    let peer_admins = collect_digest_peer_admins(&git_state, &targeted_repos, &repos_root);
     let material = format!(
-        "topo={topo_digest}|self={}|repos={}|peers={}",
+        "topo={topo_digest}|self={}|repos={}",
         self_entries.join(","),
         known_repos.join(","),
-        peer_admins.join(",")
     );
     hex_short_sha256(material.as_bytes())
 }
@@ -125,31 +120,6 @@ pub(super) fn collect_digest_repo_ids<'a>(
         }
     }
     ids.into_iter().collect()
-}
-
-pub(super) fn collect_digest_peer_admins(
-    git_state: &org_office::git::OfficeGitState,
-    targeted_repos: &std::collections::BTreeSet<&str>,
-    repos_root: &std::path::Path,
-) -> Vec<String> {
-    let mut peers = std::collections::BTreeSet::new();
-    for ws in git_state.workspaces.values() {
-        if targeted_repos.contains(ws.repository_id.as_str()) && !ws.admin_dir_name.is_empty() {
-            peers.insert(format!("{}:{}", ws.repository_id, ws.admin_dir_name));
-        }
-    }
-    for rid in targeted_repos {
-        let wt_dir = repos_root.join(format!("{rid}.git")).join("worktrees");
-        if let Ok(entries) = std::fs::read_dir(wt_dir) {
-            for name in entries
-                .flatten()
-                .filter_map(|e| e.file_name().into_string().ok())
-            {
-                peers.insert(format!("{rid}:{name}"));
-            }
-        }
-    }
-    peers.into_iter().collect()
 }
 
 pub(super) fn compute_route_digest(
@@ -260,20 +230,40 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
     let effective_model = turn_override
         .and_then(|o| o.model.as_deref())
         .unwrap_or(&exec.model_id);
-    let effective_effort = turn_override.and_then(|o| o.effort).or(exec.effort);
-    let now_ms = office.current_time_ms();
-    let (binding_rev, resolved_model, _supports_vision) =
-        match check_local_readiness(office, &conn, effective_model, now_ms) {
-            Ok(Ok(v)) => v,
-            Ok(Err(_)) | Err(_) => return WarmPermitOutcome::StaleWarm,
+    let primary_driver = office.primary_pool_driver(profile).ok().flatten();
+    let is_fallback =
+        org_office::pool_connection_ids(profile).first().copied() != Some(connection_id);
+    let is_cross_harness_fallback = is_fallback
+        && primary_driver
+            .as_deref()
+            .is_some_and(|p| p != conn.runtime_driver);
+    let effective_effort =
+        if is_cross_harness_fallback && turn_override.and_then(|o| o.effort).is_none() {
+            None
+        } else {
+            turn_override.and_then(|o| o.effort).or(exec.effort)
         };
+    let allow_cross_harness_fallback =
+        is_fallback && turn_override.and_then(|o| o.model.as_deref()).is_none();
+    let now_ms = office.current_time_ms();
+    let readiness = match check_local_readiness(
+        office,
+        &conn,
+        primary_driver.as_deref(),
+        effective_model,
+        allow_cross_harness_fallback,
+        now_ms,
+    ) {
+        Ok(Ok(v)) => v,
+        Ok(Err(_)) | Err(_) => return WarmPermitOutcome::StaleWarm,
+    };
     if let Some(expected) = expected_route_digest {
         let wt_digest = compute_worktree_sandbox_digest(office, employee_id);
         if wt_digest == "err"
             || compute_route_digest_with_wt(
                 &conn,
-                binding_rev,
-                &resolved_model,
+                readiness.binding_rev,
+                &readiness.driver_model_id,
                 effective_effort,
                 exec.revision,
                 &wt_digest,
@@ -292,7 +282,7 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
                     connection_id: connection_id.to_owned(),
                     employee_id: employee_id.to_owned(),
                     task_id: task_id.map(str::to_owned),
-                    model_id: effective_model.to_owned(),
+                    model_id: readiness.model_id.clone(),
                     is_failover_switch: false,
                 })
                 .ok()
@@ -311,7 +301,7 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
             connection_id,
             employee_id,
             task_id,
-            effective_model,
+            &readiness.model_id,
             authority,
             false,
         )

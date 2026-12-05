@@ -48,8 +48,8 @@ pub mod organization_family {
         self, add_person, archive_team, create_organization, create_team, deactivate_person,
         move_person, move_team, update_person, update_team, AddPerson, ArchiveTeam, Changed,
         CreateOrganization, CreateTeam, Creator, DeactivatePerson, Edit, Feature, MovePerson,
-        MoveTeam, Op, OrgRejection, OrganizationCreated, RejectCode, TeamCreated, UpdatePerson,
-        UpdateTeam, HIRE_DENIED, NOT_AUTHORIZED,
+        MoveTeam, Op, OrgRejection, OrganizationCreated, ProviderConnectionCreated, RejectCode,
+        TeamCreated, UpdatePerson, UpdateTeam, HIRE_DENIED, NOT_AUTHORIZED,
     };
     pub use crate::organization::ports::{
         self, OrganizationEngine, OrganizationRead, OrganizationWrite, RecordRef, MAX_TEAM_DEPTH,
@@ -75,13 +75,13 @@ mod office_file;
 pub mod office_local;
 /// Owner-only filesystem and durability helpers shared with external storage adapters.
 pub mod private_fs;
-pub mod private_notes;
+pub use org_private_notes as private_notes;
 pub mod processes;
 /// The project documentation tree family (`TASK-55`): documents, media and the office-maintained
 /// `index.yaml` under `state/projects/<id>/docs/`.
 pub mod project_docs;
 pub mod projects;
-pub mod providers;
+pub use org_providers as providers;
 pub mod replication;
 /// Universal reviews (`TASK-92.1`, `ADR-0026`, `ADR-0028`): records, durable files, ports, and features.
 pub use org_reviews as reviews;

@@ -5,7 +5,7 @@
 		"actor": "noor",
 		"kind": "run",
 		"action": "run",
-		"text": "is working on {link}",
+		"text": "is working on T-14 Checkout page loses the basket on refresh",
 		"href": {
 			"path": "/work/T-14",
 			"label": "T-14 Checkout page loses the basket on refresh"
@@ -90,7 +90,7 @@
 		"actor": "kai",
 		"kind": "run",
 		"action": "run",
-		"text": "finished a run on {link}",
+		"text": "finished a run on T-27 Show the office status in the footer",
 		"href": {
 			"path": "/work/T-27",
 			"label": "T-27 Show the office status in the footer"
@@ -119,7 +119,7 @@
 		"actor": "noor",
 		"kind": "work",
 		"action": "task-done",
-		"text": "finished {link}",
+		"text": "finished T-23 Search should match work item references",
 		"href": {
 			"path": "/work/T-23",
 			"label": "T-23 Search should match work item references"
@@ -186,7 +186,7 @@
 		"actor": "mira",
 		"kind": "work",
 		"action": "bug",
-		"text": "reported bug {link} in Beacon \u00b7 Major",
+		"text": "reported bug T-14 Checkout page loses the basket on refresh in Beacon \u00b7 Major",
 		"href": {
 			"path": "/work/T-14",
 			"label": "T-14 Checkout page loses the basket on refresh"
@@ -201,7 +201,7 @@
 		"actor": "quinn",
 		"kind": "work",
 		"action": "comment",
-		"text": "commented on {link}",
+		"text": "commented on T-12 Add sign-in rate limiting",
 		"href": {
 			"path": "/work/T-12",
 			"label": "T-12 Add sign-in rate limiting"
@@ -217,7 +217,7 @@
 		"actor": "quinn",
 		"kind": "work",
 		"action": "comment",
-		"text": "commented on {link}",
+		"text": "commented on T-19 Write the release notes for 0.2",
 		"href": {
 			"path": "/work/T-19",
 			"label": "T-19 Write the release notes for 0.2"
@@ -233,7 +233,7 @@
 		"actor": "quinn",
 		"kind": "work",
 		"action": "comment",
-		"text": "commented on {link}",
+		"text": "commented on T-21 Let people export a project's costs",
 		"href": {
 			"path": "/work/T-21",
 			"label": "T-21 Let people export a project's costs"
@@ -283,7 +283,7 @@
 		"actor": "noor",
 		"kind": "run",
 		"action": "run",
-		"text": "ran into a problem on {link}",
+		"text": "ran into a problem on T-19 Write the release notes for 0.2",
 		"href": {
 			"path": "/work/T-19",
 			"label": "T-19 Write the release notes for 0.2"
@@ -352,7 +352,7 @@
 		"actor": "sam",
 		"kind": "work",
 		"action": "task",
-		"text": "assigned {link} to Kai Lindqvist",
+		"text": "assigned T-27 Show the office status in the footer to Kai Lindqvist",
 		"teams": ["eng", "platform"],
 		"projects": ["atlas"],
 		"members": ["kai"],
@@ -367,7 +367,7 @@
 		"actor": "kai",
 		"kind": "run",
 		"action": "run",
-		"text": "finished a run on {link}",
+		"text": "finished a run on T-27 Show the office status in the footer",
 		"teams": ["platform"],
 		"projects": ["atlas"],
 		"members": [],
@@ -447,7 +447,7 @@
 		"actor": "avery",
 		"kind": "work",
 		"action": "comment",
-		"text": "commented on {link}",
+		"text": "commented on T-21 Let people export a project's costs",
 		"teams": ["platform"],
 		"projects": ["atlas"],
 		"members": [],

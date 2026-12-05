@@ -159,6 +159,11 @@ fn prep_msg_ask(
     }
     insert_opt(&mut params, "body", opt_str(input, "body"));
     insert_opt(&mut params, "subject", opt_str(input, "subject"));
+    insert_opt(
+        &mut params,
+        "recommendation",
+        opt_str(input, "recommendation"),
+    );
     insert_opt(&mut params, "blocks", opt_str(input, "blocks"));
     insert_opt(&mut params, "addressed_to", opt_str(input, "addressed_to"));
     if opt_bool(input, "required").unwrap_or(false) {
@@ -306,17 +311,23 @@ fn prep_channel_mark_read(input: &Map<String, Value>) -> Result<PreparedRpc, Api
 
 pub(super) fn shape_msg_send(raw: Value) -> Result<Value, ApiError> {
     let res: ChatSendResult = serde_json::from_value(raw).map_err(|_| unreadable("chat.send"))?;
-    Ok(json!({
-        "id": res.id,
-        "conversation_id": res.conversation_id,
-        "thread_id": res.thread_id,
-        "local_seq": res.local_seq,
-        "origin_seq": res.origin_seq,
-        "mentions": res.mentions,
-        "unmatched_mentions": res.unmatched_mentions,
-        "recipient_presence": res.recipient_presence,
-        "woke_agents": res.woke_agents,
-    }))
+    let mut obj = Map::new();
+    obj.insert("id".into(), json!(res.id));
+    obj.insert("conversation_id".into(), json!(res.conversation_id));
+    obj.insert("thread_id".into(), json!(res.thread_id));
+    obj.insert("local_seq".into(), json!(res.local_seq));
+    obj.insert("origin_seq".into(), json!(res.origin_seq));
+    obj.insert("mentions".into(), json!(res.mentions));
+    if !res.mentions_outside_conversation.is_empty() {
+        obj.insert(
+            "mentions_outside_conversation".into(),
+            json!(res.mentions_outside_conversation),
+        );
+    }
+    obj.insert("unmatched_mentions".into(), json!(res.unmatched_mentions));
+    obj.insert("recipient_presence".into(), json!(res.recipient_presence));
+    obj.insert("woke_agents".into(), json!(res.woke_agents));
+    Ok(Value::Object(obj))
 }
 
 pub(super) fn shape_msg_ask(raw: Value) -> Result<Value, ApiError> {

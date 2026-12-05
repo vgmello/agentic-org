@@ -8,6 +8,8 @@
 	import { resolve } from '$app/paths';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import { agentSetupHref } from '$lib/modules/agent-setup';
+	import { presenceColor } from '$lib/platform/workspace/presence';
+	import { taskHref } from '$lib/modules/workitems/present';
 	import { reportedText } from '../../present';
 	import type { MemberProfile } from '../../types';
 	import { NeuralOrbEngine, type OrbState } from './neural-orb';
@@ -40,7 +42,7 @@
 			return {
 				state: 'working',
 				label: 'Working',
-				detail: profile.currentTask ? profile.currentTask.ref : 'Active turn'
+				detail: profile.currentTaskKey ?? 'Active turn'
 			};
 		}
 		if (profile.openTurn?.state === 'accepted') {
@@ -56,14 +58,27 @@
 		if (profile.office === null) {
 			return { state: 'attention', label: 'Unplaced', detail: 'No office assigned' };
 		}
-		if (profile.currentTask) {
-			return { state: 'idle', label: 'Assigned', detail: profile.currentTask.ref };
+		if (profile.currentTaskKey) {
+			return { state: 'idle', label: 'Assigned', detail: profile.currentTaskKey };
 		}
 		return {
 			state: 'idle',
 			label: pres === 'available' ? 'Available' : 'Standing by',
 			detail: profile.office ? profile.office.name : 'Status unknown'
 		};
+	});
+
+	/** The strip's dot is the shared presence colour for the word the strip is saying. */
+	const dotColor = $derived.by(() => {
+		const pres = profile.presence?.id;
+		const s = telemetry.state;
+		if (s === 'offline') return presenceColor('offline');
+		if (s === 'paused') return presenceColor('paused');
+		if (s === 'working' || s === 'thinking') return presenceColor('working');
+		if (s === 'attention') {
+			return presenceColor(pres === 'needs_you' || pres === 'waiting_answer' ? pres : 'unknown');
+		}
+		return presenceColor(pres ?? 'unknown');
 	});
 
 	function mountOrb(state: OrbState) {
@@ -93,7 +108,7 @@
 			<canvas aria-hidden="true" {@attach mountOrb(telemetry.state)}></canvas>
 		</div>
 		<div class="telemetry-strip" data-orb-state={telemetry.state}>
-			<span class="orb-dot" aria-hidden="true"></span>
+			<span class="orb-dot" style:background={dotColor} aria-hidden="true"></span>
 			<span class="orb-state-txt">{telemetry.label}</span>
 			<span class="text-fg-muted" aria-hidden="true">·</span>
 			<span class="orb-detail-txt">{telemetry.detail}</span>
@@ -114,23 +129,13 @@
 	<div class="rail-sec">
 		<div class="rail-sec-hd">
 			<h3 class="rail-lbl">Now</h3>
-			{#if profile.currentTask}
-				<a
-					href={resolve(`/work/${encodeURIComponent(profile.currentTask.ref)}` as '/')}
-					class="rail-ref-pill">{profile.currentTask.ref}</a
-				>
-			{/if}
 		</div>
-		{#if profile.currentTask}
-			<a
-				href={resolve(`/work/${encodeURIComponent(profile.currentTask.ref)}` as '/')}
-				class="rail-now-title"
-			>
-				{profile.currentTask.title}
-			</a>
-			{#if profile.currentTask.project}
-				<p class="rail-now-sub">{profile.currentTask.project}</p>
-			{/if}
+		{#if profile.currentTaskKey}
+			<p class="rail-now-title">
+				Working on <a href={resolve(taskHref(profile.currentTaskKey) as '/')} class="rail-ref-pill"
+					>{profile.currentTaskKey}</a
+				>
+			</p>
 		{:else}
 			<p class="rail-now-title is-idle">Nothing in progress</p>
 			<p class="rail-now-sub">
@@ -153,7 +158,7 @@
 				<dt>Office</dt>
 				<dd>{profile.office ? profile.office.name : 'Unplaced'}</dd>
 			</div>
-			{#if profile.office}
+			{#if profile.office?.observedAt}
 				<div>
 					<dt>Heartbeat</dt>
 					<dd>{reportedText(profile.office.observedAt)}</dd>
@@ -250,16 +255,6 @@
 		background: var(--fg-muted);
 		flex: none;
 	}
-	.telemetry-strip[data-orb-state='working'] .orb-dot,
-	.telemetry-strip[data-orb-state='thinking'] .orb-dot {
-		background: var(--tone-ok);
-	}
-	.telemetry-strip[data-orb-state='attention'] .orb-dot {
-		background: var(--tone-warn);
-	}
-	.telemetry-strip[data-orb-state='idle'] .orb-dot {
-		background: var(--tone-accent);
-	}
 	.orb-state-txt {
 		font-weight: 600;
 		color: var(--fg);
@@ -314,8 +309,7 @@
 		text-decoration: none;
 		overflow-wrap: anywhere;
 	}
-	.rail-now-title:hover:not(.is-idle) {
-		color: var(--link);
+	.rail-ref-pill:hover {
 		text-decoration: underline;
 	}
 	.rail-now-title.is-idle {

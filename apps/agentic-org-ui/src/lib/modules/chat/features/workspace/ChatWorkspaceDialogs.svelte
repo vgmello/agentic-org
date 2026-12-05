@@ -11,10 +11,15 @@
 		type Conversation
 	} from '$lib/modules/messaging';
 	import { ChannelDialog, CommandDialog, NewMessageDialog } from '$lib/modules/messaging/ui';
-	import type { sender } from '../../api';
+	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import type { OrgSnapshot } from '$lib/proto';
+	import { chatApi, type sender } from '../../api';
 	import BrowseChannelsDialog from '../browse-channels/BrowseChannelsDialog.svelte';
+	import { createLiveCommandExecutor } from './chat-command-exec';
 
 	let {
+		organizationId,
+		snapshot,
 		ctx,
 		conversation,
 		officeRunning,
@@ -35,6 +40,8 @@
 		onReturnCommandFocus,
 		onSelectConversation
 	}: {
+		organizationId: string;
+		snapshot: OrgSnapshot;
 		ctx: ChatContext;
 		conversation: Conversation | undefined;
 		officeRunning: boolean;
@@ -59,12 +66,14 @@
 	let channelDialog = $state<{ dismiss: () => void } | undefined>();
 	let dmDialog = $state<{ dismiss: () => void } | undefined>();
 	let browseDialog = $state<{ dismiss: () => void } | undefined>();
+	let commandDialog = $state<{ dismiss: () => void } | undefined>();
+	const executeCommand = createLiveCommandExecutor();
 
 	export function dismissOpenDialogs() {
 		if (browseOpen) browseDialog?.dismiss();
 		if (channelOpen) channelDialog?.dismiss();
 		if (dmOpen) dmDialog?.dismiss();
-		commandOpen = false;
+		if (commandOpen) commandDialog?.dismiss();
 	}
 
 	function requireRunningOffice() {
@@ -89,14 +98,14 @@
 			await send({ method: 'channel.add_member', id: conversation.id, member_id: id });
 		}
 		for (const id of conversation.members.filter(
-			(x) => !r.members.includes(x) && x !== ctx.owner
+			(x) => !r.members.includes(x) && x !== ctx.orgOwner
 		)) {
 			await send({ method: 'channel.remove_member', id: conversation.id, member_id: id });
 		}
 		await load();
 	}
 
-	async function browseJoin(id: string) {
+	export async function browseJoin(id: string) {
 		requireRunningOffice();
 		await send({ method: 'channel.join', id });
 		await load();
@@ -105,7 +114,7 @@
 		onBrowseShow(id);
 	}
 
-	async function browseRequest(id: string) {
+	export async function browseRequest(id: string) {
 		requireRunningOffice();
 		await send({ method: 'channel.request_invitation', id });
 		await load();
@@ -126,6 +135,7 @@
 	bind:open={channelOpen}
 	mode={channelMode}
 	members={ctx.members}
+	viewer={ctx.actor}
 	initialName={channelMode === 'rename' ? (conversation?.name ?? '') : ''}
 	initialMembers={channelMode === 'members' ? (conversation?.members ?? []) : []}
 	onsubmit={channelSubmit}
@@ -135,6 +145,7 @@
 	returnFocus={sidebarDialogMode ? onFinishSidebarDialog : undefined}
 	bind:open={dmOpen}
 	members={ctx.members}
+	viewer={ctx.actor}
 	onsubmit={dmSubmit}
 />
 <BrowseChannelsDialog
@@ -145,11 +156,24 @@
 	returnFocus={onBrowseReturn}
 	onopen={onBrowseShow}
 	onjoin={browseJoin}
-	onrequest={browseRequest}
+	onrequest={channelOps(chatApi).requestInvitation ? browseRequest : undefined}
 />
 <CommandDialog
+	bind:this={commandDialog}
 	returnFocus={hasCommandOpener ? onReturnCommandFocus : undefined}
 	bind:open={commandOpen}
 	form={command}
+	onexecute={(activeForm, values) =>
+		executeCommand({
+			form: activeForm,
+			values,
+			organizationId,
+			officeRunning,
+			conversation,
+			snapshot,
+			ctx,
+			send,
+			load
+		})}
 	ondone={(message) => toast.success(message)}
 />

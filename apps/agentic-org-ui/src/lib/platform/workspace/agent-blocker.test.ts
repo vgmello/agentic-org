@@ -2,19 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { agentBlockerCopy, decodeAgentBlocker, queuedText } from './agent-blocker';
 
 // Fixtures follow org-proto `sessions::Blocker` serde (tag `kind`, snake_case).
-const agent = { id: 'kai', officeId: 'office-hq' };
 const nameOf = (id: string) => (id === 'ana' ? 'Ana' : undefined);
-const copy = (wire: unknown, who: { id: string; officeId?: string } = agent) => {
+const copy = (wire: unknown) => {
 	const b = decodeAgentBlocker(wire);
-	return b && agentBlockerCopy(b, who, nameOf);
+	return b && agentBlockerCopy(b, nameOf);
 };
+const INBOX_REF = 'office-hq:tool_approval:kai:ap-1';
 
 describe('agent blocker', () => {
 	it.each([
 		[
 			'approval',
-			{ kind: 'approval', approval_id: 'ap-1', tool: 'Bash' },
-			{ text: 'Waiting on approval for Bash', inboxRef: 'office-hq:tool_approval:kai:ap-1' }
+			{ kind: 'approval', approval_id: 'ap-1', tool: 'Bash', inbox_ref: INBOX_REF },
+			{ text: 'Waiting on approval for Bash', inboxRef: INBOX_REF }
 		],
 		[
 			'ask to a member',
@@ -39,12 +39,6 @@ describe('agent blocker', () => {
 		]
 	])('%s', (_name, wire, expected) => {
 		expect(copy(wire)).toEqual(expected);
-	});
-
-	it('an approval without a known office has no Inbox reference', () => {
-		expect(copy({ kind: 'approval', approval_id: 'ap-1', tool: 'Bash' }, { id: 'kai' })).toEqual({
-			text: 'Waiting on approval for Bash'
-		});
 	});
 
 	it.each([

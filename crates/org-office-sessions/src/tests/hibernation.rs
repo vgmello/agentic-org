@@ -184,6 +184,7 @@ impl AgentRuntime for ResumeTrackingRuntime {
             session_id_known_up_front: false,
             resume_ignores_cwd: false,
             resume_applies_instructions: false,
+            native_resume_scope: org_agent_runtime::NativeResumeScope::SameHarnessApiKey,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: false,
             take_over: false,
@@ -336,6 +337,7 @@ fn insert_stub_handle(mgr: &SessionManager, spec: StubSessionSpec<'_>) -> StubSe
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     let permit = Arc::new(Mutex::new(None));
@@ -346,6 +348,7 @@ fn insert_stub_handle(mgr: &SessionManager, spec: StubSessionSpec<'_>) -> StubSe
             tx,
             thread: Some(worker),
             connection_id: None,
+            auth_mode: None,
             route_digest: String::new(),
             oauth_expires_at_ms: None,
             workspace: None,
@@ -984,6 +987,7 @@ fn task133_hibernation_fails_closed_when_teardown_panics() {
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     mgr.registry.lock().unwrap().live.insert(
@@ -993,6 +997,7 @@ fn task133_hibernation_fails_closed_when_teardown_panics() {
             tx,
             thread: Some(panicking_worker),
             connection_id: None,
+            auth_mode: None,
             route_digest: String::new(),
             oauth_expires_at_ms: None,
             workspace: None,
@@ -1144,6 +1149,88 @@ fn task333_35_hibernation_persists_resume_and_explicit_stop_forgets_it() {
     mgr.stop_all("test_done");
 }
 
+/// A partition reset forgets only that partition's saved conversation, and bumps only its reset
+/// epoch, which a hibernation reap in flight checks before saving (`TASK-333.43`).
+#[test]
+fn task333_43_partition_reset_is_isolated_and_invalidates_in_flight_saves() {
+    use crate::partition::PartitionKey;
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let sock_dir = tempfile::tempdir().unwrap();
+    let mgr = SessionManager::new(
+        Arc::clone(&office),
+        SessionManagerConfig::production(sock_dir.path().join("office.sock")),
+    );
+    let (a, b) = (
+        PartitionKey::tess_ask("caller-a"),
+        PartitionKey::tess_ask("caller-b"),
+    );
+    let entry = |rsid: &str| crate::recovery::SessionAffinityEntry {
+        runtime_session_id: rsid.into(),
+        runtime_id: "claude".into(),
+        connection_id: None,
+        auth_mode: None,
+        workspace: String::new(),
+        spec_hash: "h".into(),
+        recorded_at: "2026-01-01T00:00:00Z".into(),
+    };
+    for (k, rsid) in [(&a, "rs-a"), (&b, "rs-b")] {
+        mgr.store()
+            .save_resumable_session("emp-iso", k.as_str(), entry(rsid))
+            .unwrap();
+    }
+    // Capture in-flight hibernation/shutdown saves BEFORE resetting partition `a`.
+    let (in_flight_a, in_flight_b) = {
+        let reg = mgr.registry.lock().unwrap();
+        (
+            crate::manager::hibernation::SavedResume::snapshot_for_test(
+                &reg,
+                "emp-iso",
+                a.as_str(),
+                entry("rs-a-inflight"),
+            ),
+            crate::manager::hibernation::SavedResume::snapshot_for_test(
+                &reg,
+                "emp-iso",
+                b.as_str(),
+                entry("rs-b-inflight"),
+            ),
+        )
+    };
+    assert!(!mgr.reset_partition_session("emp-iso", &a, "test").unwrap());
+    assert_eq!(
+        mgr.store()
+            .take_resumable_session("emp-iso", a.as_str())
+            .unwrap(),
+        None
+    );
+    let kept = mgr
+        .store()
+        .take_resumable_session("emp-iso", b.as_str())
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.runtime_session_id, "rs-b");
+    // In-flight save for reset partition `a` must be rejected and leave no resurrected record.
+    assert!(!in_flight_a.save(&mgr, "emp-iso", None));
+    assert_eq!(
+        mgr.store()
+            .take_resumable_session("emp-iso", a.as_str())
+            .unwrap(),
+        None
+    );
+    // In-flight save for unrelated partition `b` must still succeed.
+    assert!(in_flight_b.save(&mgr, "emp-iso", None));
+    let saved_b = mgr
+        .store()
+        .take_resumable_session("emp-iso", b.as_str())
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved_b.runtime_session_id, "rs-b-inflight");
+    let reg = mgr.registry.lock().unwrap();
+    assert_eq!(reg.partition_reset_epoch("emp-iso", a.as_str()), 1);
+    assert_eq!(reg.partition_reset_epoch("emp-iso", b.as_str()), 0);
+    assert_eq!(reg.stop_epoch("emp-iso"), 0);
+}
+
 /// A hibernated agent resumes its conversation after a host restart; a changed launch spec or a
 /// conversation the runtime cannot resume starts fresh with the same message (`TASK-333.35`).
 #[test]
@@ -1161,6 +1248,7 @@ fn task333_35_wake_resumes_across_restart_and_falls_back_fresh() {
         .id;
     let bin_dir = tempfile::tempdir().unwrap();
     let marker = bin_dir.path().join("refuse-resume");
+    let input_log = bin_dir.path().join("inputs.log");
     let script_path = bin_dir.path().join("fake-claude-resume");
     let rsid = "11111111-2222-4333-8444-666666666666";
     fs::write(
@@ -1171,9 +1259,11 @@ fn task333_35_wake_resumes_across_restart_and_falls_back_fresh() {
              echo '{{\"event\":\"ready\"}}'\n\
              echo '{{\"event\":\"session_started\",\"rsid\":\"{rsid}\"}}'\n\
              while IFS= read -r line; do\n\
+               printf '%s\\n' \"$line\" >> '{l}'\n\
                echo '{{\"event\":\"reply\",\"text\":\"ok\"}}'\n\
              done\n",
-            m = marker.display()
+            m = marker.display(),
+            l = input_log.display()
         ),
     )
     .unwrap();
@@ -1218,13 +1308,15 @@ fn task333_35_wake_resumes_across_restart_and_falls_back_fresh() {
     hibernate(&mgr);
     mgr.shutdown("host_restart");
     drop(mgr);
+    // A peer's home appearing while the office was down changes only masks (`TASK-333.75`).
+    office.ensure_private_home(&new_uuid_v7()).unwrap();
 
     // After the restart the next wake resumes the saved conversation.
     let mgr = manager();
     run(&mgr, 2);
     hibernate(&mgr);
 
-    // A changed launch spec (model, tools, sandbox or masks) starts fresh.
+    // A changed launch spec (instructions, model, tools or mounts) starts fresh.
     let mut saved = mgr
         .store()
         .take_resumable_session(&hr_id, "")
@@ -1245,6 +1337,11 @@ fn task333_35_wake_resumes_across_restart_and_falls_back_fresh() {
         *observed.lock().unwrap(),
         vec![None, resumed.clone(), None, resumed, None]
     );
+    // The fresh relaunch carries the queued turn and the ADR-0044 fallback notice.
+    let inputs = fs::read_to_string(&input_log).unwrap();
+    let last = inputs.lines().last().unwrap();
+    assert!(last.contains("turn 4"), "{last}");
+    assert!(last.contains("could not be resumed"), "{last}");
     mgr.stop_all("test_done");
 }
 

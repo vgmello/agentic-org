@@ -1,6 +1,6 @@
 import type { Member, OrgSnapshot, Team } from '$lib/proto';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
-import { asStrList } from '$lib/platform/http/decode';
+import { asRec, asStrList, reqStrs } from '$lib/platform/http/decode';
 import { isOpen } from './present';
 import { describeChange } from './task-history';
 import type { PrivateNote } from './private-note-types';
@@ -89,7 +89,9 @@ export function mapSeverity(raw: string | null | undefined): Severity | null {
 }
 
 export function mapResolution(raw: string | null | undefined): Resolution | null {
-	return raw && VALID_RESOLUTIONS.has(raw as Resolution) ? (raw as Resolution) : null;
+	// The office matches resolution words case-insensitively (`tasks/features/transition.rs`).
+	const word = raw?.trim().toLowerCase();
+	return word && VALID_RESOLUTIONS.has(word as Resolution) ? (word as Resolution) : null;
 }
 
 export function mapEmployeeRef(
@@ -141,12 +143,6 @@ function teamPath(team: Team, byId: ReadonlyMap<string, Team>): string {
 	return names.join(' › ');
 }
 
-function memberAvailability(member: Member): string {
-	if (member.kind === 'person') return 'Available';
-	if (member.agent?.status === 'paused') return 'Paused';
-	return 'Available';
-}
-
 export function buildViewer(
 	lookup: OrgLookup,
 	context: { employeeId?: string; isAdmin: boolean } | undefined
@@ -177,8 +173,7 @@ export function buildChoices(lookup: OrgLookup, projects: WireProject[]): Choice
 			id: m.id,
 			name: m.name,
 			kind: m.kind === 'agent' ? ('agent' as const) : ('person' as const),
-			...(m.agent?.role ? { role: m.agent.role } : {}),
-			availability: memberAvailability(m)
+			...(m.agent?.role ? { role: m.agent.role } : {})
 		}))
 		.sort((a, b) => a.name.localeCompare(b.name));
 	const projectChoices: ProjectChoice[] = projects
@@ -308,20 +303,31 @@ function mapOutputFiles(task: WireTaskView): OutputItem[] {
 	}));
 }
 
-function mapTaskTime(row: TaskRow): TaskTime {
+function mapTaskTime(row: TaskRow, history?: WireTaskEvent[]): TaskTime {
 	const createdMs = Date.parse(row.createdAt);
 	const endMs = isOpen(row.status) ? Date.now() : Date.parse(row.updatedAt);
 	const leadSeconds =
 		Number.isFinite(createdMs) && Number.isFinite(endMs)
 			? Math.max(0, Math.floor((endMs - createdMs) / 1000))
 			: null;
+	const firstStart = history
+		?.filter(
+			(e) => e.change?.type === 'status_changed' && e.change?.to === 'in_progress' && e.occurred_at
+		)
+		.sort((a, b) => a.revision - b.revision)[0]?.occurred_at;
+	const startedAt = firstStart ?? (row.status === 'in_progress' ? row.createdAt : null);
+	const startedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+	const cycleSeconds =
+		Number.isFinite(startedMs) && Number.isFinite(endMs)
+			? Math.max(0, Math.floor((endMs - startedMs) / 1000))
+			: null;
 	return {
 		createdAt: row.createdAt,
-		startedAt: null,
+		startedAt,
 		startUnavailable: false,
 		open: isOpen(row.status),
 		leadSeconds,
-		cycleSeconds: null,
+		cycleSeconds,
 		waitingOnYouSeconds: 0,
 		blockedSeconds: 0
 	};
@@ -377,6 +383,33 @@ function mapRequestDetails(wire: WireTaskView): RequestDetails {
 	};
 }
 
+/** Output's outcome: the closing summary, else a free-text resolution attributed to the move that set it. */
+function mapCompletion(
+	inspect: WireTaskInspect,
+	lookup: OrgLookup,
+	updatedAt: string
+): TaskDetail['completion'] {
+	const { final_summary: raw, resolution: text } = inspect.task;
+	if (raw != null) {
+		// Wire `TaskFinalSummaryWire` (crates/org-proto/src/tasks/records.rs): all four fields are
+		// required. A malformed summary is dropped, never shown half-filled.
+		const s = reqStrs(asRec(raw) ?? {}, ['text', 'at', 'by_kind', 'by_id']);
+		if (!s) return null;
+		return { text: s.text, at: s.at, by: mapEmployeeRef(s.by_id, lookup.membersById, s.by_kind) };
+	}
+	if (!text?.trim() || mapResolution(text)) return null;
+	const set = inspect.history?.findLast((e) => e.change?.resolution === text);
+	return {
+		text,
+		at: set?.occurred_at ?? updatedAt,
+		by: mapEmployeeRef(
+			set?.actor_id ?? inspect.task.updated_by_id,
+			lookup.membersById,
+			set?.actor_kind ?? inspect.task.updated_by_kind
+		)
+	};
+}
+
 export function mapTaskDetail(
 	inspect: WireTaskInspect,
 	lookup: OrgLookup,
@@ -401,7 +434,7 @@ export function mapTaskDetail(
 	const dependsOn = (inspect.depends_on_tasks ?? []).map(mapTaskLink);
 	const dependents = (inspect.dependent_tasks ?? []).map(mapTaskLink);
 	const canEdit = Boolean(viewer.employee);
-	const run = decodeTaskRun(inspect.run, lookup.membersById);
+	const run = decodeTaskRun(inspect.run, lookup.membersById, row.status);
 	return {
 		...row,
 		description: inspect.task.body_markdown ?? '',
@@ -415,12 +448,12 @@ export function mapTaskDetail(
 		attachments: decodeAttachmentMetaList(inspect.attachments),
 		activity: mapActivity(inspect.history, row.type, lookup),
 		output: mapOutputFiles(inspect.task),
-		completion: null,
+		completion: mapCompletion(inspect, lookup, row.updatedAt),
 		fixes: dependsOn.filter((t) => t.type === 'bug'),
 		relatesTo: [...dependsOn.filter((t) => t.type !== 'bug'), ...dependents],
 		repositories: [],
 		why: [],
-		time: mapTaskTime(row),
+		time: mapTaskTime(row, inspect.history),
 		...(row.type === 'bug' ? { bug: mapBugDetails(inspect.task, row, lookup, dependents) } : {}),
 		...(row.type === 'request' ? { request: mapRequestDetails(inspect.task) } : {}),
 		...(run ? { run } : {}),

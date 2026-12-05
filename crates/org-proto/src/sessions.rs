@@ -87,6 +87,13 @@ pub struct SessionView {
     pub sandbox_enabled: bool,
     pub consecutive_stalls: u32,
     pub stall_locked: bool,
+    /// `true` while the running turn has produced no runtime progress events past the
+    /// stall-warning threshold (`TASK-333.90`). Cleared as soon as progress resumes or the turn ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stall_suspected: bool,
+    /// When the running turn was first flagged for having no runtime progress events (RFC 3339 UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall_suspected_since: Option<String>,
     pub recovery_required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<String>,
@@ -188,14 +195,28 @@ pub enum Blocker {
         target_member_id: Option<String>,
         ask_id: String,
     },
+    /// `inbox_ref` is the approval's inbox item reference ([`tool_approval_inbox_ref`]).
     Approval {
         approval_id: String,
         tool: String,
+        inbox_ref: String,
     },
     Stall,
     RecoveryRequired {
         reason: String,
     },
+}
+
+impl Blocker {
+    /// The blocker's `kind` tag, without the IDs it carries.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Ask { .. } => "ask",
+            Self::Approval { .. } => "approval",
+            Self::Stall => "stall",
+            Self::RecoveryRequired { .. } => "recovery_required",
+        }
+    }
 }
 
 impl SessionView {
@@ -214,6 +235,11 @@ impl SessionView {
             return Some(Blocker::Approval {
                 approval_id: a.approval_id.clone(),
                 tool: a.tool.clone(),
+                inbox_ref: tool_approval_inbox_ref(
+                    &self.office_id,
+                    &self.employee_id,
+                    &a.approval_id,
+                ),
             });
         }
         self.suspended_on_asks.first().map(|ask_id| Blocker::Ask {
@@ -227,6 +253,11 @@ impl SessionView {
         let blocker = self.blocker();
         (agent_presence(self.state, blocker.as_ref()), blocker)
     }
+}
+
+/// The inbox item reference of a pending tool approval; the blocker and the inbox both use it.
+pub fn tool_approval_inbox_ref(office_id: &str, employee_id: &str, approval_id: &str) -> String {
+    format!("{office_id}:tool_approval:{employee_id}:{approval_id}")
 }
 
 /// The one mapping from an agent's session state and blocker to its directory presence

@@ -159,7 +159,7 @@ fn task_service_dispatches_create_list_dependencies_and_transition() {
         &TasksTransitionParams {
             command_id: uuid(16),
             task: res1.task.key.clone(),
-            expected_revision: assigned.task.revision,
+            expected_revision: Some(assigned.task.revision),
             status: TaskStatus::InProgress,
             reason: None,
             blocked_reason: None,
@@ -620,7 +620,7 @@ fn task_list_answers_a_status_scope_and_done_since_through_the_office_query() {
             &TasksTransitionParams {
                 command_id: uuid(500 + n),
                 task: key.into(),
-                expected_revision: 1,
+                expected_revision: Some(1),
                 status,
                 reason: None,
                 blocked_reason: None,
@@ -844,7 +844,7 @@ fn task_service_serves_default_definitions_of_done_the_closing_gate_and_final_su
     let close = |n: u64, revision: u64, reason: Option<&str>| TasksTransitionParams {
         command_id: uuid(n),
         task: task.key.clone(),
-        expected_revision: revision,
+        expected_revision: Some(revision),
         status: TaskStatus::Done,
         reason: None,
         blocked_reason: None,
@@ -1433,14 +1433,10 @@ fn task_routing_labels_require_active_person_with_verified_grant() {
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
     // Hire an active managed agent.
-    let conn_id = uuid(300);
-    let prof_id = uuid(301);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: uuid(302),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "claude-authz".into(),
             name: "Claude Authz".into(),
             provider_type: "anthropic".into(),
@@ -1452,13 +1448,12 @@ fn task_routing_labels_require_active_person_with_verified_grant() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
     let agent_id = uuid(303);
     let hire_req = Request::new::<HrHire>(
         2,
@@ -1717,14 +1712,10 @@ fn legacy_task_with_malformed_routing_label_still_wakes_assignee_with_default_ov
     let owner = office.owner_member_id().to_owned();
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let conn_id = uuid(400);
-    let prof_id = uuid(401);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: uuid(402),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "claude-legacy".into(),
             name: "Claude Legacy".into(),
             provider_type: "anthropic".into(),
@@ -1736,13 +1727,12 @@ fn legacy_task_with_malformed_routing_label_still_wakes_assignee_with_default_ov
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
     let agent_id = uuid(403);
     let hire_req = Request::new::<HrHire>(
         2,
@@ -1833,6 +1823,7 @@ fn legacy_task_with_malformed_routing_label_still_wakes_assignee_with_default_ov
         svc.dispatch(Some(&owner), &assign_req).unwrap().outcome,
         Outcome::Result(_)
     ));
+    svc.flush_post_commit();
 
     let wakes = sessions
         .store()
@@ -1856,14 +1847,10 @@ fn routing_label_update_fails_closed_on_future_revision_or_missing_task() {
     let owner = office.owner_member_id().to_owned();
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let conn_id = uuid(500);
-    let prof_id = uuid(501);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: uuid(502),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "claude-toctou".into(),
             name: "Claude TOCTOU".into(),
             provider_type: "anthropic".into(),
@@ -1875,13 +1862,12 @@ fn routing_label_update_fails_closed_on_future_revision_or_missing_task() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        office
-            .dispatch_hiring_rpc(Some(&owner), &conn_req)
-            .unwrap()
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
 
     let agent_id = uuid(503);
     let hire_req = Request::new::<HrHire>(
@@ -2183,4 +2169,182 @@ fn task_attachment_retries_reconcile_receipts_before_reporting_unavailable_sourc
     let missing_task = office.task_comment(owner, comment).unwrap().unwrap_err();
     assert_eq!(missing_task.code, ErrorCode::NotFound);
     assert!(missing_task.hint().is_none());
+}
+
+#[test]
+fn transition_checks_omitted_and_stale_revisions_for_each_caller() {
+    use org_office::rules::OrgCommand;
+    use org_proto::org::{MemberAddPersonParams, TeamCreateParams, TeamSetLeadParams};
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id();
+    let root = office.org_snapshot().unwrap().teams[0].id.clone();
+    let submit = |cmd| office.submit_org(owner, cmd).unwrap().unwrap().id;
+    let team = submit(OrgCommand::TeamCreate(TeamCreateParams {
+        command_id: uuid(51),
+        name: "Delivery".into(),
+        owner_team_id: Some(root),
+    }))
+    .unwrap();
+    let person = |n, name: &str| {
+        submit(OrgCommand::MemberAddPerson(MemberAddPersonParams {
+            command_id: uuid(n),
+            name: name.into(),
+            handle: Some(name.into()),
+            contact: None,
+            home_team_id: Some(team.clone()),
+        }))
+        .unwrap()
+    };
+    let lead = person(52, "leader");
+    let assignee = person(53, "worker");
+    let other = person(54, "peer");
+    let version = office
+        .org_snapshot()
+        .unwrap()
+        .teams
+        .into_iter()
+        .find(|t| t.id == team)
+        .unwrap()
+        .version;
+    submit(OrgCommand::TeamSetLead(TeamSetLeadParams {
+        command_id: uuid(55),
+        team_id: team.clone(),
+        expected_version: version,
+        lead_member_id: Some(lead.clone()),
+    }));
+    let svc = TaskService::new(
+        Arc::clone(&office),
+        Arc::new(LiveEvents::new(Box::new(|| {}))),
+        None,
+    );
+    let retry_revision = |error: org_proto::ApiError| {
+        let refusal = org_agent_cli::api_refusal(error);
+        let revision = refusal.conflict().unwrap().current_revision;
+        assert_eq!(refusal.retry_with.unwrap()["if-match"], revision);
+        revision
+    };
+    let mut ids = 100..;
+    for status in [TaskStatus::Done, TaskStatus::Cancelled] {
+        for caller in [owner, &lead, &assignee, &other] {
+            let mut params = create_params(ids.next().unwrap() * 2, Some(&team), None);
+            params.assignee_id = Some(assignee.clone());
+            let task = answer::<TasksCreate>(&svc, owner, &params).unwrap().task;
+            let mut transition = TasksTransitionParams {
+                command_id: office.mint_id().to_string(),
+                task: task.key,
+                expected_revision: Some(task.revision - 1),
+                status,
+                reason: None,
+                blocked_reason: None,
+                waiting_on_owner: None,
+                resolution: None,
+                note: None,
+                done_anyway_reason: None,
+                final_summary: None,
+            };
+            assert_eq!(
+                answer::<TasksTransition>(&svc, caller, &transition).unwrap_err(),
+                ErrorCode::Conflict
+            );
+            transition.command_id = office.mint_id().to_string();
+            transition.expected_revision = None;
+            let request = Request::new::<TasksTransition>(1, &transition).unwrap();
+            let outcome = svc.dispatch(Some(caller), &request).unwrap().outcome;
+            if caller == other {
+                let Outcome::Error(error) = outcome else {
+                    panic!("peer closed without a revision")
+                };
+                let revision = retry_revision(error);
+                assert_eq!(revision, task.revision);
+                transition.expected_revision = Some(revision);
+                transition.command_id = office.mint_id().to_string();
+                answer::<TasksTransition>(&svc, caller, &transition).unwrap();
+            } else {
+                assert!(matches!(outcome, Outcome::Result(_)), "{outcome:?}");
+            }
+            let other_closed = if status == TaskStatus::Done {
+                TaskStatus::Cancelled
+            } else {
+                TaskStatus::Done
+            };
+            for closed_status in [status, other_closed] {
+                transition.command_id = office.mint_id().to_string();
+                transition.status = closed_status;
+                transition.expected_revision = None;
+                let request = Request::new::<TasksTransition>(1, &transition).unwrap();
+                let Outcome::Error(error) = svc.dispatch(Some(caller), &request).unwrap().outcome
+                else {
+                    panic!("missing revision on already-closed task")
+                };
+                assert_eq!(error.code, ErrorCode::Conflict);
+                let revision = retry_revision(error);
+                assert_eq!(revision, task.revision + 1);
+            }
+            transition.command_id = office.mint_id().to_string();
+            transition.status = TaskStatus::InProgress;
+            transition.expected_revision = None;
+            let request = Request::new::<TasksTransition>(1, &transition).unwrap();
+            let Outcome::Error(error) = svc.dispatch(Some(caller), &request).unwrap().outcome
+            else {
+                panic!("missing revision on reopen")
+            };
+            let revision = retry_revision(error);
+            assert_eq!(revision, task.revision + 1);
+            transition.command_id = office.mint_id().to_string();
+            transition.expected_revision = Some(revision);
+            answer::<TasksTransition>(&svc, caller, &transition).unwrap();
+        }
+    }
+}
+
+/// `TASK-333.26`: a panicking post-commit notification hook (live event wake or sync wake)
+/// must never turn an already-committed `tasks.create` into `StorageError` (HTTP 503).
+#[test]
+fn post_commit_hook_panic_never_fails_committed_task_create() {
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let team_id = office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let live = Arc::new(LiveEvents::new(Box::new(|| {
+        panic!("simulated live wake panic after commit");
+    })));
+    let svc = TaskService::new(Arc::clone(&office), live, None).with_sync_wake(Arc::new(|| {
+        panic!("simulated sync wake panic after commit");
+    }));
+
+    let command_id = uuid(901);
+    let task_id = uuid(902);
+    let params = TasksCreateParams {
+        command_id: command_id.clone(),
+        task_id: task_id.clone(),
+        team_id: Some(team_id),
+        project_id: None,
+        assigned_team_id: None,
+        assignee_id: None,
+        task_type: Some("task".into()),
+        work_type: None,
+        title: "Committed despite post-commit panic".into(),
+        body_markdown: String::new(),
+        priority: None,
+        effort: None,
+        severity: None,
+        rank_order: None,
+        labels: vec![],
+        reference_files: vec![],
+        modified_files: vec![],
+        depends_on: vec![],
+        attachment_ids: vec![],
+        details: None,
+        dod: None,
+    };
+
+    let created = answer::<TasksCreate>(&svc, &owner, &params)
+        .expect("committed tasks.create must return Ok even when post-commit hooks panic");
+    assert_eq!(created.task.id, task_id);
+
+    // The task is durably committed and replaying the same command_id returns the same task.
+    let replayed = answer::<TasksCreate>(&svc, &owner, &params)
+        .expect("idempotent retry with same command_id must return original task");
+    assert_eq!(replayed.task.id, created.task.id);
+    assert_eq!(replayed.task.key, created.task.key);
 }

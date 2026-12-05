@@ -184,10 +184,10 @@ for (const width of [320, 640, 960, 1280])
 						return command(organization, call);
 					};
 				});
-				const seen = row.getByRole('button', { name: 'Seen, 1', exact: true });
+				const seen = row.getByRole('button', { name: 'OK, 1', exact: true });
 				await iconIs(seen.locator('svg'), 'micro:check-circle');
 				await seen.click();
-				await expect(row.getByRole('button', { name: 'Seen, 2', exact: true })).toHaveAttribute(
+				await expect(row.getByRole('button', { name: 'OK, 2', exact: true })).toHaveAttribute(
 					'aria-pressed',
 					'true'
 				);
@@ -246,13 +246,13 @@ for (const width of [320, 640, 960, 1280])
 				const sent = page.getByTestId('message').filter({ hasText: 'Attachment ready' });
 				await expect(sent.getByRole('list', { name: 'Attachments' })).toContainText('plan.txt');
 				await noEmoji(sent);
-				await iconIs(
-					sent
-						.getByRole('list', { name: 'Attachments' })
-						.getByRole('listitem')
-						.locator(':scope > svg'),
-					'micro:paper-clip'
-				);
+				const sentIcon = sent
+					.getByRole('list', { name: 'Attachments' })
+					.getByRole('listitem')
+					.locator('svg')
+					.first();
+				await expect(sentIcon).toBeVisible();
+				await expect(sentIcon).toHaveAttribute('aria-hidden', 'true');
 				await noEmoji(page.locator('body'));
 				await shot(page, `no-emoji-sent-${width}-${scale}`, { context: sent });
 			}

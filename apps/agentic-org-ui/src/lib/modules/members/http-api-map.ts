@@ -1,17 +1,10 @@
 import type { AppError, Member, OrgSnapshot, Team } from '$lib/proto';
 import { unwrapGatewayResult, type GatewayReply } from '$lib/platform/http/gateway-errors';
+import { asNum, asStr } from '$lib/platform/http/decode';
 import type { OrganizationView } from '$lib/platform/organizations/readers';
 import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
-import type {
-	EmployeeStatus,
-	MemberRow,
-	Placement,
-	Presence,
-	PresenceId,
-	SignInLink,
-	TeamRef,
-	Turn
-} from './types';
+import { decodeExternalMemberSession } from '$lib/platform/workspace/presence';
+import type { EmployeeStatus, MemberRow, Placement, SignInLink, TeamRef, Turn } from './types';
 
 export interface GatewayAccessEntry {
 	member_id: string;
@@ -108,47 +101,35 @@ export function mapMemberRow(
 	if (m.kind === 'agent') row.office = agentPlacement(m, org, officeNamesById);
 	if (manager) row.reportsTo = { id: manager.id, name: manager.name };
 	if (m.contact) row.contact = m.contact;
+	const externalSession = decodeExternalMemberSession(m.session_mode, m.external_session);
+	if (externalSession) row.externalSession = externalSession;
 	return row;
-}
-
-// The directory `MemberPresence` words an agent session reports (org-proto `agent_presence`, plus paused).
-const WIRE_PRESENCE: Record<string, PresenceId> = {
-	available: 'available',
-	busy: 'working',
-	needs_you: 'needs_you',
-	waiting_for_answer: 'waiting_answer',
-	unable_to_run: 'unable_to_run',
-	paused: 'paused'
-};
-
-/** A session read's `presence` word; an unknown word makes no claim. */
-export function decodeAgentPresence(value: unknown): Presence | undefined {
-	const id = typeof value === 'string' ? WIRE_PRESENCE[value] : undefined;
-	return id ? { id } : undefined;
-}
-
-function readOptString(value: unknown): string | undefined {
-	return typeof value === 'string' ? value : undefined;
 }
 
 export function decodeSessionTurn(item: unknown): Turn | undefined {
 	if (!item || typeof item !== 'object') return undefined;
 	const r = item as Record<string, unknown>;
-	const id = readOptString(r.session_id);
+	const id = asStr(r.session_id);
 	if (!id) return undefined;
-	const startedAt = readOptString(r.started_at) ?? new Date(0).toISOString();
-	// SessionSummaryView carries only `is_live`; any session that is not live is past,
-	// ending at its transcript's last write.
+	const startedAt = asStr(r.started_at) ?? new Date(0).toISOString();
+	// A live session with a blocker is blocked (recovery_required for that kind); live without one is running;
+	// any session that is not live is past, ending at its transcript's last write.
 	const live = r.is_live === true;
 	const blocker = live ? decodeAgentBlocker(r.blocker) : undefined;
 	return {
 		id,
 		startedAt,
-		...(live ? {} : { endedAt: readOptString(r.updated_at) ?? startedAt }),
+		...(live ? {} : { endedAt: asStr(r.updated_at) ?? startedAt }),
 		startedBy: { kind: 'run' },
-		state: live ? 'running' : 'ended',
+		state: !live
+			? 'ended'
+			: !blocker
+				? 'running'
+				: blocker.kind === 'recovery_required'
+					? 'recovery_required'
+					: 'blocked',
 		...(blocker ? { blocker } : {}),
 		attempts: [],
-		hasLog: false
+		hasLog: (asNum(r.size_bytes) ?? 0) > 0
 	};
 }

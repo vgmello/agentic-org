@@ -106,6 +106,7 @@ fn every_write_declares_its_ack_class_and_durable_is_refused_where_it_cannot_hol
                     "repo push",
                     "worktree prepare",
                     "agent approve",
+                    "agent clear-stall",
                     "agent revoke",
                 ]
                 .contains(&name.as_str()),
@@ -414,9 +415,15 @@ fn msg_ask_builds_one_question_from_scalar_flags_and_never_mixes_the_forms() {
             "prod",
             "--default-value",
             "dev",
+            "--recommendation",
+            "Use dev first to verify migrations.",
         ],
     );
     assert_eq!(code, 0, "{envelope}");
+    assert_eq!(
+        sent(&office, "chat.ask")["recommendation"],
+        json!("Use dev first to verify migrations.")
+    );
     assert_eq!(
         sent(&office, "chat.ask")["questions"],
         json!([{"id": "q1", "question_type": "choice", "prompt": "Where?",
@@ -516,7 +523,7 @@ fn reply_and_list_refuse_flag_combinations_they_would_drop() {
 /// The seven lists that answered everything at once, each with the reply that holds two items
 /// (`task list`, the eighth, pages on the office and is tested on its own).
 fn list_cases() -> Vec<(Vec<&'static str>, &'static str, Value)> {
-    let card = |n: u8| json!({"id": format!("0193a5c0-0000-7000-8000-00000000000{n}"), "name": "A", "kind": "agent", "presence": "busy", "teams": []});
+    let card = |n: u8| json!({"id": format!("0193a5c0-0000-7000-8000-00000000000{n}"), "name": "A", "kind": "agent", "presence": "busy", "revision": 1, "teams": []});
     let channel = |n: u8| json!({"id": format!("0193a5c0-0000-7000-8000-00000000010{n}"), "kind": "channel", "name": "general", "archived": false, "revision": 1, "created_at": "2026-11-26T00:00:00.000Z", "members": [], "is_member": true});
     let event = |n: u64| json!({"task_id": "0193a5c0-0000-7000-8000-000000000100", "revision": n, "actor_kind": "person", "change": {}, "payload_sha256": "00"});
     let label = |name: &str| json!({"label": name, "task_count": 1});
@@ -798,6 +805,48 @@ fn shorthands_read_the_same_in_help_and_schema() {
 }
 
 #[test]
+fn task_inspect_json_spellings_send_identical_requests_and_print_identical_envelopes() {
+    let reply = json!({
+        "task": {
+            "id": "0193a5c0-0000-7000-8000-000000000100", "office_code": "A", "number": 1,
+            "key": "T-A1", "revision": 1, "type": "task", "title": "Test", "status": "todo",
+            "team_id": "0193a5c0-0000-7000-8000-000000000010", "body_markdown": "",
+            "priority": "normal", "created_by_kind": "employee", "updated_by_kind": "employee",
+            "labels": [], "reference_files": [], "modified_files": [], "depends_on": [],
+            "dependents": [], "checklist_total": 0, "checklist_done": 0, "comment_count": 0, "watcher_count": 0
+        },
+        "checklist": [], "comments": [], "attachments": [], "watchers": [], "history": [],
+        "depends_on_tasks": [], "dependent_tasks": []
+    });
+    for (command, code) in [("task inspect --task T-A1", 0), ("task inspect", 2)] {
+        let mut baseline = None;
+        for option in ["--json", "--format json", "--format=json"] {
+            for line in [format!("{option} {command}"), format!("{command} {option}")] {
+                let mut office = Office::with(&[("tasks.inspect", reply.clone())]);
+                let args = line
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                let output = crate::execute_with_office_and_env(
+                    "agent-os",
+                    &args,
+                    &mut office,
+                    Some("yaml"),
+                );
+                assert_eq!(output.exit_code, code, "{line}: {}", output.stdout);
+                assert_eq!(office.0.calls.len(), usize::from(code == 0));
+                let actual = (output.stdout, office.0.calls);
+                assert_eq!(
+                    baseline.get_or_insert_with(|| actual.clone()),
+                    &actual,
+                    "{line}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn agent_os_format_env_precedence_and_json_switch_before_and_after_subcommand() {
     let words = |line: &[&str]| line.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let mut office = Office::with(&[("tasks.list", json!({"tasks": [], "total": 0}))]);
@@ -815,6 +864,8 @@ fn agent_os_format_env_precedence_and_json_switch_before_and_after_subcommand() 
     // 2. `--json` before OR after subcommand beats AGENT_OS_FORMAT=yaml.
     for line in [
         &["--json", "task", "list"][..],
+        &["--format", "json", "task", "list"],
+        &["--format=json", "context", "--offline"],
         &["task", "list", "--json"],
         &["--json", "context", "--offline"],
         &["context", "--offline", "--json"],

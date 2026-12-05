@@ -504,6 +504,7 @@ fn msg_reply_in_another_members_dm_posts_nothing_and_marks_nothing_read() {
     let reply = || MsgReplyParams {
         id: next_id(),
         to_id: w.owner_message.clone(),
+        also_in_channel: false,
         priority: None,
         subject: None,
         body: "BOB-REPLY: tell me the owner's plan".into(),
@@ -762,6 +763,7 @@ fn tess_answers_a_senders_ask_from_its_partition_and_replies_in_member_channels_
                 to: w.tess.clone(),
                 body: None,
                 subject: Some("Status?".into()),
+                recommendation: None,
                 questions: vec![AskQuestion {
                     id: "q1".into(),
                     question_type: AskQuestionType::FreeText,
@@ -875,4 +877,84 @@ fn tess_answers_a_senders_ask_from_its_partition_and_replies_in_member_channels_
             .contains("a channel you are a member of"),
         "{err:?}"
     );
+
+    // TASK-333.48: an ask addressed to Tess in a member channel (#eng) went to its sender's
+    // partition, so tess:wake may not answer it with chat.answer OR msg.reply; the sender's
+    // own partition (person tess:ask or agent tess:dm) may.
+    let eng_id = w
+        .office
+        .message_conversation_id(&eng_post)
+        .unwrap()
+        .unwrap();
+    let channel_ask = w
+        .office
+        .msg_ask(
+            &w.bob,
+            ChatAskParams {
+                id: next_id(),
+                to: eng_id,
+                body: None,
+                subject: Some("Channel ask?".into()),
+                recommendation: None,
+                questions: vec![AskQuestion {
+                    id: "q1".into(),
+                    question_type: AskQuestionType::FreeText,
+                    prompt: "Is staging green?".into(),
+                    options: Vec::new(),
+                    allow_multiple: false,
+                    optional: false,
+                    default_value: None,
+                }],
+                required: false,
+                wait_ms: None,
+                hold_ms: None,
+                blocks: None,
+                approval: false,
+                addressed_to: Some(w.tess.clone()),
+                meta: Default::default(),
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .message
+        .id
+        .to_string();
+    for method in ["chat.answer", "msg.reply"] {
+        let err = reply(&partition_of(None), method, &channel_ask).unwrap_err();
+        assert_eq!(
+            error_code(&err),
+            Some(ErrorCode::PolicyViolation),
+            "tess:wake `{method}` must not answer a channel ask addressed to Tess"
+        );
+        reply(&bob_partition, method, &channel_ask)
+            .unwrap_or_else(|r| panic!("tess:dm `{method}` on channel ask: {r:?}"));
+        reply(&w.acting_for(&w.bob), method, &channel_ask)
+            .unwrap_or_else(|r| panic!("tess:ask `{method}` on channel ask: {r:?}"));
+    }
+
+    // TASK-333.48: a refused reaction from wake or tess:dm explains the reaction rule rather
+    // than misleadingly claiming the session did not receive the message.
+    for (delegation, target) in [
+        (partition_of(None), eng_post.as_str()),
+        (bob_partition, ask.as_str()),
+    ] {
+        let req = Request {
+            id: 8,
+            method: "chat.react".into(),
+            principal: None,
+            params: json!({"message_id": target, "reaction": "seen"}),
+        };
+        let err = super::enforce_mutation_policy(&req, &w.gate, &w.tess, &delegation).unwrap_err();
+        let Outcome::Error(err) = err.outcome else {
+            unreachable!()
+        };
+        assert_eq!(err.code, ErrorCode::PolicyViolation);
+        assert!(
+            err.message.contains("reactions are allowed only"),
+            "{}",
+            err.message
+        );
+        assert!(!err.message.contains("did not receive"), "{}", err.message);
+    }
 }

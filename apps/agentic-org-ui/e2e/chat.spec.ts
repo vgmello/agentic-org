@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { visit } from './ready';
+import { openChatSearch, resolveMembersOpener } from './chat-header-helpers';
+import { openOrgNav, visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
 
@@ -65,7 +66,7 @@ test('CHAT-2: #general, project and team channels exist, and people add a channe
 	await dialog.getByRole('button', { name: 'Add channel' }).click();
 	await expect(dialog).toBeHidden();
 	await expect(title(page)).toHaveText('#release-v2');
-	await page.getByRole('button', { name: 'Members' }).click();
+	await (await resolveMembersOpener(page)).click();
 	await expect(page.getByTestId('member-row')).toHaveCount(2);
 	await page.getByRole('button', { name: 'Add people…' }).click();
 	await page.getByRole('dialog', { name: 'Add people' }).getByLabel('Kai Lindqvist').check();
@@ -74,7 +75,7 @@ test('CHAT-2: #general, project and team channels exist, and people add a channe
 	await shot(page, 'chat-channel-members');
 	// An automatic channel follows the organization and cannot be edited by hand.
 	await go(page, 'atlas');
-	await page.getByRole('button', { name: 'Members' }).click();
+	await (await resolveMembersOpener(page)).click();
 	await expect(page.getByTestId('members-panel')).toContainText('follows the Atlas project');
 	await expect(page.getByRole('button', { name: 'Add people…' })).toHaveCount(0);
 });
@@ -106,8 +107,8 @@ test("CHAT-3: DMs show each agent's status and no speculative presence for peopl
 	await shot(page, 'chat-new-group-limit', { context: dialog });
 	await dialog.getByRole('button', { name: 'Start group' }).click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByRole('button', { name: 'Members' })).toBeVisible();
-	await page.getByRole('button', { name: 'Members' }).click();
+	await expect(page.getByTestId('members-button')).toBeVisible();
+	await (await resolveMembersOpener(page)).click();
 	await expect(page.getByTestId('member-row')).toHaveCount(8);
 });
 
@@ -165,12 +166,8 @@ test("CHAT-18: only a hand-off's recipient sees Accept and Hand back…, and an 
 	await expect(handoff.getByRole('button', { name: 'Accept' })).toHaveCount(0);
 	await expect(handoff.getByRole('button', { name: 'Hand back…' })).toHaveCount(0);
 	await expect(handoff.getByRole('button', { name: 'Reply…' })).toBeVisible();
-	// Sam handed one to Noor, who accepted it.
-	await side(page)
-		.getByTestId('as-owner')
-		.getByTestId('conversation-link')
-		.filter({ hasText: 'Sam Okafor, Noor Haddad' })
-		.click();
+	// Sam handed one to Noor, who accepted it (A2A DMs are omitted from the main rail and opened via direct link).
+	await visit(page, '/chat?c=c-dm-sam-noor');
 	const done = page.getByTestId('handoff-card').filter({ hasText: 'take the settings page' });
 	await expect(done.getByTestId('answered')).toHaveText(/^Accepted by Noor Haddad · \d\d:\d\d$/);
 	await expect(done.getByRole('button')).toHaveCount(0);
@@ -250,9 +247,9 @@ test('CHAT-9: /bug, /request, /task, /status, /wake and /remind open their forms
 	);
 	await page.keyboard.press('Escape');
 	// A command that is missing something says so and keeps the text.
-	await send(page, '/task');
-	await expect(page.getByText('Say which agent: /task @agent [title]')).toBeVisible();
-	await expect(composer(page)).toHaveValue('/task');
+	await send(page, '/ask');
+	await expect(page.getByText('Say which agent to ask: /ask @agent [question]')).toBeVisible();
+	await expect(composer(page)).toHaveValue('/ask');
 	await composer(page).fill('');
 	// Turn into… on a message.
 	const row = messages(page).filter({ hasText: 'Ready for review: create-org' });
@@ -297,7 +294,7 @@ test('CHAT-11: the owner mutes an agent in a channel or sets a digest', async ({
 	await muted.getByRole('button').click();
 	await expect(muted).toContainText('Ready for review: create-org');
 	// Back to everything, then a digest from the Members panel.
-	await page.getByRole('button', { name: 'Members' }).click();
+	await (await resolveMembersOpener(page)).click();
 	await page
 		.getByTestId('member-row')
 		.filter({ hasText: 'Sam Okafor' })
@@ -308,13 +305,12 @@ test('CHAT-11: the owner mutes an agent in a channel or sets a digest', async ({
 	);
 });
 
-test('CHAT-12: a conversation between agents is read-only for the owner', async ({ page }) => {
+test('CHAT-12: a conversation between agents is omitted from the main rail and read-only via direct link', async ({
+	page
+}) => {
 	await open(page);
-	await side(page)
-		.getByTestId('as-owner')
-		.getByTestId('conversation-link')
-		.filter({ hasText: 'Sam Okafor, Noor Haddad' })
-		.click();
+	await expect(side(page).getByTestId('as-owner')).toHaveCount(0);
+	await visit(page, '/chat?c=c-dm-sam-noor');
 	await expect(page.getByTestId('reading-as-owner')).toHaveText(
 		"You're reading as the owner. This conversation is read-only."
 	);
@@ -327,7 +323,7 @@ test('CHAT-12: a conversation between agents is read-only for the owner', async 
 
 test('CHAT-13: search filters by text, member, channel, kind and date', async ({ page }) => {
 	await open(page);
-	const search = page.getByTestId('chat-search');
+	const search = await openChatSearch(page);
 	const count = page.getByTestId('search-count');
 	await search.fill('release notes');
 	await expect(count).toContainText('1 result');
@@ -445,11 +441,8 @@ test(
 		await visit(page, '/chat?chat=fail');
 		await go(page, 'general');
 		await send(page, 'Will this arrive?');
-		await expect(page.getByTestId('not-confirmed')).toContainText('Delivery not confirmed');
-		await page.getByRole('button', { name: 'Check status' }).click();
-		await expect(page.getByTestId('not-delivered')).toContainText(
-			'Not delivered: the office has no record of it. Retry sends it once.'
-		);
+		// Auto-check resolves not_found straight to calm inline failure with Retry and Dismiss.
+		await expect(page.getByTestId('not-delivered')).toContainText("Couldn't deliver this message");
 		await shot(page, 'chat-delivery-failed');
 		await page.getByRole('button', { name: 'Retry' }).click();
 		await expect(page.getByTestId('not-delivered')).toHaveCount(0);
@@ -556,10 +549,13 @@ test('Step 8: ?chat=lost reconciles delivered send, ?chat=hr-down shows HR guida
 }) => {
 	await open(page, '?chat=lost');
 	await send(page, 'Lost response but delivered');
-	await expect(page.getByTestId('not-confirmed')).toBeVisible();
-	await page.getByRole('button', { name: 'Check status' }).click();
+	// Auto-check detects applied status and reconciles silently in place without surfacing not-confirmed.
 	await expect(page.getByTestId('not-confirmed')).toHaveCount(0);
+	await expect(page.getByTestId('not-delivered')).toHaveCount(0);
 	await expect(messages(page).filter({ hasText: 'Lost response but delivered' })).toHaveCount(1);
+	await expect(
+		messages(page).filter({ hasText: 'Lost response but delivered' })
+	).not.toHaveAttribute('data-id', /^pending-/);
 
 	await visit(page, '/chat?chat=hr-down');
 	await composer(page).fill('Hey @hr please help');
@@ -579,6 +575,7 @@ for (const fail of [false, true]) {
 		page
 	}) => {
 		await open(page);
+		await openOrgNav(page);
 		await page
 			.getByRole('navigation', { name: 'Main' })
 			.getByRole('link', { name: 'Teams', exact: true })
@@ -663,7 +660,7 @@ test('CHAT Wave 4B: inline find + quick DM, Members quick-DM, Back closes Member
 	// Return to #general, open Members, confirm browser Back closes Members without leaving Chat.
 	await go(page, 'general');
 	await expect(title(page)).toHaveText('#general');
-	await page.getByRole('button', { name: 'Members', exact: true }).click();
+	await (await resolveMembersOpener(page)).click();
 	const membersPanel = page.getByTestId('members-panel');
 	await expect(membersPanel).toBeVisible();
 	await page.goBack();
@@ -671,7 +668,7 @@ test('CHAT Wave 4B: inline find + quick DM, Members quick-DM, Back closes Member
 	await expect(page).toHaveURL(/\/chat/);
 
 	// Open Members again and use its Message quick-DM button.
-	await page.getByRole('button', { name: 'Members', exact: true }).click();
+	await (await resolveMembersOpener(page)).click();
 	await expect(membersPanel).toBeVisible();
 	const dmBtn = membersPanel.getByTestId('member-dm-btn').first();
 	await expect(dmBtn).toBeVisible();

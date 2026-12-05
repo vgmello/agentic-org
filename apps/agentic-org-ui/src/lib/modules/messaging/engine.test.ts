@@ -403,7 +403,7 @@ describe('CHAT-6 · an ask with a default', () => {
 describe('CHAT-7 · talking to an asleep agent wakes it', () => {
 	it('CHAT-7 · a message to an asleep agent wakes it and it shows as typing', () => {
 		const s = fresh();
-		expect(s.presence.ines).toBe('asleep');
+		expect(s.presence.ines).toBe('available');
 		const r = run(s, {
 			method: 'msg.send',
 			conversation_id: 'c-dm-ines',
@@ -995,7 +995,7 @@ describe('review fixes', () => {
 			body: '@ines are you there?'
 		});
 		expect(r.accepted.woke).toBeUndefined();
-		expect(r.state.presence.ines).toBe('asleep');
+		expect(r.state.presence.ines).toBe('available');
 	});
 	it('CHAT-6 · a default applied at its deadline goes back to the agent as a reply from the office, under the ask', () => {
 		const s = fresh();

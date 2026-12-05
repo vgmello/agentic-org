@@ -27,6 +27,7 @@ export {
 	parseSlash,
 	pinsIn,
 	presenceOf,
+	withChatPresence,
 	repliesTo,
 	requiredWords,
 	searchMessages,
@@ -41,22 +42,49 @@ export {
 	type ConversationView,
 	type Sidebar
 } from './model';
-export type {
-	AskOption,
-	AskQuestion,
-	ChatCall,
-	ChatCallStatus,
-	ChatMessage,
-	ChatSnapshot,
-	ChatState,
-	Conversation,
-	LinkedChatThread,
-	MuteMode,
-	QuestionAnswer,
-	Reaction
+export type { ChatSnapshotOptions } from './api';
+export {
+	CHAT_LIMITS,
+	type AskOption,
+	type AskQuestion,
+	type ChatCall,
+	type ChatCallStatus,
+	type ChatMessage,
+	type ChatSnapshot,
+	type ChatState,
+	type ComposerSendOptions,
+	type Conversation,
+	type LinkedChatThread,
+	type MuteMode,
+	type QuestionAnswer,
+	type Reaction
 } from './types';
 export { provideDraftStore, useDraftStore, useOptionalDraftStore } from './drafts/context';
 
 export { messageRows, type MessageRows } from './row-data';
 
 export { RowActivity } from './row-activity.svelte';
+export {
+	ConversationAccessFence,
+	type ConversationReadTicket,
+	type ObserveListingResult,
+	type ReconcileAuthorizedResult
+} from './conversation-access-fence';
+export {
+	decodeChatConversation,
+	decodeChatMessage,
+	type DecodedChatConversation,
+	type DecodedChatMessage
+} from './http-wire';
+export {
+	clearClosedDms,
+	closeDmLocal,
+	conversationWatermark,
+	readClosedDms,
+	reconcileClosedDms,
+	reopenDmLocal,
+	shouldAutoReopenClosedDm,
+	type ClosedDmEntry,
+	type ClosedDmMap,
+	type ClosedDmWatermark
+} from './closed-dms';

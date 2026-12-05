@@ -4,7 +4,6 @@ import {
 	buildAssignableTasks,
 	buildMemberActivity,
 	buildMemberWorkRows,
-	pickCurrentTask,
 	readMemberConversations
 } from './live-hydration';
 
@@ -52,11 +51,6 @@ describe('members live-hydration', () => {
 			['T-A2', 'in_progress'],
 			['T-A3', 'done']
 		]);
-		expect(pickCurrentTask(rows, 'm-1')).toEqual({
-			ref: 'T-A2',
-			title: 'Ship profile rail',
-			project: 'Agentic Org v1'
-		});
 		expect(buildAssignableTasks(rows).map((t) => t.ref)).toEqual(['T-A1', 'T-A2', 'T-A5']);
 	});
 

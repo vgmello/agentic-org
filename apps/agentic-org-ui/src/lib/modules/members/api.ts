@@ -1,3 +1,4 @@
+import type { MemberKind } from '$lib/proto';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { orgApi } from '$lib/modules/organization/api';
@@ -12,6 +13,7 @@ import type {
 	RoleView,
 	RunNowResult,
 	SessionFile,
+	SessionTranscriptWire,
 	SignInLink,
 	Turn,
 	WorkRow
@@ -24,18 +26,29 @@ import type {
 export interface MembersApi {
 	/** Everyone in the organization, people and agents, former members included. */
 	directory(organizationId: string, signal?: AbortSignal): Promise<MemberRow[]>;
-	profile(organizationId: string, memberId: string, signal?: AbortSignal): Promise<MemberProfile>;
+	/** `kind`, when the caller knows it, lets an agent's session read start at once instead of after the snapshot. */
+	profile(
+		organizationId: string,
+		memberId: string,
+		signal?: AbortSignal,
+		kind?: MemberKind
+	): Promise<MemberProfile>;
 	work(organizationId: string, memberId: string): Promise<WorkRow[]>;
 	conversations(organizationId: string, memberId: string): Promise<ConversationRow[]>;
 	activity(organizationId: string, memberId: string): Promise<ActivityEntry[]>;
 	/** Agents only: newest first. */
 	runs(organizationId: string, memberId: string): Promise<Turn[]>;
 	/**
-	 * Proof of concept only (REQ-05): the run's conversation file, parsed in the browser by features/session-log.
-	 * The product never serves a raw transcript: the office parses and redacts, and this call is replaced by one
-	 * returning the parsed `SessionLog`. `not_found` when no log was kept.
+	 * The office supplies only the parsed, redacted session log. Sample mode supplies a synthetic file.
+	 * `not_found` when no log was kept.
 	 */
-	sessionFile(organizationId: string, memberId: string, runId: string): Promise<SessionFile>;
+	sessionFile(
+		organizationId: string,
+		memberId: string,
+		runId: string,
+		signal?: AbortSignal,
+		cursor?: number
+	): Promise<SessionFile | SessionTranscriptWire>;
 	role(organizationId: string, memberId: string): Promise<RoleView>;
 	/**
 	 * Run now, with an optional note. Rejects `busy` while a turn is open (RUN-4) and `cannot_start` with the reason.
@@ -82,44 +95,30 @@ const gatewayMembersApi = createHttpMembersApi({
 	}
 });
 
+// Apply the same signed-in guard to every operation without repeating each call's wrapper.
+function signedInCall<Args extends unknown[], Result>(method: (...args: Args) => Promise<Result>) {
+	return (...args: Args): Promise<Result> =>
+		signedInSession() ? method(...args) : unavailableCall();
+}
+
 // Production members API backed by `/api/v1/organizations/{org}` snapshot, mutations and access routes.
 // Under `bun run dev:mock`, e2e/fakes/modules/members.ts stands in for this file.
 export const membersApi: MembersApi = Object.freeze<MembersApi>({
-	directory: (orgId, signal) =>
-		signedInSession() ? gatewayMembersApi.directory(orgId, signal) : unavailableCall(),
-	profile: (orgId, memberId, signal) =>
-		signedInSession() ? gatewayMembersApi.profile(orgId, memberId, signal) : unavailableCall(),
-	work: (orgId, memberId) =>
-		signedInSession() ? gatewayMembersApi.work(orgId, memberId) : unavailableCall(),
-	conversations: (orgId, memberId) =>
-		signedInSession() ? gatewayMembersApi.conversations(orgId, memberId) : unavailableCall(),
-	activity: (orgId, memberId) =>
-		signedInSession() ? gatewayMembersApi.activity(orgId, memberId) : unavailableCall(),
-	runs: (orgId, memberId) =>
-		signedInSession() ? gatewayMembersApi.runs(orgId, memberId) : unavailableCall(),
-	sessionFile: unavailableCall,
-	role: (orgId, memberId) =>
-		signedInSession() ? gatewayMembersApi.role(orgId, memberId) : unavailableCall(),
-	runNow: (orgId, memberId, note) =>
-		signedInSession() ? gatewayMembersApi.runNow(orgId, memberId, note) : unavailableCall(),
-	setAllowHiring: (orgId, memberId, on) =>
-		signedInSession() ? gatewayMembersApi.setAllowHiring(orgId, memberId, on) : unavailableCall(),
-	moveHomeTeam: (orgId, memberId, toTeamId) =>
-		signedInSession()
-			? gatewayMembersApi.moveHomeTeam(orgId, memberId, toTeamId)
-			: unavailableCall(),
-	assignableTasks: (orgId) =>
-		signedInSession() ? gatewayMembersApi.assignableTasks(orgId) : unavailableCall(),
-	assignTask: (orgId, memberId, ref) =>
-		signedInSession() ? gatewayMembersApi.assignTask(orgId, memberId, ref) : unavailableCall(),
-	inviteToSignIn: (orgId, memberId) =>
-		signedInSession() ? gatewayMembersApi.inviteToSignIn(orgId, memberId) : unavailableCall(),
-	newSignInLink: (orgId, memberId) =>
-		signedInSession() ? gatewayMembersApi.newSignInLink(orgId, memberId) : unavailableCall(),
-	removeAccess: (orgId, memberId) =>
-		signedInSession() ? gatewayMembersApi.removeAccess(orgId, memberId) : unavailableCall(),
-	handOverOwnership: (orgId, toMemberId, password) =>
-		signedInSession()
-			? gatewayMembersApi.handOverOwnership(orgId, toMemberId, password)
-			: unavailableCall()
+	directory: signedInCall(gatewayMembersApi.directory),
+	profile: signedInCall(gatewayMembersApi.profile),
+	work: signedInCall(gatewayMembersApi.work),
+	conversations: signedInCall(gatewayMembersApi.conversations),
+	activity: signedInCall(gatewayMembersApi.activity),
+	runs: signedInCall(gatewayMembersApi.runs),
+	sessionFile: signedInCall(gatewayMembersApi.sessionFile),
+	role: signedInCall(gatewayMembersApi.role),
+	runNow: signedInCall(gatewayMembersApi.runNow),
+	setAllowHiring: signedInCall(gatewayMembersApi.setAllowHiring),
+	moveHomeTeam: signedInCall(gatewayMembersApi.moveHomeTeam),
+	assignableTasks: signedInCall(gatewayMembersApi.assignableTasks),
+	assignTask: signedInCall(gatewayMembersApi.assignTask),
+	inviteToSignIn: signedInCall(gatewayMembersApi.inviteToSignIn),
+	newSignInLink: signedInCall(gatewayMembersApi.newSignInLink),
+	removeAccess: signedInCall(gatewayMembersApi.removeAccess),
+	handOverOwnership: signedInCall(gatewayMembersApi.handOverOwnership)
 });
