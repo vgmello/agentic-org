@@ -1,0 +1,33 @@
+.organization-header h1 { overflow-wrap: anywhere; }
+.organization-tab-body { min-width: 0; }
+.organization-tab-body .proc-toolbar .proc-show { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.organization-tab-body .proc-show > select.field { min-width: min(12rem, 100%); }
+.org-overview { display: grid; gap: 24px; padding: 20px var(--gutter) 40px; }
+.org-overview-identity { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.org-overview-identity > div { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.org-overview-identity dt { color: var(--gray-400); }
+.org-overview-identity dd { font-weight: 500; }
+.org-overview-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.org-overview-kpis .pj-kpi-f { min-height: 0; }
+.org-overview .sec-head { margin-bottom: 12px; }
+.org-overview .sec-head .link { min-height: 32px; }
+.org-overview-rows { border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.org-overview-rows > li { gap: 12px; padding: 12px 16px; }
+.org-overview-rows > li:first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
+.org-overview-rows > li:last-child { border-end-start-radius: inherit; border-end-end-radius: inherit; }
+.org-overview-rows .stretch::after { border-radius: var(--radius-md); }
+.org-overview-team-meta { color: var(--gray-400); font-size: var(--fs-sm); }
+.org-overview-team-meta { margin-top: 4px; }
+.org-overview-roster { display: none; }
+
+@media (max-width: 639px) {
+  .organization-tab-body .proc-toolbar .proc-show { flex: 1 1 100%; }
+  .organization-tab-body .proc-show > select.field { flex: 1; min-width: 0; }
+}
+
+@media (min-width: 960px) {
+  .org-overview-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1200px) {
+  .org-overview-roster { display: block; }
+}

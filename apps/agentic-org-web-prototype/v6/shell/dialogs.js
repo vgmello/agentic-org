@@ -55,6 +55,7 @@ function openShortcutsHelp(trigger) {
     ["Quick actions", [
       ["N", "New task (Smart composer)"],
       ["/", "Focus page search"],
+      ["C / ↵", "Focus Chat message box (Esc to leave)"],
       ["A", "Approve selected Inbox item"],
     ]],
     ["Navigation", [

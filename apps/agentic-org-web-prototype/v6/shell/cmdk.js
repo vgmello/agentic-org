@@ -2,7 +2,7 @@ import { CH, M, P } from "../data.js";
 import { answerOrgQuestion } from "../pages/home.js";
 import { openSmartTaskComposer } from "../pages/task-composer.js";
 import { startNewMessage } from "../pages/chat.js";
-import { findConversations } from "../pages/chat-model.js";
+import { findConversations, openDirectMessage, recipients } from "../pages/chat-model.js";
 import { canonicalWorkRef, workHref, workItems } from "../pages/work.js";
 import { closeMenus } from "./actions.js";
 import { openShortcutsHelp } from "./dialogs.js";
@@ -23,6 +23,32 @@ function conversationResults(query) {
       icon: channel.kind === "channel" ? "hash" : "eye",
       av: channel.with,
     }));
+}
+
+function mentionItem(k) {
+  const isTess = k === "tess";
+  return {
+    label: M[k].name,
+    sub: `${M[k].role} · ${kindWord(k)}`,
+    av: k,
+    tag: isTess ? "Chat · ⌘/" : "Chat",
+    run: () => {
+      if (isTess) { openTessPanel(); return; }
+      const href = openDirectMessage(k);
+      if (location.hash === href) render(true);
+      else location.hash = href;
+    },
+  };
+}
+
+function mentionResults(query) {
+  const ids = recipients(query).filter((k) => !M[k].offboarded);
+  const people = ids.filter((k) => M[k].kind === "person").map(mentionItem);
+  const agents = ids.filter((k) => M[k].kind !== "person").map(mentionItem);
+  return [
+    ["People — Chat", people],
+    ["Agents — Chat", agents],
+  ].filter(([, items]) => items.length);
 }
 
 function searchResults(q, max = 5) {
@@ -74,6 +100,7 @@ function cmdkCommands() {
     { group: "Navigate", label: "Go to Work", sub: "Tasks, bugs, and requests", icon: "clipboard", href: "#/work" },
     { group: "Navigate", label: "Go to Chat", sub: "Team & agent conversations", icon: "chat", href: "#/chat" },
     { group: "Navigate", label: "Go to Activity", sub: "Autonomous run history", icon: "signal", href: "#/activity" },
+    { group: "Navigate", label: "Go to Organization Overview", sub: "Organization details, teams, processes & standards", icon: "office", href: "#/organization" },
     { group: "Navigate", label: "Go to Teams", sub: "Teams, members & org chart", icon: "user-group", href: "#/teams" },
     { group: "Navigate", label: "Go to Settings", sub: "Offices, budgets & agent setup", icon: "cog", href: "#/settings" },
     { group: "Workspace", label: "Toggle sidebar", sub: "Pin open or auto-hide navigation rail", icon: "sidebar", tag: "View", run: () => { toggleNavPinned(); } },
@@ -152,13 +179,16 @@ function syncCmdkChrome(inp, isAi) {
   const footNav = document.getElementById("cmdk-foot-nav");
   if (tabCmd) tabCmd.setAttribute("aria-selected", String(!isAi));
   if (tabAi) tabAi.setAttribute("aria-selected", String(isAi));
-  if (inIco) inIco.innerHTML = `<use href="#i-${isAi ? "sparkle" : "search"}"/>`;
+  if (inIco) {
+    const isMention = !isAi && CMDK.q.trim().startsWith("@");
+    inIco.innerHTML = `<use href="#i-${isAi ? "sparkle" : isMention ? "chat" : "search"}"/>`;
+  }
   if (askGo) { askGo.hidden = !isAi; askGo.disabled = !CMDK.q.trim(); }
   if (footNav) footNav.style.display = isAi ? "none" : "";
   if (inp && !CMDK.inline) {
     inp.placeholder = isAi
       ? "Ask Tess — what's blocked, release pace, budget, or idle agents…"
-      : "Type a command, search anything, or ask a question…";
+      : "Type a command, @person to chat, #channel, or search…";
   }
 }
 
@@ -220,6 +250,9 @@ function buildCmdkGroups(raw) {
   const cmdOnly = raw.startsWith(">");
   const q = (cmdOnly ? raw.slice(1) : raw).trim().toLowerCase();
   const cmds = cmdkCommands();
+  if (raw.startsWith("@")) {
+    return mentionResults(raw.slice(1).trim().toLowerCase());
+  }
   if (raw.startsWith("#")) {
     const chats = conversationResults(raw.slice(1).trim().toLowerCase());
     return chats.length ? [["Conversations", chats]] : [];

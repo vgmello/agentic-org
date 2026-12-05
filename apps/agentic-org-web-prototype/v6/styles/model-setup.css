@@ -1,0 +1,271 @@
+.provider-steps {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 16px var(--gutter);
+  border-bottom: 1px solid var(--line);
+  color: var(--gray-400);
+}
+
+.provider-steps [aria-current="step"] {
+  color: var(--white);
+  font-weight: 600;
+}
+
+.provider-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+}
+
+.form .provider-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.provider-option:hover,
+.provider-option:has(:checked) {
+  background: var(--hover);
+}
+
+.provider-option input {
+  margin-block-start: 4px;
+  accent-color: var(--tone-accent);
+}
+
+.provider-option .help {
+  display: block;
+}
+
+.provider-review {
+  overflow-wrap: anywhere;
+}
+
+.runtime-model-preview:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--line);
+}
+
+.runtime-model-preview .model-setup-list li {
+  padding-inline: 0;
+}
+
+.model-setup-tabs {
+  padding-inline: var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+
+.model-setup-tabs .tabs {
+  flex-wrap: wrap;
+  padding-inline: 0;
+  border-block-end: 0;
+  white-space: normal;
+}
+
+.model-setup-tabs .tab {
+  min-height: 40px;
+  white-space: normal;
+}
+
+.model-setup-intro {
+  margin: 20px var(--gutter) 12px;
+}
+
+.model-setup-intro,
+.model-setup-detail .desc,
+.model-setup-form .desc {
+  padding: 0;
+}
+
+.model-setup-list li,
+.model-setup-order li {
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.model-setup-list .grow,
+.model-setup-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.model-setup-name {
+  color: var(--white);
+  font-weight: 600;
+}
+
+a.model-setup-name:hover,
+a.model-setup-name:focus-visible {
+  text-decoration: underline;
+}
+
+.model-setup-detail h2 {
+  margin-bottom: 12px;
+}
+
+.model-setup-detail .model-setup-list,
+.model-setup-detail .model-setup-actions {
+  margin-top: 12px;
+}
+
+.model-setup-detail .model-setup-list li {
+  padding-inline: 0;
+}
+
+.model-setup-form .field,
+#s-runtime,
+#s-model {
+  width: 100%;
+  max-width: 100%;
+}
+
+.model-setup-form textarea {
+  resize: vertical;
+}
+
+.foundry-deployments,
+.foundry-deployments [data-foundry-rows] {
+  display: grid;
+  gap: 12px;
+}
+
+.foundry-deployments h3,
+.foundry-deployments > .help {
+  margin: 0;
+}
+
+.foundry-deployment {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.foundry-deployment legend {
+  padding-inline: 4px;
+  font-weight: 600;
+}
+
+.foundry-deployments .btn {
+  justify-self: start;
+}
+
+.foundry-deployment-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.foundry-deployment-list li {
+  display: grid;
+  gap: 3px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+
+.foundry-deployment-list span {
+  font-size: var(--fs-xs);
+}
+
+.model-setup-manage {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+
+.model-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.model-setup-actions [data-runtime-candidate] {
+  flex: 1 1 180px;
+  width: auto;
+}
+
+.model-setup-order,
+.model-setup-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.model-setup-order legend {
+  font-weight: 600;
+}
+
+.model-setup-fields:not([hidden]) {
+  display: grid;
+  gap: 20px;
+}
+
+.model-setup-order ol {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+
+.model-setup-order li {
+  display: flex;
+  align-items: center;
+  column-gap: 10px;
+  padding-block: 10px;
+  border-block-start: 1px solid var(--line);
+}
+
+.model-setup-priority-item {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.model-setup-priority-item .meta {
+  font-size: var(--fs-xs);
+}
+
+[data-discovery-result] .model-setup-list li {
+  padding-inline: 0;
+}
+
+.model-setup-position {
+  color: var(--gray-400);
+}
+
+.model-setup-error {
+  color: var(--tone-warn-ink);
+}
+
+.model-setup-error:empty,
+.model-setup-status:empty {
+  display: none;
+}
+
+.model-setup-status {
+  margin-block: 8px;
+  color: var(--gray-400);
+  font-size: var(--fs-xs);
+}
+
+@media (max-width: 639px) {
+  .model-setup-tabs .tab,
+  .model-setup-form :is(.field, .btn),
+  .model-setup-list .btn {
+    min-height: 44px;
+  }
+}
