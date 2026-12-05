@@ -245,32 +245,40 @@
 				</p>
 			</div>
 
-			<label
-				class="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-line bg-surface-raised/40 px-3.5 py-2.5 has-disabled:cursor-not-allowed has-disabled:opacity-60"
-			>
-				<input
-					id="{ids}-enabled"
-					type="checkbox"
-					class="mt-1 size-4 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-					bind:checked={editor.enabled}
-					disabled={busy || conn.archived}
-					aria-describedby="{ids}-enabled-note"
-				/>
-				<span class="min-w-0">
-					<span class="block text-sm/6 font-medium text-fg">
-						{editor.enabled && !conn.archived ? 'Enabled' : 'Disabled'}
+			<div>
+				<label
+					class="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-line bg-surface-raised/40 px-3.5 py-2.5 has-disabled:cursor-not-allowed has-disabled:opacity-60"
+				>
+					<input
+						id="{ids}-enabled"
+						type="checkbox"
+						class="mt-1 size-4 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+						bind:checked={editor.enabled}
+						disabled={busy || conn.archived}
+						aria-invalid={editor.fieldErrors.enabled ? true : undefined}
+						aria-describedby={editor.fieldErrors.enabled
+							? `${ids}-enabled-note ${ids}-enabled-error`
+							: `${ids}-enabled-note`}
+					/>
+					<span class="min-w-0">
+						<span class="block text-sm/6 font-medium text-fg">
+							{editor.enabled && !conn.archived ? 'Enabled' : 'Disabled'}
+						</span>
+						<span id="{ids}-enabled-note" class="block text-xs/5 text-fg-muted">
+							{#if conn.archived}
+								Archived connections stay disabled until restored.
+							{:else if editor.enabled}
+								Offices can route agent turns through this connection.
+							{:else}
+								Disabled — agents cannot start new turns using this connection.
+							{/if}
+						</span>
 					</span>
-					<span id="{ids}-enabled-note" class="block text-xs/5 text-fg-muted">
-						{#if conn.archived}
-							Archived connections stay disabled until restored.
-						{:else if editor.enabled}
-							Offices can route agent turns through this connection.
-						{:else}
-							Disabled — agents cannot start new turns using this connection.
-						{/if}
-					</span>
-				</span>
-			</label>
+				</label>
+				{#if editor.fieldErrors.enabled}
+					<p id="{ids}-enabled-error" class={errorClass}>{editor.fieldErrors.enabled}</p>
+				{/if}
+			</div>
 		</fieldset>
 
 		{#if editor.formError}
@@ -307,7 +315,7 @@
 						type="button"
 						variant="outline"
 						class={mobileButton}
-						disabled={busy}
+						aria-disabled={busy}
 						aria-busy={editor.activeAction === 'restore'}
 						onclick={handleRestore}
 					>
@@ -340,7 +348,7 @@
 							type="button"
 							size="sm"
 							class="{dangerButton} {mobileButton}"
-							disabled={busy}
+							aria-disabled={busy}
 							aria-busy={editor.activeAction === 'archive'}
 							onclick={handleArchive}
 						>

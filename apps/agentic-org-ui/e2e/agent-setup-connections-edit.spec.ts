@@ -77,12 +77,18 @@ function initialConnections(): FakeConnection[] {
 
 async function openConnections(
 	page: Page,
-	options: { path?: string; forceConflictOnce?: boolean } = {}
+	options: {
+		path?: string;
+		forceConflictOnce?: boolean;
+		removeOnConflict?: string;
+		reloadDelayMs?: number;
+	} = {}
 ) {
 	const errors: string[] = [];
 	const updates: UpdateRequestBody[] = [];
 	const connections = initialConnections();
 	let conflictNext = options.forceConflictOnce === true;
+	let readCount = 0;
 
 	page.on('pageerror', (error) => errors.push(error.message));
 
@@ -101,6 +107,10 @@ async function openConnections(
 			if (conflictNext || target.revision !== body.expected_version) {
 				conflictNext = false;
 				target.revision += 1;
+				if (options.removeOnConflict) {
+					const idx = connections.findIndex((c) => c.id === options.removeOnConflict);
+					if (idx !== -1) connections.splice(idx, 1);
+				}
 				return route.fulfill({
 					status: 409,
 					json: { error: { code: 'conflict', message: 'stale revision' } }
@@ -141,6 +151,21 @@ async function openConnections(
 		})
 	});
 
+	if (options.reloadDelayMs) {
+		await page.route(
+			/\/api\/v1\/organizations\/[^/]+\/provider-connections(\?.*)?$/,
+			async (route) => {
+				if (route.request().method() !== 'GET') return route.fallback();
+				readCount += 1;
+				// Delay reloads (after initial load) so dialog closes before the list updates.
+				if (readCount > 1) {
+					await new Promise((r) => setTimeout(r, options.reloadDelayMs));
+				}
+				return route.fallback();
+			}
+		);
+	}
+
 	await signInAsAdmin(page, [
 		{
 			id: 'org-conn-edit',
@@ -157,7 +182,7 @@ async function openConnections(
 test('Owner edits name/turns/endpoint, disables/re-enables, archives and restores via Show archived', async ({
 	page
 }) => {
-	const { errors, updates } = await openConnections(page);
+	const { errors, updates } = await openConnections(page, { reloadDelayMs: 120 });
 	const codexRow = page.locator('main li[data-connection="conn-codex"]');
 	await expect(codexRow).toBeVisible();
 
@@ -179,6 +204,7 @@ test('Owner edits name/turns/endpoint, disables/re-enables, archives and restore
 
 	await expect(dialog).toBeHidden();
 	await expect(codexRow).toContainText('Codex Production');
+	await expect(codexRow.getByRole('button', { name: /Edit Codex Production/ })).toBeFocused();
 	expect(updates[0]).toMatchObject({
 		connection_id: 'conn-codex',
 		expected_version: 2,
@@ -217,7 +243,7 @@ test('Owner edits name/turns/endpoint, disables/re-enables, archives and restore
 		enabled: true
 	});
 
-	// 3. Archive Codex via inline confirmation; verify it leaves the default list and focus moves cleanly off <body>.
+	// 3. Archive Codex via inline confirmation; verify it leaves the default list after async reload and focus moves to #connections-heading (never <body>).
 	await codexRow.getByRole('button', { name: /Edit Codex Production/ }).click();
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole('button', { name: 'Archive connection' }).click();
@@ -226,6 +252,8 @@ test('Owner edits name/turns/endpoint, disables/re-enables, archives and restore
 
 	await expect(dialog).toBeHidden();
 	await expect(codexRow).toHaveCount(0);
+	await expect(page.locator('#connections-heading')).toBeFocused();
+	expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
 	expect(updates[3]).toMatchObject({
 		connection_id: 'conn-codex',
 		expected_version: 5,
@@ -252,10 +280,14 @@ test('Owner edits name/turns/endpoint, disables/re-enables, archives and restore
 	expect(errors).toEqual([]);
 });
 
-test('409 stale-revision conflict shows actionable Reload connections button and recovers', async ({
+test('409 stale-revision conflict shows actionable Reload connections button and recovers focus if row vanished', async ({
 	page
 }) => {
-	const { errors } = await openConnections(page, { forceConflictOnce: true });
+	const { errors } = await openConnections(page, {
+		forceConflictOnce: true,
+		removeOnConflict: 'conn-claude',
+		reloadDelayMs: 120
+	});
 	const claudeRow = page.locator('main li[data-connection="conn-claude"]');
 	await claudeRow.getByRole('button', { name: /Edit Claude/ }).click();
 
@@ -266,7 +298,9 @@ test('409 stale-revision conflict shows actionable Reload connections button and
 	await expect(dialog.getByRole('alert')).toContainText('stale revision');
 	await dialog.getByRole('button', { name: 'Reload connections' }).click();
 	await expect(dialog).toBeHidden();
-	await expect(claudeRow).toBeVisible();
+	await expect(claudeRow).toHaveCount(0);
+	await expect(page.locator('#connections-heading')).toBeFocused();
+	expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
 	expect(errors).toEqual([]);
 });
 

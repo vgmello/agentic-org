@@ -90,8 +90,10 @@ describe('EditConnectionDialog', () => {
 		const conflicted = renderDialog(conn(), true, (e) => {
 			e.conflict = true;
 			e.formError = 'stale revision';
+			e.fieldErrors = { enabled: 'Cannot enable an archived connection.' };
 		});
 		expect(conflicted).toContain('stale revision');
 		expect(conflicted).toContain('Reload connections');
+		expect(conflicted).toContain('Cannot enable an archived connection.');
 	});
 });

@@ -9,7 +9,6 @@ import type { GatewayReply } from '$lib/platform/http/gateway-errors';
 
 export const MAX_TEXT_CHARS = 200;
 export const MAX_CONCURRENT_TURNS = 1000;
-const MAX_ENDPOINT_URL_LEN = 2048;
 
 export interface UpdateProviderConnectionParams {
 	/** Caller-supplied idempotency key; when omitted, `updateProviderConnection` mints a fresh one. */
@@ -114,15 +113,9 @@ function splitAuthorityHostPort(authority: string): { host: string; port?: numbe
 	return { host, port };
 }
 
-/** Matches server `validate_endpoint_url`: `https://` or loopback `http://`, no credentials/whitespace/backslash. */
+/** Matches server `validate_endpoint_url`: `records::is_line` (<= 200 chars), `https://` or loopback `http://`, no credentials/whitespace/backslash. */
 export function isValidEndpointUrl(url: string): boolean {
-	if (
-		!url ||
-		url.length > MAX_ENDPOINT_URL_LEN ||
-		url.includes('\\') ||
-		/\s/.test(url) ||
-		[...url].some((c) => isHidden(c.codePointAt(0) ?? 0))
-	) {
+	if (!isValidLine(url) || url.includes('\\') || /\s/.test(url)) {
 		return false;
 	}
 	let isHttp = false;

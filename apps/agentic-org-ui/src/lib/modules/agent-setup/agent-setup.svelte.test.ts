@@ -204,15 +204,18 @@ describe('AgentSetupController', () => {
 		expect(controller.connections).toEqual([]);
 	});
 
-	it('reload() after the wizard reads again for the same organization', async () => {
+	it('reload() after the wizard reads again for the same organization and resolves when ready', async () => {
 		const { controller, calls } = setup();
 		controller.sync();
 		calls[0]!.resolve();
 		await flush();
-		controller.reload();
+		const pending = controller.reload();
 		expect(calls).toHaveLength(2);
 		expect(controller.state).toEqual({ phase: 'loading' });
 		expect(controller.connections).toHaveLength(1);
+		calls[1]!.resolve();
+		await pending;
+		expect(controller.state).toEqual({ phase: 'ready' });
 	});
 
 	it('shows an error state with the structured code', async () => {

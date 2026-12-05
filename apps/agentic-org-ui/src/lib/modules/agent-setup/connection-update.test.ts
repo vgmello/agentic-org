@@ -60,6 +60,7 @@ describe('connection-update validators and payload builder', () => {
 		expect(isValidEndpointUrl('https://api.openai.com\\v1')).toBe(false);
 		expect(isValidEndpointUrl('https://api.openai.com:0')).toBe(false);
 		expect(isValidEndpointUrl('ftp://api.openai.com')).toBe(false);
+		expect(isValidEndpointUrl(`https://api.openai.com/${'a'.repeat(180)}`)).toBe(false);
 	});
 
 	it('validates single-line names matching records::is_line', () => {

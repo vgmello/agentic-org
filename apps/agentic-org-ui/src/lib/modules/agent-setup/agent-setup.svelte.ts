@@ -80,7 +80,7 @@ export class AgentSetupController {
 	setIncludeArchived(next: boolean): void {
 		if (this.#disposed || this.#includeArchived === next) return;
 		this.#includeArchived = next;
-		this.reload();
+		void this.reload();
 	}
 
 	get cliRuntimesState(): AgentSetupState {
@@ -94,7 +94,7 @@ export class AgentSetupController {
 	/** Loads on first call and again when the organization changed since the last load. */
 	sync(): void {
 		if (this.#disposed) return;
-		if (this.opts.organizationId() !== this.#org) this.reload();
+		if (this.opts.organizationId() !== this.#org) void this.reload();
 	}
 
 	/** Loads detected CLI runtimes on first call and again when the organization changed. */
@@ -103,8 +103,8 @@ export class AgentSetupController {
 		if (this.opts.organizationId() !== this.#cliOrg) this.reloadCliRuntimes();
 	}
 
-	reload(): void {
-		if (this.#disposed) return;
+	reload(): Promise<void> {
+		if (this.#disposed) return Promise.resolve();
 		const org = this.opts.organizationId();
 		this.#abort();
 		if (org !== this.#org) {
@@ -123,7 +123,7 @@ export class AgentSetupController {
 		// A reload that follows a failure keeps it, so the page can leave its error (and Retry) mounted.
 		const failure = carryFailure(this.#state);
 		this.#state = failure ? { phase: 'loading', failure } : { phase: 'loading' };
-		void this.#load(org, epoch, request);
+		return this.#load(org, epoch, request);
 	}
 
 	reloadCliRuntimes(): void {
