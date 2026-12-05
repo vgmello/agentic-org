@@ -30,8 +30,7 @@ pub(crate) fn resolve_hardened_git_env(
 
     for raw_dir in dirs {
         let dir = Path::new(raw_dir);
-        let policy = policy_for(dir);
-        let Some(canon_dir) = validate_fixed_git_path_dir(dir, policy).map_err(|err| {
+        let Some(canon_dir) = validate_fixed_git_path_dir(dir, &policy_for).map_err(|err| {
             GitError::SecurityViolation(format!(
                 "refusing unsafe or writable fixed git PATH entry `{raw_dir}`: {err}"
             ))
@@ -53,7 +52,7 @@ pub(crate) fn resolve_hardened_git_env(
         if git_bin.is_none() {
             let candidate = canon_dir.join("git");
             if let Some(resolved) =
-                validate_fixed_git_executable(&candidate, policy).map_err(|err| {
+                validate_fixed_git_executable(&candidate, &policy_for).map_err(|err| {
                     GitError::SecurityViolation(format!(
                         "refusing unsafe or writable git executable `{}`: {err}",
                         candidate.display()
@@ -94,6 +93,17 @@ pub(crate) fn read_regular_file_bounded(
         Err(err) if err.raw_os_error() == Some(org_platform::fs::ELOOP) => {
             return Err(GitError::SecurityViolation(format!(
                 "refusing symbolic link at {label}: {}",
+                norm.display()
+            )));
+        }
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::IsADirectory
+            ) =>
+        {
+            return Err(GitError::SecurityViolation(format!(
+                "refusing non-regular file at {label}: {}",
                 norm.display()
             )));
         }

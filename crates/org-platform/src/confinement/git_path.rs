@@ -41,18 +41,34 @@ pub enum FixedGitPathPolicy {
     MacOsHomebrewPrefix,
 }
 
+/// Selects the macOS fixed Git `PATH` policy for `dir`: `MacOsHomebrewPrefix` strictly for
+/// paths inside `/opt/homebrew` or `/usr/local`, and `StrictSystem` for everything else
+/// (including `/`, `/opt`, `/usr`, `/usr/bin`, `/bin`, and any user workspace/home path).
+#[cfg_attr(
+    not(any(target_os = "macos", test)),
+    allow(
+        dead_code,
+        reason = "used by the macOS policy selector and cross-platform unit tests"
+    )
+)]
+fn macos_fixed_git_path_policy_for_dir(dir: &Path) -> FixedGitPathPolicy {
+    let norm = normalize_no_trailing_slash(dir);
+    if norm == Path::new("/opt/homebrew")
+        || norm.starts_with("/opt/homebrew")
+        || norm == Path::new("/usr/local")
+        || norm.starts_with("/usr/local")
+    {
+        FixedGitPathPolicy::MacOsHomebrewPrefix
+    } else {
+        FixedGitPathPolicy::StrictSystem
+    }
+}
+
 /// Selects the fixed Git `PATH` policy for `dir` on the current target OS.
 pub fn fixed_git_path_policy_for_dir(dir: &Path) -> FixedGitPathPolicy {
     #[cfg(target_os = "macos")]
     {
-        if dir == Path::new("/opt/homebrew")
-            || dir.starts_with("/opt/homebrew")
-            || dir == Path::new("/usr/local")
-            || dir.starts_with("/usr/local")
-        {
-            return FixedGitPathPolicy::MacOsHomebrewPrefix;
-        }
-        FixedGitPathPolicy::StrictSystem
+        macos_fixed_git_path_policy_for_dir(dir)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -111,17 +127,27 @@ fn paths_overlap_sym(a: &Path, b: &Path, case_insensitive: bool) -> bool {
 
 /// Validates a single directory entry in the office fixed Git `PATH`.
 ///
+/// Re-evaluates `policy_for` for every ancestor of both `dir` and its resolved canonical target so
+/// a symlink inside a Homebrew prefix cannot escape to a user-owned workspace directory.
+///
 /// - Returns `Ok(None)` if `dir` does not exist (`NotFound`), so absent optional directories
 ///   (e.g. `/opt/homebrew/bin` on an Intel Mac without Homebrew) are omitted from `PATH`.
 /// - Returns `Ok(Some(canonical_dir))` if `dir` exists as a directory (or symlink to a directory,
 ///   such as Linux `/bin -> /usr/bin`) and every ancestor of both `dir` and `canonical_dir` passes
-///   `policy`.
+///   its per-path `policy_for`.
 /// - Fails closed with `Err(PermissionDenied | InvalidInput | ...)` on relative/traversal paths,
 ///   non-directories, dangling/looping symlinks, or any group/world-writable or untrusted-owner
 ///   directory along the chain.
 pub fn validate_fixed_git_path_dir(
     dir: &Path,
-    policy: FixedGitPathPolicy,
+    policy_for: impl Fn(&Path) -> FixedGitPathPolicy,
+) -> io::Result<Option<PathBuf>> {
+    validate_fixed_git_path_dir_ref(dir, &policy_for)
+}
+
+fn validate_fixed_git_path_dir_ref(
+    dir: &Path,
+    policy_for: &dyn Fn(&Path) -> FixedGitPathPolicy,
 ) -> io::Result<Option<PathBuf>> {
     let norm = require_clean_abs_path(dir)?;
     let meta = match std::fs::symlink_metadata(&norm) {
@@ -144,7 +170,7 @@ pub fn validate_fixed_git_path_dir(
         Some(norm.as_path())
     };
     if let Some(start) = raw_start {
-        check_ancestor_chain(start, policy)?;
+        check_ancestor_chain(start, policy_for)?;
     }
     let canon = std::fs::canonicalize(&norm).map_err(|err| {
         io::Error::new(
@@ -166,21 +192,24 @@ pub fn validate_fixed_git_path_dir(
             ),
         ));
     }
-    check_ancestor_chain(&canon, policy)?;
+    check_ancestor_chain(&canon, policy_for)?;
     Ok(Some(canon))
 }
 
 /// Validates a `git` executable candidate inside a fixed office Git `PATH` directory.
 ///
+/// Re-evaluates `policy_for` on the resolved canonical binary's parent directory so a symlink
+/// inside a Homebrew prefix pointing outside `/opt/homebrew` or `/usr/local` hits `StrictSystem`.
+///
 /// - Returns `Ok(None)` when `candidate` does not exist (`NotFound`).
 /// - Returns `Ok(Some(canonical_exe))` when `candidate` resolves to a regular, executable,
-///   non-setuid/non-setgid file that is not writable under `policy` and whose canonical parent
-///   directory also passes [`validate_fixed_git_path_dir`].
+///   non-setuid/non-setgid file that is not writable under `policy_for(parent)` and whose
+///   canonical parent directory also passes [`validate_fixed_git_path_dir`].
 /// - Fails closed with `Err(PermissionDenied)` on any unsafe, writable, setuid/setgid, or
 ///   symlink-escaped executable.
 pub fn validate_fixed_git_executable(
     candidate: &Path,
-    policy: FixedGitPathPolicy,
+    policy_for: impl Fn(&Path) -> FixedGitPathPolicy,
 ) -> io::Result<Option<PathBuf>> {
     let norm = require_clean_abs_path(candidate)?;
     match std::fs::symlink_metadata(&norm) {
@@ -197,6 +226,13 @@ pub fn validate_fixed_git_executable(
             ),
         )
     })?;
+    let parent = canon.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "resolved git binary has no parent directory",
+        )
+    })?;
+    let canon_policy = policy_for(parent);
     let meta = std::fs::symlink_metadata(&canon)?;
     let euid = crate::fs::effective_uid()?;
     let writable_by_proc = is_writable_by_current_process(&canon)?;
@@ -206,7 +242,7 @@ pub fn validate_fixed_git_executable(
         euid,
         meta.permissions().mode(),
         writable_by_proc,
-        policy,
+        canon_policy,
     ) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -216,17 +252,21 @@ pub fn validate_fixed_git_executable(
             ),
         ));
     }
-    let parent = canon.parent().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "resolved git binary has no parent directory",
-        )
-    })?;
-    if validate_fixed_git_path_dir(parent, policy)?.is_none() {
+    if validate_fixed_git_path_dir_ref(parent, &policy_for)?.is_none() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!("resolved git binary parent {} is missing", parent.display()),
         ));
+    }
+    if let Some(raw_parent) = norm.parent() {
+        if raw_parent != parent
+            && validate_fixed_git_path_dir_ref(raw_parent, &policy_for)?.is_none()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("git candidate parent {} is missing", raw_parent.display()),
+            ));
+        }
     }
     Ok(Some(canon))
 }
@@ -249,11 +289,15 @@ fn normalize_no_trailing_slash(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
-fn check_ancestor_chain(dir: &Path, policy: FixedGitPathPolicy) -> io::Result<()> {
+fn check_ancestor_chain(
+    dir: &Path,
+    policy_for: &dyn Fn(&Path) -> FixedGitPathPolicy,
+) -> io::Result<()> {
     let euid = crate::fs::effective_uid()?;
     for ancestor in dir.ancestors() {
         let meta = std::fs::symlink_metadata(ancestor)?;
         let writable_by_proc = is_writable_by_current_process(ancestor)?;
+        let policy = policy_for(ancestor);
         if !is_safe_fixed_git_entry_meta(
             meta.file_type().is_dir(),
             meta.uid(),
@@ -277,6 +321,9 @@ fn check_ancestor_chain(dir: &Path, policy: FixedGitPathPolicy) -> io::Result<()
     Ok(())
 }
 
+/// Linux user-namespace overflow UID (mapped from host `root` inside unprivileged containers).
+const OVERFLOW_UID: u32 = 65_534;
+
 /// Pure metadata decision shared by directory and binary checks (unit-tested for both macOS and
 /// Linux policies on every OS).
 pub(crate) fn is_safe_fixed_git_entry_meta(
@@ -295,10 +342,16 @@ pub(crate) fn is_safe_fixed_git_entry_meta(
             if euid == 0 {
                 uid == 0
             } else {
-                uid != euid && !writable_by_process
+                (uid == 0 || uid == OVERFLOW_UID) && uid != euid && !writable_by_process
             }
         }
-        FixedGitPathPolicy::MacOsHomebrewPrefix => uid == 0 || uid == euid,
+        FixedGitPathPolicy::MacOsHomebrewPrefix => {
+            if uid == 0 {
+                euid == 0 || !writable_by_process
+            } else {
+                uid == euid
+            }
+        }
     }
 }
 
@@ -369,6 +422,15 @@ mod tests {
             true,
             FixedGitPathPolicy::StrictSystem
         ));
+        // Arbitrary third-party UIDs (e.g. uid=1002 at 0755) must NEVER be trusted under StrictSystem.
+        assert!(!is_safe_fixed_git_entry_meta(
+            true,
+            1002,
+            1001,
+            0o755,
+            false,
+            FixedGitPathPolicy::StrictSystem
+        ));
         // ACL/group-writable detected via W_OK fails closed even when mode looks 0755.
         assert!(!is_safe_fixed_git_entry_meta(
             true,
@@ -379,7 +441,8 @@ mod tests {
             FixedGitPathPolicy::StrictSystem
         ));
 
-        // MacOsHomebrewPrefix: allows root or euid when (mode & 0o022) == 0, rejects 0o022 & other uids.
+        // MacOsHomebrewPrefix: allows root (when not writable by unprivileged euid) or euid when
+        // (mode & 0o022) == 0; rejects 0o022, third-party uids, and ACL-writable root dirs.
         assert!(is_safe_fixed_git_entry_meta(
             true,
             501,
@@ -394,6 +457,14 @@ mod tests {
             501,
             0o755,
             false,
+            FixedGitPathPolicy::MacOsHomebrewPrefix
+        ));
+        assert!(!is_safe_fixed_git_entry_meta(
+            true,
+            0,
+            501,
+            0o755,
+            true,
             FixedGitPathPolicy::MacOsHomebrewPrefix
         ));
         assert!(!is_safe_fixed_git_entry_meta(
@@ -412,6 +483,100 @@ mod tests {
             false,
             FixedGitPathPolicy::MacOsHomebrewPrefix
         ));
+    }
+
+    #[test]
+    fn symlink_escape_out_of_homebrew_prefix_re_evaluates_to_strict_system() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let fake_brew = root.join("brew_prefix");
+        let inside_bin = fake_brew.join("real_bin");
+        let outside_ws = root.join("outside_workspace");
+        std::fs::create_dir_all(&inside_bin).unwrap();
+        std::fs::create_dir_all(&outside_ws).unwrap();
+        std::fs::set_permissions(&fake_brew, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&inside_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&outside_ws, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let inside_git = inside_bin.join("git");
+        std::fs::write(&inside_git, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&inside_git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let inside_git_link = fake_brew.join("git-ok");
+        std::os::unix::fs::symlink(&inside_git, &inside_git_link).unwrap();
+
+        let outside_git = outside_ws.join("git");
+        std::fs::write(&outside_git, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&outside_git, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let escaped_dir_link = fake_brew.join("bin");
+        std::os::unix::fs::symlink(&outside_ws, &escaped_dir_link).unwrap();
+        let escaped_git_link = fake_brew.join("git");
+        std::os::unix::fs::symlink(&outside_git, &escaped_git_link).unwrap();
+
+        // Grant `MacOsHomebrewPrefix` to `fake_brew` (and user-owned tempdir ancestors so the
+        // non-escaped control paths pass) and `StrictSystem` to system ancestors and `outside_ws`.
+        let euid = crate::fs::effective_uid().unwrap();
+        let policy_for = |p: &Path| {
+            if p.starts_with(&fake_brew)
+                || (fake_brew.starts_with(p)
+                    && std::fs::symlink_metadata(p)
+                        .map(|m| m.uid() == euid)
+                        .unwrap_or(false))
+            {
+                FixedGitPathPolicy::MacOsHomebrewPrefix
+            } else {
+                FixedGitPathPolicy::StrictSystem
+            }
+        };
+        let ancestors_non_writable = fake_brew.ancestors().all(|a| {
+            std::fs::symlink_metadata(a)
+                .map(|m| (m.permissions().mode() & 0o022) == 0)
+                .unwrap_or(false)
+        });
+        if ancestors_non_writable {
+            // Non-tautology control: dirs and symlinks staying inside `fake_brew` pass.
+            assert_eq!(
+                validate_fixed_git_path_dir(&inside_bin, policy_for).unwrap(),
+                Some(inside_bin.clone())
+            );
+            assert_eq!(
+                validate_fixed_git_executable(&inside_git_link, policy_for).unwrap(),
+                Some(inside_git.clone())
+            );
+        }
+        // Any symlink escaping `fake_brew` into `outside_ws` (user-owned 0755) must fail closed
+        // under `StrictSystem` on `outside_workspace` itself.
+        let dir_err = validate_fixed_git_path_dir(&escaped_dir_link, policy_for).unwrap_err();
+        assert_eq!(dir_err.kind(), io::ErrorKind::PermissionDenied);
+        if ancestors_non_writable {
+            assert!(
+                dir_err.to_string().contains("outside_workspace"),
+                "expected failure on escaped target outside_workspace, got: {dir_err}"
+            );
+        }
+        let exe_err = validate_fixed_git_executable(&escaped_git_link, policy_for).unwrap_err();
+        assert_eq!(exe_err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(
+            exe_err.to_string().contains("outside_workspace"),
+            "expected failure on escaped target outside_workspace, got: {exe_err}"
+        );
+        // Verify macOS prefix classifier restricts `MacOsHomebrewPrefix` strictly to Homebrew/local.
+        assert_eq!(
+            macos_fixed_git_path_policy_for_dir(Path::new("/opt/homebrew/bin")),
+            FixedGitPathPolicy::MacOsHomebrewPrefix
+        );
+        assert_eq!(
+            macos_fixed_git_path_policy_for_dir(Path::new("/opt/homebrew/Cellar/git/2.47/bin")),
+            FixedGitPathPolicy::MacOsHomebrewPrefix
+        );
+        assert_eq!(
+            macos_fixed_git_path_policy_for_dir(Path::new("/opt")),
+            FixedGitPathPolicy::StrictSystem
+        );
+        assert_eq!(
+            macos_fixed_git_path_policy_for_dir(Path::new("/Users/alice/ws")),
+            FixedGitPathPolicy::StrictSystem
+        );
     }
 
     #[test]
@@ -455,8 +620,10 @@ mod tests {
         let mut found_any = false;
         for dir in dirs {
             let p = Path::new(dir);
-            let policy = fixed_git_path_policy_for_dir(p);
-            if validate_fixed_git_path_dir(p, policy).unwrap().is_some() {
+            if validate_fixed_git_path_dir(p, fixed_git_path_policy_for_dir)
+                .unwrap()
+                .is_some()
+            {
                 found_any = true;
             }
         }
@@ -473,7 +640,7 @@ mod tests {
             FixedGitPathPolicy::StrictSystem,
             FixedGitPathPolicy::MacOsHomebrewPrefix,
         ] {
-            let err = validate_fixed_git_path_dir(&writable_dir, policy).unwrap_err();
+            let err = validate_fixed_git_path_dir(&writable_dir, |_| policy).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         }
     }

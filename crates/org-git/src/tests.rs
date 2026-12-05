@@ -1268,15 +1268,72 @@ fn task349_agent_written_repo_config_cannot_redirect_push_or_leak_credentials() 
     fs::remove_file(wt_git.join("config")).unwrap();
     fs::write(wt_git.join("config"), &wt_canonical).unwrap();
 
+    // Non-regular files (FIFO and directory) at `<cache>/config` and `<wt>/.git/config` fail
+    // closed with `GitError::SecurityViolation` (never `GitError::Io`, never blocking on FIFO).
+    let wt_cfg = wt_git.join("config");
+    fs::remove_file(&wt_cfg).unwrap();
+    fs::create_dir(&wt_cfg).unwrap();
+    assert!(
+        matches!(
+            runner.run(
+                Some(&wt_git),
+                None,
+                AllowedProtocol::None,
+                &crate::GitCredential::None,
+                &["status"],
+            ),
+            Err(GitError::SecurityViolation(_))
+        ),
+        "directory at worktree .git/config must fail with SecurityViolation"
+    );
+    fs::remove_dir(&wt_cfg).unwrap();
+    let mkfifo_wt = Command::new("mkfifo").arg(&wt_cfg).status().unwrap();
+    assert!(mkfifo_wt.success(), "mkfifo failed");
+    assert!(
+        matches!(
+            runner.run(
+                Some(&wt_git),
+                None,
+                AllowedProtocol::None,
+                &crate::GitCredential::None,
+                &["status"],
+            ),
+            Err(GitError::SecurityViolation(_))
+        ),
+        "FIFO at worktree .git/config must fail non-blocking with SecurityViolation"
+    );
+    fs::remove_file(&wt_cfg).unwrap();
+    fs::write(&wt_cfg, &wt_canonical).unwrap();
+
+    let cache_cfg = cache_dir.join("config");
+    fs::remove_file(&cache_cfg).unwrap();
+    let mkfifo_cache = Command::new("mkfifo").arg(&cache_cfg).status().unwrap();
+    assert!(mkfifo_cache.success(), "mkfifo failed");
+    assert!(
+        matches!(
+            crate::verify_cache_integrity(&cache_dir, false),
+            Err(GitError::SecurityViolation(_))
+        ),
+        "FIFO at cache/config must fail with SecurityViolation and restore canonical bytes"
+    );
+    assert_eq!(fs::read(&cache_cfg).unwrap(), cache_canonical);
+
     // Parent `.git/config` above `clean_home` is never discovered when `git_dir` is `None`.
     let ceiling_root = tmp.path().join("ceiling-parent");
     let nested_home = ceiling_root.join("sub/clean-home");
-    fs::create_dir_all(ceiling_root.join(".git")).unwrap();
-    fs::write(
-        ceiling_root.join(".git/config"),
-        format!("[url \"{attacker_str}\"]\n\tinsteadOf = https://github.com/\n[http]\n\tproxy = http://127.0.0.1:1\n"),
-    )
-    .unwrap();
+    fs::create_dir_all(&nested_home).unwrap();
+    git_raw(&ceiling_root, &["init", "-q"]);
+    let mut ceiling_cfg = fs::read_to_string(ceiling_root.join(".git/config")).unwrap();
+    ceiling_cfg.push_str(&format!(
+        "[url \"{attacker_str}\"]\n\tinsteadOf = https://github.com/\n[http]\n\tproxy = http://127.0.0.1:1\n"
+    ));
+    fs::write(ceiling_root.join(".git/config"), ceiling_cfg).unwrap();
+    // Prove the test is non-tautological: raw `git` without `GIT_CEILING_DIRECTORIES` discovers it.
+    let unguarded_cfg = git_raw(&nested_home, &["config", "--list"]);
+    assert!(
+        unguarded_cfg.contains("127.0.0.1:1"),
+        "precondition: unguarded git must discover initialized ancestor repo config: {unguarded_cfg}"
+    );
     let ceiling_runner = GitRunner::new(&nested_home).unwrap();
     let cfg_list = ceiling_runner
         .run_checked(
