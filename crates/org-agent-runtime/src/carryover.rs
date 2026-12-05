@@ -404,18 +404,18 @@ pub fn project_airlock_seed_transcript(
         dropped = dropped.saturating_add(excess as u32);
     }
     let header_len = AIRLOCK_SEED_HEADER.len();
-    let marker_overhead = if dropped > 0 {
+    let initial_marker = if dropped > 0 {
         TRIMMED_MARKER.len() + 2
     } else {
         0
     };
     let max_obj = req
         .budget
-        .saturating_sub(header_len + "### objective\n".len() + marker_overhead);
-    let objective = cut_bytes(&redact(req.objective.trim()), max_obj);
+        .saturating_sub(header_len + "### objective\n".len() + initial_marker);
+    let mut objective = cut_bytes(&redact(req.objective.trim()), max_obj);
     let fixed_extra = extra_overhead(&objective, None);
     let effective_budget = req.budget.saturating_sub(fixed_extra);
-    let (_, turns, budget_dropped) = fit_structured(
+    let (_, mut turns, budget_dropped) = fit_structured(
         None,
         allowed_turns,
         effective_budget,
@@ -423,7 +423,12 @@ pub fn project_airlock_seed_transcript(
         dropped > 0,
     );
     dropped = dropped.saturating_add(budget_dropped);
-    let kept_turns = turns.len() as u32;
+    if dropped > 0 && turns.is_empty() {
+        let max_obj_with_marker = req
+            .budget
+            .saturating_sub(header_len + "### objective\n".len() + TRIMMED_MARKER.len() + 2);
+        objective = cut_bytes(&objective, max_obj_with_marker);
+    }
     let mut packet = ContextProjectionPacket {
         version: CONTEXT_PROJECTION_PACKET_VERSION,
         source_runtime: req.source_runtime.to_owned(),
@@ -436,19 +441,28 @@ pub fn project_airlock_seed_transcript(
         delta: None,
         digest_sha256: String::new(),
     };
+    while !packet.turns.is_empty() && packet.render_document().len() > req.budget {
+        packet.turns.remove(0);
+        packet.dropped_turns = packet.dropped_turns.saturating_add(1);
+    }
+    if packet.dropped_turns > 0
+        && packet.turns.is_empty()
+        && packet.render_document().len() > req.budget
+    {
+        let max_obj_with_marker = req
+            .budget
+            .saturating_sub(header_len + "### objective\n".len() + TRIMMED_MARKER.len() + 2);
+        packet.objective = cut_bytes(&packet.objective, max_obj_with_marker);
+    }
+    let kept_turns = packet.turns.len() as u32;
+    let dropped_turns = packet.dropped_turns;
     let document = packet.render_document();
-    debug_assert!(
-        document.len() <= req.budget || req.budget < header_len,
-        "airlock seed rendered {} bytes > budget {}",
-        document.len(),
-        req.budget
-    );
     packet.seal(sha256_hex);
     ProjectedConversation {
         packet,
-        document: cut_bytes(&document, req.budget),
+        document,
         turns: kept_turns,
-        dropped,
+        dropped: dropped_turns,
     }
 }
 
@@ -493,8 +507,18 @@ fn collect_airlock_seed_turns(
         }
         match turns.last_mut() {
             Some(last) if last.role == role => {
-                last.text.push('\n');
-                last.text.push_str(redacted);
+                let mut merged = String::with_capacity(last.text.len() + 1 + redacted.len());
+                merged.push_str(&last.text);
+                merged.push('\n');
+                merged.push_str(redacted);
+                if !is_turn_allowed(&merged) {
+                    // Reject the merged pair if adjacent same-role entries combine into an
+                    // excluded marker (for example SQL split across two user messages).
+                    turns.pop();
+                    dropped = dropped.saturating_add(2);
+                } else {
+                    last.text = merged;
+                }
             }
             _ => turns.push(ProjectionTurn {
                 role,

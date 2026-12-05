@@ -2000,15 +2000,21 @@ done
 
 #[test]
 fn task433_3_airlock_seed_excludes_private_notes_messaging_db_and_live_vault_secrets() {
-    let tmp = tempdir().unwrap();
-    let (office, owner, _team) = init_office(tmp.path());
-    let recorded = Arc::new(Recorded::default());
-    let (mgr, vault) = make_manager(&tmp, Arc::clone(&office), Arc::clone(&recorded));
+    let ok_script = r#"#!/bin/sh
+echo '{"kind":"ready"}'
+while IFS= read -r line; do
+  echo '{"kind":"reply","text":"ok-airlock-seed"}'
+done
+"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let (mgr, recorded) = make_manager(&office, tmp.path(), ok_script, ok_script, ok_script);
 
     let vault_secret = format!("{}-4333-live-secret", "test-vault-tok");
-    let conn = add_conn(
+    let conn = create_bound_connection(
         &office,
-        &vault,
+        &mgr,
         &owner,
         "airlock-codex",
         "openai",
@@ -2146,20 +2152,54 @@ fn task433_3_airlock_seed_excludes_private_notes_messaging_db_and_live_vault_sec
         .contains("Verify upstream crate 2.0 release notes"));
     assert!(seed.document.contains("upstream docs for version 2.0"));
     assert!(seed.fenced_seed_turn.contains("kind=\"airlock_seed\""));
+
+    // Chief of Staff refuses unpartitioned seed lookup (`source_session_id: None`).
+    let tess = office
+        .list_employees()
+        .unwrap()
+        .into_iter()
+        .find(|e| {
+            e.builtin_key
+                == Some(org_office::organization_family::records::BuiltinKey::ChiefOfStaff)
+        })
+        .unwrap()
+        .id;
+    assert!(mgr
+        .build_airlock_seed_for_employee(
+            &tess,
+            &org_context_projection::AirlockSeedRequest {
+                lease_id: "lease-cos-1",
+                surface: "web_search",
+                source_session_id: None,
+                live_runtime_session_id: None,
+                objective: "Check public release notes",
+                max_bytes: 4096,
+                max_turns: 4,
+                excluded_sensitive_fragments: &[],
+            },
+        )
+        .is_err());
+
     mgr.stop_all("test-end");
 }
 
 #[test]
 fn task433_3_merge_projection_delta_validates_atomically_and_delivers_fenced_delta() {
-    let tmp = tempdir().unwrap();
-    let (office, owner, _team) = init_office(tmp.path());
-    let recorded = Arc::new(Recorded::default());
-    let (mgr, vault) = make_manager(&tmp, Arc::clone(&office), Arc::clone(&recorded));
+    let ok_script = r#"#!/bin/sh
+echo '{"kind":"ready"}'
+while IFS= read -r line; do
+  echo '{"kind":"reply","text":"ok-airlock-delta"}'
+done
+"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let (mgr, recorded) = make_manager(&office, tmp.path(), ok_script, ok_script, ok_script);
 
     let vault_secret = format!("{}-4333-delta-secret", "test-vault-tok");
-    let conn = add_conn(
+    let conn = create_bound_connection(
         &office,
-        &vault,
+        &mgr,
         &owner,
         "delta-claude",
         "anthropic",
@@ -2333,7 +2373,10 @@ fn task433_3_merge_projection_delta_validates_atomically_and_delivers_fenced_del
         .list_employees()
         .unwrap()
         .into_iter()
-        .find(|e| e.builtin_key == Some(BuiltinKey::ChiefOfStaff))
+        .find(|e| {
+            e.builtin_key
+                == Some(org_office::organization_family::records::BuiltinKey::ChiefOfStaff)
+        })
         .unwrap()
         .id;
     let tess_req = org_context_projection::AirlockDeltaMergeRequest {

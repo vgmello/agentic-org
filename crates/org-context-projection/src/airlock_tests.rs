@@ -395,17 +395,31 @@ fn merge_projection_delta_validates_digest_provenance_and_byte_bounds_atomically
         Err(AirlockProjectionError::ByteBoundExceeded(_))
     ));
 
-    // Fence neutralization expansion (`<<<` -> `< < <`) pushing past max_delta_bytes fails closed.
+    // Fence neutralization expansion (`<<<` -> `< < <`) pushing past max_delta_bytes fails closed,
+    // including multibyte UTF-8 strings that would otherwise truncate below the limit.
     let expanding = "<<<".repeat(10); // 30 bytes raw -> 50 bytes sanitized
     let expanding_packet = signed_delta_packet("airlock:web_search", &expanding);
     let expanding_req = AirlockDeltaMergeRequest {
         expected_digest_sha256: expanding_packet.digest_sha256.clone(),
         packet: expanding_packet,
         max_delta_bytes: 35,
-        ..base_req
+        ..base_req.clone()
     };
     assert!(matches!(
         merge_projection_delta(&expanding_req, &[]),
+        Err(AirlockProjectionError::ByteBoundExceeded(_))
+    ));
+
+    let multibyte = format!("{}<<<", "é".repeat(16)); // 35 bytes raw -> 37 bytes sanitized
+    let multibyte_packet = signed_delta_packet("airlock:web_search", &multibyte);
+    let multibyte_req = AirlockDeltaMergeRequest {
+        expected_digest_sha256: multibyte_packet.digest_sha256.clone(),
+        packet: multibyte_packet,
+        max_delta_bytes: 35,
+        ..base_req
+    };
+    assert!(matches!(
+        merge_projection_delta(&multibyte_req, &[]),
         Err(AirlockProjectionError::ByteBoundExceeded(_))
     ));
 }

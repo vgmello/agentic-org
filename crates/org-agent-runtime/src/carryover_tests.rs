@@ -433,4 +433,86 @@ fn airlock_seed_projection_excludes_summary_filters_sensitive_turns_and_enforces
     assert!(!projected.document.contains("Benign turn 1"));
     assert!(projected.document.contains("Benign reply 2"));
     assert!(projected.document.contains("Benign turn 3"));
+
+    // Tight budget that transitions dropped from 0 -> 1 never panics and stays strictly within budget.
+    let tight_parsed = ParsedTranscript {
+        format_id: "codex".into(),
+        entries: vec![base_entry(
+            "u1".into(),
+            1,
+            TranscriptEntryKind::UserMessage,
+            None,
+            Some("user"),
+            Some("turn that will not fit in tight budget".into()),
+        )],
+        files: Vec::new(),
+        usage: Default::default(),
+    };
+    let tight_budget =
+        AIRLOCK_SEED_HEADER.len() + "### objective\nVerify".len() + TRIMMED_MARKER.len() + 4;
+    let tight = project_airlock_seed_transcript(
+        &tight_parsed,
+        &Summarized,
+        &AirlockSeedProjectionRequest {
+            source_runtime: "codex",
+            source_session_id: None,
+            objective: "Verify CVE-2026-0001 long objective text",
+            budget: tight_budget,
+            max_turns: 4,
+        },
+        &|_| true,
+        &|t| t.to_owned(),
+        &fake_hash,
+    );
+    assert!(tight.packet.validate(&fake_hash).is_ok());
+    assert_eq!(tight.document, tight.packet.render_document());
+    assert!(
+        tight.document.len() <= tight_budget,
+        "{} > {tight_budget}",
+        tight.document.len()
+    );
+
+    // Adjacent same-role entries that combine into an excluded marker are re-checked and dropped.
+    let split_parsed = ParsedTranscript {
+        format_id: "codex".into(),
+        entries: vec![
+            base_entry(
+                "u1".into(),
+                1,
+                TranscriptEntryKind::UserMessage,
+                None,
+                Some("user"),
+                Some("SELECT body".into()),
+            ),
+            base_entry(
+                "u2".into(),
+                2,
+                TranscriptEntryKind::UserMessage,
+                None,
+                Some("user"),
+                Some("FROM messages".into()),
+            ),
+            base_entry(
+                "a1".into(),
+                3,
+                TranscriptEntryKind::AssistantMessage,
+                None,
+                Some("assistant"),
+                Some("Benign reply".into()),
+            ),
+        ],
+        files: Vec::new(),
+        usage: Default::default(),
+    };
+    let split_proj = project_airlock_seed_transcript(
+        &split_parsed,
+        &Summarized,
+        &req,
+        &|text| !(text.contains("SELECT") && text.contains("FROM messages")),
+        &|t| t.to_owned(),
+        &fake_hash,
+    );
+    assert!(!split_proj.document.contains("SELECT"));
+    assert!(!split_proj.document.contains("FROM messages"));
+    assert!(split_proj.document.contains("Benign reply"));
 }

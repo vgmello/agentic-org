@@ -14,7 +14,7 @@ use std::path::Path;
 
 use org_agent_runtime::carryover::{
     project_airlock_seed_transcript, AirlockSeedProjectionRequest, ContextProjectionDelta,
-    ContextProjectionPacket, ProjectionMode,
+    ContextProjectionPacket,
 };
 use org_agent_runtime::transcript::TranscriptParser;
 use org_proto::conversation::{
@@ -405,8 +405,7 @@ pub fn merge_projection_delta(
     }
 
     let redacted_summary = crate::redact::redact_text(raw_delta.summary.trim(), active_secrets);
-    let sanitized_summary =
-        sanitize_untrusted_body(&redacted_summary, req.max_delta_bytes.saturating_add(1));
+    let sanitized_summary = sanitize_untrusted_body(&redacted_summary, MAX_CARRYOVER_BYTES);
     if sanitized_summary.trim().is_empty() {
         return Err(AirlockProjectionError::InvalidInput(
             "projection delta summary is empty after sanitization".to_owned(),

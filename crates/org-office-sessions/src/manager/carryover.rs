@@ -304,12 +304,29 @@ impl SessionManager {
     ) -> Result<AirlockSeedResult, ApiError> {
         let employee = self.require_agent(employee_id)?;
         let emp_id = employee.id.as_str();
+        // Chief of Staff serves isolated per-caller partitions in one shared private home; never
+        // fall back to `live_runtime_session_id` or the newest transcript on disk across callers.
+        let is_cos = employee.builtin_key == Some(BuiltinKey::ChiefOfStaff);
+        if is_cos && req.source_session_id.is_none() {
+            return Err(ApiError::new(
+                ErrorCode::NotAuthorized,
+                "building an Airlock seed for the Chief of Staff requires an explicit caller-scoped source_session_id",
+            ));
+        }
         let home = self.office.agent_private_home_path(emp_id);
-        let live_sid = self.live_runtime_session_id(emp_id);
+        let live_sid = if is_cos {
+            None
+        } else {
+            self.live_runtime_session_id(emp_id)
+        };
         let secrets = self.redaction_secrets()?;
         let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
         let effective_req = AirlockSeedRequest {
-            live_runtime_session_id: req.live_runtime_session_id.or(live_sid.as_deref()),
+            live_runtime_session_id: if is_cos {
+                None
+            } else {
+                req.live_runtime_session_id.or(live_sid.as_deref())
+            },
             ..req.clone()
         };
         org_context_projection::build_airlock_seed_projection(

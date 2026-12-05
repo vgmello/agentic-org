@@ -385,7 +385,7 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> String {
 mod tests {
     use super::{
         sanitize_single_line_display, sanitize_untrusted_body, sanitize_untrusted_meta,
-        MAX_META_FIELD_BYTES,
+        MAX_META_FIELD_BYTES, UNTRUSTED_EXTERNAL_DATA_CLOSE, UNTRUSTED_EXTERNAL_DATA_OPEN,
     };
 
     fn meta(raw: &str) -> String {
