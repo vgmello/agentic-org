@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Info from '@lucide/svelte/icons/info';
 	import Unplug from '@lucide/svelte/icons/unplug';
 	import Callout from '$lib/components/Callout.svelte';
@@ -31,7 +32,14 @@
 	import { chatApi } from '../../api';
 	import { pendingToMessage } from '../../helpers';
 	import type { PendingMessage } from '../../types';
-	import { jumpToLatestMessage, type FeedScrollState } from './chat-scroll';
+	import {
+		computeEarlierAsksAbove,
+		jumpToEarlierAsk,
+		jumpToLatestMessage,
+		syncFeedAfterAskJump,
+		type EarlierAsksState,
+		type FeedScrollState
+	} from './chat-scroll';
 	import { collectConversationFiles, resolveConversationHeaderMeta } from './chat-header-model';
 	import type { ChatOverlayController } from './chat-overlays.svelte';
 	import type { ChatMessageActions } from './chat-workspace-actions';
@@ -201,6 +209,13 @@
 		conversation ? collectConversationFiles(chatState.messages, conversation.id).length : 0
 	);
 	let feedScroll = $state<FeedScrollState>({ hasNewer: false, unseenCount: 0 });
+	let earlierAsks = $state<EarlierAsksState>({ count: 0 });
+	const earlierAsksCountLabel = $derived(
+		`${earlierAsks.count} earlier ${earlierAsks.count === 1 ? 'request' : 'requests'}`
+	);
+	const earlierAsksAriaLabel = $derived(
+		`${earlierAsksCountLabel} ${earlierAsks.count === 1 ? 'needs' : 'need'} you${earlierAsks.nearestTitle ? `. Nearest: ${earlierAsks.nearestTitle}` : ''}`
+	);
 	const jumpLabel = $derived(
 		feedScroll.unseenCount > 0
 			? `${feedScroll.unseenCount} newer ${feedScroll.unseenCount === 1 ? 'message' : 'messages'}`
@@ -210,6 +225,29 @@
 	function handleJumpLatest() {
 		jumpToLatestMessage(listEl);
 		feedScroll = { hasNewer: false, unseenCount: 0 };
+	}
+
+	function handleJumpEarlierAsk() {
+		if (!listEl) return;
+		jumpToEarlierAsk(listEl);
+		syncFeedAfterAskJump(listEl);
+		earlierAsks = computeEarlierAsksAbove(listEl);
+	}
+
+	/** Keeps the message text steady when the dedicated top jump row appears or disappears. */
+	function compensateAskRowHeight(node: HTMLElement) {
+		let prevHeight = node.offsetHeight;
+		if (typeof ResizeObserver === 'undefined') return;
+		const ro = new ResizeObserver(() => {
+			const nextHeight = node.offsetHeight;
+			const delta = nextHeight - prevHeight;
+			prevHeight = nextHeight;
+			if (delta !== 0 && listEl && listEl.scrollTop > 0) {
+				listEl.scrollTop = Math.max(0, listEl.scrollTop + delta);
+			}
+		});
+		ro.observe(node);
+		return () => ro.disconnect();
 	}
 </script>
 
@@ -305,6 +343,27 @@
 		</Callout>
 	{/if}
 
+	<div {@attach compensateAskRowHeight} class="shrink-0">
+		{#if conversation && !searching && view.type === 'conversation' && earlierAsks.count > 0}
+			<div class="flex justify-center px-4 py-1.5 max-[640px]:px-2">
+				<button
+					type="button"
+					data-testid="chat-asks-jump"
+					aria-label={earlierAsksAriaLabel}
+					onclick={handleJumpEarlierAsk}
+					class="chat-asks-jump-btn inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs/5 font-semibold shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none max-[640px]:w-full max-[640px]:justify-center"
+				>
+					<ArrowUp class="size-3.5 shrink-0" aria-hidden="true" />
+					<span class="shrink-0 tabular-nums">{earlierAsksCountLabel}</span>
+					{#if earlierAsks.nearestTitle}
+						<span class="min-w-0 truncate font-normal opacity-85">· {earlierAsks.nearestTitle}</span
+						>
+					{/if}
+				</button>
+			</div>
+		{/if}
+	</div>
+
 	<MessageFeed
 		bind:listEl
 		{searching}
@@ -332,6 +391,7 @@
 			? () => dialogs?.browseRequest(conversation!.id) ?? Promise.resolve()
 			: undefined}
 		onScrollStateChange={(next) => (feedScroll = next)}
+		onEarlierAsksChange={(next) => (earlierAsks = next)}
 	>
 		{#snippet undelivered()}
 			{#each pendingHere as p (p.key)}
@@ -352,13 +412,13 @@
 	</MessageFeed>
 
 	{#if conversation && !searching && feedScroll.hasNewer}
-		<div class="flex shrink-0 justify-center px-4 pt-1.5">
+		<div class="flex shrink-0 justify-center px-4 pt-1.5 max-[640px]:px-2">
 			<button
 				type="button"
 				data-testid="chat-latest-jump"
 				aria-label={feedScroll.unseenCount > 0 ? `${jumpLabel}, jump to the latest` : jumpLabel}
 				onclick={handleJumpLatest}
-				class="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-overlay px-3 py-1 text-xs/5 font-semibold text-fg shadow-sm ring-1 ring-line transition-colors hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
+				class="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-overlay px-3 py-1 text-xs/5 font-semibold text-fg shadow-sm ring-1 ring-line transition-colors hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none max-[640px]:w-full max-[640px]:justify-center"
 			>
 				<ArrowDown class="size-3.5 shrink-0" aria-hidden="true" />
 				<span>{jumpLabel}</span>
@@ -412,3 +472,18 @@
 		/>
 	{/if}
 </section>
+
+<style>
+	.chat-asks-jump-btn {
+		color: var(--tone-warn-ink);
+		background: var(--tone-warn-soft, var(--tone-warn-bg));
+		box-shadow: inset 0 0 0 1px var(--tone-warn-ring);
+	}
+	.chat-asks-jump-btn:hover {
+		background: color-mix(
+			in srgb,
+			var(--tone-warn-soft, var(--tone-warn-bg)) 80%,
+			var(--surface-raised)
+		);
+	}
+</style>

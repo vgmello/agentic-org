@@ -183,6 +183,7 @@
 				>{:else}<Avatar name={nameOf(ctx, message.from)} kind={from?.kind ?? 'person'} />{/if}
 		</div>
 		<div
+			data-msg-hd
 			class="col-start-2 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm/6 @max-[10.765625rem]:col-span-2 @max-[10.765625rem]:col-start-1 {failed
 				? 'opacity-60'
 				: ''}"
@@ -236,7 +237,7 @@
 				</div>
 			{:else}
 				<div
-					class="mt-0.5 min-w-0 [&_a]:whitespace-normal {failed
+					class="mt-0.5 min-w-0 max-w-[72ch] [&_a]:whitespace-normal {failed
 						? 'text-fg-muted opacity-60 grayscale'
 						: ''}"
 					data-testid="message-body"

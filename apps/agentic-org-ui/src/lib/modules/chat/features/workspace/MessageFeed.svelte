@@ -15,7 +15,7 @@
 	import type { ChatState } from '$lib/modules/messaging/types';
 	import NonMemberBar from './NonMemberBar.svelte';
 	import { dayChanged } from '../../helpers';
-	import { trackFeedScroll, type FeedScrollState } from './chat-scroll';
+	import { trackFeedScroll, type EarlierAsksState, type FeedScrollState } from './chat-scroll';
 
 	const SEARCH_FILTERS = [
 		'from:@name',
@@ -57,7 +57,8 @@
 		onjoin,
 		onrequest,
 		onopenthread,
-		onScrollStateChange
+		onScrollStateChange,
+		onEarlierAsksChange
 	}: {
 		listEl?: HTMLElement;
 		searching: boolean;
@@ -84,6 +85,7 @@
 		onrequest?: () => Promise<void>;
 		onopenthread: (message: ChatMessage, opener: HTMLElement) => void;
 		onScrollStateChange?: (state: FeedScrollState) => void;
+		onEarlierAsksChange?: (state: EarlierAsksState) => void;
 	} = $props();
 
 	const outside = $derived(conversation ? nonMemberView(ctx, conversation) : undefined);
@@ -101,7 +103,8 @@
 		highlight,
 		latestPendingKey,
 		version: feedVersion,
-		onState: (state) => onScrollStateChange?.(state)
+		onState: (state) => onScrollStateChange?.(state),
+		onEarlierAsks: (state) => onEarlierAsksChange?.(state)
 	}}
 	data-focus-scope
 	class="chat-msgs-canvas min-h-16 flex-1 overflow-y-auto px-3 py-3 max-[640px]:px-[8px]"
@@ -201,13 +204,11 @@
 						{/if}
 						{#if m.id === newAt}
 							<div
-								class="my-2 flex items-center gap-x-3 px-2 text-xs/5 font-semibold text-brand-text"
+								class="chat-new-rule my-2 flex items-center gap-x-3 px-2 text-xs/5 font-semibold"
 								aria-live="off"
 								data-testid="new-divider"
 							>
-								<span class="h-px flex-1 bg-brand/40"></span>New<span
-									class="h-px flex-1 bg-brand/40"
-								></span>
+								New
 							</div>
 						{/if}
 						<div
@@ -286,10 +287,62 @@
 </div>
 
 <style>
+	.chat-msgs-canvas {
+		--chat-sticky-bg: var(--exec-bg, var(--surface));
+	}
+	:global(html[data-ui-theme='cozy']) .chat-msgs-canvas {
+		--chat-sticky-bg: var(--cozy-work-canvas, var(--exec-bg, var(--surface)));
+	}
+	.chat-msgs-canvas [data-chat-feed-content] {
+		padding-bottom: var(--chat-spacer, 0px);
+	}
+	/* Comfortable 72ch reading measure on the main stream so hover bands & action bars sit by the words. */
+	.chat-msgs-canvas :global([data-testid='message']) {
+		max-width: calc(72ch + 3.75rem);
+	}
+	/* Flush cut-message sticky author header: sits directly at the stream top (zero gap on Today)
+	   or flush beneath a pinned older-day band; ::before paints edge-to-edge across the avatar gutter
+	   without shifting the header box itself. */
+	.chat-msgs-canvas :global([data-testid='message'].is-cut > [data-msg-hd]) {
+		position: sticky;
+		top: calc(var(--chat-band, 0px) - 12px);
+		z-index: 2;
+		padding-block: 6px;
+	}
+	.chat-msgs-canvas :global([data-testid='message'].is-cut > [data-msg-hd]::before) {
+		content: '';
+		position: absolute;
+		inset-block: 0;
+		inset-inline: -3.5rem -0.5rem;
+		z-index: -1;
+		pointer-events: none;
+		background: color-mix(in srgb, var(--chat-sticky-bg) 96%, transparent);
+		-webkit-backdrop-filter: blur(8px);
+		backdrop-filter: blur(8px);
+		box-shadow: 0 1px 0 var(--exec-border, var(--line-subtle));
+	}
+	@container (max-width: 10.765625rem) {
+		.chat-msgs-canvas :global([data-testid='message'].is-cut > [data-msg-hd]::before) {
+			inset-inline: -0.5rem;
+		}
+	}
+	.chat-new-rule {
+		color: var(--tone-accent-ink, var(--brand-text));
+	}
+	.chat-new-rule::before,
+	.chat-new-rule::after {
+		content: '';
+		flex: 1 1 auto;
+		border-block-start: 1px solid
+			color-mix(in srgb, var(--tone-accent, var(--brand)) 60%, transparent);
+	}
+	.chat-new-rule::before {
+		flex: 0 0 8px;
+	}
 	.chat-day {
 		position: sticky;
-		top: 0;
-		z-index: 2;
+		top: -12px;
+		z-index: 3;
 		display: flex;
 		align-items: center;
 		gap: 12px;
@@ -320,7 +373,7 @@
 		display: none;
 	}
 	.chat-day:global(.is-stuck) {
-		background: color-mix(in srgb, var(--exec-panel-bg, var(--surface)) 92%, transparent);
+		background: color-mix(in srgb, var(--chat-sticky-bg) 96%, transparent);
 		-webkit-backdrop-filter: blur(8px);
 		backdrop-filter: blur(8px);
 		box-shadow: 0 1px 0 var(--exec-border, var(--line-subtle));

@@ -219,7 +219,7 @@
 			{message.approval ? 'Approval' : 'Ask'}: {nameOf(ctx, message.from)} asks {to}
 			{#if where}<span class="font-normal text-fg-muted">{' · in ' + where}</span>{/if}
 		</p>
-		<div class="mt-2">
+		<div class="mt-2 max-w-[72ch]" data-ask-prompt>
 			<Rich body={expanded ? message.body : long.shown} members={ctx.members} />
 			{#if long.hidden > 0}<button
 					type="button"

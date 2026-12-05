@@ -18,6 +18,15 @@
 	import MessageRow from '../../components/MessageRow.svelte';
 	import type { MessageRows } from '../../row-data';
 	import { useDraftStore } from '../../drafts/context';
+	import {
+		THREAD_PANEL_DEFAULT_WIDTH,
+		THREAD_PANEL_MIN_WIDTH,
+		clampPanelWidth,
+		computeMaxPanelWidth,
+		readPanelWidth,
+		writePanelWidth
+	} from '../../panel-width';
+	import PanelResizeHandle from './PanelResizeHandle.svelte';
 
 	/** A thread on the right (CHAT-8): the message, its replies, and a box that can also send to the conversation. */
 	let {
@@ -93,6 +102,29 @@
 	let headingEl = $state<HTMLHeadingElement | null>(null);
 	let closeTipOpen = $state(false);
 	let suppressCloseTip = false;
+	let preferredWidth = $state(readPanelWidth() ?? THREAD_PANEL_DEFAULT_WIDTH);
+	let maxPanelWidth = $state(Math.max(THREAD_PANEL_DEFAULT_WIDTH, 640));
+	const effectiveWidth = $derived(clampPanelWidth(preferredWidth, maxPanelWidth));
+
+	function measureFrameBounds(aside: HTMLElement) {
+		const update = () => {
+			const frame = aside.closest<HTMLElement>('.chat-frame');
+			if (!frame) return;
+			const nav = frame.querySelector<HTMLElement>(':scope > nav, :scope > [data-chat-sidebar]');
+			const sidebarW = sidebarInline ? (nav?.offsetWidth ?? 256) : 0;
+			maxPanelWidth = Math.max(
+				THREAD_PANEL_MIN_WIDTH,
+				computeMaxPanelWidth(frame.clientWidth, sidebarW)
+			);
+		};
+		update();
+		if (typeof ResizeObserver === 'undefined') return;
+		const frame = aside.closest<HTMLElement>('.chat-frame');
+		if (!frame) return;
+		const ro = new ResizeObserver(update);
+		ro.observe(frame);
+		return () => ro.disconnect();
+	}
 	export function focusClose() {
 		suppressCloseTip = true;
 		closeTipOpen = false;
@@ -113,13 +145,24 @@
 </script>
 
 <aside
+	{@attach measureFrameBounds}
 	data-chat-panel
+	style:--chat-panel-w="{effectiveWidth}px"
 	class="thread absolute inset-y-0 right-0 {sidebarInline
 		? 'left-[256px]'
-		: 'left-0'} z-30 flex h-full min-w-0 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface shadow-xl min-[1280px]:static min-[1280px]:w-[384px] min-[1280px]:shadow-none"
+		: 'left-0'} z-30 flex h-full min-w-0 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface shadow-xl min-[1280px]:relative min-[1280px]:left-auto min-[1280px]:w-[var(--chat-panel-w,384px)] min-[1280px]:overflow-visible min-[1280px]:border-l-0 min-[1280px]:shadow-none"
 	aria-labelledby="chat-thread-title"
 	data-testid="thread-panel"
 >
+	<PanelResizeHandle
+		width={effectiveWidth}
+		maxWidth={maxPanelWidth}
+		onresize={(next) => (preferredWidth = next)}
+		oncommit={(next) => {
+			preferredWidth = next;
+			writePanelWidth(next);
+		}}
+	/>
 	<header
 		class="side-panel-header flex items-center justify-between gap-3 border-b border-line px-4 py-2"
 	>

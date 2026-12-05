@@ -1,11 +1,35 @@
 import { tick } from 'svelte';
+import {
+	BOUNDARY_GAP,
+	bandFor,
+	clearSliver,
+	computeEarlierAsksAbove,
+	jumpToEarlierAsk,
+	releaseCutMessageHeader,
+	setSpacer,
+	snapToAsk,
+	syncCutMessageHeader,
+	syncStuckDayHeaders,
+	type EarlierAsksState
+} from './chat-scroll-ergonomics';
+
+export {
+	bandFor,
+	clearSliver,
+	computeEarlierAsksAbove,
+	jumpToEarlierAsk,
+	releaseCutMessageHeader,
+	setSpacer,
+	snapToAsk,
+	syncCutMessageHeader,
+	syncStuckDayHeaders,
+	type EarlierAsksState
+};
 
 export interface FeedScrollState {
 	hasNewer: boolean;
 	unseenCount: number;
 }
-
-const BOUNDARY_GAP = 8;
 
 /** Distance (px) from the bottom within which the feed stays pinned to incoming messages. */
 export const PIN_THRESHOLD = 48;
@@ -24,28 +48,6 @@ function isNearBottom(
 }
 
 const activeControllers = new WeakMap<HTMLElement, FeedScrollController>();
-
-/**
- * Syncs sticky older-day headers (`.chat-day:not(.is-today)`):
- * - `.is-stuck` adds a solid translucent band when pinned at the top of `listEl`.
- * - `.is-past` hides older pinned headers once the unlabelled Today divider reaches the top.
- */
-export function syncStuckDayHeaders(listEl: HTMLElement): void {
-	const top = listEl.getBoundingClientRect().top;
-	const today = listEl.querySelector<HTMLElement>('.chat-day.is-today');
-	const inToday = today !== null && today.getBoundingClientRect().top - top < 1;
-	const older = [...listEl.querySelectorAll<HTMLElement>('.chat-day:not(.is-today)')];
-	let stuckIdx = -1;
-	if (listEl.scrollTop > 0 && !inToday) {
-		for (let i = 0; i < older.length; i += 1) {
-			if (older[i].getBoundingClientRect().top - top < 1) stuckIdx = i;
-		}
-	}
-	for (let i = 0; i < older.length; i += 1) {
-		older[i].classList.toggle('is-stuck', i === stuckIdx);
-		older[i].classList.toggle('is-past', inToday || (stuckIdx >= 0 && i < stuckIdx));
-	}
-}
 
 /**
  * Computes whether messages extend below the visible fold of `listEl`,
@@ -85,17 +87,18 @@ export function scrollMessageBelowStickyHeader(
 			el.scrollIntoView({ block: 'center' });
 			return;
 		}
-		const band =
-			container.querySelector<HTMLElement>('.chat-day:not(.is-today)')?.offsetHeight || 0;
+		const band = bandFor(container, el);
 		const elTop =
 			el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
 		const desiredOffset = Math.max(
 			BOUNDARY_GAP + band,
 			(container.clientHeight - el.offsetHeight) / 3
 		);
+		setSpacer(container, 0);
 		container.scrollTop = Math.max(0, Math.round(elTop - desiredOffset));
 		activeControllers.get(container)?.syncAfterProgrammaticScroll();
 		syncStuckDayHeaders(container);
+		syncCutMessageHeader(container);
 	});
 }
 
@@ -105,10 +108,12 @@ export function scrollMessageBelowStickyHeader(
  */
 export function jumpToLatestMessage(listEl: HTMLElement | undefined): void {
 	if (!listEl) return;
+	setSpacer(listEl, 0);
 	const controller = activeControllers.get(listEl);
 	if (controller) controller.pinToBottom();
 	else listEl.scrollTop = listEl.scrollHeight;
 	syncStuckDayHeaders(listEl);
+	syncCutMessageHeader(listEl);
 	const msgs = listEl.querySelectorAll<HTMLElement>('[data-testid="message"]');
 	const last = msgs[msgs.length - 1];
 	if (!last) return;
@@ -132,6 +137,7 @@ export interface FeedScrollActionParams {
 	latestPendingKey?: number;
 	version: string;
 	onState: (state: FeedScrollState) => void;
+	onEarlierAsks?: (state: EarlierAsksState) => void;
 }
 
 /**
@@ -144,6 +150,7 @@ export interface FeedScrollActionParams {
 export class FeedScrollController {
 	#pinnedToBottom = false;
 	#pendingSnap = false;
+	#needsOpeningSettle = false;
 	#active = false;
 	#conversationId: string | undefined;
 	#highlight: string | undefined;
@@ -191,8 +198,15 @@ export class FeedScrollController {
 		}
 	}
 
+	consumeOpeningSettle(): boolean {
+		if (!this.#needsOpeningSettle) return false;
+		this.#needsOpeningSettle = false;
+		return true;
+	}
+
 	syncAfterProgrammaticScroll(): void {
 		this.#pendingSnap = false;
+		this.#needsOpeningSettle = false;
 		this.#pinnedToBottom = isNearBottom(this.node, PIN_THRESHOLD);
 		this.#recordMetrics();
 	}
@@ -223,6 +237,7 @@ export class FeedScrollController {
 			this.#latestPendingKey = nextPendingKey;
 			this.#version = next.version;
 			this.#pinnedToBottom = !next.hasDeepLink;
+			this.#needsOpeningSettle = !next.hasDeepLink;
 			if (this.#pinnedToBottom) {
 				this.#pendingSnap = true;
 				this.#snapToBottom();
@@ -327,14 +342,21 @@ export class FeedScrollController {
 	}
 }
 
+export function syncFeedAfterAskJump(listEl: HTMLElement | undefined): void {
+	if (!listEl) return;
+	activeControllers.get(listEl)?.syncAfterProgrammaticScroll();
+}
+
 /**
- * Svelte action tracking bottom-pin auto-scroll, sticky day headers, and below-fold unread
- * messages. Cancels any pending `requestAnimationFrame` on unmount (zero `$effect`).
+ * Svelte action tracking bottom-pin auto-scroll, sticky day & cut-message headers,
+ * earlier open asks above the fold, and below-fold unread messages.
+ * Cancels any pending `requestAnimationFrame` on unmount (zero `$effect`).
  */
 export function trackFeedScroll(node: HTMLElement, initial: FeedScrollActionParams) {
 	let params = initial;
 	let rafId: number | undefined;
 	let lastState: FeedScrollState | undefined;
+	let lastAsks: EarlierAsksState | undefined;
 	let observedContent: HTMLElement | null = null;
 	const controller = new FeedScrollController(node, initial);
 	activeControllers.set(node, controller);
@@ -350,16 +372,40 @@ export function trackFeedScroll(node: HTMLElement, initial: FeedScrollActionPara
 		params.onState(next);
 	};
 
+	const emitAsks = (next: EarlierAsksState) => {
+		if (!params.onEarlierAsks) return;
+		if (
+			lastAsks &&
+			lastAsks.count === next.count &&
+			lastAsks.nearestId === next.nearestId &&
+			lastAsks.nearestTitle === next.nearestTitle
+		) {
+			return;
+		}
+		lastAsks = next;
+		params.onEarlierAsks(next);
+	};
+
 	const measure = () => {
 		rafId = undefined;
 		if (!node.isConnected) return;
 		if (!params.active) {
 			emit({ hasNewer: false, unseenCount: 0 });
+			emitAsks({ count: 0 });
 			return;
 		}
 		controller.syncBeforeMeasure();
 		syncStuckDayHeaders(node);
+		syncCutMessageHeader(node);
+		if (controller.consumeOpeningSettle()) {
+			const settledSliver = clearSliver(node);
+			const settledAsk = snapToAsk(node);
+			if (settledSliver || settledAsk) {
+				controller.syncAfterProgrammaticScroll();
+			}
+		}
 		emit(computeNewerBelow(node));
+		emitAsks(computeEarlierAsksAbove(node));
 	};
 
 	const schedule = () => {
@@ -368,6 +414,7 @@ export function trackFeedScroll(node: HTMLElement, initial: FeedScrollActionPara
 	};
 
 	const onScroll = () => {
+		releaseCutMessageHeader(node);
 		controller.onScroll();
 		schedule();
 	};
@@ -397,7 +444,11 @@ export function trackFeedScroll(node: HTMLElement, initial: FeedScrollActionPara
 
 	return {
 		update(next: FeedScrollActionParams) {
+			const resetSpacer =
+				next.conversationId !== params.conversationId ||
+				(next.latestPendingKey ?? 0) > (params.latestPendingKey ?? 0);
 			params = next;
+			if (resetSpacer) setSpacer(node, 0);
 			controller.update(next);
 			syncContentObserver();
 			schedule();
