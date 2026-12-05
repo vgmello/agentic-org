@@ -45,10 +45,28 @@ function chatLinkHtml(k, activeId, why = "", closable = false) {
   const reason = why ? `<span class="chat-row-why"><span class="sr-only">, </span>${esc(why)}</span>` : "";
   return `<li${close ? ' class="chat-dm-row"' : ""}><a href="#/chat/${k}"${attrs}>${rowLead(ch)}<span class="chat-row-main"><span class="chat-row-name"${nameTip}>${esc(ch.kind === "channel" ? ch.name : chatTitle(ch))}${reason}</span>${rowWord(ch)}</span>${remoteSr}${unreadText}${rowTrail(ch, unread)}</a>${close ? closeButton(k) : ""}</li>`;
 }
-/* Outside Find, the Channels heading carries New channel. */
-function groupHead(kind, label, q) {
-  if (kind !== "channel" || q) return `<h2>${label}</h2>`;
-  return `<div class="chat-group-head"><h2>${label}</h2><button class="btn ghost icon chat-group-add" type="button" data-act="chat-channel-new" aria-label="New channel" title="New channel">${ic("plus", "ic16")}</button></div>`;
+/* Collapsible Channels and Direct messages sections, persisted per browser. */
+const CHAT_SEC_STORE = "agentic-org.v6.chatSecClosed";
+const sectionsClosed = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem(CHAT_SEC_STORE) || "[]");
+  if (Array.isArray(saved)) saved.forEach((k) => { if (k === "channel" || k === "dm") sectionsClosed.add(k); });
+} catch (e) {}
+function saveSectionsClosed() {
+  try { localStorage.setItem(CHAT_SEC_STORE, JSON.stringify([...sectionsClosed])); } catch (e) {}
+}
+function sectionCollapsedTrail(rows, activeId) {
+  const needs = rows.reduce((sum, k) => sum + openAsks(CH[k]).length, 0);
+  const unread = rows.some((k) => CH[k].unread && k !== activeId);
+  return `${needs ? needsCount(needs) : ""}${unread ? unreadDot : ""}`;
+}
+/* Outside Find, both Channels and Direct messages collapse/expand; Channels also carries New channel. */
+function groupHead(kind, label, q, open, rows, activeId) {
+  if (q) return `<h2>${label}</h2>`;
+  const trail = open ? "" : sectionCollapsedTrail(rows, activeId);
+  const toggle = `<button class="chat-sec-toggle" type="button" data-act="chat-sec-fold" data-id="${kind}" aria-expanded="${open}" aria-controls="chat-sec-${kind}">${ic("chev-right", "ic14 chat-sec-chev")}<span>${label}</span>${trail ? `<span class="chat-sec-trail">${trail}</span>` : ""}</button>`;
+  const add = kind === "channel" ? `<button class="btn ghost icon chat-group-add" type="button" data-act="chat-channel-new" aria-label="New channel" title="New channel">${ic("plus", "ic16")}</button>` : "";
+  return `<div class="chat-group-head"><h2>${toggle}</h2>${add}</div>`;
 }
 /* A channel whose name extends another channel's name ("agentic-org-v1-tech" after "agentic-org-v1") nests under it,
    one level only (owner): its parent is the shortest channel name it extends. The parent row keeps its link and gets
@@ -76,9 +94,19 @@ function channelNode({ k, kids }, activeId) {
 }
 function groupHtml(kind, label, rows, activeId, q) {
   if (!rows.length) return "";
+  const open = Boolean(q) || !sectionsClosed.has(kind);
+  const head = groupHead(kind, label, q, open, rows, activeId);
+  if (!open) return head;
   const html = kind === "channel" && !q ? channelTree(rows).map((n) => channelNode(n, activeId)).join("")
     : rows.map((k) => chatLinkHtml(k, activeId, q ? matchReason(CH[k], q) : "", !q)).join("");
-  return `${groupHead(kind, label, q)}<ul>${html}</ul>`;
+  return `${head}<ul id="chat-sec-${kind}">${html}</ul>`;
+}
+function toggleSectionFold(root, kind) {
+  if (sectionsClosed.has(kind)) sectionsClosed.delete(kind); else sectionsClosed.add(kind);
+  saveSectionsClosed();
+  root.querySelector("#chat-nav").innerHTML = navInner(root.dataset.ch);
+  root.querySelector(`[data-act="chat-sec-fold"][data-id="${CSS.escape(kind)}"]`)?.focus();
+  return "handled";
 }
 function toggleFold(root, id) {
   if (foldsClosed.has(id)) foldsClosed.delete(id); else foldsClosed.add(id);
@@ -203,6 +231,7 @@ function openCreatedChannel(id) {
 const queueListFocus = (target) => { list.focusAfter = target; };
 const LIST_CLICKS = {
   "chat-fold": (root, id) => toggleFold(root, id),
+  "chat-sec-fold": (root, id) => toggleSectionFold(root, id),
   "chat-find-open": (root) => setFindOpen(root, true),
   "chat-find-close": (root) => setFindOpen(root, false),
   "chat-new": (root) => setPicker(root, true),

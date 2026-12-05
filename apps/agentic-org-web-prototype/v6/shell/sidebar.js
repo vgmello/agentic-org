@@ -66,7 +66,7 @@ const WORKSPACE_ITEMS = [
 function workspaceItemHtml([key, href, label, icon, srSuffix = ""], cur, pinned) {
   const drag = ` draggable="true" data-ws-key="${key}" data-ws-zone="${pinned ? "pinned" : "more"}"`;
   const dockBtn = key === "chat"
-    ? `<button class="nav-chat-dock${S.chatDock ? " is-active" : ""}" type="button" data-act="chat-dock-toggle" aria-pressed="${!!S.chatDock}" aria-label="${S.chatDock ? "Unpin Chat side tab" : "Pin Chat as a side tab on every page"}" title="${S.chatDock ? "Unpin Chat side tab" : "Keep Chat open on every page"}">${ic("panel-right", "ic14")}</button>`
+    ? `<button class="nav-chat-dock${S.chatDock ? " is-active" : ""}" type="button" data-act="chat-dock-toggle" aria-pressed="${!!S.chatDock}" aria-label="${S.chatDock ? "Unpin Chat side tab" : "Pin Chat as a side tab on every page"}" title="${S.chatDock ? "Unpin Chat side tab" : "Keep Chat open on every page"}">${ic("panel-right", "ic16")}</button>`
     : "";
   const pin = `<button class="nav-pin" type="button" data-act="nav-pin" data-v="${key}" aria-label="${pinned ? "Move" : "Pin"} ${esc(label)} ${pinned ? "to More" : "to the sidebar"}" title="${pinned ? "Move to More" : "Pin to sidebar"}">${ic(pinned ? "minimize" : "plus", "ic14")}</button>`;
   const rowCls = key === "chat" ? "nav-org-item nav-chat-row" : "nav-org-item";
