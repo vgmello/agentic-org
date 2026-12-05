@@ -403,7 +403,7 @@ pub(super) fn entry_name(name: &OsStr) -> io::Result<CString> {
 
 /// `fstat` on an open descriptor: a real directory owned by `expected_uid`, mode `0700` or
 /// narrower, with no setuid, setgid or sticky bit.
-fn verify_owner_only_dir_handle(dir: &File, expected_uid: u32) -> io::Result<()> {
+pub(super) fn verify_owner_only_dir_handle(dir: &File, expected_uid: u32) -> io::Result<()> {
     let meta = dir.metadata()?;
     if !meta.file_type().is_dir() {
         return Err(io::Error::new(
@@ -716,4 +716,38 @@ pub(super) fn find_safe_setuid_root_executable_in_dirs(
         }
     }
     None
+}
+
+#[allow(
+    clippy::useless_conversion,
+    reason = "statvfs block counts are u32 on macOS and u64 on Linux GNU"
+)]
+pub(super) fn filesystem_usage(path: &Path) -> io::Result<super::FilesystemUsage> {
+    let c_path = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path contains an interior NUL byte",
+        )
+    })?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: `c_path` is a NUL-terminated path string and `stat.as_mut_ptr()` points to writable
+    // storage for one `libc::statvfs` initialized by the kernel when `statvfs` returns 0.
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `statvfs` returned 0, so `stat` is initialized.
+    let stat = unsafe { stat.assume_init() };
+    let frsize = u64::from(stat.f_frsize);
+    let block_size = if frsize > 0 {
+        frsize
+    } else {
+        u64::from(stat.f_bsize)
+    };
+    let total_bytes = u64::from(stat.f_blocks).saturating_mul(block_size);
+    let available_bytes = u64::from(stat.f_bavail).saturating_mul(block_size);
+    Ok(super::FilesystemUsage {
+        total_bytes,
+        available_bytes,
+    })
 }

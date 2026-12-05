@@ -473,6 +473,60 @@ impl SessionManager {
         self.has_active_turn_or_lease_at(employee_id, now_ms())
     }
 
+    /// Runs `f` while holding the session registry lock if and only if `employee_id` has zero
+    /// active build activity: no starting/running/waiting/stopping/recovery_required handle, no
+    /// active permit, no queued turns or pending approvals, no active background tasks or pending
+    /// background wakes, no unmanaged socket binding, and no active external BYOA lease
+    /// (`TASK-333.86`). Callers MUST keep `f` O(1) (e.g. `renameat` staging) and never re-enter
+    /// `SessionManager`.
+    pub fn try_with_build_cache_idle<T>(
+        &self,
+        employee_id: &str,
+        f: impl FnOnce() -> T,
+    ) -> Option<T> {
+        if self.has_active_external_lease(employee_id) {
+            return None;
+        }
+        let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+        if reg.starting.contains(employee_id) {
+            return None;
+        }
+        if let Some(handle) = reg.live.get(employee_id) {
+            let permit_busy = handle
+                .active_permit
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some();
+            let st = handle.state.lock().unwrap_or_else(|p| p.into_inner());
+            let idle = !permit_busy
+                && matches!(
+                    st.state,
+                    org_proto::sessions::SessionState::Idle
+                        | org_proto::sessions::SessionState::Suspended
+                        | org_proto::sessions::SessionState::Stopped
+                )
+                && st.queued_turns == 0
+                && !st.recovery_required
+                && st.pending_approvals.is_empty()
+                && st.backgrounds.active_count() == 0
+                && !st.backgrounds.has_pending_wakes();
+            if !idle {
+                return None;
+            }
+        } else if self.bindings.has_active(employee_id) {
+            return None;
+        }
+        if self
+            .external
+            .cached(employee_id)
+            .flatten()
+            .is_some_and(|lease| lease.is_active(now_ms()))
+        {
+            return None;
+        }
+        Some(f())
+    }
+
     fn live_pump_presence(&self, employee_id: &str) -> Option<MemberRuntime> {
         let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         let handle = reg.live.get(employee_id)?;
