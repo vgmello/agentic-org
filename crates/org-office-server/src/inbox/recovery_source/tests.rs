@@ -196,6 +196,7 @@ fn seed_active_turn_and_wakes(mgr: &SessionManager, emp_id: &str, wake_count: us
             sender_handle: Some("sender".into()),
             sender_relation: None,
             sender_is_person: true,
+            audience: None,
             conversation_id: None,
             source_id: format!("m-{i}"),
             summary: "ping".into(),
