@@ -49,7 +49,7 @@ const presPill = (id, profile = false) => { const p = presence(id); return p && 
 const presInline = (id) => { const p = presence(id); return p && p !== "unknown" ? `<span class="pin c-${PRES[p].tone}">${ic(PRES[p].icon, "ic14")}${PRES[p].label}</span>` : ""; };
 const kindWord = (id) => (M[id].owner ? "Owner" : M[id].kind === "agent" ? "Agent" : "Person");
 const isRemoteMember = (id) => M[id]?.session_mode === "external" && Boolean(M[id]?.external_session);
-const remoteTipAttr = (id) => (isRemoteMember(id) ? ` data-remote-tip="${esc(id)}"` : "");
+const remoteTipAttr = (id) => (id && M[id] && !M[id].owner ? ` data-remote-tip="${esc(id)}"` : "");
 function remoteConnectionHtml(id) {
   const m = M[id];
   if (!m || m.kind !== "agent") return "";

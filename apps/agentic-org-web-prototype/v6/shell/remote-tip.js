@@ -1,8 +1,9 @@
-/* Accessible hover + keyboard-focus tooltip for remote/external hybrid harness members (TASK-436).
-   Triggers when hovering or focusing an external member's name or avatar (carrying data-remote-tip="<id>").
+/* Accessible hover + keyboard-focus member card tooltip across the app.
+   Triggers when hovering or focusing any member's name (carrying data-remote-tip="<id>").
+   Shows member identity, role, status, team/projects/focus, and office or external-hybrid session details.
    Mounted once on document.body (position: fixed) so it never clips in rails or zoomed Org Chart canvases. */
-import { M, P, TEAMS } from "../data.js";
-import { PRES, esc, ic, isRemoteMember, presence } from "../ui.js";
+import { M, OFFICES, P, TEAMS } from "../data.js";
+import { PRES, esc, ic, isRemoteMember, kindWord, presence } from "../ui.js";
 
 let tipEl = null, activeAnchor = null, showTimer = 0, hideTimer = 0, hadKeyboard = false, suppressUntil = 0;
 
@@ -34,25 +35,53 @@ function allocatedProjects(id, m) {
 
 function renderTipContent(id) {
   const m = M[id];
-  if (!m || !isRemoteMember(id)) return "";
-  const ext = m.external_session;
+  if (!m) return "";
+  const isRemote = isRemoteMember(id);
   const p = presence(id);
-  const presInfo = p && PRES[p] ? PRES[p] : { label: "Connected", tone: "green" };
-  const leaseCls = ext.lease_state === "expiring" ? "is-warn" : ext.lease_state === "expired" ? "is-bad" : "is-ok";
+  const presInfo = m.kind === "agent" && p && PRES[p] ? PRES[p] : null;
   const teamNames = (m.teams || []).map((t) => TEAMS[t]?.name).filter(Boolean);
   const projNames = allocatedProjects(id, m);
+  const mgrName = m.mgr && M[m.mgr] ? M[m.mgr].name : "";
+  const statusBadge = presInfo
+    ? `<span class="remote-tip-pres t-${presInfo.tone}">${esc(presInfo.label)}</span>`
+    : "";
+  const personStatusRow = !presInfo && m.last ? `<dt>Status</dt><dd>${esc(m.last)}</dd>` : "";
+
+  let connSection = "";
+  if (isRemote) {
+    const ext = m.external_session;
+    const leaseCls = ext.lease_state === "expiring" ? "is-warn" : ext.lease_state === "expired" ? "is-bad" : "is-ok";
+    connSection = `<div class="remote-tip-ext">
+      <div class="remote-tip-ext-hd">${ic("remote", "ic14")}<span>External hybrid</span></div>
+      <dl class="remote-tip-dl">
+        <dt>Harness</dt><dd>${esc(ext.harness)}</dd>
+        <dt>Office</dt><dd>Connected to ${esc(ext.connected_office)}</dd>
+        <dt>Lease</dt><dd><span class="remote-lease ${leaseCls}">${esc(ext.lease_detail)}</span></dd>
+      </dl>
+    </div>`;
+  } else if (m.kind === "agent") {
+    const officeName = m.setup?.office && OFFICES[m.setup.office] ? OFFICES[m.setup.office].name : "Unplaced";
+    const modeLabel = m.builtin ? "Built-in agent" : "Office-managed";
+    connSection = `<dl class="remote-tip-dl remote-tip-dl-sub">
+      <dt>Office</dt><dd>${esc(officeName)}</dd>
+      <dt>Mode</dt><dd>${esc(modeLabel)}</dd>
+    </dl>`;
+  }
+
   return `<div class="remote-tip-hd">
-      <span class="remote-tip-title">${ic("remote", "ic14")}<b>External hybrid</b></span>
-      <span class="remote-tip-pres t-${presInfo.tone}">${esc(presInfo.label)}</span>
+      <div class="remote-tip-who">
+        <span class="remote-tip-title"><b>${esc(m.name)}</b><span class="remote-tip-kind">${esc(kindWord(id))}</span></span>
+        ${m.role ? `<span class="remote-tip-role">${esc(m.role)}</span>` : ""}
+      </div>
+      ${statusBadge}
     </div>
     <dl class="remote-tip-dl">
       ${teamNames.length ? `<dt>${teamNames.length > 1 ? "Teams" : "Team"}</dt><dd>${esc(teamNames.join(", "))}</dd>` : ""}
       ${projNames.length ? `<dt>${projNames.length > 1 ? "Projects" : "Project"}</dt><dd>${esc(projNames.join(", "))}</dd>` : ""}
       ${m.task ? `<dt>Focus</dt><dd>${esc(m.task)}</dd>` : ""}
-      <dt>Mode</dt><dd>External · ${esc(ext.harness)}</dd>
-      <dt>Office</dt><dd>Connected to ${esc(ext.connected_office)}</dd>
-      <dt>Lease</dt><dd><span class="remote-lease ${leaseCls}">${esc(ext.lease_detail)}</span></dd>
-    </dl>`;
+      ${mgrName ? `<dt>Reports to</dt><dd>${esc(mgrName)}</dd>` : ""}
+      ${personStatusRow}
+    </dl>${connSection}`;
 }
 
 function placeTip(anchor, el) {
@@ -77,7 +106,7 @@ function clearAria(anchor) {
 }
 
 function showTip(anchor, id) {
-  if (!isRemoteMember(id)) return;
+  if (!M[id]) return;
   clearTimeout(showTimer);
   clearTimeout(hideTimer);
   const el = ensureTip();
