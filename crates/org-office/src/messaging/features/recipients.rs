@@ -122,11 +122,11 @@ pub(in crate::messaging) fn resolve_send_target(
 
 fn insert_recipient_reason(
     reasons: &mut BTreeMap<Id, DeliveredBecause>,
-    sender_id: &Id,
+    sender_id: Option<&Id>,
     emp_id: Id,
     because: DeliveredBecause,
 ) {
-    if emp_id == *sender_id {
+    if sender_id.is_some_and(|sid| emp_id == *sid) {
         return;
     }
     reasons
@@ -144,7 +144,7 @@ fn collect_thread_reply_recipients(
     conv_id: &Id,
     root_id: &str,
     active_members: &[Id],
-    sender_id: &Id,
+    sender_id: Option<&Id>,
     reasons: &mut BTreeMap<Id, DeliveredBecause>,
 ) -> Result<(), Refusal> {
     let authors = read
@@ -165,7 +165,7 @@ fn collect_thread_reply_recipients(
 pub(crate) fn collect_recipient_reasons(
     read: &impl MessagingRead,
     conv: &ConversationRecord,
-    sender_id: &Id,
+    sender_id: Option<&Id>,
     active_members: &[Id],
     mentions: &[MentionedMember],
     thread_root_id: Option<&str>,

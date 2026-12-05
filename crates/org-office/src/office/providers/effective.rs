@@ -5,10 +5,11 @@
 use org_proto::providers::{ConnectionReadinessStatus, DiscoveredModelEntitlement};
 use org_proto::{ApiError, ErrorCode};
 
-use crate::office::Office;
+use crate::office::{Office, OfficeError};
 use crate::organization::records::{
     ModelProfile, PermissionPreset, ProviderConnection, ReasoningEffort,
 };
+use crate::providers::OfficeConnectionModel;
 
 pub struct EffectiveExecution {
     pub profile: ModelProfile,
@@ -149,6 +150,53 @@ impl Office {
             }));
         }
         Ok(Ok(binding.revision))
+    }
+
+    /// Runtime driver of the profile's primary (first) connection, if loadable.
+    pub fn primary_pool_driver(
+        &self,
+        profile: &ModelProfile,
+    ) -> Result<Option<String>, OfficeError> {
+        let Some(first_cid) = pool_connection_ids(profile).into_iter().next() else {
+            return Ok(None);
+        };
+        Ok(self
+            .load_provider_connection(first_cid)?
+            .map(|c| c.runtime_driver))
+    }
+
+    /// Selects a confirmed, non-stale model on `conn` matching `target_model`, or — when
+    /// `allow_cross_harness_fallback` is true and `conn.runtime_driver` differs from the pool's
+    /// `primary_driver` — that fallback connection's first confirmed, non-stale model (`TASK-433.2`,
+    /// `doc-88` §6). Fails closed (`Ok(None)`) when no verified model qualifies.
+    pub fn resolve_candidate_model(
+        &self,
+        conn: &ProviderConnection,
+        primary_driver: Option<&str>,
+        target_model: &str,
+        allow_cross_harness_fallback: bool,
+        now_ms: u64,
+    ) -> Result<Option<OfficeConnectionModel>, OfficeError> {
+        let models = self.load_connection_models(conn.id.as_str())?;
+        let mut first_confirmed: Option<OfficeConnectionModel> = None;
+        for model in models {
+            if model.entitlement != DiscoveredModelEntitlement::Confirmed || model.is_stale(now_ms)
+            {
+                continue;
+            }
+            if model.model_id == target_model {
+                return Ok(Some(model));
+            }
+            if first_confirmed.is_none() {
+                first_confirmed = Some(model);
+            }
+        }
+        if allow_cross_harness_fallback
+            && primary_driver.is_some_and(|driver| driver != conn.runtime_driver)
+        {
+            return Ok(first_confirmed);
+        }
+        Ok(None)
     }
 }
 

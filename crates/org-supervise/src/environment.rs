@@ -61,7 +61,7 @@ impl std::fmt::Debug for Environment {
 impl Environment {
     /// Build from captured login/service data only. No server environment is inherited.
     /// Only HOME, LANG, USER, LOGNAME, SHELL, TERM, TMPDIR, RUSTUP_HOME, CARGO_HOME,
-    /// CARGO_TARGET_DIR and CARGO_NET_OFFLINE are accepted here.
+    /// CARGO_TARGET_DIR, CARGO_INCREMENTAL and CARGO_NET_OFFLINE are accepted here.
     pub fn new(path: SearchPath, captured: &[(OsString, OsString)]) -> io::Result<Self> {
         let mut result = Self(BTreeMap::new());
         result.0.insert("PATH".into(), path.0);
@@ -79,6 +79,7 @@ impl Environment {
                         | "RUSTUP_HOME"
                         | "CARGO_HOME"
                         | "CARGO_TARGET_DIR"
+                        | "CARGO_INCREMENTAL"
                         | "CARGO_NET_OFFLINE"
                 )
             ) {
@@ -227,6 +228,7 @@ fn is_forbidden_auth_name(raw: &OsStr, name: &str) -> bool {
                 | "RUSTUP_HOME"
                 | "CARGO_HOME"
                 | "CARGO_TARGET_DIR"
+                | "CARGO_INCREMENTAL"
                 | "CARGO_NET_OFFLINE"
                 | "NODE_OPTIONS"
                 | "BASH_ENV"
@@ -262,13 +264,22 @@ mod tests {
                 OsString::from("CARGO_TARGET_DIR"),
                 OsString::from("/tmp/agent/target"),
             ),
+            (OsString::from("CARGO_INCREMENTAL"), OsString::from("0")),
             (OsString::from("CARGO_NET_OFFLINE"), OsString::from("true")),
         ];
         let env = Environment::new(path, &captured).expect("CARGO_TARGET_DIR allowed");
         assert!(env.0.contains_key(OsStr::new("CARGO_TARGET_DIR")));
+        assert_eq!(
+            env.0.get(OsStr::new("CARGO_INCREMENTAL")),
+            Some(&OsString::from("0"))
+        );
         assert!(is_forbidden_auth_name(
             OsStr::new("CARGO_TARGET_DIR"),
             "CARGO_TARGET_DIR"
+        ));
+        assert!(is_forbidden_auth_name(
+            OsStr::new("CARGO_INCREMENTAL"),
+            "CARGO_INCREMENTAL"
         ));
     }
 }

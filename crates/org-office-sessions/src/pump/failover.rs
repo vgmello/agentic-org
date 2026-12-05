@@ -7,7 +7,10 @@ use super::PumpContext;
 pub(crate) struct FailoverRequest {
     pub employee_id: String,
     pub failed_run_id: String,
+    pub failed_runtime_id: String,
+    pub failed_runtime_session_id: Option<String>,
     pub failed_connection_id: String,
+    pub failed_auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
     pub objective: String,
     /// Lightweight bound attachment IDs preserved across heterogeneous runtime failover (`TASK-98.3`).
     pub attachment_ids: Vec<String>,
@@ -37,6 +40,7 @@ impl FailoverRequest {
 /// A relaunch of the same input on the same route (`warm_route_stale`, `resume_failed`).
 pub(crate) fn build_stale_failover_request(
     ctx: &PumpContext,
+    failed_runtime_session_id: Option<String>,
     objective: String,
     attachment_ids: Vec<String>,
     reason: &'static str,
@@ -44,7 +48,10 @@ pub(crate) fn build_stale_failover_request(
     FailoverRequest {
         employee_id: ctx.employee_id.clone(),
         failed_run_id: ctx.run_id.clone(),
+        failed_runtime_id: ctx.runtime.id().as_str().to_owned(),
+        failed_runtime_session_id,
         failed_connection_id: ctx.connection_id.clone().unwrap_or_default(),
+        failed_auth_mode: ctx.auth_mode,
         objective,
         attachment_ids,
         workspace: ctx.workspace.clone(),

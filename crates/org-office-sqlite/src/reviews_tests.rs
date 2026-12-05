@@ -257,4 +257,23 @@ fn sqlite_independent_triggers_enforce_round_submitted_by_parity() {
             "round insert trigger should reject submitter == active reviewer: {err}"
         );
     }
+    // Case 3: Non-independent review (`independent: false`) also forbids self-review (TASK-333.29).
+    {
+        let mut tx = engine.begin().expect("begin");
+        tx.put_review_round(&sample_round(REVIEW_1, 1, AUTHOR))
+            .expect("r1");
+        let r = sample_review(REVIEW_1, 1, false);
+        let err = tx
+            .put_review_document(&ReviewDocument {
+                review: r,
+                reviewers: vec![sample_reviewer(REVIEW_1, 1, AUTHOR, false)],
+                findings: Vec::new(),
+                replies: Vec::new(),
+            })
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("author or round submitter"),
+            "non-independent review must also refuse author as reviewer: {err}"
+        );
+    }
 }

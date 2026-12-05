@@ -534,6 +534,75 @@ impl Office {
             .map_err(storage)
     }
 
+    /// Commits an office-originated system notice (`SenderKind::Office`, `OFFICE_SENDER`) to
+    /// `to_member_id` (for example a `disk_alert` Problem notice to the lead, `TASK-333.86`).
+    /// Authenticated against `self.identity.office_id` on cross-office satellite->HQ relay.
+    pub fn emit_office_notice(
+        &self,
+        to_member_id: &str,
+        kind: &str,
+        priority: org_proto::msg::MessagePriority,
+        subject: String,
+        body: String,
+    ) -> Result<Result<MailboxCommitOut, ApiError>, OfficeError> {
+        use org_proto::msg::{
+            json_string_len, Message, MessageHeader, MessageLifecycleState, Meta, OFFICE_SENDER,
+        };
+        let now = crate::time::format_rfc3339_ms(self.monotonic_now_ms());
+        let id = self.mint_id().to_string();
+        let org_position = self.org_snapshot()?.position;
+        let to_display_name = self
+            .load_employee(to_member_id)
+            .ok()
+            .flatten()
+            .map(|e| e.name)
+            .unwrap_or_else(|| to_member_id.to_owned());
+        let header = MessageHeader {
+            id: id.clone(),
+            thread_id: id,
+            reply_to: None,
+            from_member_id: OFFICE_SENDER.to_owned(),
+            from_display_name: format!("Office {}", self.info.office_id),
+            to_member_id: to_member_id.to_owned(),
+            to_display_name,
+            kind: kind.to_owned(),
+            priority,
+            urgent: priority == org_proto::msg::MessagePriority::Urgent,
+            subject: Some(subject),
+            created_at: now,
+            expires_at: None,
+            ttl_ms: None,
+            body_bytes: json_string_len(&body) as u64,
+            meta_bytes: 2,
+            local_seq: 0,
+            state: MessageLifecycleState::Unread,
+            triage_gen: 0,
+            snoozed_until: None,
+            snooze_after_task: false,
+            snooze_note: None,
+            read_at: None,
+            expired_waiting_person: false,
+        };
+        let out = self.mailbox_commit(MailboxCommitInput {
+            message: Message {
+                header,
+                body,
+                meta: Meta::new(),
+                attachments: Vec::new(),
+            },
+            origin_office_id: self.identity.office_id.as_str().to_owned(),
+            origin_incarnation: self.identity.journal_incarnation.as_str().to_owned(),
+            origin_seq: None,
+            org_position,
+            content_hash: String::new(),
+            initial_state: MessageLifecycleState::Unread,
+        })?;
+        if out.is_ok() {
+            self.store.sync().map_err(storage)?;
+        }
+        Ok(out)
+    }
+
     pub fn mailbox_claim_read(
         &self,
         to_member_id: &str,

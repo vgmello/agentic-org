@@ -271,8 +271,9 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 /// dead-lettered for one of those. (Whether the members exist only the office can tell.)
 fn check_ingestible(send: &SpooledSend) -> Result<(), SpoolSendError> {
     use org_proto::msg::{
-        json_string_len, MessagePriority, KIND_DELIVERY_FAILED, KIND_REQUEST, MAX_BODY_BYTES,
-        MAX_HANDLE_BYTES, MAX_ID_BYTES, MAX_META_BYTES, MAX_SUBJECT_BYTES, OFFICE_SENDER,
+        json_string_len, MessagePriority, KIND_DELIVERY_FAILED, KIND_DISK_ALERT, KIND_REQUEST,
+        MAX_BODY_BYTES, MAX_HANDLE_BYTES, MAX_ID_BYTES, MAX_META_BYTES, MAX_SUBJECT_BYTES,
+        OFFICE_SENDER,
     };
     let invalid = |why| Err(SpoolSendError::Invalid(why));
     if send.v != org_proto::msg::SPOOL_VERSION {
@@ -285,6 +286,7 @@ fn check_ingestible(send: &SpooledSend) -> Result<(), SpoolSendError> {
         || json_string_len(&send.kind) > MAX_ID_BYTES
         || send.kind == KIND_REQUEST
         || send.kind == KIND_DELIVERY_FAILED
+        || send.kind == KIND_DISK_ALERT
     {
         return invalid("that kind can't be spooled");
     }
