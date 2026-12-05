@@ -58,6 +58,12 @@ html[data-theme="report"] #main .chat:not(.list-overlay)::before {
 html:not([data-theme="cozy"]) #main .chat:not(.list-overlay):not([data-chat-surface="light"]) > .chmain {
   background: var(--ocean-canvas, var(--graphite-canvas, var(--card-surface, var(--gray-900))));
 }
+html[data-theme="classic"] #main .chat:not(.list-overlay):not([data-chat-surface="light"]) > .chmain {
+  background: #1e2939;
+}
+html[data-theme="classic"] #main .chat:not([data-chat-surface="light"]) > .chmain .msgs {
+  --chat-sticky-bg: #1e2939;
+}
 html[data-theme="report"] #main .chat:not(.list-overlay):not([data-chat-surface="light"]) > .chmain {
   background: #FFFFFF;
 }
