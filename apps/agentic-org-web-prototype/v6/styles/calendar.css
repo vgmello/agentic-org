@@ -124,8 +124,8 @@
 
 /* Sidebar: organizable Workspace group (pin / move to More) */
 .nav-org-item { position: relative; }
-.nav-org-item > .nav-item { padding-inline-end: 32px; }
-.nav-org-item.nav-chat-row > .nav-item { padding-inline-end: 54px; }
+body:not(.nav-collapsed) .nav-org-item > .nav-item { padding-inline-end: 32px; }
+body:not(.nav-collapsed) .nav-org-item.nav-chat-row > .nav-item { padding-inline-end: 54px; }
 .nav-pin { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; color: var(--gray-400); opacity: 0; transition: opacity .12s ease; }
 .nav-org-item:hover .nav-pin, .nav-pin:focus-visible { opacity: 1; }
 .nav-pin:hover { background: var(--hover); color: var(--white); }
