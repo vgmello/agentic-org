@@ -77,21 +77,6 @@ fn derive_code_host_wrapping_key(office: &Office) -> Result<Zeroizing<[u8; 32]>,
     })
 }
 
-fn sync_path(path: &Path) -> Result<(), ApiError> {
-    let file = fs::File::open(path).map_err(|_| {
-        ApiError::new(
-            ErrorCode::StorageError,
-            "could not open GitHub credential vault path for sync",
-        )
-    })?;
-    org_platform::fs::full_sync(&file).map_err(|_| {
-        ApiError::new(
-            ErrorCode::StorageError,
-            "could not flush GitHub credential vault to disk",
-        )
-    })
-}
-
 fn ensure_owner_only_vault_dir(office: &Office) -> Result<PathBuf, ApiError> {
     let uid = effective_uid_or_err()?;
     let github_dir = agent_vault_dir(office);
@@ -306,6 +291,7 @@ pub(crate) fn store_agent_token(
     bytes.push(b'\n');
 
     let github_dir = ensure_owner_only_vault_dir(office)?;
+    // `write_regular_beneath` already full_syncs both the staged file and its parent directory.
     org_platform::fs::write_regular_beneath(&github_dir, Path::new(AGENT_FILE_NAME), &bytes)
         .map_err(|_| {
             ApiError::new(
@@ -313,8 +299,6 @@ pub(crate) fn store_agent_token(
                 "could not persist encrypted office GitHub agent credential",
             )
         })?;
-    sync_path(&github_dir.join(AGENT_FILE_NAME))?;
-    sync_path(&github_dir)?;
     Ok(())
 }
 
@@ -394,22 +378,35 @@ pub(crate) fn delete_agent_token(office: &Office) -> Result<(), ApiError> {
             )
         },
     )?;
-    let canonical_dir = fs::canonicalize(&github_dir).map_err(|_| {
+    let canonical_office = fs::canonicalize(office.folder()).map_err(|_| {
         ApiError::new(
             ErrorCode::StorageError,
-            "could not resolve office github directory",
+            "could not resolve office directory",
         )
     })?;
-    let removed =
-        org_platform::fs::remove_regular_beneath(&canonical_dir, Path::new(AGENT_FILE_NAME))
-            .map_err(|_| {
-                ApiError::new(
-                    ErrorCode::StorageError,
-                    "could not remove office GitHub agent credential",
-                )
-            })?;
+    let rel_record = Path::new(GITHUB_DIR_NAME).join(AGENT_FILE_NAME);
+    let removed = org_platform::fs::remove_regular_beneath(&canonical_office, &rel_record)
+        .map_err(|_| {
+            ApiError::new(
+                ErrorCode::StorageError,
+                "could not remove office GitHub agent credential",
+            )
+        })?;
     if removed {
-        sync_path(&canonical_dir)?;
+        let dir =
+            org_platform::fs::open_directory_beneath(&canonical_office, Path::new(GITHUB_DIR_NAME))
+                .map_err(|_| {
+                    ApiError::new(
+                        ErrorCode::StorageError,
+                        "could not open office github directory for sync",
+                    )
+                })?;
+        org_platform::fs::full_sync(&dir).map_err(|_| {
+            ApiError::new(
+                ErrorCode::StorageError,
+                "could not flush GitHub credential vault to disk",
+            )
+        })?;
     }
     Ok(())
 }

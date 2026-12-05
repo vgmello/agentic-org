@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use org_github::device::{
     fetch_authenticated_user, poll_device_token, start_device_flow, DevicePollOutcome,
-    PUBLIC_APP_CLIENT_ID,
+    MAX_POLL_INTERVAL_SECS, MIN_POLL_INTERVAL_SECS, PUBLIC_APP_CLIENT_ID,
 };
 use org_github::{GitHubError, GitHubHttpClient, SystemGitHubHttpClient};
 use org_office::Office;
@@ -56,7 +56,7 @@ struct PendingFlow {
     device_code: Zeroizing<String>,
     user_code: String,
     verification_uri: String,
-    expires_at_ms: u64,
+    expires_at_instant: Instant,
     expires_at: String,
     interval_secs: u64,
     next_poll_at: Instant,
@@ -256,8 +256,8 @@ impl GitHubService {
 
     /// Starts a new GitHub device flow for the organization's agent account (owner, HQ only).
     pub fn start(&self, caller_id: &str) -> Result<GitHubConnectionStartResult, ApiError> {
-        self.require_hq_for_start()?;
         self.require_owner(caller_id)?;
+        self.require_hq_for_start()?;
         if self.office.secrets_key().is_none() {
             return Err(ApiError::new(
                 ErrorCode::Unavailable,
@@ -274,9 +274,12 @@ impl GitHubService {
 
         let now = self.clock.now();
         let now_ms = self.clock.now_epoch_ms();
+        let expires_at_instant = now + Duration::from_secs(started.expires_in);
         let expires_at_ms = now_ms.saturating_add(started.expires_in.saturating_mul(1000));
         let expires_at = format_rfc3339_ms_or_fallback(expires_at_ms);
-        let interval_secs = started.interval;
+        let interval_secs = started
+            .interval
+            .clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS);
 
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if guard.epoch != start_epoch {
@@ -294,7 +297,7 @@ impl GitHubService {
             device_code: started.device_code,
             user_code: started.user_code.clone(),
             verification_uri: started.verification_uri.clone(),
-            expires_at_ms,
+            expires_at_instant,
             expires_at: expires_at.clone(),
             interval_secs,
             next_poll_at: now + Duration::from_secs(interval_secs),
@@ -359,10 +362,9 @@ impl GitHubService {
 
     fn try_claim_poll(&self) -> Option<(u64, Zeroizing<String>, u64)> {
         let now = self.clock.now();
-        let now_ms = self.clock.now_epoch_ms();
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let pending = guard.pending.as_mut()?;
-        if now_ms >= pending.expires_at_ms {
+        if now >= pending.expires_at_instant {
             guard.pending = None;
             guard.last_error = Some(GitHubConnectionError::Expired);
             return None;
@@ -396,29 +398,41 @@ impl GitHubService {
                 let user_res = fetch_authenticated_user(self.http.as_ref(), token.as_str());
                 let connected_at = format_rfc3339_ms_or_fallback(self.clock.now_epoch_ms());
                 let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                flight_guard.disarm();
                 let still_same_flow = guard.pending.as_ref().is_some_and(|p| p.flow_id == flow_id);
                 if !still_same_flow {
                     // Disconnected or superseded while the poll was in flight: drop token safely.
+                    flight_guard.disarm();
                     return Ok(false);
                 }
                 match user_res {
                     Ok(user) => {
-                        vault::store_agent_token(
+                        let stored = vault::store_agent_token(
                             &self.office,
                             &user.login,
                             user.id,
                             &connected_at,
                             token.as_str(),
-                        )?;
+                        );
+                        // GitHub already consumed the device_code, so clear `pending` in both
+                        // outcomes and disarm the flight guard only after updating state.
                         guard.pending = None;
-                        guard.last_error = None;
-                        self.change_counter.fetch_add(1, Ordering::AcqRel);
-                        Ok(true)
+                        flight_guard.disarm();
+                        match stored {
+                            Ok(()) => {
+                                guard.last_error = None;
+                                self.change_counter.fetch_add(1, Ordering::AcqRel);
+                                Ok(true)
+                            }
+                            Err(err) => {
+                                guard.last_error = Some(GitHubConnectionError::Failed);
+                                Err(err)
+                            }
+                        }
                     }
                     Err(_) => {
                         guard.pending = None;
                         guard.last_error = Some(GitHubConnectionError::Failed);
+                        flight_guard.disarm();
                         Ok(false)
                     }
                 }
@@ -464,7 +478,8 @@ impl GitHubService {
             if pending.flow_id == flow_id {
                 pending.poll_in_flight = false;
                 if let Some(interval) = new_interval {
-                    pending.interval_secs = interval;
+                    pending.interval_secs =
+                        interval.clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS);
                 }
                 pending.next_poll_at = now + Duration::from_secs(pending.interval_secs);
             }
@@ -507,7 +522,7 @@ impl GitHubService {
                 login: Some(meta.login),
                 connected_at: Some(meta.connected_at),
                 pending: None,
-                last_error: None,
+                last_error: guard.last_error,
             });
         }
         Ok(AccountView {

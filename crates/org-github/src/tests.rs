@@ -5,7 +5,8 @@ use zeroize::Zeroizing;
 use crate::config::{is_disallowed_ip, validate_html_url, ValidatedRepoSlug};
 use crate::device::{
     fetch_authenticated_user, poll_device_token, start_device_flow, DeviceFlowFailure,
-    DevicePollOutcome, DEVICE_GRANT_TYPE, MAX_DEVICE_RESPONSE_BYTES, PUBLIC_APP_CLIENT_ID,
+    DevicePollOutcome, DEVICE_GRANT_TYPE, MAX_DEVICE_RESPONSE_BYTES, MAX_POLL_INTERVAL_SECS,
+    MIN_POLL_INTERVAL_SECS, PUBLIC_APP_CLIENT_ID,
 };
 use crate::http::{
     build_curl_stdin_config, parse_curl_output, validate_request, AcceptHeader, Endpoint,
@@ -280,6 +281,11 @@ fn device_flow_error_and_adversarial_responses_fail_closed_without_leaking_body(
             DevicePollOutcome::Failed(DeviceFlowFailure::UnsupportedGrantType),
         ),
         (
+            200,
+            r#"{"error":"some_future_unknown_oauth_error"}"#,
+            DevicePollOutcome::Failed(DeviceFlowFailure::OtherError),
+        ),
+        (
             500,
             r#"{"message":"echo ghu_SENTINEL_ECHOED_IN_ERROR_BODY"}"#,
             DevicePollOutcome::Failed(DeviceFlowFailure::HttpStatus(500)),
@@ -360,4 +366,101 @@ fn parse_curl_output_splits_status_and_rejects_malformed_or_oversized() {
     let mut huge = vec![b'a'; MAX_GITHUB_HTTP_RESPONSE_BYTES + 1];
     huge.extend_from_slice(b"\n200");
     assert!(parse_curl_output(&huge).is_err());
+}
+
+#[test]
+fn device_flow_clamps_initial_interval_and_enforces_rfc8628_slow_down() {
+    for (raw_interval, expected) in [
+        ("0", MIN_POLL_INTERVAL_SECS),
+        ("1", MIN_POLL_INTERVAL_SECS),
+        ("4", MIN_POLL_INTERVAL_SECS),
+        ("5", 5),
+        ("15", 15),
+        ("9999", MAX_POLL_INTERVAL_SECS),
+    ] {
+        let fake = FakeGitHubHttpClient::new();
+        fake.on_json(
+            HttpMethod::Post,
+            "https://github.com/login/device/code",
+            200,
+            format!(
+                r#"{{"device_code":"dc_clamp","user_code":"CLMP-1","verification_uri":"https://github.com/login/device","expires_in":900,"interval":{raw_interval}}}"#
+            ),
+        );
+        let started = start_device_flow(&fake, PUBLIC_APP_CLIENT_ID).unwrap();
+        assert_eq!(
+            started.interval, expected,
+            "interval={raw_interval} must clamp to {expected}"
+        );
+    }
+
+    // RFC 8628 §3.5: slow_down must increase interval by at least +5s even when server returns
+    // current + 1, and cap at MAX_POLL_INTERVAL_SECS.
+    let fake = FakeGitHubHttpClient::new();
+    fake.on_sequence(
+        HttpMethod::Post,
+        "https://github.com/login/oauth/access_token",
+        vec![
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"error":"slow_down","interval":6}"#.to_vec(),
+            )),
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"error":"slow_down","interval":25}"#.to_vec(),
+            )),
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"error":"slow_down","interval":9999}"#.to_vec(),
+            )),
+        ],
+    );
+    assert_eq!(
+        poll_device_token(&fake, PUBLIC_APP_CLIENT_ID, "dc_clamp", 5).unwrap(),
+        DevicePollOutcome::SlowDown {
+            next_interval_secs: 10
+        }
+    );
+    assert_eq!(
+        poll_device_token(&fake, PUBLIC_APP_CLIENT_ID, "dc_clamp", 10).unwrap(),
+        DevicePollOutcome::SlowDown {
+            next_interval_secs: 25
+        }
+    );
+    assert_eq!(
+        poll_device_token(&fake, PUBLIC_APP_CLIENT_ID, "dc_clamp", 598).unwrap(),
+        DevicePollOutcome::SlowDown {
+            next_interval_secs: MAX_POLL_INTERVAL_SECS
+        }
+    );
+}
+
+#[test]
+fn curl_stdin_config_presizes_zeroizing_buffers_without_reallocation() {
+    let token = "t".repeat(2048);
+    // Worst-case escaping: every character expands 2x (`"` -> `\"` and `\` -> `\\`).
+    let body = "\\\"".repeat(1024);
+    let path = "/repos/acme/repo/pulls";
+    let req = GitHubHttpRequest::api(
+        HttpMethod::Post,
+        path,
+        Zeroizing::new(token.clone()),
+        Some(Zeroizing::new(body.clone())),
+        DEFAULT_HTTP_TIMEOUT,
+    )
+    .unwrap();
+    let expected_cap =
+        512 + format!("https://api.github.com{path}").len() + token.len() + body.len() * 2;
+    let cfg = build_curl_stdin_config(
+        &req,
+        "api.github.com",
+        IpAddr::V4(Ipv4Addr::new(140, 82, 121, 6)),
+    )
+    .unwrap();
+    assert!(cfg.len() <= expected_cap);
+    assert_eq!(
+        cfg.capacity(),
+        expected_cap,
+        "Zeroizing config buffer must not reallocate and leave secret copies on the heap"
+    );
 }

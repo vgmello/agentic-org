@@ -396,3 +396,25 @@ fn output_format_precedence_ladder_and_harness_detection() {
     assert!(!ctx.modes().json);
     assert!(streams.stderr.text().is_empty());
 }
+
+#[test]
+fn err_lines_writes_sanitized_multiline_stderr_even_under_json_and_quiet() {
+    for modes in [
+        Modes {
+            json: true,
+            ..Modes::default()
+        },
+        Modes {
+            quiet: true,
+            ..Modes::default()
+        },
+    ] {
+        let (mut ctx, streams) = captured(modes, tty(Some(80)), &[]);
+        ctx.err_lines("Open: https://github.com/login/device\nCode: \u{1b}[31mABCD-1234\n");
+        assert!(streams.stdout.text().is_empty());
+        let err = streams.stderr.text();
+        assert!(err.contains("Open: https://github.com/login/device\n"));
+        assert!(err.contains("Code: \\u{1b}[31mABCD-1234\n"));
+        assert!(!err.contains('\u{1b}'));
+    }
+}

@@ -63,7 +63,7 @@ impl io::Write for SharedBuf {
     }
 }
 
-fn buffered_ctx(modes: Modes) -> (ExecutionContext, SharedBuf) {
+fn buffered_ctx_with_err(modes: Modes) -> (ExecutionContext, SharedBuf, SharedBuf) {
     let terminal = Terminal {
         stdin_tty: false,
         stdout_tty: false,
@@ -77,8 +77,13 @@ fn buffered_ctx(modes: Modes) -> (ExecutionContext, SharedBuf) {
         terminal,
         &|_| None,
         Box::new(out.clone()),
-        Box::new(err),
+        Box::new(err.clone()),
     );
+    (ctx, out, err)
+}
+
+fn buffered_ctx(modes: Modes) -> (ExecutionContext, SharedBuf) {
+    let (ctx, out, _) = buffered_ctx_with_err(modes);
     (ctx, out)
 }
 
@@ -184,7 +189,7 @@ fn connect_polls_every_interval_until_connected_and_exits_1_on_terminal_errors()
         Ok(serde_json::to_value(&pending_view).unwrap()),
         Ok(serde_json::to_value(&connected_view).unwrap()),
     ]);
-    let (mut ctx, out_buf) = buffered_ctx(Modes {
+    let (mut ctx, out_buf, err_buf) = buffered_ctx_with_err(Modes {
         json: true,
         ..Modes::default()
     });
@@ -197,6 +202,10 @@ fn connect_polls_every_interval_until_connected_and_exits_1_on_terminal_errors()
     let out: Value = serde_json::from_str(&out_buf.text()).unwrap();
     assert_eq!(out["state"], "connected");
     assert_eq!(out["login"], "acme-agents");
+    let err_text = err_buf.text();
+    assert!(err_text.contains("EFGH-5678"));
+    assert!(err_text.contains("https://github.com/login/device"));
+    assert!(err_text.contains("Waiting for GitHub authorization..."));
 
     for term_err in [
         GitHubConnectionError::Expired,
@@ -287,4 +296,89 @@ fn status_and_disconnect_format_json_and_enforce_confirmation_and_dry_run() {
         .as_str()
         .unwrap()
         .contains(GITHUB_APPLICATIONS_SETTINGS_URL));
+}
+
+#[test]
+fn connect_rotation_failure_exits_1_with_still_connected_message() {
+    let start_res = GitHubConnectionStartResult {
+        user_code: "ROT-9999".into(),
+        verification_uri: "https://github.com/login/device".into(),
+        expires_at: "2026-12-05T12:15:00.000Z".into(),
+        interval_secs: 5,
+    };
+    for (term_err, kind) in [
+        (GitHubConnectionError::Expired, "expired"),
+        (GitHubConnectionError::Denied, "denied"),
+        (GitHubConnectionError::Failed, "failed"),
+    ] {
+        let mut fake = FakeRpcClient::new(vec![
+            Ok(serde_json::to_value(&start_res).unwrap()),
+            Ok(serde_json::to_value(AccountView {
+                state: GitHubConnectionState::Connected,
+                login: Some("old-agent".into()),
+                connected_at: Some("2026-12-05T10:00:00.000Z".into()),
+                pending: None,
+                last_error: Some(term_err),
+            })
+            .unwrap()),
+        ]);
+        let (mut ctx, out_buf, _) = buffered_ctx_with_err(Modes {
+            json: true,
+            ..Modes::default()
+        });
+        let err = connect::run_with_client(false, &mut fake, &mut ctx, &mut |_| {}).unwrap_err();
+        assert_eq!(err.exit_code(), 1);
+        assert_eq!(
+            err.to_string(),
+            format!("new sign-in {kind}; still connected as @old-agent")
+        );
+        assert!(
+            out_buf.text().is_empty(),
+            "failed rotation must not print a Connected success payload on stdout"
+        );
+    }
+}
+
+#[test]
+fn connect_sanitizes_instructions_on_execution_context_streams() {
+    let start_res = GitHubConnectionStartResult {
+        user_code: "\u{1b}[31mEVIL-1234".into(),
+        verification_uri: "https://github.com/login/device".into(),
+        expires_at: "2026-12-05T12:15:00.000Z".into(),
+        interval_secs: 5,
+    };
+    let connected_view = AccountView {
+        state: GitHubConnectionState::Connected,
+        login: Some("acme-agents".into()),
+        connected_at: Some("2026-12-05T12:01:00.000Z".into()),
+        pending: None,
+        last_error: None,
+    };
+
+    // Under --json, instructions go through ctx's stderr stream, sanitized.
+    let mut fake_json = FakeRpcClient::new(vec![
+        Ok(serde_json::to_value(&start_res).unwrap()),
+        Ok(serde_json::to_value(&connected_view).unwrap()),
+    ]);
+    let (mut ctx, out_buf, err_buf) = buffered_ctx_with_err(Modes {
+        json: true,
+        ..Modes::default()
+    });
+    connect::run_with_client(false, &mut fake_json, &mut ctx, &mut |_| {}).unwrap();
+    let err_text = err_buf.text();
+    assert!(err_text.contains("\\u{1b}[31mEVIL-1234"));
+    assert!(!err_text.contains('\u{1b}'));
+    let out: Value = serde_json::from_str(&out_buf.text()).unwrap();
+    assert_eq!(out["state"], "connected");
+
+    // In plain text mode, instructions go through ctx's stdout stream, sanitized.
+    let mut fake_plain = FakeRpcClient::new(vec![
+        Ok(serde_json::to_value(&start_res).unwrap()),
+        Ok(serde_json::to_value(&connected_view).unwrap()),
+    ]);
+    let (mut ctx, out_buf, _) = buffered_ctx_with_err(Modes::default());
+    connect::run_with_client(false, &mut fake_plain, &mut ctx, &mut |_| {}).unwrap();
+    let out_text = out_buf.text();
+    assert!(out_text.contains("\\u{1b}[31mEVIL-1234"));
+    assert!(!out_text.contains('\u{1b}'));
 }

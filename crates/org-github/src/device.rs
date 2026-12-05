@@ -26,8 +26,12 @@ pub const DEVICE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_cod
 /// Maximum accepted response body size for device-flow and `/user` JSON payloads (64 KiB).
 pub const MAX_DEVICE_RESPONSE_BYTES: usize = 64 * 1024;
 
-const DEFAULT_POLL_INTERVAL_SECS: u64 = 5;
-const MAX_POLL_INTERVAL_SECS: u64 = 600;
+/// Minimum RFC 8628 device-flow polling interval in seconds.
+pub const MIN_POLL_INTERVAL_SECS: u64 = 5;
+
+/// Maximum accepted device-flow polling interval in seconds.
+pub const MAX_POLL_INTERVAL_SECS: u64 = 600;
+
 const MAX_EXPIRES_IN_SECS: u64 = 86_400;
 
 /// Verified device-code initiation returned by `POST https://github.com/login/device/code`.
@@ -208,9 +212,8 @@ pub fn start_device_flow(
     }
     let interval = raw
         .interval
-        .filter(|&v| v > 0)
-        .unwrap_or(DEFAULT_POLL_INTERVAL_SECS)
-        .min(MAX_POLL_INTERVAL_SECS);
+        .unwrap_or(MIN_POLL_INTERVAL_SECS)
+        .clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS);
     Ok(DeviceCodeStart {
         device_code,
         user_code: raw.user_code.clone(),
@@ -267,11 +270,12 @@ pub fn poll_device_token(
         let outcome = match err {
             "authorization_pending" => DevicePollOutcome::AuthorizationPending,
             "slow_down" => {
+                let min_next = current_interval_secs.saturating_add(5);
                 let next = raw
                     .interval
-                    .filter(|&i| i > current_interval_secs)
-                    .unwrap_or_else(|| current_interval_secs.saturating_add(5))
-                    .min(MAX_POLL_INTERVAL_SECS);
+                    .unwrap_or(min_next)
+                    .max(min_next)
+                    .clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS);
                 DevicePollOutcome::SlowDown {
                     next_interval_secs: next,
                 }

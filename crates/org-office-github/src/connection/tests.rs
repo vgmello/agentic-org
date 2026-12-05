@@ -33,6 +33,11 @@ impl FakeClock {
         guard.0 += delta;
         guard.1 = guard.1.saturating_add(delta.as_millis() as u64);
     }
+
+    fn advance_wall_clock_only(&self, delta: Duration) {
+        let mut guard = self.state.lock().unwrap();
+        guard.1 = guard.1.saturating_add(delta.as_millis() as u64);
+    }
 }
 
 impl Clock for FakeClock {
@@ -214,6 +219,32 @@ fn vault_round_trip_and_refuses_aad_mismatch_symlink_wrong_mode_and_wrong_versio
     vault::delete_agent_token(&office).unwrap();
     assert!(!path.exists());
     assert!(vault::load_agent_token(&office).unwrap().is_none());
+
+    // Symlink at the github directory itself is refused on read, store, and delete.
+    let decoy_dir = tempfile::tempdir().unwrap();
+    std::fs::remove_dir(&dir).unwrap();
+    org_platform::fs::create_symlink(decoy_dir.path(), &dir).unwrap();
+    assert_eq!(
+        vault::load_agent_token(&office).unwrap_err().code,
+        ErrorCode::StorageError
+    );
+    assert_eq!(
+        vault::store_agent_token(
+            &office,
+            "acme-agents",
+            98765,
+            "2026-12-05T10:00:00.000Z",
+            token,
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::StorageError
+    );
+    assert_eq!(
+        vault::delete_agent_token(&office).unwrap_err().code,
+        ErrorCode::StorageError
+    );
+    std::fs::remove_file(&dir).unwrap();
 }
 
 #[test]
@@ -356,15 +387,37 @@ fn connect_status_interval_slow_down_initiator_visibility_and_disconnect() {
 }
 
 #[test]
-fn satellite_refuses_start_with_connect_at_hq() {
-    let sat = TestSatellite::new();
+fn satellite_checks_owner_before_refusing_start_with_connect_at_hq() {
+    let (hq, owner, member) = make_hq_with_member();
+    let files = hq.collect_authoritative_state_snapshot().unwrap();
+    let info = hq.info();
+    let sat = TestSatellite::joined_to(&info.org_id, &info.office_id);
+    let batch = files.into_iter().map(|(p, b)| (p, Some(b))).collect();
+    sat.office
+        .apply_replicated_state_files(&uuid(500), batch)
+        .unwrap();
+    sat.office
+        .record_replicated_hq_owner(&info.office_id, &owner)
+        .unwrap();
+
     let office = Arc::new(sat.office);
     let fake = Arc::new(FakeGitHubHttpClient::new());
     let svc = GitHubService::with_http_client(office, fake);
 
-    let err = svc
-        .start("01950000-0000-7000-8000-000000000001")
-        .unwrap_err();
+    // Non-owner and unknown callers must fail authorization before checking HQ role.
+    assert_eq!(
+        svc.start(&member).unwrap_err().code,
+        ErrorCode::NotAuthorized
+    );
+    assert_eq!(
+        svc.start("01950000-0000-7000-8000-000000000001")
+            .unwrap_err()
+            .code,
+        ErrorCode::NotAuthorized
+    );
+
+    // Owner on a satellite gets InvalidRequest "connect at HQ".
+    let err = svc.start(&owner).unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidRequest);
     assert!(
         err.message.contains("connect at HQ"),
@@ -376,6 +429,7 @@ fn satellite_refuses_start_with_connect_at_hq() {
 struct BlockingTokenClient {
     poll_entered_tx: Mutex<Option<mpsc::Sender<()>>>,
     allow_return_rx: Mutex<Option<mpsc::Receiver<()>>>,
+    access_token_calls: AtomicUsize,
 }
 
 impl GitHubHttpClient for BlockingTokenClient {
@@ -387,6 +441,7 @@ impl GitHubHttpClient for BlockingTokenClient {
                 br#"{"device_code":"dc_race","user_code":"RACE-0001","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#.to_vec(),
             )),
             "/login/oauth/access_token" => {
+                self.access_token_calls.fetch_add(1, Ordering::AcqRel);
                 if let Some(tx) = self.poll_entered_tx.lock().unwrap().take() {
                     let _ = tx.send(());
                 }
@@ -416,6 +471,7 @@ fn disconnect_during_in_flight_poll_never_reconnects_or_writes_vault() {
     let http = Arc::new(BlockingTokenClient {
         poll_entered_tx: Mutex::new(Some(entered_tx)),
         allow_return_rx: Mutex::new(Some(release_rx)),
+        access_token_calls: AtomicUsize::new(0),
     });
     let clock = Arc::new(FakeClock::new());
     let svc = Arc::new(
@@ -507,7 +563,7 @@ fn adversarial_echoed_token_in_error_body_never_appears_in_results_errors_or_deb
 }
 
 #[test]
-fn terminal_expired_and_denied_outcomes_set_last_error_and_clear_pending() {
+fn terminal_expired_denied_and_unknown_outcomes_set_last_error_and_clear_pending() {
     let (office, owner, _) = make_hq_with_member();
     for (body, expected_err) in [
         (
@@ -517,6 +573,10 @@ fn terminal_expired_and_denied_outcomes_set_last_error_and_clear_pending() {
         (
             r#"{"error":"expired_token"}"#,
             GitHubConnectionError::Expired,
+        ),
+        (
+            r#"{"error":"some_unknown_oauth_error"}"#,
+            GitHubConnectionError::Failed,
         ),
     ] {
         let fake = Arc::new(FakeGitHubHttpClient::new());
@@ -541,4 +601,290 @@ fn terminal_expired_and_denied_outcomes_set_last_error_and_clear_pending() {
         assert_eq!(view.state, GitHubConnectionState::Disconnected);
         assert_eq!(view.last_error, Some(expected_err));
     }
+}
+
+#[test]
+fn concurrent_status_callers_perform_single_flight_poll() {
+    let (office, owner, member) = make_hq_with_member();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let http = Arc::new(BlockingTokenClient {
+        poll_entered_tx: Mutex::new(Some(entered_tx)),
+        allow_return_rx: Mutex::new(Some(release_rx)),
+        access_token_calls: AtomicUsize::new(0),
+    });
+    let clock = Arc::new(FakeClock::new());
+    let svc = Arc::new(
+        GitHubService::with_http_client(Arc::clone(&office), Arc::clone(&http) as _)
+            .with_clock(Arc::clone(&clock) as _),
+    );
+
+    svc.start(&owner).unwrap();
+    clock.advance(Duration::from_secs(5));
+
+    let svc_bg = Arc::clone(&svc);
+    let owner_bg = owner.clone();
+    let poll_thread = std::thread::spawn(move || svc_bg.status(&owner_bg));
+
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("first caller entered outbound access_token poll");
+
+    // Second simultaneous status caller must return Pending immediately without issuing a second
+    // /login/oauth/access_token request.
+    let concurrent_view = svc.status(&member).unwrap();
+    assert_eq!(concurrent_view.state, GitHubConnectionState::Pending);
+    assert!(concurrent_view.pending.is_none());
+    assert_eq!(http.access_token_calls.load(Ordering::Acquire), 1);
+
+    release_tx.send(()).unwrap();
+    let first_view = poll_thread.join().unwrap().unwrap();
+    assert_eq!(first_view.state, GitHubConnectionState::Connected);
+    assert_eq!(first_view.login.as_deref(), Some("acme-agents"));
+    assert_eq!(http.access_token_calls.load(Ordering::Acquire), 1);
+}
+
+#[test]
+fn vault_write_failure_during_token_persistence_marks_failed_and_allows_new_start() {
+    let (office, owner, _) = make_hq_with_member();
+    let fake = Arc::new(FakeGitHubHttpClient::new());
+    let clock = Arc::new(FakeClock::new());
+
+    fake.on_json(
+        HttpMethod::Post,
+        "https://github.com/login/device/code",
+        200,
+        r#"{"device_code":"dc_vault_err","user_code":"VLT-0001","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#,
+    );
+    fake.on_json(
+        HttpMethod::Post,
+        "https://github.com/login/oauth/access_token",
+        200,
+        r#"{"access_token":"ghu_vault_fail_tok","token_type":"bearer"}"#,
+    );
+    fake.on_json(
+        HttpMethod::Get,
+        "https://api.github.com/user",
+        200,
+        r#"{"login":"acme-agents","id":555}"#,
+    );
+
+    let svc = GitHubService::with_http_client(Arc::clone(&office), Arc::clone(&fake) as _)
+        .with_clock(Arc::clone(&clock) as _);
+    svc.start(&owner).unwrap();
+
+    // Place a directory at agent.json so write_regular_beneath fails when persisting the token.
+    let vault_dir = agent_vault_dir(&office);
+    let vault_file = agent_vault_path(&office);
+    org_platform::fs::create_owner_only_dir_all(&vault_dir).unwrap();
+    std::fs::create_dir(&vault_file).unwrap();
+
+    clock.advance(Duration::from_secs(5));
+    let err = svc.status(&owner).unwrap_err();
+    assert_eq!(err.code, ErrorCode::StorageError);
+
+    // Clear the filesystem obstruction; status must show Disconnected + Failed (not wedged in
+    // Pending with poll_in_flight=true).
+    std::fs::remove_dir(&vault_file).unwrap();
+    let after_fail = svc.status(&owner).unwrap();
+    assert_eq!(after_fail.state, GitHubConnectionState::Disconnected);
+    assert_eq!(after_fail.last_error, Some(GitHubConnectionError::Failed));
+
+    // A new start + poll succeeds cleanly.
+    svc.start(&owner).unwrap();
+    clock.advance(Duration::from_secs(5));
+    let connected = svc.status(&owner).unwrap();
+    assert_eq!(connected.state, GitHubConnectionState::Connected);
+    assert_eq!(connected.login.as_deref(), Some("acme-agents"));
+    assert_eq!(connected.last_error, None);
+}
+
+#[test]
+fn start_clamps_low_interval_and_slow_down_enforces_plus_five_seconds() {
+    let (office, owner, _) = make_hq_with_member();
+    let fake = Arc::new(FakeGitHubHttpClient::new());
+    let clock = Arc::new(FakeClock::new());
+
+    fake.on_json(
+        HttpMethod::Post,
+        "https://github.com/login/device/code",
+        200,
+        r#"{"device_code":"dc_low_int","user_code":"LOW-1","verification_uri":"https://github.com/login/device","expires_in":900,"interval":1}"#,
+    );
+    fake.on_sequence(
+        HttpMethod::Post,
+        "https://github.com/login/oauth/access_token",
+        vec![
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"error":"slow_down","interval":6}"#.to_vec(),
+            )),
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"error":"authorization_pending"}"#.to_vec(),
+            )),
+        ],
+    );
+
+    let svc = GitHubService::with_http_client(Arc::clone(&office), Arc::clone(&fake) as _)
+        .with_clock(Arc::clone(&clock) as _);
+    let started = svc.start(&owner).unwrap();
+    assert_eq!(started.interval_secs, 5, "interval=1 must clamp to 5");
+    assert_eq!(fake.calls().len(), 1);
+
+    clock.advance(Duration::from_secs(4));
+    assert_eq!(
+        svc.status(&owner).unwrap().state,
+        GitHubConnectionState::Pending
+    );
+    assert_eq!(fake.calls().len(), 1, "must not poll before 5s floor");
+
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(
+        svc.status(&owner).unwrap().state,
+        GitHubConnectionState::Pending
+    );
+    assert_eq!(fake.calls().len(), 2);
+
+    // slow_down returned interval=6 (current+1), which must become 10 (current+5).
+    clock.advance(Duration::from_secs(9));
+    assert_eq!(
+        svc.status(&owner).unwrap().state,
+        GitHubConnectionState::Pending
+    );
+    assert_eq!(
+        fake.calls().len(),
+        2,
+        "must wait full +5s (10s) after slow_down"
+    );
+
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(
+        svc.status(&owner).unwrap().state,
+        GitHubConnectionState::Pending
+    );
+    assert_eq!(fake.calls().len(), 3);
+}
+
+#[test]
+fn reconnect_rotation_failure_preserves_existing_connection_and_exposes_last_error() {
+    let (office, owner, _) = make_hq_with_member();
+    let fake = Arc::new(FakeGitHubHttpClient::new());
+    let clock = Arc::new(FakeClock::new());
+
+    fake.on_json(
+        HttpMethod::Post,
+        "https://github.com/login/device/code",
+        200,
+        r#"{"device_code":"dc_rot","user_code":"ROT-1","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#,
+    );
+    fake.on_sequence(
+        HttpMethod::Post,
+        "https://github.com/login/oauth/access_token",
+        vec![
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"access_token":"tok_old_agent_1","token_type":"bearer"}"#.to_vec(),
+            )),
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"error":"access_denied"}"#.to_vec(),
+            )),
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"access_token":"tok_new_agent_2","token_type":"bearer"}"#.to_vec(),
+            )),
+        ],
+    );
+    fake.on_sequence(
+        HttpMethod::Get,
+        "https://api.github.com/user",
+        vec![
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"login":"old-agent","id":101}"#.to_vec(),
+            )),
+            Ok(GitHubHttpResponse::new(
+                200,
+                br#"{"login":"new-agent","id":202}"#.to_vec(),
+            )),
+        ],
+    );
+
+    let svc = GitHubService::with_http_client(Arc::clone(&office), Arc::clone(&fake) as _)
+        .with_clock(Arc::clone(&clock) as _);
+
+    // Initial connection succeeds as @old-agent.
+    svc.start(&owner).unwrap();
+    clock.advance(Duration::from_secs(5));
+    let first = svc.status(&owner).unwrap();
+    assert_eq!(first.state, GitHubConnectionState::Connected);
+    assert_eq!(first.login.as_deref(), Some("old-agent"));
+    assert_eq!(first.last_error, None);
+
+    // Start a rotation flow that ends in access_denied: old token stays intact, Connected view
+    // surfaces last_error = Some(Denied).
+    svc.start(&owner).unwrap();
+    clock.advance(Duration::from_secs(5));
+    let after_denied = svc.status(&owner).unwrap();
+    assert_eq!(after_denied.state, GitHubConnectionState::Connected);
+    assert_eq!(after_denied.login.as_deref(), Some("old-agent"));
+    assert_eq!(after_denied.last_error, Some(GitHubConnectionError::Denied));
+    assert_eq!(
+        svc.agent_token().unwrap().unwrap().as_str(),
+        "tok_old_agent_1"
+    );
+
+    // A fresh start() resets last_error, and completing it rotates to @new-agent.
+    svc.start(&owner).unwrap();
+    let pending = svc.status(&owner).unwrap();
+    assert_eq!(pending.state, GitHubConnectionState::Pending);
+    assert_eq!(pending.last_error, None);
+
+    clock.advance(Duration::from_secs(5));
+    let rotated = svc.status(&owner).unwrap();
+    assert_eq!(rotated.state, GitHubConnectionState::Connected);
+    assert_eq!(rotated.login.as_deref(), Some("new-agent"));
+    assert_eq!(rotated.last_error, None);
+    assert_eq!(
+        svc.agent_token().unwrap().unwrap().as_str(),
+        "tok_new_agent_2"
+    );
+}
+
+#[test]
+fn local_pending_expiry_uses_monotonic_instant_without_hitting_github() {
+    let (office, owner, _) = make_hq_with_member();
+    let fake = Arc::new(FakeGitHubHttpClient::new());
+    let clock = Arc::new(FakeClock::new());
+
+    fake.on_json(
+        HttpMethod::Post,
+        "https://github.com/login/device/code",
+        200,
+        r#"{"device_code":"dc_exp","user_code":"EXP-1","verification_uri":"https://github.com/login/device","expires_in":60,"interval":5}"#,
+    );
+
+    let svc = GitHubService::with_http_client(Arc::clone(&office), Arc::clone(&fake) as _)
+        .with_clock(Arc::clone(&clock) as _);
+    svc.start(&owner).unwrap();
+    assert_eq!(fake.calls().len(), 1);
+
+    // Wall-clock jump past expires_at must not trigger local expiry while monotonic clock has not
+    // elapsed.
+    clock.advance_wall_clock_only(Duration::from_secs(120));
+    let still_pending = svc.status(&owner).unwrap();
+    assert_eq!(still_pending.state, GitHubConnectionState::Pending);
+    assert_eq!(fake.calls().len(), 1);
+
+    // Monotonic expiry clears pending and marks Expired locally without hitting GitHub.
+    clock.advance(Duration::from_secs(60));
+    let expired = svc.status(&owner).unwrap();
+    assert_eq!(expired.state, GitHubConnectionState::Disconnected);
+    assert_eq!(expired.last_error, Some(GitHubConnectionError::Expired));
+    assert_eq!(
+        fake.calls().len(),
+        1,
+        "local expiry must not issue an outbound /login/oauth/access_token request"
+    );
 }

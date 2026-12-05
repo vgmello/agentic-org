@@ -1,11 +1,11 @@
 //! `agentic-org github connect [--no-wait] [--json]` (`ADR-0051`).
 
-use std::io::Write as _;
 use std::time::Duration;
 
 use clap::Args;
 use clap_complete::engine::ArgValueCompleter;
 use org_cli_shell::context::ExecutionContext;
+use org_cli_shell::terminal::sanitize_lines;
 use org_proto::github::{
     GitHubConnectionError, GitHubConnectionStart, GitHubConnectionStartResult,
     GitHubConnectionState, GitHubConnectionStatus, GITHUB_APP_INSTALL_URL,
@@ -87,23 +87,19 @@ pub(super) fn run_with_client(
             });
             return view::detail(ctx, &payload, &payload, "user_code", &START_FIELDS);
         }
-        ctx.out(&format!(
+        ctx.out(&sanitize_lines(&format!(
             "{instructions}Run `agentic-org github status` to finish and check the connection.\n"
-        ))?;
+        )))?;
         return Ok(());
     }
 
     // In structured output modes, print the human verification prompt on stderr so stdout stays
     // a single valid JSON/YAML/compact document containing the final AccountView.
+    let prompt = format!("{instructions}Waiting for GitHub authorization...\n");
     if ctx.modes().json || ctx.modes().format.is_some() || ctx.modes().quiet {
-        let _ = writeln!(
-            std::io::stderr(),
-            "{instructions}Waiting for GitHub authorization..."
-        );
+        ctx.err_lines(&prompt);
     } else {
-        ctx.out(&format!(
-            "{instructions}Waiting for GitHub authorization...\n"
-        ))?;
+        ctx.out(&sanitize_lines(&prompt))?;
     }
 
     let interval = Duration::from_secs(started.interval_secs.max(1));
@@ -113,6 +109,9 @@ pub(super) fn run_with_client(
         match status.state {
             GitHubConnectionState::Pending => continue,
             GitHubConnectionState::Connected => {
+                if let Some(err) = status.last_error {
+                    return Err(rotation_failed_error(err, status.login.as_deref()));
+                }
                 render_account_view(&status, ctx)?;
                 if let Some(login) = status.login.as_deref() {
                     ctx.success(&format!("Connected GitHub agent account @{login}."));
@@ -128,6 +127,31 @@ pub(super) fn run_with_client(
         "github::timeout",
         "Timed out waiting for GitHub device authorization.",
     ))
+}
+
+fn rotation_failed_error(err: GitHubConnectionError, login: Option<&str>) -> CliError {
+    let (code, kind, help) = match err {
+        GitHubConnectionError::Expired => (
+            "github::expired",
+            "expired",
+            Some("Run `agentic-org github connect` to request a new code."),
+        ),
+        GitHubConnectionError::Denied => (
+            "github::denied",
+            "denied",
+            Some("Run `agentic-org github connect` when ready to authorize the machine account."),
+        ),
+        GitHubConnectionError::Failed => ("github::failed", "failed", None),
+    };
+    let message = match login {
+        Some(old) => format!("new sign-in {kind}; still connected as @{old}"),
+        None => format!("new sign-in {kind}; still connected"),
+    };
+    let cli_err = CliError::failed(code, message);
+    match help {
+        Some(h) => cli_err.with_help(h),
+        None => cli_err,
+    }
 }
 
 fn disconnected_error(last_error: Option<GitHubConnectionError>) -> CliError {

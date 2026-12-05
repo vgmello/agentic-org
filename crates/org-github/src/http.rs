@@ -494,7 +494,9 @@ fn escape_curl_value(raw: &str) -> Result<Zeroizing<String>, GitHubError> {
             "request payload contains control characters".into(),
         ));
     }
-    let mut out = Zeroizing::new(String::with_capacity(raw.len() + 8));
+    let mut out = Zeroizing::new(String::with_capacity(
+        raw.len().saturating_mul(2).saturating_add(8),
+    ));
     for ch in raw.chars() {
         match ch {
             '\\' => out.push_str("\\\\"),
@@ -512,7 +514,17 @@ pub(crate) fn build_curl_stdin_config(
 ) -> Result<Zeroizing<String>, GitHubError> {
     validate_request(req)?;
     let url = req.endpoint.full_url();
-    let mut cfg = Zeroizing::new(String::with_capacity(512));
+    let token_len = match &req.auth {
+        HttpAuth::Bearer(token) => token.len(),
+        HttpAuth::None => 0,
+    };
+    let body_len = req.json_body.as_deref().map_or(0, String::len);
+    let mut cfg = Zeroizing::new(String::with_capacity(
+        512usize
+            .saturating_add(url.len())
+            .saturating_add(token_len)
+            .saturating_add(body_len.saturating_mul(2)),
+    ));
     cfg.push_str("request = \"");
     cfg.push_str(req.method.as_str());
     cfg.push_str("\"\nurl = \"");

@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use owo_colors::OwoColorize;
 
 use crate::error::{render_diagnostic, CliDiagnostic, ShellError};
-use crate::escape::sanitize;
+use crate::escape::{sanitize, sanitize_lines};
 use crate::terminal::{write_out, Terminal};
 
 mod format;
@@ -215,6 +215,13 @@ impl ExecutionContext {
     pub(crate) fn err_raw(&mut self, text: &str) {
         let _ = self.err.write_all(text.as_bytes());
         let _ = self.err.flush();
+    }
+
+    /// Writes sanitized multi-line `text` to standard error even under `--json` or `--quiet`
+    /// (for out-of-band interactive prompts such as device-flow sign-in instructions when stdout
+    /// is reserved for a machine-readable result). Best effort.
+    pub fn err_lines(&mut self, text: &str) {
+        self.err_raw(&sanitize_lines(text));
     }
 
     /// Whether prose for a person (notes, success marks) stays off standard error: under
