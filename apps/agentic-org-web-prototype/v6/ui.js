@@ -332,6 +332,7 @@ export {
   hireMenu,
   ic,
   iconWithTooltip,
+  initials,
   isPerson,
   isRemoteMember,
   joinSep,

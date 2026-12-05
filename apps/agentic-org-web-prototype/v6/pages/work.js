@@ -6,7 +6,7 @@ import { bindBoardTips } from "./board-tip.js";
 import { own, render, route } from "../shell/router.js";
 import { SAMPLE_IMAGE_URI } from "./block-editor.js";
 import { S, WORK_ARCHIVED_STORE, qs } from "../state.js";
-import { SEP, av, displayCheckbox, esc, hash, ic, iconWithTooltip, kindWord, memberIds, mlink, pill, plink, queueHeadline, searchRow, searchToggle, showMenu, toast } from "../ui.js";
+import { SEP, av, displayCheckbox, effectiveHealth, esc, hash, ic, iconWithTooltip, initials, kindWord, memberIds, mlink, pill, plink, queueHeadline, remoteTipAttr, searchRow, searchToggle, showMenu, toast } from "../ui.js";
 import { savedTaskContext, workDetailContext } from "./task-context.js";
 import { clearFacets, facetValues, filterMenu, hasFacetFilters, matchesFacets, singleValue } from "./work-filter.js";
 import { featureRef, getFeature, getMilestone, getRelease, milestoneRef, releaseRef } from "../plan-data.js";
@@ -1261,20 +1261,39 @@ function formatDurationHours(hours) {
   return Number.isInteger(rounded) ? `${rounded}h` : `${rounded.toFixed(1)}h`;
 }
 
+function workAssigneeChip(who) {
+  if (!who || !M[who]) return "Unassigned";
+  const m = M[who];
+  if (m.owner) return esc(m.name);
+  return `<a class="entity-chip is-person" href="#/members/${esc(who)}" data-person="${esc(who)}"${remoteTipAttr(who)}><span class="entity-av" data-tint="${hash(who) % 7}" aria-hidden="true">${esc(initials(m.name))}</span><span class="entity-chip-lbl">${esc(m.name)}</span>${ic("chev-right", "ic14 entity-chip-go")}</a>`;
+}
+
+function workProjectChip(proj) {
+  if (!proj || !P[proj]) return "—";
+  const h = effectiveHealth(proj);
+  const tone = h === "On track" ? "ok" : h === "At risk" ? "warn" : h === "Off track" ? "bad" : "neutral";
+  return `<a class="entity-chip is-project" href="#/projects/${esc(proj)}"><span class="entity-dot tone-${tone}" aria-hidden="true"></span><span class="entity-chip-lbl">${esc(P[proj].name)}</span>${ic("chev-right", "ic14 entity-chip-go")}</a>`;
+}
+
+function workTeamChip(team) {
+  if (!team || !TEAMS[team]) return "";
+  return `<a class="entity-chip is-team" href="#/teams/${esc(team)}"><span class="entity-dot is-team-dot" aria-hidden="true"></span><span class="entity-chip-lbl">${esc(TEAMS[team].name)}</span>${ic("chev-right", "ic14 entity-chip-go")}</a>`;
+}
+
 function workDetailFields(w, team, eta, priority, totalHoursOverride = null) {
   const attention = showsNeedsYou(w) ? '<span class="work-detail-attention">· Needs you</span>' : "";
   const severity = bugSeverity(w) ? `<div><dt>Severity</dt><dd>${esc(bugSeverity(w))}</dd></div>` : "";
-  const teamRow = team ? `<div><dt>Team</dt><dd><a class="alink" href="#/teams/${esc(team)}">${esc(TEAMS[team].name)}</a></dd></div>` : "";
+  const teamRow = team ? `<div><dt>Team</dt><dd>${workTeamChip(team)}</dd></div>` : "";
   const estHours = workEstimateHours(w);
   const estimateTxt = estHours != null ? formatDurationHours(estHours) : (eta || "TBD");
   const totalHours = totalHoursOverride != null ? totalHoursOverride : workTotalHours(w);
   const totalTxt = totalHours > 0 ? formatDurationHours(totalHours) : "—";
   return `<dl class="triage-fields">
           <div><dt>Status</dt><dd>${esc(w.status)}${attention}</dd></div>
-          <div><dt>Assignee</dt><dd>${mlink(w.who)}</dd></div>
+          <div><dt>Assignee</dt><dd>${workAssigneeChip(w.who)}</dd></div>
           <div><dt>Priority</dt><dd>${priority || "No priority"}</dd></div>
           ${severity}
-          <div><dt>Project</dt><dd>${plink(w.proj)}</dd></div>
+          <div><dt>Project</dt><dd>${workProjectChip(w.proj)}</dd></div>
           ${teamRow}
           <div><dt>Effort</dt><dd>${esc(workEffort(w))}</dd></div>
           <div><dt>Estimate</dt><dd class="tnum">${esc(estimateTxt)}</dd></div>

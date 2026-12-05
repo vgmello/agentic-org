@@ -2581,30 +2581,110 @@ html[data-theme^="report"] .triage-queue {
   .triage-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .triage-fields dt { color: var(--gray-300); font-size: var(--fs-sm); font-weight: 600; }
-.triage-fields dd { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
-.triage-fields dd a.alink,
+.triage-fields dd { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
+/* Tactile interactive entity chips for clickable objects (Assignee, Project, Team, Inbox refs) */
+.entity-chip,
+.triage-fields dd a.alink {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 28px;
+  margin-top: 2px;
+  padding: 3px 8px 3px 7px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--white) 4.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line2) 92%, transparent), 0 1px 2px rgb(0 0 0 / .10);
+  color: var(--white);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.25;
+  text-decoration: none;
+  transition: background-color .15s ease, box-shadow .15s ease, transform .15s ease, color .15s ease;
+}
+.entity-chip.is-person { padding-inline-start: 4px; }
+.entity-chip-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entity-chip:is(:hover, :focus-visible),
+.triage-fields dd a.alink:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--tone-accent-soft) 72%, color-mix(in srgb, var(--white) 6%, transparent));
+  box-shadow: inset 0 0 0 1px var(--tone-accent-ring), 0 4px 12px -4px rgb(0 0 0 / .28);
+  color: var(--white);
+  text-decoration: none;
+  transform: translateY(-0.5px);
+}
+.entity-av {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--entity-av-ink, #C4B8E8);
+  background: color-mix(in srgb, var(--entity-av-ink, #C4B8E8) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--entity-av-ink, #C4B8E8) 32%, transparent);
+}
+.entity-av[data-tint="0"] { --entity-av-ink: #A7CEE8; }
+.entity-av[data-tint="1"] { --entity-av-ink: #C4B8E8; }
+.entity-av[data-tint="2"] { --entity-av-ink: #A8D8B9; }
+.entity-av[data-tint="3"] { --entity-av-ink: #E8C1A0; }
+.entity-av[data-tint="4"] { --entity-av-ink: #E3B4CA; }
+.entity-av[data-tint="5"] { --entity-av-ink: #9AD4DC; }
+.entity-av[data-tint="6"] { --entity-av-ink: #E6D39A; }
+.entity-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--gray-400);
+}
+.entity-dot.tone-ok { background: var(--tone-ok); box-shadow: 0 0 0 2.5px var(--tone-ok-soft); }
+.entity-dot.tone-warn { background: var(--tone-warn); box-shadow: 0 0 0 2.5px var(--tone-warn-soft); }
+.entity-dot.tone-bad { background: var(--tone-bad); box-shadow: 0 0 0 2.5px var(--tone-bad-soft); }
+.entity-dot.is-team-dot {
+  background: var(--work-team-color, var(--tone-accent));
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--work-team-color, var(--tone-accent)) 22%, transparent);
+}
+.entity-chip-go {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  margin-inline-start: -1px;
+  color: var(--gray-400);
+  opacity: .55;
+  transition: transform .15s ease, opacity .15s ease, color .15s ease;
+}
+.entity-chip:is(:hover, :focus-visible) .entity-chip-go {
+  opacity: 1;
+  color: var(--tone-accent-ink);
+  transform: translateX(2px);
+}
+html[data-theme="report"] :is(.entity-chip, .triage-fields dd a.alink) {
+  background: #F8FAFC;
+  box-shadow: inset 0 0 0 1px #D8E1EE, 0 1px 2px rgb(15 23 42 / .04);
+  color: #0F172A;
+}
+html[data-theme="report"] :is(.entity-chip, .triage-fields dd a.alink):is(:hover, :focus-visible) {
+  background: #EFF4FA;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone-accent) 42%, #CBD5E1);
+  color: #0F172A;
+}
+html[data-theme="report"] .entity-av {
+  color: #1E293B;
+  background: color-mix(in srgb, var(--entity-av-ink, #94A3B8) 28%, #FFFFFF);
+}
+html[data-theme^="graphite"] :is(.entity-chip, .triage-fields dd a.alink):is(:hover, :focus-visible) {
+  background: rgba(255, 255, 255, .09);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .24), 0 4px 12px -4px rgb(0 0 0 / .4);
+}
 .work-parent.alink {
   color: var(--tone-accent-ink);
   font-weight: 500;
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-decoration-color: color-mix(in srgb, currentColor 44%, transparent);
-  text-underline-offset: 3px;
-  transition: color .14s ease, text-decoration-color .14s ease;
+  text-decoration: none;
 }
-.triage-fields dd a.alink:is(:hover, :focus-visible),
-.work-parent.alink:is(:hover, :focus-visible) {
-  color: var(--tone-accent-hover, var(--white));
-  text-decoration-color: currentColor;
-}
-html[data-theme^="graphite"] :is(.triage-fields dd a.alink, .work-parent.alink, .dl dd a) {
-  color: var(--white);
-  text-decoration-color: color-mix(in srgb, var(--white) 48%, transparent);
-}
-html[data-theme^="graphite"] :is(.triage-fields dd a.alink, .work-parent.alink, .dl dd a):is(:hover, :focus-visible) {
-  color: var(--white);
-  text-decoration-color: var(--white);
-}
+.work-parent.alink:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
 .triage-fields dd.triage-expiry { color: var(--tone-warn-ink); }
 .triage-copy { display: inline-flex; align-items: baseline; gap: 4px; padding: 0 6px; border: 1px solid var(--line2); border-radius: 6px; color: var(--white); font-size: var(--fs-sm); }
 .triage-copy .ic { align-self: center; }
