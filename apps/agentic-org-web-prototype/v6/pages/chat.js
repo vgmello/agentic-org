@@ -236,12 +236,14 @@ function composerHtml(o) {
     ${trayHtml(o.attach)}
     <div class="chat-compose-row">
       ${attachButton(o.field)}
-      <label class="sr-only" for="${o.field}">${esc(o.label)}</label>
-      <textarea class="field" id="${o.field}" name="message" rows="1" placeholder="${esc(o.label)}" data-placeholder="${esc(o.label)}" aria-describedby="${o.note ? o.field + "-note " : ""}${o.field}-help" autocomplete="off" enterkeyhint="enter" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false">
+      <div class="chat-compose-field">
+        <label class="sr-only" for="${o.field}">${esc(o.label)}</label>
+        <textarea class="field" id="${o.field}" name="message" rows="1" placeholder="${esc(o.label)}" data-placeholder="${esc(o.label)}" aria-describedby="${o.note ? o.field + "-note " : ""}${o.field}-help" autocomplete="off" enterkeyhint="enter" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false">
 ${esc(o.draft || "")}</textarea>
+        <p class="chat-compose-hint" id="${o.field}-help" aria-live="polite">${shortcutHint(o.form === "send")}</p>
+      </div>
       ${submitButton(o, shortcut)}
     </div>
-    <p class="chat-compose-hint" id="${o.field}-help" aria-live="polite">${shortcutHint(o.form === "send")}</p>
     ${o.after || ""}
   </form>`;
 }

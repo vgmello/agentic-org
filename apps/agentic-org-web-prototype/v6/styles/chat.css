@@ -755,14 +755,51 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 .chat-needs-chip.is-done :is(a, button) { color: var(--gray-300); background: transparent; box-shadow: inset 0 0 0 1px var(--line2); }
 
 /* ---------------------------------------------------------------- composer and read-only footer */
-.chat .chat-compose { display: grid; gap: 6px; align-items: stretch; padding-block: 12px 10px; }
+.chat .chat-compose { display: grid; gap: 6px; align-items: stretch; padding-block: 10px 12px; }
 .chat .chat-compose-row { display: flex; align-items: flex-end; gap: 8px; }
+.chat .chat-compose-field { position: relative; flex: 1 1 auto; min-width: 0; display: grid; }
+.chat .chat-compose-field > textarea.field { width: 100%; }
 .chat-compose-hint { display: flex; align-items: center; gap: 6px; min-height: 18px; font-size: var(--fs-xs); color: color-mix(in srgb, var(--gray-400) 72%, var(--gray-300)); }
 .chat-compose-hint kbd { font: inherit; font-weight: 600; color: var(--gray-300); }
+/* Idle shortcut hint sits cleanly inside the right edge of the input field, disappearing as soon as you type. */
+.chat .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-height: 0;
+  gap: 4px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--gray-400) 76%, transparent);
+  transition: opacity .12s ease;
+}
+.chat .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) kbd {
+  font-weight: 600;
+  color: color-mix(in srgb, var(--gray-400) 92%, var(--gray-300));
+}
+#main .chat[data-chat-surface="light"] .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) {
+  color: #7E8B9B;
+}
+#main .chat[data-chat-surface="light"] .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) kbd {
+  color: #526072;
+}
+.chat .chat-compose.has-text .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm),
+.chat .thread-compose .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) {
+  opacity: 0;
+  visibility: hidden;
+}
+.chat .chat-compose-field > .chat-compose-hint:is(.is-error, .is-confirm) {
+  padding-top: 6px;
+}
+@media (max-width: 1020px) {
+  .chat .chat-compose-field > .chat-compose-hint:not(.is-error, .is-confirm) { display: none; }
+}
 /* Narrow composers keep "Review assignment" whole: the field takes the first line, attach and the action the next. */
 @media (max-width: 479px) {
   .chat .chat-compose.has-long-submit .chat-compose-row { flex-wrap: wrap; }
-  .chat .chat-compose.has-long-submit .chat-compose-row > .field { flex: 1 0 100%; order: -1; }
+  .chat .chat-compose.has-long-submit .chat-compose-row > :is(.field, .chat-compose-field) { flex: 1 0 100%; order: -1; }
   .chat .chat-compose.has-long-submit .chat-compose-row > .btn[type="submit"] { margin-inline-start: auto; }
 }
 /* "@ Mention · / Commands", quiet, before the send keys while the field is empty. */
