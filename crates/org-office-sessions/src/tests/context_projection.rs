@@ -2163,7 +2163,9 @@ done
                 == Some(org_office::organization_family::records::BuiltinKey::ChiefOfStaff)
         })
         .unwrap()
-        .id;
+        .id
+        .as_str()
+        .to_owned();
     assert!(mgr
         .build_airlock_seed_for_employee(
             &tess,
@@ -2378,7 +2380,9 @@ done
                 == Some(org_office::organization_family::records::BuiltinKey::ChiefOfStaff)
         })
         .unwrap()
-        .id;
+        .id
+        .as_str()
+        .to_owned();
     let tess_req = org_context_projection::AirlockDeltaMergeRequest {
         employee_id: tess,
         ..valid_req
