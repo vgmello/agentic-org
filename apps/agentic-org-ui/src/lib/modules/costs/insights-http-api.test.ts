@@ -58,7 +58,7 @@ describe('createHttpInsightsReadApi', () => {
 				view: vi.fn().mockResolvedValue({
 					snapshot: {
 						position: { epoch: 1, seq: 1 },
-						teams: [{ id: 'team-1', name: 'Agentic Org', version: 1 }],
+						teams: [{ id: 'team-1', slug: 'agentic-org', name: 'Agentic Org', version: 1 }],
 						members: []
 					},
 					sample: false

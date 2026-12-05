@@ -1973,27 +1973,31 @@ fn tess_preflight_accepts_team_slugs_keys_and_at_handles() {
             .unwrap();
         assert_eq!(created.suggestion.call, "hr.hire");
     }
-    assert_eq!(
-        h.call::<SuggestionCreate>(
-            &h.tess,
-            &SuggestionCreateParams {
-                command: "hr hire".into(),
-                input: map(json!({
-                    "team": "beta-ops",
-                    "name": "Scout",
-                    "handle": "scout2",
-                    "reason": "Cross-team"
-                })),
-                summary: "Cross-team hire".into(),
-                rationale: None,
-                expected_revision: None,
-                ttl_seconds: None,
-                dry_run: true,
-            },
-        )
-        .unwrap_err(),
-        ErrorCode::NotAuthorized
-    );
+    // Non-owner gets NotAuthorized for both out-of-scope and nonexistent teams (no existence leak).
+    for denied_team in ["beta-ops", "does-not-exist"] {
+        assert_eq!(
+            h.call::<SuggestionCreate>(
+                &h.tess,
+                &SuggestionCreateParams {
+                    command: "hr hire".into(),
+                    input: map(json!({
+                        "team": denied_team,
+                        "name": "Scout",
+                        "handle": "scout2",
+                        "reason": "Cross-team"
+                    })),
+                    summary: format!("Hire into {denied_team}"),
+                    rationale: None,
+                    expected_revision: None,
+                    ttl_seconds: None,
+                    dry_run: true,
+                },
+            )
+            .unwrap_err(),
+            ErrorCode::NotAuthorized,
+            "expected fail-closed NotAuthorized for {denied_team}"
+        );
+    }
 
     // 2. Owner can preflight `team set-limit`, `agent move` (`@Worker` + slug), and `task create`
     //    using team slugs and TEAM-N keys.

@@ -322,6 +322,7 @@ fn execute_command_as_human(
         subcalls: 0,
     };
     let mut prepared = prepared;
+    resolve_apply_refs(svc, caller_id, prepared.method, &mut prepared.params)?;
     if matches!(prepared.method, "docs.update" | "docs.move" | "docs.delete") {
         if let Some(obj) = prepared.params.as_object_mut() {
             let doc_ref = obj
@@ -351,6 +352,157 @@ fn execute_command_as_human(
     }
     let raw = ctx.call(prepared.method, prepared.params)?;
     shape_output(prepared.method, prepared.shape, raw)
+}
+
+fn resolve_team_param(
+    svc: &TessService,
+    snap: &org_proto::org::OrgSnapshot,
+    obj: &mut serde_json::Map<String, Value>,
+    field: &str,
+    allow_unique_name: bool,
+) -> Result<(), ApiError> {
+    let Some(raw) = obj
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && !org_proto::is_uuid_v7(s))
+        .map(str::to_owned)
+    else {
+        return Ok(());
+    };
+    let resolved = match crate::preflight::resolve_active_team(svc, snap, &raw)? {
+        Some(team) => team.id.clone(),
+        None if allow_unique_name => {
+            let matches: Vec<&str> = snap
+                .teams
+                .iter()
+                .filter(|t| t.name == raw)
+                .map(|t| t.id.as_str())
+                .collect();
+            if matches.len() == 1 {
+                matches[0].to_owned()
+            } else {
+                return Err(ApiError::new(
+                    ErrorCode::NotFound,
+                    format!("target team `{raw}` not found"),
+                ));
+            }
+        }
+        None => {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                format!("target team `{raw}` not found"),
+            ));
+        }
+    };
+    obj.insert(field.into(), Value::String(resolved));
+    Ok(())
+}
+
+fn resolve_member_param(
+    snap: &org_proto::org::OrgSnapshot,
+    caller_id: &str,
+    obj: &mut serde_json::Map<String, Value>,
+    field: &str,
+) -> Result<(), ApiError> {
+    let Some(raw) = obj
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && !org_proto::is_uuid_v7(s))
+        .map(str::to_owned)
+    else {
+        return Ok(());
+    };
+    let resolved = crate::preflight::resolve_member_id(snap, caller_id, &raw).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::NotFound,
+            format!("target member `{raw}` not found"),
+        )
+    })?;
+    obj.insert(field.into(), Value::String(resolved));
+    Ok(())
+}
+
+fn resolve_project_param(
+    svc: &TessService,
+    obj: &mut serde_json::Map<String, Value>,
+    field: &str,
+) -> Result<(), ApiError> {
+    let Some(raw) = obj
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && !org_proto::is_uuid_v7(s))
+        .map(str::to_owned)
+    else {
+        return Ok(());
+    };
+    let project = svc.office().inspect_project(&raw).map_err(|e| {
+        unavailable(
+            "tess_calls.inspect_project",
+            &e,
+            "unable to resolve target project",
+        )
+    })??;
+    obj.insert(field.into(), Value::String(project.id));
+    Ok(())
+}
+
+/// Resolves human-friendly team/member/project refs accepted by preflight into canonical UUIDv7s
+/// before dispatching to UUIDv7-only RPC handlers (`TASK-221`).
+fn resolve_apply_refs(
+    svc: &TessService,
+    caller_id: &str,
+    method: &str,
+    params: &mut Value,
+) -> Result<(), ApiError> {
+    let Some(obj) = params.as_object_mut() else {
+        return Ok(());
+    };
+    let needs_snap = matches!(
+        method,
+        "team.set_max_members"
+            | "member.agent_update"
+            | "member.agent_move"
+            | "member.agent_set_status"
+            | "member.agent_offboard"
+            | "tasks.create"
+            | "tasks.assign"
+    );
+    if !needs_snap {
+        return Ok(());
+    }
+    let snap = svc.office().org_snapshot().map_err(|e| {
+        unavailable(
+            "tess_calls.org_snapshot",
+            &e,
+            "unable to inspect organization",
+        )
+    })?;
+    match method {
+        "team.set_max_members" => resolve_team_param(svc, &snap, obj, "team_id", false)?,
+        "member.agent_update" => {
+            resolve_member_param(&snap, caller_id, obj, "member_id")?;
+            resolve_member_param(&snap, caller_id, obj, "reports_to_member_id")?;
+        }
+        "member.agent_move" => {
+            resolve_member_param(&snap, caller_id, obj, "member_id")?;
+            resolve_team_param(svc, &snap, obj, "to_team_id", false)?;
+        }
+        "member.agent_set_status" | "member.agent_offboard" => {
+            resolve_member_param(&snap, caller_id, obj, "member_id")?;
+        }
+        "tasks.create" => {
+            resolve_team_param(svc, &snap, obj, "team_id", true)?;
+            resolve_team_param(svc, &snap, obj, "assigned_team_id", false)?;
+            resolve_member_param(&snap, caller_id, obj, "assignee_id")?;
+            resolve_project_param(svc, obj, "project_id")?;
+        }
+        "tasks.assign" => {
+            resolve_team_param(svc, &snap, obj, "assigned_team_id", false)?;
+            resolve_member_param(&snap, caller_id, obj, "assignee_id")?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn build_receipt(

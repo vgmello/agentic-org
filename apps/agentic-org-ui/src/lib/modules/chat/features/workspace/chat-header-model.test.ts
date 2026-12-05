@@ -13,7 +13,7 @@ const NOW = '2026-12-04T12:00:00Z';
 
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 1 },
-	teams: [{ id: 't-eng', name: 'Engineering', version: 1 }],
+	teams: [{ id: 't-eng', slug: 'engineering', name: 'Engineering', version: 1 }],
 	members: [
 		{ id: 'owner', kind: 'person', name: 'Vitor', owner: true, version: 1 },
 		{
