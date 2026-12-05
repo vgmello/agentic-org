@@ -38,14 +38,14 @@ export function createCacheState(): CacheState {
 	};
 }
 
-/** Picks `#general` if joined, otherwise the first joined conversation. */
+/** Picks `#general` if joined, otherwise the first joined member conversation (never a `!is_member` A2A DM). */
 export function pickDefaultConversationId(
 	conversations: readonly Conversation[],
 	joinedIds?: readonly string[]
 ): string | undefined {
 	if (!conversations.length) return undefined;
 	const joined = joinedIds ? new Set(joinedIds) : undefined;
-	const allowed = (c: Conversation) => !joined || joined.has(c.id);
+	const allowed = (c: Conversation) => (!joined || joined.has(c.id)) && c.is_member !== false;
 	return (
 		conversations.find((c) => c.auto?.type === 'general' && allowed(c))?.id ??
 		conversations.find((c) => allowed(c))?.id
