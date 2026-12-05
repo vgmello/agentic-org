@@ -25,7 +25,7 @@ mod redaction;
 mod vault;
 mod worktree;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 
@@ -86,8 +86,8 @@ pub(crate) struct GitService {
     cleanup_wake: Arc<(Mutex<bool>, Condvar)>,
     /// Tracks the last logged skip reason per workspace key so periodic sweeps do not spam stderr.
     cleanup_skip_logged: Mutex<HashMap<String, &'static str>>,
-    /// Deduplicates in-flight CodeGraph seed/init runs per worktree path (`TASK-458`).
-    codegraph_in_flight: Arc<Mutex<HashSet<PathBuf>>>,
+    /// Deduplicates in-flight CodeGraph seed/init runs and tracks background workers for clean shutdown (`TASK-458`).
+    codegraph: codegraph::CodegraphTracker,
 }
 
 impl GitService {
@@ -116,7 +116,7 @@ impl GitService {
             sessions: None,
             cleanup_wake: Arc::new((Mutex::new(false), Condvar::new())),
             cleanup_skip_logged: Mutex::new(HashMap::new()),
-            codegraph_in_flight: Arc::new(Mutex::new(HashSet::new())),
+            codegraph: codegraph::CodegraphTracker::new(),
         }
     }
 
@@ -140,7 +140,7 @@ impl GitService {
             repository_id,
             worktree_path,
             &siblings,
-            &self.codegraph_in_flight,
+            &self.codegraph,
         );
     }
 

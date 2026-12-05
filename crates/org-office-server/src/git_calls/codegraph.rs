@@ -5,16 +5,19 @@
 //! indexing. Uses a per-repository seed database under the office-private protected directory
 //! (`<runtime>/<office_id>/protected/codegraph-seeds/<repo_id>/codegraph.db`) so seeding never
 //! mutates `<runtime>/<office_id>/repositories/` (which drives warm-session sandbox digests) and
-//! stays inaccessible to sandboxed agents. Each fresh isolated clone atomically copies the seed
-//! and runs incremental `codegraph sync`, so Turn 1 has a complete index in ~2s instead of ~90s.
+//! stays inaccessible to sandboxed agents. All reads and writes of agent-writable worktree paths
+//! go through `org_platform::fs::{open_directory_beneath, open_regular_beneath,
+//! write_regular_beneath}` with bounded reads, 16-byte SQLite header verification, and active
+//! lock/journal guards so symlinks, FIFOs, oversized files, and mid-write/corrupt DBs fail closed.
 
 use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::redaction::scrub_git_log_text;
@@ -23,8 +26,15 @@ const DEFAULT_CODEGRAPH_CANDIDATES: &[&str] =
     &["/usr/local/bin/codegraph", "/opt/homebrew/bin/codegraph"];
 const CODEGRAPH_DIR_NAME: &str = ".codegraph";
 const CODEGRAPH_DB_NAME: &str = "codegraph.db";
+const CODEGRAPH_DB_REL: &str = ".codegraph/codegraph.db";
+const CODEGRAPH_GITIGNORE_REL: &str = ".codegraph/.gitignore";
 const CODEGRAPH_WAL_NAME: &str = "codegraph.db-wal";
+const CODEGRAPH_JOURNAL_NAME: &str = "codegraph.db-journal";
+const CODEGRAPH_WRITER_PID: &str = "writer.pid";
+const CODEGRAPH_DAEMON_PID: &str = "daemon.pid";
 const CODEGRAPH_GITIGNORE: &[u8] = b"*\n";
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+const MAX_DB_BYTES: u64 = 256 * 1024 * 1024;
 const SYNC_TIMEOUT: Duration = Duration::from_secs(20);
 const INIT_SYNC_WAIT: Duration = Duration::from_secs(5);
 const INIT_BG_TIMEOUT: Duration = Duration::from_secs(300);
@@ -32,7 +42,51 @@ const SEED_REFRESH_AGE: Duration = Duration::from_secs(15 * 60);
 const POLL_STEP: Duration = Duration::from_millis(50);
 const MAX_STDERR_BYTES: u64 = 4_096;
 
-static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+/// Tracks in-flight CodeGraph seeding and background cold-init workers so dropping `GitService`
+/// promptly stops and reaps any running `codegraph init` child instead of leaving orphans.
+pub(super) struct CodegraphTracker {
+    in_flight: Arc<Mutex<HashSet<PathBuf>>>,
+    shutdown: Arc<AtomicBool>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl CodegraphTracker {
+    pub(super) fn new() -> Self {
+        Self {
+            in_flight: Arc::new(Mutex::new(HashSet::new())),
+            shutdown: Arc::new(AtomicBool::new(false)),
+            workers: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn is_shutdown(&self) -> bool {
+        self.shutdown.load(Ordering::Acquire)
+    }
+
+    fn register_worker(&self, handle: JoinHandle<()>) {
+        let mut guard = self.workers.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|h| !h.is_finished());
+        guard.push(handle);
+    }
+
+    #[cfg(test)]
+    pub(super) fn in_flight_count(&self) -> usize {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+}
+
+impl Drop for CodegraphTracker {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
+        let handles = std::mem::take(&mut *self.workers.lock().unwrap_or_else(|e| e.into_inner()));
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+}
 
 struct InFlightGuard {
     set: Arc<Mutex<HashSet<PathBuf>>>,
@@ -56,6 +110,49 @@ impl Drop for InFlightGuard {
     }
 }
 
+/// Drains a child's piped stderr concurrently so large stderr output can never deadlock the child
+/// on a full OS pipe buffer, while retaining at most `MAX_STDERR_BYTES`.
+struct BoundedStderr {
+    handle: Option<JoinHandle<String>>,
+}
+
+impl BoundedStderr {
+    fn start(child: &mut Child) -> Self {
+        let Some(mut stderr) = child.stderr.take() else {
+            return Self { handle: None };
+        };
+        let handle = std::thread::Builder::new()
+            .name("org-codegraph-stderr".into())
+            .spawn(move || {
+                let mut buf = Vec::new();
+                let _ = (&mut stderr).take(MAX_STDERR_BYTES).read_to_end(&mut buf);
+                let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+                String::from_utf8_lossy(&buf).trim().to_owned()
+            })
+            .ok();
+        Self { handle }
+    }
+
+    fn finish(mut self) -> String {
+        self.handle
+            .take()
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default()
+    }
+}
+
+enum WaitOutcome {
+    Exited(ExitStatus),
+    TimedOut,
+    Shutdown,
+}
+
+enum ExistingDb {
+    Valid,
+    Missing,
+    Unsafe,
+}
+
 /// Returns the office-private per-repository CodeGraph seed directory under
 /// `<runtime_root>/<office_id>/protected/codegraph-seeds/<repository_id>`.
 pub(super) fn seed_dir_for_repo(
@@ -73,14 +170,14 @@ pub(super) fn seed_dir_for_repo(
 /// Ensures `worktree_path/.codegraph` exists and seeds or incrementally refreshes its SQLite index.
 ///
 /// Best-effort: never fails `worktree.prepare` if `codegraph` is absent or indexing fails, and
-/// always fails closed on symlinks inside the agent-writable worktree.
+/// always fails closed on symlinks, FIFOs, oversized files, or non-SQLite databases.
 pub(super) fn seed_or_refresh_worktree(
     runtime_root: &Path,
     office_id: &str,
     repository_id: &str,
     worktree_path: &Path,
     sibling_worktrees: &[PathBuf],
-    in_flight: &Arc<Mutex<HashSet<PathBuf>>>,
+    tracker: &CodegraphTracker,
 ) {
     let Some(codegraph_bin) = resolve_pinned_codegraph(DEFAULT_CODEGRAPH_CANDIDATES) else {
         return;
@@ -91,7 +188,7 @@ pub(super) fn seed_or_refresh_worktree(
         &seed_dir,
         worktree_path,
         sibling_worktrees,
-        in_flight,
+        tracker,
         INIT_SYNC_WAIT,
         SYNC_TIMEOUT,
     );
@@ -102,56 +199,80 @@ pub(super) fn seed_or_refresh_with_binary(
     seed_dir: &Path,
     worktree_path: &Path,
     sibling_worktrees: &[PathBuf],
-    in_flight: &Arc<Mutex<HashSet<PathBuf>>>,
+    tracker: &CodegraphTracker,
     init_sync_wait: Duration,
     sync_timeout: Duration,
 ) {
+    if tracker.is_shutdown() {
+        return;
+    }
     let Ok(wt_meta) = fs::symlink_metadata(worktree_path) else {
         return;
     };
     if !wt_meta.file_type().is_dir() {
         return;
     }
-    let Some(cg_dir) = ensure_real_codegraph_dir(worktree_path) else {
-        return;
-    };
-    let Some(guard) = InFlightGuard::try_acquire(in_flight, worktree_path.to_path_buf()) else {
-        return;
-    };
-
-    let wt_db = cg_dir.join(CODEGRAPH_DB_NAME);
-    let seed_db = seed_dir.join(CODEGRAPH_DB_NAME);
-
-    if is_real_nonempty_file(&wt_db) {
-        if run_codegraph_sync(codegraph_bin, worktree_path, sync_timeout)
-            && seed_needs_refresh(&seed_db)
-        {
-            publish_seed_from_worktree(&cg_dir, seed_dir);
-        }
+    if !ensure_real_codegraph_dir(worktree_path) {
         return;
     }
+    let Some(guard) = InFlightGuard::try_acquire(&tracker.in_flight, worktree_path.to_path_buf())
+    else {
+        return;
+    };
 
-    if let Some((source_db, from_sibling)) =
-        find_seed_db(&seed_db, sibling_worktrees, worktree_path)
-    {
-        if copy_file_atomic(&source_db, &wt_db).is_ok() {
-            if run_codegraph_sync(codegraph_bin, worktree_path, sync_timeout) {
-                if seed_needs_refresh(&seed_db) {
-                    publish_seed_from_worktree(&cg_dir, seed_dir);
-                }
-            } else if from_sibling && !is_real_nonempty_file(&seed_db) {
-                let _ = publish_seed_file(&source_db, seed_dir);
+    let seed_db = seed_dir.join(CODEGRAPH_DB_NAME);
+    match inspect_worktree_db(worktree_path) {
+        ExistingDb::Valid => {
+            if run_codegraph_sync(
+                codegraph_bin,
+                worktree_path,
+                sync_timeout,
+                &tracker.shutdown,
+            ) && seed_needs_refresh(&seed_db)
+            {
+                publish_seed_from_worktree(worktree_path, seed_dir);
             }
             return;
         }
+        ExistingDb::Unsafe => return,
+        ExistingDb::Missing => {}
+    }
+
+    if let Some((bytes, from_sibling)) =
+        load_seed_db_bytes(seed_dir, sibling_worktrees, worktree_path)
+    {
+        if org_platform::fs::write_regular_beneath(
+            worktree_path,
+            Path::new(CODEGRAPH_DB_REL),
+            &bytes,
+        )
+        .is_ok()
+        {
+            if run_codegraph_sync(
+                codegraph_bin,
+                worktree_path,
+                sync_timeout,
+                &tracker.shutdown,
+            ) {
+                if seed_needs_refresh(&seed_db) {
+                    publish_seed_from_worktree(worktree_path, seed_dir);
+                }
+            } else if from_sibling && seed_needs_refresh(&seed_db) {
+                let _ = publish_seed_bytes(&bytes, seed_dir);
+            }
+            return;
+        }
+        // Destination `.codegraph/codegraph.db` could not be safely written (e.g. symlink/FIFO);
+        // fail closed instead of falling back to `codegraph init`.
+        return;
     }
 
     run_cold_codegraph_init(
         codegraph_bin,
         worktree_path,
-        &cg_dir,
         seed_dir,
         guard,
+        tracker,
         init_sync_wait,
     );
 }
@@ -173,49 +294,121 @@ fn resolve_pinned_codegraph(candidates: &[&str]) -> Option<PathBuf> {
     None
 }
 
-/// Creates `<worktree>/.codegraph` and writes `.gitignore` (`*\n`), refusing any symlink at either
-/// path.
-fn ensure_real_codegraph_dir(worktree_path: &Path) -> Option<PathBuf> {
+/// Creates `<worktree>/.codegraph` and writes `.gitignore` (`*\n`) using `openat(..., O_NOFOLLOW)`
+/// beneath `worktree_path`, refusing any symlink, FIFO, or non-regular `.gitignore`.
+fn ensure_real_codegraph_dir(worktree_path: &Path) -> bool {
     let cg_dir = worktree_path.join(CODEGRAPH_DIR_NAME);
-    match fs::symlink_metadata(&cg_dir) {
-        Ok(meta) if meta.file_type().is_dir() => {}
-        Ok(_) => return None,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(&cg_dir).ok()?;
-        }
-        Err(_) => return None,
+    match fs::create_dir(&cg_dir) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return false,
     }
-    let gitignore = cg_dir.join(".gitignore");
-    match fs::symlink_metadata(&gitignore) {
-        Ok(meta) if meta.file_type().is_file() => {}
-        Ok(_) => return None,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            let tmp = unique_tmp_path(&cg_dir, ".gitignore");
-            if fs::write(&tmp, CODEGRAPH_GITIGNORE).is_err()
-                || fs::rename(&tmp, &gitignore).is_err()
-            {
-                let _ = fs::remove_file(&tmp);
-            }
-        }
-        Err(_) => return None,
+    if org_platform::fs::open_directory_beneath(worktree_path, Path::new(CODEGRAPH_DIR_NAME))
+        .is_err()
+    {
+        return false;
     }
-    Some(cg_dir)
+    match org_platform::fs::open_regular_beneath(worktree_path, Path::new(CODEGRAPH_GITIGNORE_REL))
+    {
+        Ok(_) => true,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            org_platform::fs::write_regular_beneath(
+                worktree_path,
+                Path::new(CODEGRAPH_GITIGNORE_REL),
+                CODEGRAPH_GITIGNORE,
+            )
+            .is_ok()
+        }
+        Err(_) => false,
+    }
 }
 
-fn is_real_nonempty_file(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file() && meta.len() > 0)
+/// Inspects `<worktree>/.codegraph/codegraph.db` via `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` and
+/// verifies `S_ISREG` + SQLite header on the opened descriptor.
+fn inspect_worktree_db(worktree_path: &Path) -> ExistingDb {
+    let file =
+        match org_platform::fs::open_regular_beneath(worktree_path, Path::new(CODEGRAPH_DB_REL)) {
+            Ok(f) => f,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return ExistingDb::Missing,
+            Err(_) => return ExistingDb::Unsafe,
+        };
+    let Ok(meta) = file.metadata() else {
+        return ExistingDb::Unsafe;
+    };
+    if meta.len() == 0 {
+        return ExistingDb::Missing;
+    }
+    if meta.len() < SQLITE_HEADER.len() as u64 || meta.len() > MAX_DB_BYTES {
+        return ExistingDb::Unsafe;
+    }
+    let mut header = [0u8; 16];
+    let mut reader = file;
+    if reader.read_exact(&mut header).is_ok() && header == *SQLITE_HEADER {
+        ExistingDb::Valid
+    } else {
+        ExistingDb::Unsafe
+    }
 }
 
-fn has_nonempty_wal(cg_dir: &Path) -> bool {
-    fs::symlink_metadata(cg_dir.join(CODEGRAPH_WAL_NAME))
-        .is_ok_and(|meta| !meta.file_type().is_file() || meta.len() > 0)
+/// Returns `true` if `<wt>/.codegraph` is not a real directory or holds any active WAL, rollback
+/// journal, or `writer.pid`/`daemon.pid` lock file.
+fn has_active_db_locks_or_journals(wt_root: &Path) -> bool {
+    if org_platform::fs::open_directory_beneath(wt_root, Path::new(CODEGRAPH_DIR_NAME)).is_err() {
+        return true;
+    }
+    let cg_dir = wt_root.join(CODEGRAPH_DIR_NAME);
+    for journal in [CODEGRAPH_WAL_NAME, CODEGRAPH_JOURNAL_NAME] {
+        match fs::symlink_metadata(cg_dir.join(journal)) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(meta) if meta.file_type().is_file() && meta.len() == 0 => {}
+            _ => return true,
+        }
+    }
+    for lock_file in [CODEGRAPH_WRITER_PID, CODEGRAPH_DAEMON_PID] {
+        match fs::symlink_metadata(cg_dir.join(lock_file)) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return true,
+        }
+    }
+    false
+}
+
+/// Opens `relative` beneath `root` without following symlinks or blocking on FIFOs, verifies
+/// `S_ISREG`, enforces a strict `max_bytes` read cap (`take(max_bytes + 1)`), and checks the
+/// 16-byte SQLite header on the opened handle.
+pub(super) fn read_verified_sqlite_db_bounded(
+    root: &Path,
+    relative: &Path,
+    max_bytes: u64,
+) -> std::io::Result<Vec<u8>> {
+    let file = org_platform::fs::open_regular_beneath(root, relative)?;
+    let len = file.metadata()?.len();
+    if len < SQLITE_HEADER.len() as u64 || len > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "codegraph database size out of bounds",
+        ));
+    }
+    let mut buf = Vec::with_capacity(len as usize);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() < SQLITE_HEADER.len()
+        || buf.len() as u64 > max_bytes
+        || &buf[..SQLITE_HEADER.len()] != SQLITE_HEADER
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "codegraph database failed header or size verification",
+        ));
+    }
+    Ok(buf)
 }
 
 fn seed_needs_refresh(seed_db: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(seed_db) else {
         return true;
     };
-    if !meta.file_type().is_file() || meta.len() == 0 {
+    if !meta.file_type().is_file() || meta.len() < SQLITE_HEADER.len() as u64 {
         return true;
     }
     meta.modified()
@@ -224,40 +417,44 @@ fn seed_needs_refresh(seed_db: &Path) -> bool {
         .is_none_or(|age| age >= SEED_REFRESH_AGE)
 }
 
-fn find_seed_db(
-    seed_db: &Path,
+fn load_seed_db_bytes(
+    seed_dir: &Path,
     sibling_worktrees: &[PathBuf],
     current_worktree: &Path,
-) -> Option<(PathBuf, bool)> {
-    if is_real_nonempty_file(seed_db) {
-        return Some((seed_db.to_path_buf(), false));
+) -> Option<(Vec<u8>, bool)> {
+    if let Ok(bytes) =
+        read_verified_sqlite_db_bounded(seed_dir, Path::new(CODEGRAPH_DB_NAME), MAX_DB_BYTES)
+    {
+        return Some((bytes, false));
     }
     for sib in sibling_worktrees {
-        if sib == current_worktree {
+        if sib == current_worktree || has_active_db_locks_or_journals(sib) {
             continue;
         }
-        let sib_cg = sib.join(CODEGRAPH_DIR_NAME);
-        if !fs::symlink_metadata(&sib_cg).is_ok_and(|m| m.file_type().is_dir()) {
-            continue;
-        }
-        let sib_db = sib_cg.join(CODEGRAPH_DB_NAME);
-        if is_real_nonempty_file(&sib_db) && !has_nonempty_wal(&sib_cg) {
-            return Some((sib_db, true));
+        if let Ok(bytes) =
+            read_verified_sqlite_db_bounded(sib, Path::new(CODEGRAPH_DB_REL), MAX_DB_BYTES)
+        {
+            return Some((bytes, true));
         }
     }
     None
 }
 
-fn publish_seed_from_worktree(cg_dir: &Path, seed_dir: &Path) {
-    let wt_db = cg_dir.join(CODEGRAPH_DB_NAME);
-    if is_real_nonempty_file(&wt_db) && !has_nonempty_wal(cg_dir) {
-        let _ = publish_seed_file(&wt_db, seed_dir);
+fn publish_seed_from_worktree(worktree_path: &Path, seed_dir: &Path) {
+    if has_active_db_locks_or_journals(worktree_path) {
+        return;
     }
+    let Ok(bytes) =
+        read_verified_sqlite_db_bounded(worktree_path, Path::new(CODEGRAPH_DB_REL), MAX_DB_BYTES)
+    else {
+        return;
+    };
+    let _ = publish_seed_bytes(&bytes, seed_dir);
 }
 
-fn publish_seed_file(src_db: &Path, seed_dir: &Path) -> std::io::Result<()> {
+fn publish_seed_bytes(bytes: &[u8], seed_dir: &Path) -> std::io::Result<()> {
     ensure_private_seed_dir(seed_dir)?;
-    copy_file_atomic(src_db, &seed_dir.join(CODEGRAPH_DB_NAME))
+    org_platform::fs::write_regular_beneath(seed_dir, Path::new(CODEGRAPH_DB_NAME), bytes)
 }
 
 /// Ensures `seed_dir` and its `protected/codegraph-seeds` ancestors exist as real `0700`
@@ -292,34 +489,6 @@ fn ensure_private_seed_dir(seed_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn copy_file_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if let Ok(meta) = fs::symlink_metadata(dst) {
-        if meta.file_type().is_symlink() {
-            return Err(std::io::Error::other(
-                "refusing to overwrite symlink codegraph database",
-            ));
-        }
-    }
-    let parent = dst
-        .parent()
-        .ok_or_else(|| std::io::Error::other("missing destination parent"))?;
-    let tmp = unique_tmp_path(parent, CODEGRAPH_DB_NAME);
-    if let Err(err) = fs::copy(src, &tmp) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    if let Err(err) = fs::rename(&tmp, dst) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    Ok(())
-}
-
-fn unique_tmp_path(dir: &Path, stem: &str) -> PathBuf {
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    dir.join(format!(".{stem}.{}.{seq}.tmp", std::process::id()))
-}
-
 fn spawn_codegraph(
     codegraph_bin: &Path,
     args: &[&str],
@@ -328,6 +497,7 @@ fn spawn_codegraph(
     Command::new(codegraph_bin)
         .args(args)
         .arg(worktree_path)
+        .env("CODEGRAPH_NO_DAEMON", "1")
         .env("CODEGRAPH_TELEMETRY", "0")
         .env("DO_NOT_TRACK", "1")
         .stdin(Stdio::null())
@@ -336,7 +506,18 @@ fn spawn_codegraph(
         .spawn()
 }
 
-fn run_codegraph_sync(codegraph_bin: &Path, worktree_path: &Path, timeout: Duration) -> bool {
+fn kill_and_reap(child: &mut Child, stderr: BoundedStderr) {
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = stderr.finish();
+}
+
+fn run_codegraph_sync(
+    codegraph_bin: &Path,
+    worktree_path: &Path,
+    timeout: Duration,
+    shutdown: &AtomicBool,
+) -> bool {
     let mut child = match spawn_codegraph(codegraph_bin, &["sync", "--quiet"], worktree_path) {
         Ok(c) => c,
         Err(err) => {
@@ -347,25 +528,31 @@ fn run_codegraph_sync(codegraph_bin: &Path, worktree_path: &Path, timeout: Durat
             return false;
         }
     };
-    match wait_child_bounded(&mut child, timeout) {
-        Ok(Some(status)) if status.success() => true,
-        Ok(Some(status)) => {
-            let detail = read_bounded_stderr(&mut child);
+    let stderr = BoundedStderr::start(&mut child);
+    match wait_child_bounded(&mut child, timeout, shutdown) {
+        Ok(WaitOutcome::Exited(status)) if status.success() => {
+            let _ = stderr.finish();
+            true
+        }
+        Ok(WaitOutcome::Exited(status)) => {
+            let detail = stderr.finish();
             eprintln!(
                 "agentic-org-office: codegraph sync exited with {status}: {}",
                 scrub_git_log_text(&detail)
             );
             false
         }
-        Ok(None) => {
-            let _ = child.kill();
-            let _ = child.wait();
+        Ok(WaitOutcome::TimedOut) => {
+            kill_and_reap(&mut child, stderr);
             eprintln!("agentic-org-office: codegraph sync timed out");
             false
         }
+        Ok(WaitOutcome::Shutdown) => {
+            kill_and_reap(&mut child, stderr);
+            false
+        }
         Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_and_reap(&mut child, stderr);
             eprintln!(
                 "agentic-org-office: codegraph sync wait failed: {}",
                 scrub_git_log_text(&err.to_string())
@@ -378,9 +565,9 @@ fn run_codegraph_sync(codegraph_bin: &Path, worktree_path: &Path, timeout: Durat
 fn run_cold_codegraph_init(
     codegraph_bin: &Path,
     worktree_path: &Path,
-    cg_dir: &Path,
     seed_dir: &Path,
     guard: InFlightGuard,
+    tracker: &CodegraphTracker,
     sync_wait: Duration,
 ) {
     let mut child = match spawn_codegraph(
@@ -397,47 +584,59 @@ fn run_cold_codegraph_init(
             return;
         }
     };
-    match wait_child_bounded(&mut child, sync_wait) {
-        Ok(Some(status)) => {
+    let stderr = BoundedStderr::start(&mut child);
+    match wait_child_bounded(&mut child, sync_wait, &tracker.shutdown) {
+        Ok(WaitOutcome::Exited(status)) => {
+            let detail = stderr.finish();
             if status.success() {
-                publish_seed_from_worktree(cg_dir, seed_dir);
+                publish_seed_from_worktree(worktree_path, seed_dir);
             } else {
-                let detail = read_bounded_stderr(&mut child);
                 eprintln!(
                     "agentic-org-office: codegraph init exited with {status}: {}",
                     scrub_git_log_text(&detail)
                 );
             }
         }
-        Ok(None) => {
-            let bg_cg_dir = cg_dir.to_path_buf();
+        Ok(WaitOutcome::Shutdown) => {
+            kill_and_reap(&mut child, stderr);
+        }
+        Ok(WaitOutcome::TimedOut) => {
+            if tracker.is_shutdown() {
+                kill_and_reap(&mut child, stderr);
+                return;
+            }
+            let bg_wt = worktree_path.to_path_buf();
             let bg_seed_dir = seed_dir.to_path_buf();
-            let (tx, rx) = std::sync::mpsc::sync_channel::<(Child, InFlightGuard)>(1);
+            let bg_shutdown = Arc::clone(&tracker.shutdown);
+            let (tx, rx) =
+                std::sync::mpsc::sync_channel::<(Child, BoundedStderr, InFlightGuard)>(1);
             let spawn = std::thread::Builder::new()
                 .name("org-codegraph-seed".into())
                 .spawn(move || {
-                    let Ok((mut child, _guard)) = rx.recv() else {
+                    let Ok((mut child, stderr, _guard)) = rx.recv() else {
                         return;
                     };
-                    match wait_child_bounded(&mut child, INIT_BG_TIMEOUT) {
-                        Ok(Some(status)) if status.success() => {
-                            publish_seed_from_worktree(&bg_cg_dir, &bg_seed_dir);
+                    match wait_child_bounded(&mut child, INIT_BG_TIMEOUT, &bg_shutdown) {
+                        Ok(WaitOutcome::Exited(status)) if status.success() => {
+                            let _ = stderr.finish();
+                            publish_seed_from_worktree(&bg_wt, &bg_seed_dir);
                         }
-                        Ok(Some(status)) => {
-                            let detail = read_bounded_stderr(&mut child);
+                        Ok(WaitOutcome::Exited(status)) => {
+                            let detail = stderr.finish();
                             eprintln!(
                                 "agentic-org-office: background codegraph init exited with {status}: {}",
                                 scrub_git_log_text(&detail)
                             );
                         }
-                        Ok(None) => {
-                            let _ = child.kill();
-                            let _ = child.wait();
+                        Ok(WaitOutcome::TimedOut) => {
+                            kill_and_reap(&mut child, stderr);
                             eprintln!("agentic-org-office: background codegraph init timed out");
                         }
+                        Ok(WaitOutcome::Shutdown) => {
+                            kill_and_reap(&mut child, stderr);
+                        }
                         Err(err) => {
-                            let _ = child.kill();
-                            let _ = child.wait();
+                            kill_and_reap(&mut child, stderr);
                             eprintln!(
                                 "agentic-org-office: background codegraph init wait failed: {}",
                                 scrub_git_log_text(&err.to_string())
@@ -446,23 +645,23 @@ fn run_cold_codegraph_init(
                     }
                 });
             match spawn {
-                Ok(_) => {
-                    if let Err(std::sync::mpsc::SendError((mut orphan, _))) =
-                        tx.send((child, guard))
+                Ok(handle) => {
+                    if let Err(std::sync::mpsc::SendError((mut orphan, orphan_stderr, _))) =
+                        tx.send((child, stderr, guard))
                     {
-                        let _ = orphan.kill();
-                        let _ = orphan.wait();
+                        kill_and_reap(&mut orphan, orphan_stderr);
+                        let _ = handle.join();
+                    } else {
+                        tracker.register_worker(handle);
                     }
                 }
                 Err(_) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_and_reap(&mut child, stderr);
                 }
             }
         }
         Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_and_reap(&mut child, stderr);
             eprintln!(
                 "agentic-org-office: codegraph init wait failed: {}",
                 scrub_git_log_text(&err.to_string())
@@ -474,25 +673,20 @@ fn run_cold_codegraph_init(
 fn wait_child_bounded(
     child: &mut Child,
     budget: Duration,
-) -> std::io::Result<Option<std::process::ExitStatus>> {
+    shutdown: &AtomicBool,
+) -> std::io::Result<WaitOutcome> {
     let deadline = Instant::now() + budget;
     loop {
+        if shutdown.load(Ordering::Acquire) {
+            return Ok(WaitOutcome::Shutdown);
+        }
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+            return Ok(WaitOutcome::Exited(status));
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Ok(None);
+            return Ok(WaitOutcome::TimedOut);
         }
         std::thread::sleep(remaining.min(POLL_STEP));
     }
-}
-
-fn read_bounded_stderr(child: &mut Child) -> String {
-    let Some(mut stderr) = child.stderr.take() else {
-        return String::new();
-    };
-    let mut buf = Vec::new();
-    let _ = (&mut stderr).take(MAX_STDERR_BYTES).read_to_end(&mut buf);
-    String::from_utf8_lossy(&buf).trim().to_owned()
 }
