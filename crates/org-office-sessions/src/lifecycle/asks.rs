@@ -5,8 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use org_office::organization_family::records::{BuiltinKey, Employee, EmployeeStatus};
+use org_office::organization_family::records::{
+    BuiltinKey, Employee, EmployeeKind, EmployeeStatus,
+};
 use org_proto::chat::ConversationKind;
+use org_proto::msg::MessageAudience;
+use org_proto::org::MemberKind;
 use org_proto::sessions::SessionState;
 
 use crate::binding::RunBindingRegistry;
@@ -198,6 +202,29 @@ impl SessionManager {
         attachment_ids: &[String],
     ) -> Result<WakeOutcome, String> {
         let (answered_by_id, answered_by_name, answered_by_person) = responder;
+        let answered_by_kind = if answered_by_id == org_proto::msg::OFFICE_SENDER {
+            None
+        } else {
+            match self.office.load_employee(answered_by_id).ok().flatten() {
+                Some(emp) => Some(if emp.kind == EmployeeKind::Person {
+                    MemberKind::Person
+                } else {
+                    MemberKind::Agent
+                }),
+                None if crate::provenance::is_verified_owner(&self.office, answered_by_id) => {
+                    Some(MemberKind::Person)
+                }
+                None => None,
+            }
+        };
+        let ask_conv_id = self.office.message_conversation_id(ask_id).ok().flatten();
+        let audience = if answered_by_kind == Some(MemberKind::Person) {
+            Some(MessageAudience::Human)
+        } else {
+            ask_conv_id
+                .as_deref()
+                .map(|id| crate::provenance::verified_conversation_audience(&self.office, id))
+        };
         let suspended_resume = {
             let _lock = self.employee_locks.lock(asker_id);
             remove_open_required_ask(&self.open_required_asks, asker_id, ask_id);
@@ -208,7 +235,12 @@ impl SessionManager {
                 ask_id,
                 question_summary,
                 answer_summary,
-                (answered_by_name, asked_by_subagent),
+                (
+                    answered_by_name,
+                    answered_by_kind,
+                    audience,
+                    asked_by_subagent,
+                ),
                 attachment_ids,
             )?
         };
@@ -229,7 +261,8 @@ impl SessionManager {
             // The ask's conversation, so an answer given in a DM never reaches the Chief of
             // Staff's shared wake partition (`TASK-80.1`); unknown here (an ask of another
             // office), it counts as private.
-            conversation_id: self.office.message_conversation_id(ask_id).ok().flatten(),
+            conversation_id: ask_conv_id,
+            audience,
             source_id: ask_id.to_owned(),
             summary: format!("Question: {question_summary}\nAnswer: {answer_summary}"),
             attachment_ids: attachment_ids.to_vec(),
@@ -335,7 +368,7 @@ impl SessionManager {
                 &ask.ask_id,
                 "",
                 REQUIRED_ASK_TIMED_OUT_ANSWER,
-                ("office", false),
+                ("office", None, None, false),
                 &[],
             );
             if recorded.is_err() {
@@ -562,10 +595,10 @@ pub(super) fn record_suspended_ask_answer_locked(
     ask_id: &str,
     question_summary: &str,
     answer_summary: &str,
-    responder: (&str, bool),
+    responder: (&str, Option<MemberKind>, Option<MessageAudience>, bool),
     attachment_ids: &[String],
 ) -> Result<bool, String> {
-    let (answered_by_name, asked_by_subagent) = responder;
+    let (answered_by_name, answered_by_kind, audience, asked_by_subagent) = responder;
     let Some(mut susp) = store
         .read_suspended_state(asker_id)
         .map_err(|e| format!("failed reading suspended state: {e}"))?
@@ -585,6 +618,8 @@ pub(super) fn record_suspended_ask_answer_locked(
         },
         answer_summary: answer_summary.to_owned(),
         answered_by: answered_by_name.to_owned(),
+        answered_by_kind,
+        audience,
         answered_at: rfc3339_now(),
         asked_by_subagent: ask_entry.asked_by_subagent || asked_by_subagent,
         attachment_ids: attachment_ids.to_vec(),

@@ -5,7 +5,11 @@
 use std::collections::BTreeSet;
 
 use org_proto::chat::ConversationKind;
+use org_proto::msg::MessageAudience;
+use org_proto::org::MemberKind;
 use org_store::{EngineError, Id};
+
+use crate::organization::records::EmployeeKind;
 
 pub(crate) use super::auto_channels::resolve_employee;
 use super::auto_channels::{
@@ -76,4 +80,41 @@ pub fn conversation_access(
         members.iter().map(Id::to_string).collect(),
         conversation.kind == ConversationKind::Channel,
     )))
+}
+
+pub fn sender_member_kind(
+    sender_id: Option<&str>,
+    owner: &str,
+    kind_of: impl Fn(&str) -> Option<EmployeeKind>,
+) -> Option<MemberKind> {
+    let id = sender_id?;
+    match kind_of(id) {
+        Some(EmployeeKind::Person) => Some(MemberKind::Person),
+        Some(EmployeeKind::Agent) => Some(MemberKind::Agent),
+        None => (id == owner).then_some(MemberKind::Person),
+    }
+}
+
+/// `agent_only` only for `dm`/`group_dm` whose active members all resolve to non-owner agents.
+pub fn conversation_audience(
+    conv: Option<&ConversationRecord>,
+    sender_kind: Option<MemberKind>,
+    owner: &str,
+    kind_of: impl Fn(&str) -> Option<EmployeeKind>,
+) -> MessageAudience {
+    let Some(conv) = conv.filter(|c| {
+        sender_kind != Some(MemberKind::Person)
+            && matches!(c.kind, ConversationKind::Dm | ConversationKind::GroupDm)
+    }) else {
+        return MessageAudience::Human;
+    };
+    let mut active = conv.memberships.iter().filter(|m| m.left_at.is_none());
+    let ok = |m: &super::records::ConversationMembership| {
+        let id = m.employee_id.as_str();
+        id != owner && kind_of(id) == Some(EmployeeKind::Agent)
+    };
+    match active.next().is_some_and(ok) && active.all(ok) {
+        true => MessageAudience::AgentOnly,
+        false => MessageAudience::Human,
+    }
 }

@@ -49,10 +49,13 @@ pub fn carryover_delivery(
     if record.document.is_empty() || done.bytes == record.document.len() as u64 {
         return None;
     }
+    let sender_kind = matches!(record.imported_by_relation.as_str(), "owner" | "person")
+        .then_some(org_proto::org::MemberKind::Person);
     let sender = TurnSender {
         name: record.imported_by_name,
         handle: record.imported_by_handle,
         relation: record.imported_by_relation,
+        sender_kind,
     };
     let compose = |document: &str, part: u32, parts: u32| {
         compose_turn_objective(&TurnTrigger::CarryOver {

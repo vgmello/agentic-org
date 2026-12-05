@@ -123,8 +123,8 @@ pub use inbox::{
     MsgWaitResult, ThreadCursor, ThreadPage, ThreadSummary,
 };
 pub use message::{
-    DeliveryFailedReason, Message, MessageHeader, MessageLifecycleState, MessagePriority,
-    NotifyReason, SnoozeTarget,
+    DeliveryFailedReason, Message, MessageAudience, MessageHeader, MessageLifecycleState,
+    MessagePriority, NotifyReason, SnoozeTarget,
 };
 pub use send::{
     MsgAsk, MsgAskParams, MsgAskResult, MsgReply, MsgReplyParams, MsgSend, MsgSendParams,

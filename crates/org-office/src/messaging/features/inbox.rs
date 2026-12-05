@@ -1,11 +1,17 @@
 //! The chat inbox: matching, ordering and paging of inbox items.
 
+use std::collections::BTreeMap;
+
 use org_proto::chat::{ChatInboxItem, ChatInboxParams, ChatInboxResult};
-use org_proto::msg::{is_urgent, MessageLifecycleState, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
+use org_proto::msg::{
+    is_urgent, MessageAudience, MessageLifecycleState, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT,
+};
+use org_proto::org::MemberKind;
 use org_proto::{ApiError, ErrorCode};
 use org_store::Id;
 
 use crate::messaging::{
+    access::{conversation_audience, sender_member_kind},
     files,
     ports::{InboxDelivery, InboxQuery, MessagingRead},
 };
@@ -34,6 +40,8 @@ fn inbox_item(row: InboxDelivery) -> ChatInboxItem {
             .map(|i| i.as_str().to_owned())
             .unwrap_or_else(|| "office".into()),
         from_display_name: msg.sender_display_name,
+        sender_kind: None,
+        audience: None,
         kind: msg.kind.clone(),
         priority: msg.priority,
         urgent: is_urgent(&msg.kind, msg.priority),
@@ -82,13 +90,10 @@ pub fn list_chat_inbox(
             "limit must be 1..=100",
         ));
     }
+    let storage = |_| ApiError::new(ErrorCode::StorageError, "failed to read inbox");
+    let employees = read.employees().map_err(storage)?;
     let from_filter = match &params.from {
-        Some(from) => {
-            let employees = read
-                .employees()
-                .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read employees"))?;
-            Some(resolve_employee(&employees, owner, from)?.id.clone())
-        }
+        Some(from) => Some(resolve_employee(&employees, owner, from)?.id.clone()),
         None => None,
     };
     let limit = limit as usize;
@@ -107,7 +112,6 @@ pub fn list_chat_inbox(
         cursor: params.cursor,
         limit: limit + 1,
     };
-    let storage = |_| ApiError::new(ErrorCode::StorageError, "failed to read inbox");
     let page = read.inbox_page(caller, query).map_err(storage)?;
     let snoozed = params.state == Some(MessageLifecycleState::Snoozed);
     let more = page.len() > limit;
@@ -124,7 +128,29 @@ pub fn list_chat_inbox(
             Some(snoozed_fingerprint(&ids))
         }
     };
-    let items: Vec<_> = page.into_iter().take(limit).map(inbox_item).collect();
+    let kinds: BTreeMap<_, _> = employees.iter().map(|e| (e.id.as_str(), e.kind)).collect();
+    let kind_of = |id: &str| kinds.get(id).copied();
+    let mut audiences = BTreeMap::new();
+    let mut items = Vec::with_capacity(page.len().min(limit));
+    for row in page.into_iter().take(limit) {
+        let sender = row.message.sender_employee_id.as_ref().map(Id::as_str);
+        let sk = sender_member_kind(sender, owner.as_str(), kind_of);
+        let cid = &row.message.conversation_id;
+        let aud = match (sk, audiences.get(cid).copied()) {
+            (Some(MemberKind::Person), _) => MessageAudience::Human,
+            (_, Some(cached)) => cached,
+            (_, None) => {
+                let conv = read.conversation(cid).map_err(storage)?;
+                let a = conversation_audience(conv.as_ref(), sk, owner.as_str(), kind_of);
+                audiences.insert(cid.clone(), a);
+                a
+            }
+        };
+        let mut item = inbox_item(row);
+        item.sender_kind = sk;
+        item.audience = Some(aud);
+        items.push(item);
+    }
     let next_cursor = if !more {
         None
     } else if snoozed {

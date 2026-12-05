@@ -370,6 +370,7 @@ fn a_withdrawn_ask_leaves_the_next_wake_resuming_the_same_session() {
             sender_relation: None,
             sender_is_person: false,
             conversation_id: Some("c1".into()),
+            audience: None,
             source_id: "msg-after-withdraw".into(),
             summary: "Carry on".into(),
             attachment_ids: Vec::new(),

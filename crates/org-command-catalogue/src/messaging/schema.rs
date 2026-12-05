@@ -223,6 +223,16 @@ pub(super) const MSG_INBOX_ITEM_FIELDS: &[Field] = &[
     Field::optional("reply_to", Type::String, "Replied-to message ID"),
     Field::required("from_member_id", Type::String, "Sender member ID"),
     Field::required("from_display_name", Type::String, "Sender display name"),
+    Field::optional(
+        "sender_kind",
+        Type::Enum(&["person", "agent"]),
+        "Office-verified sender kind (absent for office/unknown senders)",
+    ),
+    Field::optional(
+        "audience",
+        Type::Enum(&["human", "agent_only"]),
+        "Conversation audience: human (human participant or channel) or agent_only",
+    ),
     Field::required("kind", Type::String, "Message kind"),
     Field::required("priority", Type::String, "Message priority"),
     Field::required("urgent", Type::Boolean, "Whether the message is urgent"),
@@ -356,6 +366,16 @@ pub(super) const MSG_READ_OUTPUT: &[Field] = &[
     Field::optional("reply_to", Type::String, "Replied-to message ID"),
     Field::optional("from_member_id", Type::String, "Sender member ID"),
     Field::optional("from_display_name", Type::String, "Sender display name"),
+    Field::optional(
+        "sender_kind",
+        Type::Enum(&["person", "agent"]),
+        "Office-verified sender kind (absent for office/unknown senders)",
+    ),
+    Field::optional(
+        "audience",
+        Type::Enum(&["human", "agent_only"]),
+        "Conversation audience: human (human participant or channel) or agent_only",
+    ),
     Field::optional("to_member_id", Type::String, "Recipient member ID"),
     Field::optional("kind", Type::String, "Message kind"),
     Field::optional("priority", Type::String, "Message priority"),

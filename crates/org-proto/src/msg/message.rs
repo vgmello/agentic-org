@@ -8,6 +8,32 @@ use serde::{Deserialize, Serialize};
 
 use super::{BodySize, Meta, MetaSize};
 use crate::attachments::AttachmentMeta;
+use crate::org::MemberKind;
+
+/// Who can read a conversation or message: at least one human (`person`) or verified agents only.
+/// Unknown values decode as [`MessageAudience::Unknown`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum MessageAudience {
+    /// Involves at least one human (`person`), or belongs to a human-visible channel.
+    Human,
+    /// Verified agent-only conversation (DM or group DM whose active participants are all agents).
+    AgentOnly,
+    /// A value this build doesn't know (sent by a newer peer).
+    #[serde(other)]
+    Unknown,
+}
+
+impl MessageAudience {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::AgentOnly => "agent_only",
+            Self::Unknown => "unknown",
+        }
+    }
+}
 
 /// How soon a message needs attention. An omitted priority means `normal`, except that a
 /// `request` (an `ask`) defaults to `urgent`; the server decides. Unknown values decode as
@@ -121,6 +147,12 @@ pub struct MessageHeader {
     pub from_member_id: String,
     /// The sender's display name; at most [`MAX_HANDLE_BYTES`].
     pub from_display_name: String,
+    /// Office-verified sender kind (`person` or `agent`); absent for office/unknown senders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_kind: Option<MemberKind>,
+    /// Whether the conversation involves a human (`human`) or is verified agent-only (`agent_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<MessageAudience>,
     pub to_member_id: String,
     /// The recipient's name as addressed at send time; at most [`MAX_HANDLE_BYTES`].
     pub to_display_name: String,

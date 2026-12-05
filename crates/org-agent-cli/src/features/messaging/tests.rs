@@ -1294,3 +1294,142 @@ fn msg_read_and_list_surface_attachments_metadata() {
         "mockup.png"
     );
 }
+
+#[test]
+fn msg_inbox_and_read_surface_sender_kind_and_audience_and_omit_unknown_variants() {
+    const M1: &str = "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071a1";
+    struct AudienceMock;
+    impl OfficeTransport for AudienceMock {
+        fn call_method(
+            &mut self,
+            method: &str,
+            params: Value,
+        ) -> Result<Value, org_command::Refusal> {
+            match method {
+                "chat.inbox" => Ok(json!({
+                    "items": [
+                        {
+                            "id": M0,
+                            "conversation_id": "0193a5c0-0000-7000-8000-000000000777",
+                            "thread_id": M0,
+                            "from_member_id": "0193a5c0-0000-7000-8000-000000000001",
+                            "from_display_name": "Owner",
+                            "sender_kind": "person",
+                            "audience": "human",
+                            "kind": "msg",
+                            "priority": "normal",
+                            "urgent": false,
+                            "created_at": "2026-12-04T07:00:00.000Z",
+                            "state": "unread",
+                            "triage_gen": 0,
+                            "delivered_because": "addressed",
+                            "local_seq": 1
+                        },
+                        {
+                            "id": M1,
+                            "conversation_id": "0193a5c0-0000-7000-8000-000000000778",
+                            "thread_id": M1,
+                            "from_member_id": "0193a5c0-0000-7000-8000-000000000003",
+                            "from_display_name": "Ada",
+                            "sender_kind": "agent",
+                            "audience": "agent_only",
+                            "kind": "msg",
+                            "priority": "normal",
+                            "urgent": false,
+                            "created_at": "2026-12-04T07:01:00.000Z",
+                            "state": "unread",
+                            "triage_gen": 0,
+                            "delivered_because": "addressed",
+                            "local_seq": 2
+                        },
+                        {
+                            "id": "0193a5c0-0000-7000-8000-000000000199",
+                            "conversation_id": "0193a5c0-0000-7000-8000-000000000779",
+                            "thread_id": "0193a5c0-0000-7000-8000-000000000199",
+                            "from_member_id": "office",
+                            "from_display_name": "office",
+                            "sender_kind": "future_kind",
+                            "audience": "future_audience",
+                            "kind": "msg",
+                            "priority": "normal",
+                            "urgent": false,
+                            "created_at": "2026-12-04T07:02:00.000Z",
+                            "state": "unread",
+                            "triage_gen": 0,
+                            "delivered_because": "addressed",
+                            "local_seq": 3
+                        }
+                    ]
+                })),
+                "msg.read" => {
+                    let id = params["id"].as_str().unwrap_or(M0);
+                    let (sk, aud) = if id == M1 {
+                        (Some("agent"), Some("agent_only"))
+                    } else if id == "0193a5c0-0000-7000-8000-000000000199" {
+                        (Some("future_kind"), Some("future_audience"))
+                    } else {
+                        (Some("person"), Some("human"))
+                    };
+                    Ok(json!({
+                        "message": {
+                            "header": {
+                                "id": id,
+                                "thread_id": id,
+                                "from_member_id": "0193a5c0-0000-7000-8000-000000000001",
+                                "from_display_name": "Sender",
+                                "sender_kind": sk,
+                                "audience": aud,
+                                "to_member_id": "0193a5c0-0000-7000-8000-000000000002",
+                                "to_display_name": "Vega",
+                                "kind": "msg",
+                                "priority": "normal",
+                                "urgent": false,
+                                "created_at": "2026-12-04T07:00:00.000Z",
+                                "body_bytes": 5,
+                                "meta_bytes": 0,
+                                "local_seq": 1,
+                                "state": "read"
+                            },
+                            "body": "hello"
+                        }
+                    }))
+                }
+                other => panic!("unexpected RPC {other}"),
+            }
+        }
+    }
+
+    let mut office = TransportOffice(AudienceMock);
+    let inbox_out =
+        crate::execute_with_office("agent-os", &["msg".into(), "inbox".into()], &mut office);
+    assert_eq!(inbox_out.exit_code, 0, "{}", inbox_out.stdout);
+    let inbox_env: Value = serde_json::from_str(&inbox_out.stdout).unwrap();
+    assert_eq!(inbox_env["data"][0]["sender_kind"], "person");
+    assert_eq!(inbox_env["data"][0]["audience"], "human");
+    assert_eq!(inbox_env["data"][1]["sender_kind"], "agent");
+    assert_eq!(inbox_env["data"][1]["audience"], "agent_only");
+    assert!(inbox_env["data"][2].get("sender_kind").is_none());
+    assert!(inbox_env["data"][2].get("audience").is_none());
+
+    for (id, want_sk, want_aud) in [
+        (M0, Some("person"), Some("human")),
+        (M1, Some("agent"), Some("agent_only")),
+        ("0193a5c0-0000-7000-8000-000000000199", None, None),
+    ] {
+        let out = crate::execute_with_office(
+            "agent-os",
+            &["msg".into(), "read".into(), "--id".into(), id.into()],
+            &mut office,
+        );
+        assert_eq!(out.exit_code, 0, "{id}: {}", out.stdout);
+        let env: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            env["data"].get("sender_kind").and_then(Value::as_str),
+            want_sk
+        );
+        assert_eq!(
+            env["data"].get("audience").and_then(Value::as_str),
+            want_aud
+        );
+    }
+}

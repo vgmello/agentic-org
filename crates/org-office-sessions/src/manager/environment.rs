@@ -5,8 +5,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use org_agent_runtime::EnvName;
-use org_office::organization_family::records::{BuiltinKey, Employee, PermissionPreset};
+use org_office::organization_family::records::{
+    BuiltinKey, Employee, EmployeeKind, PermissionPreset,
+};
 use org_office::Office;
+use org_proto::org::MemberKind;
 use org_proto::{ApiError, ErrorCode};
 use org_supervise::{Environment, SearchPath};
 
@@ -191,11 +194,20 @@ impl SessionManager {
             Some(employee) => TurnSender {
                 name: employee.name,
                 handle: Some(employee.handle).filter(|h| !h.is_empty()),
+                sender_kind: Some(
+                    if hq_attested_owner || employee.kind == EmployeeKind::Person {
+                        MemberKind::Person
+                    } else {
+                        MemberKind::Agent
+                    },
+                ),
                 relation,
             },
             None => TurnSender {
                 name: member_id.to_owned(),
                 handle: None,
+                sender_kind: (hq_attested_owner || relation == "owner")
+                    .then_some(MemberKind::Person),
                 relation,
             },
         }

@@ -6,11 +6,12 @@ use org_proto::chat::{ConversationKind, DeliveredBecause};
 use org_proto::msg::{
     Message, MessageHeader, MessageLifecycleState, KIND_DELIVERY_FAILED, OFFICE_SENDER,
 };
-use org_proto::org::Position;
+use org_proto::org::{MemberKind, Position};
 use org_proto::{ApiError, ErrorCode};
 use org_store::{Ack, Change, Id, OfficeIdentity, Refusal, Store, StoreError};
 
 use crate::messaging::{
+    access::{conversation_audience, sender_member_kind},
     features::to_wire_header,
     ports::MessagingRead,
     records::{
@@ -51,6 +52,30 @@ pub struct MailboxStored {
 pub struct MailboxCommitOut {
     pub inserted: bool,
     pub stored: MailboxStored,
+}
+
+pub(super) fn stored_with_audience(
+    read: &impl MessagingRead,
+    owner: &Id,
+    msg: &MessageRecord,
+    state: Option<&RecipientStateRecord>,
+    local_seq: u64,
+) -> MailboxStored {
+    let mut s = stored_from_records(msg, state, local_seq);
+    let kind = |id: &str| {
+        Id::parse(id)
+            .ok()
+            .and_then(|i| read.employee(&i).ok().flatten())
+            .map(|e| e.kind)
+    };
+    let o = owner.as_str();
+    let sk = sender_member_kind(msg.sender_employee_id.as_ref().map(Id::as_str), o, kind);
+    let conv = (sk != Some(MemberKind::Person))
+        .then(|| read.conversation(&msg.conversation_id).ok().flatten())
+        .flatten();
+    s.message.header.sender_kind = sk;
+    s.message.header.audience = Some(conversation_audience(conv.as_ref(), sk, o, kind));
+    s
 }
 
 pub(super) fn stored_from_records(
@@ -450,6 +475,7 @@ impl StoreOp for CommitMailboxMessageOp {
 
 pub struct ClaimMailboxReadOp {
     pub here: OfficeIdentity,
+    pub owner: Id,
     pub to_member_id: Id,
     pub id: Option<String>,
     pub now_utc: String,
@@ -490,7 +516,13 @@ impl StoreOp for ClaimMailboxReadOp {
                     change,
                 )?;
             }
-            let mut stored = stored_from_records(&row.message, Some(&st), row.local_seq);
+            let mut stored = stored_with_audience(
+                uow.view(),
+                &self.owner,
+                &row.message,
+                Some(&st),
+                row.local_seq,
+            );
             if row.message.kind == org_proto::msg::KIND_REQUEST
                 && row.message.metadata.contains_key("card")
             {

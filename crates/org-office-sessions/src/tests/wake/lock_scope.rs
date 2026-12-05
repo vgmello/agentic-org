@@ -89,6 +89,7 @@ fn person_wake(id: &str, sender: &str, summary: &str) -> PendingWakeItem {
         sender_relation: None,
         sender_is_person: true,
         conversation_id: Some("dm-1".into()),
+        audience: None,
         source_id: format!("msg-{id}"),
         summary: summary.into(),
         attachment_ids: Vec::new(),

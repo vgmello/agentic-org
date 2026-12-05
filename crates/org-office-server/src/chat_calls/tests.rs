@@ -3094,3 +3094,213 @@ fn plain_thread_replies_remain_conversation_messages_for_selectable_asks() {
         assert!(status.answer.is_none());
     }
 }
+
+#[test]
+fn msg_inbox_and_msg_read_surface_sender_kind_and_audience_for_human_and_agent_chats() {
+    use org_proto::hiring::{
+        HireProposalWire, HrHire, HrHireParams, ProviderConnectionCreate,
+        ProviderConnectionCreateParams,
+    };
+
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    let root_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+    let conn_req = Request::new::<ProviderConnectionCreate>(
+        400,
+        &ProviderConnectionCreateParams {
+            command_id: uuidv7(0x600),
+            key: "claude-aud".into(),
+            name: "Claude Aud".into(),
+            provider_type: "anthropic".into(),
+            auth_mode: "api_key".into(),
+            subscription_identity: None,
+            runtime_driver: "claude-code".into(),
+            endpoint_url: None,
+            max_concurrent_turns: 2,
+        },
+    )
+    .unwrap();
+    let prof_id = fx
+        .office
+        .dispatch_hiring_rpc(Some(&fx.owner_id), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
+    let hire = |seed: u16, name: &str, handle: &str| -> String {
+        let emp_id = uuidv7(seed);
+        let req = Request::new::<HrHire>(
+            u64::from(seed),
+            &HrHireParams {
+                command_id: uuidv7(seed + 1),
+                request_id: uuidv7(seed + 2),
+                employee_id: emp_id.clone(),
+                home_team_id: root_team.clone(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: name.into(),
+                    handle: handle.into(),
+                    title_in_team: Some("Engineer".into()),
+                    reports_to_employee_id: Some(fx.owner_id.clone()),
+                    model_profile_id: Some(prof_id.clone()),
+                    model_id: Some("claude-sonnet-4-6".into()),
+                    permission_preset: Some("workspace_edits".into()),
+                    ..HireProposalWire::default()
+                },
+                reason: "Audience test".into(),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            fx.office
+                .dispatch_hiring_rpc(Some(&fx.owner_id), &req)
+                .unwrap()
+                .outcome,
+            Outcome::Result(_)
+        ));
+        emp_id
+    };
+    let ada_id = hire(0x601, "Ada", "ada");
+    let bob_id = hire(0x604, "Bob", "bob");
+
+    // 1. Owner (person) -> Ada (agent) 1:1 DM -> sender_kind="person", audience="human".
+    let owner_dm_id = uuidv7(0x610);
+    fx.office
+        .chat_send(
+            &fx.owner_id,
+            ChatSendParams {
+                id: owner_dm_id.clone(),
+                to: ada_id.clone(),
+                kind: "msg".into(),
+                priority: None,
+                subject: Some("Owner DM".into()),
+                body: "Hi Ada".into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+    // 2. Bob (agent) -> Ada (agent) 1:1 DM -> sender_kind="agent", audience="agent_only".
+    let agent_dm_id = uuidv7(0x611);
+    fx.office
+        .chat_send(
+            &bob_id,
+            ChatSendParams {
+                id: agent_dm_id.clone(),
+                to: ada_id.clone(),
+                kind: "msg".into(),
+                priority: None,
+                subject: Some("Agent DM".into()),
+                body: "Status ping".into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+    // 3. Bob (agent) -> #general mentioning @ada -> sender_kind="agent", audience="human".
+    let channel_msg_id = uuidv7(0x612);
+    fx.office
+        .chat_send(
+            &bob_id,
+            ChatSendParams {
+                id: channel_msg_id.clone(),
+                to: "#general".into(),
+                kind: "msg".into(),
+                priority: None,
+                subject: Some("Channel update".into()),
+                body: "Heads up @ada".into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+    // 4. Mixed group DM (owner + ada + bob), sent by Bob (agent) -> sender_kind="agent", audience="human".
+    let group_dm = fx
+        .office
+        .dm_open(
+            &bob_id,
+            org_proto::chat::DmOpenParams {
+                participants: vec![fx.owner_id.clone(), ada_id.clone()],
+                name: Some("Mixed group".into()),
+                conversation_id: None,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .conversation
+        .id;
+    let group_msg_id = uuidv7(0x613);
+    fx.office
+        .chat_send(
+            &bob_id,
+            ChatSendParams {
+                id: group_msg_id.clone(),
+                to: group_dm,
+                kind: "msg".into(),
+                priority: None,
+                subject: Some("Group sync".into()),
+                body: "Syncing with owner and Ada".into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+    let expected = [
+        (owner_dm_id.as_str(), "person", "human"),
+        (agent_dm_id.as_str(), "agent", "agent_only"),
+        (channel_msg_id.as_str(), "agent", "human"),
+        (group_msg_id.as_str(), "agent", "human"),
+    ];
+
+    // Verify `agent-os msg inbox` conforms to schema and returns exact sender_kind + audience.
+    let inbox_out = org_agent_cli::execute(
+        &["msg".into(), "inbox".into()],
+        fx.issue_binding_for(&ada_id),
+    );
+    assert_eq!(inbox_out.exit_code, 0, "{}", inbox_out.stdout);
+    let inbox_env: Value = serde_json::from_str(&inbox_out.stdout).unwrap();
+    let items = inbox_env["data"].as_array().expect("inbox array");
+    for (msg_id, want_sender_kind, want_audience) in expected {
+        let item = items
+            .iter()
+            .find(|i| i["id"] == msg_id)
+            .unwrap_or_else(|| panic!("missing {msg_id} in inbox: {items:?}"));
+        assert_eq!(item["sender_kind"], want_sender_kind, "inbox {msg_id}");
+        assert_eq!(item["audience"], want_audience, "inbox {msg_id}");
+    }
+
+    // Verify `agent-os msg read --id <id>` conforms to schema and returns exact sender_kind + audience.
+    for (msg_id, want_sender_kind, want_audience) in expected {
+        let read_out = org_agent_cli::execute(
+            &["msg".into(), "read".into(), "--id".into(), msg_id.into()],
+            fx.issue_binding_for(&ada_id),
+        );
+        assert_eq!(read_out.exit_code, 0, "read {msg_id}: {}", read_out.stdout);
+        let read_env: Value = serde_json::from_str(&read_out.stdout).unwrap();
+        assert_eq!(
+            read_env["data"]["sender_kind"], want_sender_kind,
+            "read {msg_id}"
+        );
+        assert_eq!(read_env["data"]["audience"], want_audience, "read {msg_id}");
+    }
+}

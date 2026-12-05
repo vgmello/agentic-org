@@ -130,6 +130,8 @@ impl Mailbox {
             reply_to: params.reply_to,
             from_member_id: sender.id,
             from_display_name: sender.name,
+            sender_kind: None,
+            audience: None,
             to_member_id: recipient.id,
             to_display_name: recipient.name,
             kind: params.kind,

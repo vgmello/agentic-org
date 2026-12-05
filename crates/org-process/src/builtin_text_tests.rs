@@ -300,3 +300,34 @@ fn closing_a_task_asks_for_a_final_summary() {
         .body_markdown
         .contains("--status done --final-summary \""));
 }
+
+#[test]
+fn audience_aware_formatting_guidance_is_encoded_in_managed_prompt_and_messaging_skill() {
+    for needle in [
+        "`sender_kind`",
+        "`audience`",
+        "`agent_only`",
+        "`--input-file`",
+        "scannable Markdown",
+    ] {
+        assert!(
+            MANAGED_SESSION.contains(needle),
+            "managed-session.md lacks {needle}"
+        );
+    }
+    let skill =
+        crate::skills::find_builtin_skill("messaging-and-asks").expect("messaging-and-asks skill");
+    for needle in [
+        "## Audience-aware formatting",
+        "`sender_kind`",
+        "`audience`",
+        "`human`",
+        "`agent_only`",
+        "`--input-file <path>`",
+    ] {
+        assert!(
+            skill.body_markdown.contains(needle),
+            "messaging-and-asks.md lacks {needle}"
+        );
+    }
+}

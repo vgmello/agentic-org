@@ -82,6 +82,8 @@ pub(crate) fn new_message(
                 reply_to: None,
                 from_member_id: from.into(),
                 from_display_name: "Sender".into(),
+                sender_kind: None,
+                audience: None,
                 to_member_id: to.into(),
                 to_display_name: "Recipient".into(),
                 kind: KIND_MSG.into(),

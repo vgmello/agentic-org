@@ -393,6 +393,7 @@ pub(super) fn enqueue_recovery_wake(
         sender_relation: Some("office_supervisor".into()),
         sender_is_person: true,
         conversation_id: None,
+        audience: None,
         source_id: req.failed_connection_id.clone(),
         summary: req.objective.clone(),
         attachment_ids: req.attachment_ids.clone(),
