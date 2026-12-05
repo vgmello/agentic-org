@@ -11,6 +11,15 @@ pub const MAX_CARRYOVER_BYTES: usize = 4 * 1024 * 1024;
 /// Most document bytes in one export or import part: even escaped six-fold in JSON, a part stays
 /// under the 1 MiB wire frame ([`crate::MAX_FRAME_BYTES`]).
 pub const MAX_CARRYOVER_PART_BYTES: usize = 128 * 1024;
+/// Maximum UTF-8 bytes carried by a scoped `ProjectionMode::AirlockSeed` packet (`ADR-0048`,
+/// `TASK-433.3`).
+pub const MAX_AIRLOCK_SEED_BYTES: usize = 64 * 1024;
+/// Maximum number of non-sensitive conversation turns kept in one `ProjectionMode::AirlockSeed`
+/// packet (`TASK-433.3`).
+pub const MAX_AIRLOCK_SEED_TURNS: usize = 16;
+/// Maximum UTF-8 bytes accepted for one Airlock insight/result delta summary (`ADR-0048`,
+/// `TASK-433.3`).
+pub const MAX_AIRLOCK_DELTA_BYTES: usize = 32 * 1024;
 /// Exact version of [`ContextProjectionPacket`]; any other version is rejected fail-closed.
 pub const CONTEXT_PROJECTION_PACKET_VERSION: u32 = 1;
 

@@ -9,21 +9,51 @@
 use org_agent_runtime::carryover::{
     ContextProjectionDelta, ContextProjectionPacket, ProjectionMode,
 };
+use org_context_projection::{
+    AirlockDeltaMergeRequest, AirlockProjectionError, AirlockSeedRequest, AirlockSeedResult,
+};
 use org_office::organization_family::records::{BuiltinKey, Employee};
 use org_proto::conversation::{
     ConversationExportResult, ConversationImportResult, MemberConversationExportParams,
     MemberConversationImportParams, MAX_CARRYOVER_BYTES, MAX_CARRYOVER_PART_BYTES,
 };
-use org_proto::sessions::SessionState;
+use org_proto::sessions::{SessionState, SessionView};
 use org_proto::{ApiError, ErrorCode};
 use org_redact::sanitize::sanitize_untrusted_body;
 
 use std::sync::Arc;
 
 use crate::credentials::rfc3339_now;
+use crate::partition::PartitionKey;
 use crate::recovery::{CarryoverProgress, ContextProjectionRecord};
 
 use super::SessionManager;
+
+/// How a validated Airlock return delta is handed back to its parent agent session (`TASK-433.3`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AirlockDeltaDeliveryMode {
+    /// Deliver the `TurnTrigger::AirlockDelta` fenced turn directly to the parent session (reusing
+    /// its live warm session when available or starting a fresh supervised turn).
+    DeliverToSession {
+        task_ref: Option<String>,
+        partition: Option<PartitionKey>,
+    },
+    /// Atomically merge and stage the validated delta into the parent agent's `CarryoverStore`
+    /// (`carryover.v1.json`) for its next cold start.
+    StageForNextStart,
+}
+
+/// Result of atomically validating and queueing/delivering an Airlock projection delta
+/// (`TASK-433.3`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedAirlockDeltaDelivery {
+    pub employee_id: String,
+    pub lease_id: String,
+    pub digest_sha256: String,
+    pub delta_bytes: usize,
+    pub fenced_turn_input: String,
+    pub session: Option<SessionView>,
+}
 
 impl SessionManager {
     pub(super) fn export_conversation_inner(
@@ -264,6 +294,131 @@ impl SessionManager {
             })
     }
 
+    /// Builds a scoped, bounded [`ProjectionMode::AirlockSeed`] packet for an active agent,
+    /// redacting live vault/binding secrets and excluding private task notes (`ADR-0031`), raw
+    /// `messaging.db` history, compaction summaries, tools, and thinking (`TASK-433.3` AC #1).
+    pub fn build_airlock_seed_for_employee(
+        &self,
+        employee_id: &str,
+        req: &AirlockSeedRequest<'_>,
+    ) -> Result<AirlockSeedResult, ApiError> {
+        let employee = self.require_agent(employee_id)?;
+        let emp_id = employee.id.as_str();
+        // Chief of Staff serves isolated per-caller partitions in one shared private home; never
+        // fall back to `live_runtime_session_id` or the newest transcript on disk across callers.
+        let is_cos = employee.builtin_key == Some(BuiltinKey::ChiefOfStaff);
+        if is_cos && req.source_session_id.is_none() {
+            return Err(ApiError::new(
+                ErrorCode::NotAuthorized,
+                "building an Airlock seed for the Chief of Staff requires an explicit caller-scoped source_session_id",
+            ));
+        }
+        let home = self.office.agent_private_home_path(emp_id);
+        let live_sid = if is_cos {
+            None
+        } else {
+            self.live_runtime_session_id(emp_id)
+        };
+        let secrets = self.redaction_secrets()?;
+        let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
+        let effective_req = AirlockSeedRequest {
+            live_runtime_session_id: if is_cos {
+                None
+            } else {
+                req.live_runtime_session_id.or(live_sid.as_deref())
+            },
+            ..req.clone()
+        };
+        org_context_projection::build_airlock_seed_projection(
+            &home,
+            &self.config.runtimes.transcript_parsers(),
+            &effective_req,
+            &refs,
+        )
+        .map_err(map_airlock_projection_error)
+    }
+
+    /// Atomically validates digest, schema version, provenance, and byte bounds for an Airlock
+    /// return delta BEFORE queueing or delivering the [`org_session_instructions::TurnTrigger::AirlockDelta`]
+    /// fenced turn back into the parent agent session (`ADR-0048`, `TASK-433.3` AC #3).
+    pub fn merge_projection_delta(
+        &self,
+        req: &AirlockDeltaMergeRequest,
+        mode: AirlockDeltaDeliveryMode,
+    ) -> Result<MergedAirlockDeltaDelivery, ApiError> {
+        let employee = self.require_active_agent(&req.employee_id)?;
+        let emp_id = employee.id.as_str();
+        if employee.builtin_key == Some(BuiltinKey::ChiefOfStaff) {
+            match &mode {
+                AirlockDeltaDeliveryMode::StageForNextStart => {
+                    return Err(ApiError::new(
+                        ErrorCode::NotAuthorized,
+                        "an Airlock delta cannot be staged in the unpartitioned carryover store for the Chief of Staff",
+                    ));
+                }
+                AirlockDeltaDeliveryMode::DeliverToSession {
+                    partition: None, ..
+                } => {
+                    return Err(ApiError::new(
+                        ErrorCode::NotAuthorized,
+                        "delivering an Airlock delta to the Chief of Staff requires an explicit caller partition",
+                    ));
+                }
+                AirlockDeltaDeliveryMode::DeliverToSession {
+                    partition: Some(_), ..
+                } => {}
+            }
+        }
+        let secrets = self.redaction_secrets()?;
+        let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
+        // Atomic validation first: zero session, wake, or store side effects on any failure.
+        let validated = org_context_projection::merge_projection_delta(req, &refs)
+            .map_err(map_airlock_projection_error)?;
+
+        let session = match mode {
+            AirlockDeltaDeliveryMode::StageForNextStart => {
+                self.store
+                    .carryover()
+                    .merge_projection_delta(req, &refs, &rfc3339_now())
+                    .map_err(map_airlock_projection_error)?;
+                None
+            }
+            AirlockDeltaDeliveryMode::DeliverToSession {
+                task_ref,
+                partition,
+            } => {
+                let audit_entry = serde_json::json!({
+                    "type": "airlock_delta_merged",
+                    "lease_id": validated.lease_id,
+                    "surface": validated.surface,
+                    "provenance": validated.provenance,
+                    "digest_sha256": validated.digest_sha256,
+                    "delta_bytes": validated.delta_bytes,
+                    "at": rfc3339_now(),
+                });
+                let view = self.spawn_or_send_autonomous_with_attachments(
+                    &employee,
+                    validated.fenced_turn_input.clone(),
+                    Vec::new(),
+                    None,
+                    task_ref.as_deref(),
+                    audit_entry,
+                    partition,
+                )?;
+                Some(view)
+            }
+        };
+
+        Ok(MergedAirlockDeltaDelivery {
+            employee_id: emp_id.to_owned(),
+            lease_id: validated.lease_id,
+            digest_sha256: validated.digest_sha256,
+            delta_bytes: validated.delta_bytes,
+            fenced_turn_input: validated.fenced_turn_input,
+            session,
+        })
+    }
+
     fn turn_in_progress(&self, emp_id: &str) -> bool {
         let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         reg.starting.contains(emp_id)
@@ -274,6 +429,21 @@ impl SessionManager {
                     SessionState::Starting | SessionState::Running | SessionState::WaitingApproval
                 )
             })
+    }
+}
+
+fn map_airlock_projection_error(err: AirlockProjectionError) -> ApiError {
+    match err {
+        AirlockProjectionError::SourceSessionNotFound(msg) => {
+            ApiError::new(ErrorCode::NotFound, msg)
+        }
+        AirlockProjectionError::Storage(msg) => ApiError::new(ErrorCode::StorageError, msg),
+        AirlockProjectionError::InvalidInput(msg)
+        | AirlockProjectionError::DigestMismatch(msg)
+        | AirlockProjectionError::ByteBoundExceeded(msg)
+        | AirlockProjectionError::SensitiveContentRejected(msg) => {
+            ApiError::new(ErrorCode::InvalidRequest, msg)
+        }
     }
 }
 
