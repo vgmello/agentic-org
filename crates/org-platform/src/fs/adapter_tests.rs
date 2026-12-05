@@ -933,3 +933,75 @@ fn filesystem_usage_reports_disk_capacity_and_ceiling_percentage() {
         100
     );
 }
+
+#[test]
+fn safe_dir_handle_stages_and_removes_trees_without_following_symlinks_or_blocking_on_fifos() {
+    let uid = super::effective_uid().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let decoy = tempfile::tempdir().unwrap();
+    let decoy_inc = decoy.path().join("incremental");
+    fs::create_dir_all(&decoy_inc).unwrap();
+    let sentinel = decoy_inc.join("keep.bin");
+    fs::write(&sentinel, b"must survive").unwrap();
+
+    let cache = temp.path().join("cache");
+    let target = cache.join("cargo-target");
+    fs::create_dir_all(target.join("debug/incremental")).unwrap();
+    fs::write(target.join("debug/incremental/a.bin"), vec![1u8; 4096]).unwrap();
+    fs::write(target.join("debug/lib.rlib"), vec![2u8; 8192]).unwrap();
+
+    // Intermediate symlink `fake-profile` -> `decoy` (which has an `incremental/` subdir).
+    super::create_symlink(decoy.path(), &target.join("fake-profile")).unwrap();
+
+    // Create a real FIFO inside `debug/` to verify `remove_all_entries` unlinks special files
+    // without blocking and lets parent `AT_REMOVEDIR` succeed.
+    let fifo = target.join("debug/pipe.fifo");
+    let fifo_c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: `fifo_c` is a NUL-terminated path for creating a test FIFO inside our tempdir.
+    assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+
+    let cache_dir = super::SafeDirHandle::open(&cache, uid).unwrap();
+    let target_dir = cache_dir
+        .open_child(std::ffi::OsStr::new("cargo-target"), uid)
+        .unwrap();
+
+    let stats = target_dir.measure_tree(None).unwrap();
+    assert_eq!(stats.total_bytes, 4096 + 8192);
+
+    // Stage only real `incremental` dirs; symlinked `fake-profile/incremental` MUST NOT be touched.
+    let inc_stage = cache_dir
+        .create_private_child(std::ffi::OsStr::new(".stage-inc"), uid)
+        .unwrap();
+    let staged_inc = target_dir
+        .stage_named_subdirs_into(std::ffi::OsStr::new("incremental"), 2, &inc_stage)
+        .unwrap();
+    assert_eq!(staged_inc, 1);
+    let freed_inc = inc_stage.remove_all_entries(None).unwrap();
+    assert_eq!(freed_inc, 4096);
+    cache_dir
+        .remove_empty_child_dir(std::ffi::OsStr::new(".stage-inc"))
+        .unwrap();
+    assert_eq!(fs::read(&sentinel).unwrap(), b"must survive");
+
+    // Stage all remaining entries (including FIFO + symlink) and remove cleanly.
+    let all_stage = cache_dir
+        .create_private_child(std::ffi::OsStr::new(".stage-all"), uid)
+        .unwrap();
+    assert!(target_dir.stage_all_entries_into(&all_stage).unwrap() >= 2);
+    let freed_all = all_stage.remove_all_entries(None).unwrap();
+    assert_eq!(freed_all, 8192);
+    cache_dir
+        .remove_empty_child_dir(std::ffi::OsStr::new(".stage-all"))
+        .unwrap();
+
+    assert!(
+        target.is_dir(),
+        "cargo-target directory itself stays intact"
+    );
+    assert!(target_dir.list_entry_names().unwrap().is_empty());
+    assert_eq!(
+        fs::read(&sentinel).unwrap(),
+        b"must survive",
+        "intermediate symlink target must remain completely untouched"
+    );
+}

@@ -3,8 +3,8 @@
 
 use org_proto::chat::{ChatSendParams, ChatSendResult, ConversationKind, DeliveredBecause};
 use org_proto::msg::{
-    json_string_len, MessagePriority, Meta, KIND_DELIVERY_FAILED, KIND_REQUEST, MAX_BODY_BYTES,
-    MAX_ID_BYTES, MAX_META_BYTES, MAX_SUBJECT_BYTES,
+    json_string_len, MessagePriority, Meta, KIND_DELIVERY_FAILED, KIND_DISK_ALERT, KIND_REQUEST,
+    MAX_BODY_BYTES, MAX_ID_BYTES, MAX_META_BYTES, MAX_SUBJECT_BYTES,
 };
 use org_proto::ErrorCode;
 use org_store::{Ack, Change, Engine, Id, OfficeIdentity, Refusal, UnitOfWork};
@@ -84,7 +84,10 @@ fn validate_chat_send_inputs(params: &ChatSendParams) -> Result<MessagePriority,
     }
     if params.kind.is_empty()
         || json_string_len(&params.kind) > MAX_ID_BYTES
-        || matches!(params.kind.as_str(), KIND_REQUEST | KIND_DELIVERY_FAILED)
+        || matches!(
+            params.kind.as_str(),
+            KIND_REQUEST | KIND_DELIVERY_FAILED | KIND_DISK_ALERT
+        )
     {
         return Err(refusal(
             ErrorCode::InvalidRequest,
@@ -366,7 +369,7 @@ fn build_send_commit_change(
     let reasons = collect_recipient_reasons(
         read,
         conv,
-        &sender.id,
+        Some(&sender.id),
         active_members,
         &scan.resolved,
         thread_root_id.as_deref(),

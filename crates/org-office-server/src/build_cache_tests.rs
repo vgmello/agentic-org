@@ -177,11 +177,11 @@ fn task333_86_lru_evicts_oldest_idle_caches_prunes_incremental_and_preserves_act
 
 #[test]
 fn task333_86_symlink_escape_attempts_are_never_followed() {
-    use std::os::unix::fs::symlink;
-
     let fx = BuildCacheFixture::new();
     let decoy = tempfile::tempdir().unwrap();
-    let sentinel = decoy.path().join("keep.txt");
+    let decoy_inc = decoy.path().join("incremental");
+    fs::create_dir_all(&decoy_inc).unwrap();
+    let sentinel = decoy_inc.join("keep.txt");
     fs::write(&sentinel, "precious").unwrap();
 
     // Case 1: symlinked `cargo-target` directory pointing outside the office.
@@ -195,12 +195,20 @@ fn task333_86_symlink_escape_attempts_are_never_followed() {
         .join("emp-sym")
         .join("cache");
     fs::create_dir_all(&sym_cache_parent).unwrap();
-    symlink(decoy.path(), sym_cache_parent.join("cargo-target")).unwrap();
+    org_platform::fs::create_symlink(decoy.path(), &sym_cache_parent.join("cargo-target")).unwrap();
 
-    // Case 2: real `cargo-target` containing a symlink subdir pointing to `decoy`.
+    // Case 2: real `cargo-target` containing BOTH an intermediate symlink `fake-profile` -> `decoy`
+    // (which contains `incremental/`) AND a symlink subdir inside `debug/`, plus a leftover stale
+    // `.cargo-target-evict-stale` staging dir from an interrupted previous run.
     let inner_target = fx.agent_cargo_target("emp-inner");
+    let stale_stage = inner_target
+        .parent()
+        .unwrap()
+        .join(".cargo-target-evict-stale");
+    write_blob(&stale_stage.join("leftover.rlib"), 2048);
     write_blob(&inner_target.join("debug/deps/a.rlib"), 4096);
-    symlink(decoy.path(), inner_target.join("debug/escape")).unwrap();
+    org_platform::fs::create_symlink(decoy.path(), &inner_target.join("fake-profile")).unwrap();
+    org_platform::fs::create_symlink(decoy.path(), &inner_target.join("debug/escape")).unwrap();
 
     let guard = BuildCacheGuard::with_limits(
         Arc::clone(&fx.office),
@@ -213,6 +221,7 @@ fn task333_86_symlink_escape_attempts_are_never_followed() {
     let report = guard.enforce_cache_cap(None);
     assert_eq!(report.scanned_agents, 1);
     assert_eq!(report.evicted_agents, 1);
+    assert!(!stale_stage.exists(), "stale staging dir must be cleaned");
     assert_eq!(
         fs::read_to_string(&sentinel).unwrap(),
         "precious",
@@ -356,4 +365,135 @@ fn task333_86_background_loop_stops_promptly_on_notify() {
     stop.store(true, Ordering::SeqCst);
     guard.notify_stop();
     handle.join().expect("build cache loop joins promptly");
+}
+
+#[test]
+fn task333_86_client_cannot_spoof_disk_alert_kind() {
+    let fx = BuildCacheFixture::new();
+    let err = fx
+        .office
+        .chat_send(
+            &fx.owner_id,
+            org_proto::chat::ChatSendParams {
+                id: fx.office.mint_id().to_string(),
+                to: fx.owner_id.clone(),
+                kind: org_proto::msg::KIND_DISK_ALERT.to_owned(),
+                priority: Some(org_proto::msg::MessagePriority::Urgent),
+                subject: Some("Spoofed disk alert".into()),
+                body: "fake".into(),
+                meta: Default::default(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .expect("office call")
+        .expect_err("client send of disk_alert must be refused");
+    assert_eq!(err.code, org_proto::ErrorCode::InvalidRequest);
+}
+
+#[test]
+fn task333_86_satellite_disk_alert_relays_to_hq_owner_inbox_as_problem_without_wedging_outbox() {
+    use crate::federation::{HqFederationServer, SatelliteSyncSession};
+    use crate::tests::a2a_messaging::enroll_satellite;
+
+    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
+    let owner = hq.owner_member_id().to_owned();
+    let server = HqFederationServer::start(
+        Arc::clone(&hq),
+        "127.0.0.1:0".parse().unwrap(),
+        &["127.0.0.1".into()],
+        None,
+    )
+    .expect("start HQ federation server");
+    let addr = server.local_addr().to_string();
+    let (_sat_tmp, sat) = enroll_satellite(&hq, &owner, &addr, "worker-eu", 86);
+
+    let mut sync_session =
+        SatelliteSyncSession::connect(Arc::clone(&sat)).expect("satellite connects to HQ");
+
+    let sat_sock = tempfile::tempdir().unwrap();
+    let sat_sessions = Arc::new(SessionManager::new(
+        Arc::clone(&sat),
+        SessionManagerConfig::with_runtimes(
+            sat_sock.path().join("sat.sock"),
+            RuntimeRegistry::empty(),
+        ),
+    ));
+    let sat_wake = Arc::new(FeedWake::new());
+    let sat_live = Arc::new(LiveEvents::for_owner(Box::new(|| {}), owner.clone()));
+    let sat_watcher = Arc::new(ChannelWatcher::production(
+        Arc::clone(&sat),
+        Some(Arc::clone(&sat_sessions)),
+        RuntimeRegistry::empty(),
+    ));
+    let sat_messaging = build_messaging_ports(
+        &sat,
+        &sat_live,
+        &sat_wake,
+        &sat_sessions,
+        &sat_watcher,
+        Arc::new(|| {}),
+    );
+    let sat_guard = BuildCacheGuard::with_limits(
+        Arc::clone(&sat),
+        Arc::clone(&sat_sessions),
+        Arc::clone(&sat_messaging.chat_svc),
+        10 * 1024 * 1024 * 1024,
+        85,
+        Duration::from_secs(3600),
+    );
+
+    let over_85 = FilesystemUsage {
+        total_bytes: 1_000_000,
+        available_bytes: 140_000,
+    };
+    assert_eq!(
+        sat_guard.check_disk_and_alert_at(over_85, 512 * 1024, Instant::now()),
+        DiskCheckOutcome::AlertSent {
+            used_percent: 86,
+            critical: false,
+        }
+    );
+
+    // Flush the satellite message outbox over real mTLS to HQ: must deliver cleanly (not wedge!).
+    let shipped = sync_session
+        .flush_message_outbox()
+        .expect("satellite disk alert flushes to HQ without rejecting or wedging outbox");
+    assert!(shipped >= 1, "expected at least one relayed alert message");
+
+    let hq_inbox = MailboxInboxSource::new(Arc::clone(&hq));
+    let read = hq_inbox
+        .read(&Query {
+            state: InboxState::Open,
+            kinds: Some(&[InboxKind::Problem]),
+            project: None,
+            team: None,
+            after: None,
+            has: Default::default(),
+            limit: 50,
+        })
+        .expect("read HQ owner inbox");
+    assert_eq!(read.counts.problems, 1);
+    assert_eq!(read.items.len(), 1);
+    assert_eq!(read.items[0].kind, InboxKind::Problem);
+    assert_eq!(
+        read.items[0].member.as_deref(),
+        Some(org_proto::msg::OFFICE_SENDER)
+    );
+    assert!(read.items[0].summary.contains(&sat.info().office_id));
+    assert!(read.items[0].summary.contains("86%"));
+    assert!(
+        read.items[0]
+            .actions
+            .iter()
+            .all(|a| matches!(a, org_proto::inbox::Action::Open { .. })),
+        "office disk alert must be non-replyable"
+    );
+
+    drop(sync_session);
+    server.stop();
 }

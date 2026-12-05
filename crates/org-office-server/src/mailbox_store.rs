@@ -346,7 +346,9 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
             .subject
             .clone()
             .unwrap_or_else(|| format!("Message from {}", header.from_display_name));
-        let kind = if header.kind == org_proto::msg::KIND_DISK_ALERT {
+        let kind = if header.from_member_id == org_proto::msg::OFFICE_SENDER
+            && header.kind == org_proto::msg::KIND_DISK_ALERT
+        {
             InboxKind::Problem
         } else {
             InboxKind::Question

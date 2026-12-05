@@ -46,6 +46,8 @@ use refused as native;
 mod beneath;
 #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 mod shared;
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+mod tree;
 
 #[cfg(all(
     test,
@@ -57,11 +59,13 @@ mod adapter_tests;
 pub mod testing;
 
 use crate::Refused;
-use std::ffi::CStr;
+use std::ffi::{CStr, OsStr, OsString};
 use std::fmt;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
 
 /// `open(2)`: fail instead of blocking (on a FIFO or a device).
 pub const O_NONBLOCK: i32 = libc::O_NONBLOCK;
@@ -486,4 +490,76 @@ impl FilesystemUsage {
 /// Queries total and available bytes on the filesystem containing `path` via `statvfs(2)`.
 pub fn filesystem_usage(path: &Path) -> io::Result<FilesystemUsage> {
     native::filesystem_usage(path)
+}
+
+/// Summary of regular-file bytes and newest modification timestamp inside a directory tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirTreeStats {
+    pub total_bytes: u64,
+    pub newest_mtime: SystemTime,
+}
+
+/// A verified directory descriptor opened with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC |
+/// O_NONBLOCK` and owned by the expected account (`TASK-333.86`, rules §3.1). Every child lookup,
+/// measurement, staging rename, and removal descends strictly through open descriptors so an
+/// untrusted writer inside the tree can never redirect operations via symlinks or FIFOs.
+pub struct SafeDirHandle {
+    dir: File,
+}
+
+impl SafeDirHandle {
+    /// Opens `path` without following a trailing symlink (stripping trailing `/` and refusing
+    /// `.`/`..` traversal) and verifies ownership by `expected_uid`.
+    pub fn open(path: &Path, expected_uid: u32) -> io::Result<Self> {
+        native::open_safe_dir(path, expected_uid).map(|dir| Self { dir })
+    }
+
+    /// Opens direct child directory `name` relative to this descriptor without following symlinks.
+    pub fn open_child(&self, name: &OsStr, expected_uid: u32) -> io::Result<Self> {
+        native::open_safe_child_dir(&self.dir, name, expected_uid).map(|dir| Self { dir })
+    }
+
+    /// Creates a new `0700` private child directory `name` via `mkdirat` and opens it with
+    /// `O_NOFOLLOW | O_DIRECTORY`, verifying owner-only mode and `expected_uid`.
+    pub fn create_private_child(&self, name: &OsStr, expected_uid: u32) -> io::Result<Self> {
+        native::create_private_child_dir(&self.dir, name, expected_uid).map(|dir| Self { dir })
+    }
+
+    /// Lists direct entry names (excluding `.` and `..`) inside this directory descriptor.
+    pub fn list_entry_names(&self) -> io::Result<Vec<OsString>> {
+        native::list_entry_names_at(&self.dir)
+    }
+
+    /// Recursively measures regular-file bytes and newest mtime beneath this descriptor without
+    /// following symlinks, stopping early if `stop` becomes `true`.
+    pub fn measure_tree(&self, stop: Option<&AtomicBool>) -> io::Result<DirTreeStats> {
+        native::measure_tree_at(&self.dir, stop)
+    }
+
+    /// Moves every direct entry of `self` into `dest` via `renameat` (preserving `self`'s inode).
+    pub fn stage_all_entries_into(&self, dest: &SafeDirHandle) -> io::Result<usize> {
+        native::stage_all_entries_at(&self.dir, &dest.dir)
+    }
+
+    /// Moves every real non-symlink subdirectory named `subdir_name` up to `max_depth` levels
+    /// beneath `self` into `dest` via descriptor-anchored `openat` + `renameat`.
+    pub fn stage_named_subdirs_into(
+        &self,
+        subdir_name: &OsStr,
+        max_depth: usize,
+        dest: &SafeDirHandle,
+    ) -> io::Result<usize> {
+        native::stage_named_subdirs_at(&self.dir, subdir_name, max_depth, &dest.dir)
+    }
+
+    /// Recursively unlinks every entry beneath `self` (regular files, symlinks, FIFOs, sockets,
+    /// subdirectories) without following symlinks, returning total freed regular-file bytes.
+    pub fn remove_all_entries(&self, stop: Option<&AtomicBool>) -> io::Result<u64> {
+        native::remove_all_entries_at(&self.dir, stop)
+    }
+
+    /// Removes an empty child directory `name` relative to `self` via `unlinkat(AT_REMOVEDIR)`.
+    pub fn remove_empty_child_dir(&self, name: &OsStr) -> io::Result<()> {
+        native::remove_empty_child_dir_at(&self.dir, name)
+    }
 }

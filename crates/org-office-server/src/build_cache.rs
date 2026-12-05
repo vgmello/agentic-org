@@ -1,23 +1,29 @@
 //! Bounded per-agent Cargo build-cache LRU sweeper and host disk-pressure alerts (`TASK-333.86`).
 //!
 //! Keeps `<durable>/local/offices/<office_id>/agents/<employee_id>/cache/cargo-target` within a
-//! configured total byte budget by pruning leftover `*/incremental` directories on idle agents and
-//! evicting the least-recently-used idle agent caches first (preserving active turns/leases and
-//! never following symlinks). When host disk usage exceeds the configured threshold (default `85%`),
-//! alerts the organization lead via an urgent `disk_alert` Problem notice from Tess (which also
-//! replicates from satellite worker hosts to HQ).
+//! configured total byte budget using descriptor-anchored, symlink-immune [`SafeDirHandle`]
+//! operations behind `org-platform::fs`:
+//! 1. Sweeps any leftover `.cargo-target-evict-*` staging directories from prior interrupted runs.
+//! 2. Under brief `SessionManager::try_with_build_cache_idle` exclusion (strictly idle: no active
+//!    turn, permit, queued turn, pending approval, active background task, stopping/recovery state,
+//!    unmanaged binding, or external lease), stages `*/incremental` subdirectories via O(1)
+//!    `renameat` into a private sibling staging directory and unlinks them unlocked.
+//! 3. When aggregate cache bytes still exceed the configured cap, stages and evicts the
+//!    least-recently-used idle agents' `cargo-target` contents (preserving `cargo-target`'s inode
+//!    and `0700` permissions for live mounts) until within budget.
+//! 4. When host disk usage exceeds the configured threshold (default `85%`), emits an urgent
+//!    office-originated `disk_alert` Problem notice (`SenderKind::Office`, `OFFICE_SENDER`) to the
+//!    lead (which also relays cleanly from satellite worker hosts to HQ).
 
-use std::ffi::OsStr;
-use std::fs;
-use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::ffi::{OsStr, OsString};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use org_office::Office;
 use org_office_sessions::SessionManager;
-use org_platform::fs::{filesystem_usage, FilesystemUsage};
+use org_platform::fs::{effective_uid, filesystem_usage, FilesystemUsage, SafeDirHandle};
 use org_proto::msg::KIND_DISK_ALERT;
 
 use crate::chat_calls::ChatService;
@@ -36,10 +42,15 @@ const CRITICAL_DISK_PERCENT: u8 = 95;
 /// Percentage drop below the alert threshold required to clear an active alert incident.
 const DISK_ALERT_HYSTERESIS_PERCENT: u8 = 5;
 
+/// Prefix for sibling O(1) eviction staging directories inside `<agent>/cache/`.
+const EVICT_STAGING_PREFIX: &str = ".cargo-target-evict-";
+
 /// Periodic background sweep interval for build-cache bounds and host disk health checks.
 pub(crate) const DEFAULT_BUILD_CACHE_SWEEP_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// Minimum interval between repeated host-disk alerts while usage remains above threshold.
 pub(crate) const DEFAULT_DISK_ALERT_COOLDOWN: Duration = Duration::from_secs(6 * 60 * 60);
+
+static STAGING_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Resolves the configured total agent build-cache cap from [`BUILD_CACHE_MAX_BYTES_ENV`].
 pub(crate) fn configured_build_cache_max_bytes() -> u64 {
@@ -103,7 +114,8 @@ struct DiskAlertState {
 
 struct AgentCacheEntry {
     employee_id: String,
-    target_dir: PathBuf,
+    cache_dir: SafeDirHandle,
+    target_dir: SafeDirHandle,
     size_bytes: u64,
     last_modified: SystemTime,
 }
@@ -176,44 +188,53 @@ impl BuildCacheGuard {
     }
 
     /// Enforces `max_cache_bytes` across all per-agent `cache/cargo-target` directories in this
-    /// office: first prunes stale `*/incremental` subdirectories on idle agents, then evicts the
-    /// least-recently-used idle agent caches until total usage is within budget.
+    /// office: cleans stale staging directories, prunes `*/incremental` subdirectories on strictly
+    /// idle agents via O(1) `renameat` staging, then LRU-evicts oldest idle agent caches until
+    /// total usage is within budget.
     pub(crate) fn enforce_cache_cap(&self, stop: Option<&AtomicBool>) -> BuildCacheSweepReport {
-        let agents_root = self
+        let mut report = BuildCacheSweepReport::default();
+        let Ok(uid) = effective_uid() else {
+            return report;
+        };
+        let agents_root_path = self
             .office
             .durable_root()
             .join("local")
             .join("offices")
             .join(&self.office.info().office_id)
             .join("agents");
-        let mut report = BuildCacheSweepReport::default();
-        if !is_real_non_symlink_dir(&agents_root) {
+        let Ok(agents_root) = SafeDirHandle::open(&agents_root_path, uid) else {
             return report;
-        }
+        };
 
-        let mut entries = scan_agent_caches(&agents_root);
+        let mut entries = scan_agent_caches(&agents_root, uid, stop);
         report.scanned_agents = entries.len();
         report.total_bytes_before = entries
             .iter()
             .fold(0u64, |acc, e| acc.saturating_add(e.size_bytes));
         let mut total_bytes = report.total_bytes_before;
 
-        // Phase 1: prune leftover `*/incremental` directories on idle agents regardless of cap
-        // (eliminates legacy pre-`CARGO_INCREMENTAL=0` bloat without invalidating compiled deps).
+        // Phase 1: prune leftover `*/incremental` directories on strictly idle agents via O(1)
+        // staging under `try_with_build_cache_idle`, then unlink unlocked.
         for entry in &mut entries {
             if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
                 report.total_bytes_after = total_bytes;
                 return report;
             }
-            if self.sessions.has_active_turn_or_lease(&entry.employee_id) {
-                continue;
-            }
-            let freed = prune_incremental_dirs(&entry.target_dir);
-            if freed > 0 {
-                entry.size_bytes = entry.size_bytes.saturating_sub(freed);
-                total_bytes = total_bytes.saturating_sub(freed);
-                report.freed_bytes = report.freed_bytes.saturating_add(freed);
-                report.evicted_incremental += 1;
+            let staged = self
+                .sessions
+                .try_with_build_cache_idle(&entry.employee_id, || {
+                    stage_subdir_for_eviction(&entry.cache_dir, &entry.target_dir, uid)
+                });
+            if let Some(Some((stage_name, stage_dir))) = staged {
+                let freed = drain_staging_dir(&entry.cache_dir, &stage_name, &stage_dir, stop);
+                if freed > 0 {
+                    let delta = freed.min(entry.size_bytes);
+                    entry.size_bytes = entry.size_bytes.saturating_sub(delta);
+                    total_bytes = total_bytes.saturating_sub(delta);
+                    report.freed_bytes = report.freed_bytes.saturating_add(freed);
+                    report.evicted_incremental += 1;
+                }
             }
         }
 
@@ -231,7 +252,7 @@ impl BuildCacheGuard {
             return report;
         }
 
-        // Phase 2: LRU eviction of idle agent caches (oldest mtime first, tie-broken by ID).
+        // Phase 2: LRU eviction of strictly idle agent caches (oldest mtime first, tie-broken by ID).
         entries.sort_by(|a, b| {
             a.last_modified
                 .cmp(&b.last_modified)
@@ -248,17 +269,26 @@ impl BuildCacheGuard {
             if entry.size_bytes == 0 {
                 continue;
             }
-            if self.sessions.has_active_turn_or_lease(&entry.employee_id) {
-                report.skipped_active += 1;
-                continue;
-            }
-            let freed = clear_dir_contents_no_follow(&entry.target_dir);
-            if freed > 0 {
-                let delta = freed.min(entry.size_bytes);
-                entry.size_bytes = entry.size_bytes.saturating_sub(delta);
-                total_bytes = total_bytes.saturating_sub(delta);
-                report.freed_bytes = report.freed_bytes.saturating_add(freed);
-                report.evicted_agents += 1;
+            let staged = self
+                .sessions
+                .try_with_build_cache_idle(&entry.employee_id, || {
+                    stage_all_for_eviction(&entry.cache_dir, &entry.target_dir, uid)
+                });
+            match staged {
+                None => {
+                    report.skipped_active += 1;
+                }
+                Some(Some((stage_name, stage_dir))) => {
+                    let freed = drain_staging_dir(&entry.cache_dir, &stage_name, &stage_dir, stop);
+                    if freed > 0 {
+                        let delta = freed.min(entry.size_bytes);
+                        entry.size_bytes = entry.size_bytes.saturating_sub(delta);
+                        total_bytes = total_bytes.saturating_sub(delta);
+                        report.freed_bytes = report.freed_bytes.saturating_add(freed);
+                        report.evicted_agents += 1;
+                    }
+                }
+                Some(None) => {}
             }
         }
 
@@ -402,27 +432,27 @@ pub(crate) fn spawn_build_cache_loop(
         .ok()
 }
 
-fn has_traversal_or_dot(path: &Path) -> bool {
-    path.components()
-        .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+fn next_staging_name() -> OsString {
+    let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
+    OsString::from(format!(
+        "{EVICT_STAGING_PREFIX}{}-{seq}",
+        std::process::id()
+    ))
 }
 
-fn is_real_non_symlink_dir(path: &Path) -> bool {
-    if has_traversal_or_dot(path) {
-        return false;
-    }
-    let norm: PathBuf = path.components().collect();
-    fs::symlink_metadata(&norm)
-        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.file_type().is_dir())
-}
-
-fn scan_agent_caches(agents_root: &Path) -> Vec<AgentCacheEntry> {
-    let Ok(entries) = fs::read_dir(agents_root) else {
+fn scan_agent_caches(
+    agents_root: &SafeDirHandle,
+    uid: u32,
+    stop: Option<&AtomicBool>,
+) -> Vec<AgentCacheEntry> {
+    let Ok(agent_names) = agents_root.list_entry_names() else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
+    for name in agent_names {
+        if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            break;
+        }
         let Some(employee_id) = name.to_str() else {
             continue;
         };
@@ -433,135 +463,90 @@ fn scan_agent_caches(agents_root: &Path) -> Vec<AgentCacheEntry> {
         {
             continue;
         }
-        let agent_dir = agents_root.join(&name);
-        if !is_real_non_symlink_dir(&agent_dir) {
+        let Ok(agent_dir) = agents_root.open_child(&name, uid) else {
             continue;
-        }
-        let cache_dir = agent_dir.join("cache");
-        if !is_real_non_symlink_dir(&cache_dir) {
+        };
+        let Ok(cache_dir) = agent_dir.open_child(OsStr::new("cache"), uid) else {
             continue;
-        }
-        let target_dir = cache_dir.join("cargo-target");
-        if !is_real_non_symlink_dir(&target_dir) {
+        };
+        sweep_stale_staging_dirs(&cache_dir, uid, stop);
+        let Ok(target_dir) = cache_dir.open_child(OsStr::new("cargo-target"), uid) else {
             continue;
-        }
-        let (size_bytes, last_modified) = dir_size_and_mtime_no_follow(&target_dir);
+        };
+        let Ok(stats) = target_dir.measure_tree(stop) else {
+            continue;
+        };
         out.push(AgentCacheEntry {
             employee_id: employee_id.to_owned(),
+            cache_dir,
             target_dir,
-            size_bytes,
-            last_modified,
+            size_bytes: stats.total_bytes,
+            last_modified: stats.newest_mtime,
         });
     }
     out
 }
 
-/// Computes total file bytes and most-recent mtime inside `root` without following symlinks.
-fn dir_size_and_mtime_no_follow(root: &Path) -> (u64, SystemTime) {
-    let norm: PathBuf = root.components().collect();
-    let Ok(root_meta) = fs::symlink_metadata(&norm) else {
-        return (0, SystemTime::UNIX_EPOCH);
-    };
-    if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
-        return (0, SystemTime::UNIX_EPOCH);
-    }
-    let mut newest = root_meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-    let mut total = 0u64;
-    let mut stack = vec![norm];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            let ty = meta.file_type();
-            if ty.is_symlink() {
-                continue;
-            }
-            if let Ok(modified) = meta.modified() {
-                if modified > newest {
-                    newest = modified;
-                }
-            }
-            if ty.is_dir() {
-                stack.push(path);
-            } else if ty.is_file() {
-                total = total.saturating_add(meta.len());
-            }
-        }
-    }
-    (total, newest)
-}
-
-/// Removes `<profile>/incremental` and `<triple>/<profile>/incremental` directories inside a real
-/// `cargo-target` directory without following symlinks, returning freed file bytes.
-fn prune_incremental_dirs(target_dir: &Path) -> u64 {
-    if !is_real_non_symlink_dir(target_dir) {
-        return 0;
-    }
-    let mut candidates = Vec::new();
-    collect_incremental_dirs(target_dir, 0, &mut candidates);
-    let mut freed = 0u64;
-    for dir in candidates {
-        if !is_real_non_symlink_dir(&dir) {
-            continue;
-        }
-        let removed = clear_dir_contents_no_follow(&dir);
-        if fs::remove_dir(&dir).is_ok() {
-            freed = freed.saturating_add(removed);
-        }
-    }
-    freed
-}
-
-fn collect_incremental_dirs(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > 2 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
+fn sweep_stale_staging_dirs(cache_dir: &SafeDirHandle, uid: u32, stop: Option<&AtomicBool>) {
+    let Ok(names) = cache_dir.list_entry_names() else {
         return;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !is_real_non_symlink_dir(&path) {
+    for name in names {
+        if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            break;
+        }
+        if !name
+            .to_str()
+            .is_some_and(|s| s.starts_with(EVICT_STAGING_PREFIX))
+        {
             continue;
         }
-        if entry.file_name() == OsStr::new("incremental") {
-            out.push(path);
-        } else if depth < 2 {
-            collect_incremental_dirs(&path, depth + 1, out);
+        if let Ok(stage_dir) = cache_dir.open_child(&name, uid) {
+            let _ = drain_staging_dir(cache_dir, &name, &stage_dir, stop);
         }
     }
 }
 
-/// Deletes every entry inside `dir` (preserving `dir` itself and its permissions) without ever
-/// following symlinks, returning the sum of removed regular file sizes.
-fn clear_dir_contents_no_follow(dir: &Path) -> u64 {
-    if !is_real_non_symlink_dir(dir) {
-        return 0;
+fn stage_subdir_for_eviction(
+    cache_dir: &SafeDirHandle,
+    target_dir: &SafeDirHandle,
+    uid: u32,
+) -> Option<(OsString, SafeDirHandle)> {
+    let stage_name = next_staging_name();
+    let stage_dir = cache_dir.create_private_child(&stage_name, uid).ok()?;
+    let moved = target_dir
+        .stage_named_subdirs_into(OsStr::new("incremental"), 2, &stage_dir)
+        .unwrap_or(0);
+    if moved == 0 {
+        let _ = cache_dir.remove_empty_child_dir(&stage_name);
+        return None;
     }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut freed = 0u64;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        let ty = meta.file_type();
-        if ty.is_symlink() {
-            let _ = fs::remove_file(&path);
-        } else if ty.is_dir() {
-            freed = freed.saturating_add(clear_dir_contents_no_follow(&path));
-            let _ = fs::remove_dir(&path);
-        } else if ty.is_file() && fs::remove_file(&path).is_ok() {
-            freed = freed.saturating_add(meta.len());
-        }
+    Some((stage_name, stage_dir))
+}
+
+fn stage_all_for_eviction(
+    cache_dir: &SafeDirHandle,
+    target_dir: &SafeDirHandle,
+    uid: u32,
+) -> Option<(OsString, SafeDirHandle)> {
+    let stage_name = next_staging_name();
+    let stage_dir = cache_dir.create_private_child(&stage_name, uid).ok()?;
+    let moved = target_dir.stage_all_entries_into(&stage_dir).unwrap_or(0);
+    if moved == 0 {
+        let _ = cache_dir.remove_empty_child_dir(&stage_name);
+        return None;
     }
+    Some((stage_name, stage_dir))
+}
+
+fn drain_staging_dir(
+    cache_dir: &SafeDirHandle,
+    stage_name: &OsStr,
+    stage_dir: &SafeDirHandle,
+    stop: Option<&AtomicBool>,
+) -> u64 {
+    let freed = stage_dir.remove_all_entries(stop).unwrap_or(0);
+    let _ = cache_dir.remove_empty_child_dir(stage_name);
     freed
 }
 

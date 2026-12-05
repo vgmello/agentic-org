@@ -720,7 +720,7 @@ pub(super) fn sat_custody(org_id: &str, sat_office_id: &str, inc_suffix: u8) -> 
     }
 }
 
-pub(super) fn enroll_satellite(
+pub(crate) fn enroll_satellite(
     hq: &Arc<Office>,
     owner: &str,
     hq_addr: &str,

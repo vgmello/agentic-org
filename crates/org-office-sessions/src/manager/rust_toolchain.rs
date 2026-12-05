@@ -226,9 +226,9 @@ pub(crate) fn append_rust_toolchain_env(
             OsString::from("CARGO_TARGET_DIR"),
             target_dir.into_os_string(),
         ));
-        // Disable unbounded per-worktree `debug/incremental` growth in agent builds (`TASK-333.86`).
-        captured.push((OsString::from("CARGO_INCREMENTAL"), OsString::from("0")));
     }
+    // Disable unbounded per-worktree `debug/incremental` growth in agent builds (`TASK-333.86`).
+    captured.push((OsString::from("CARGO_INCREMENTAL"), OsString::from("0")));
     if input.sandbox_enabled {
         captured.push((OsString::from("CARGO_NET_OFFLINE"), OsString::from("true")));
     }

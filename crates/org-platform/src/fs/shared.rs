@@ -403,7 +403,7 @@ pub(super) fn entry_name(name: &OsStr) -> io::Result<CString> {
 
 /// `fstat` on an open descriptor: a real directory owned by `expected_uid`, mode `0700` or
 /// narrower, with no setuid, setgid or sticky bit.
-fn verify_owner_only_dir_handle(dir: &File, expected_uid: u32) -> io::Result<()> {
+pub(super) fn verify_owner_only_dir_handle(dir: &File, expected_uid: u32) -> io::Result<()> {
     let meta = dir.metadata()?;
     if !meta.file_type().is_dir() {
         return Err(io::Error::new(
