@@ -203,6 +203,7 @@ fn fresh_recovery_required_notifies_manager_once_and_deduplicates_restarts_and_r
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
+                slug: None,
                 name: "Core".into(),
                 owner_team_id: Some(root.clone()),
             }),
@@ -312,6 +313,7 @@ fn recipient_fallback_resolves_team_lead_then_owner_and_skips_inactive_and_self(
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
+                slug: None,
                 name: "Core".into(),
                 owner_team_id: Some(root.clone()),
             }),
