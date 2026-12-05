@@ -3,6 +3,7 @@
 	import { openPersonOnClick } from '$lib/platform/workspace/person-panel.svelte';
 	import { markdown, type Inline } from '../markdown';
 	import type { ChatMember } from '../rules';
+	import CodeBlock from '$lib/components/CodeBlock.svelte';
 
 	/** A message's text, drawn from the safe Markdown tree: text nodes only, links for http(s), chips for item numbers. */
 	let { body, members = [] }: { body: string; members?: readonly ChatMember[] } = $props();
@@ -83,9 +84,7 @@
 		{:else if b.t === 'hr'}
 			<hr class="border-line-subtle" />
 		{:else}
-			<pre
-				data-lang={b.lang}
-				class="overflow-x-auto rounded-md bg-shade/30 p-3 font-mono text-xs/5 text-fg-bright">{b.text}</pre>
+			<CodeBlock code={b.text} lang={b.lang} />
 		{/if}
 	{/each}
 </div>

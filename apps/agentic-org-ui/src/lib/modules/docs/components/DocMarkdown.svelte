@@ -4,6 +4,7 @@
   so the section rail jumps cleanly to each section.
 -->
 <script lang="ts">
+	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import { markdownBlocks } from '../present';
 
 	let {
@@ -42,8 +43,11 @@
 					{/each}
 				</svelte:element>
 			{:else if block.kind === 'code'}
-				<pre
-					class="overflow-x-auto rounded-md bg-surface-sunken p-3 font-mono text-xs/5 whitespace-pre-wrap text-fg-bright outline-1 -outline-offset-1 outline-line [overflow-wrap:anywhere]">{block.text}</pre>
+				<CodeBlock
+					code={block.text}
+					lang={block.lang}
+					preClass="whitespace-pre-wrap [overflow-wrap:anywhere]"
+				/>
 			{:else}
 				<p>{block.text}</p>
 			{/if}

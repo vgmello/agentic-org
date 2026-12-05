@@ -756,6 +756,8 @@
 			"src/lib/components/ApprovalCommandPreview.svelte",
 			"src/lib/components/ui/**",
 			"src/lib/components/ask/**",
+			"src/lib/components/CodeBlock.svelte",
+			"src/lib/components/code-copy.ts",
 			"src/lib/components/SafeMarkdown.svelte",
 			"src/lib/platform/markdown.ts",
 			"src/lib/components/attachments/**",

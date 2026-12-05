@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { markdown, type Inline } from '$lib/platform/markdown';
 	import type { Snippet } from 'svelte';
+	import CodeBlock from './CodeBlock.svelte';
 
 	let { body, highlighted }: { body: string; highlighted?: Snippet<[string]> } = $props();
 	const blocks = $derived(markdown(body));
@@ -55,7 +56,7 @@
 				{#each block.items as item, row (row)}<li>{@render inline(item)}</li>{/each}
 			</ol>
 		{:else if block.t === 'hr'}<hr class="border-line-subtle" />
-		{:else}<pre class="overflow-auto" data-lang={block.lang}><code>{@render leaf(block.text)}</code
-				></pre>{/if}
+		{:else}<CodeBlock code={block.text} lang={block.lang}>{@render leaf(block.text)}</CodeBlock
+			>{/if}
 	{/each}
 </div>

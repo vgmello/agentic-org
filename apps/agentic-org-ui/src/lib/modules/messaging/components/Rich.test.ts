@@ -58,8 +58,11 @@ it('CHAT-14 · renders ATX headings (#-####), ordered lists, hr and fenced code 
 	expect(html).not.toContain('### Status');
 	expect(html).toMatch(/<ol[^>]*list-decimal[^>]*><li>First item<\/li><li>Second <code/);
 	expect(html).toMatch(/<hr[^>]*border-line-subtle/);
-	expect(html).toMatch(/<pre[^>]*data-lang="ts"[^>]*>const ok = true;<\/pre>/);
-	expect(html).toMatch(/<pre(?![^>]*data-lang=)[^>]*>plain<\/pre>/);
+	expect(html).toMatch(/<pre[^>]*data-lang="ts"[^>]*><code>const ok = true;<\/code><\/pre>/);
+	expect(html).toMatch(/<pre(?![^>]*data-lang=)[^>]*><code>plain<\/code><\/pre>/);
+	expect(html).toMatch(/data-testid="code-block-lang"[^>]*>ts</);
+	expect(html).toContain('aria-label="Copy code"');
+	expect(html).toContain('aria-live="polite"');
 });
 
 it('CHAT-14 · escapes HTML inside headings, ordered lists and code fences', () => {
