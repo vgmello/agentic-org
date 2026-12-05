@@ -17,7 +17,9 @@ const CMD_ID = '0193a5c0-0000-7000-8000-000000000099';
 
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 5 },
-	teams: [{ id: TEAM_A, name: 'Engineering', lead_member_id: OWNER, version: 1 }],
+	teams: [
+		{ id: TEAM_A, name: 'Engineering', slug: 'engineering', lead_member_id: OWNER, version: 1 }
+	],
 	members: [
 		{
 			id: OWNER,

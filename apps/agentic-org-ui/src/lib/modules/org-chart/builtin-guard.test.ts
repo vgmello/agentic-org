@@ -17,7 +17,7 @@ describe('org-chart built-in agent guard & builtinKey propagation', () => {
 					sample: false,
 					snapshot: {
 						position: { epoch: 1, seq: 1 },
-						teams: [{ id: 'team-1', name: 'Core', version: 1 }],
+						teams: [{ id: 'team-1', name: 'Core', slug: 'core', version: 1 }],
 						members: [
 							{
 								id: 'm-hr',

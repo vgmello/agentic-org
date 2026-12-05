@@ -5,7 +5,7 @@ import { createHttpCostsFullApi } from './http-full-api';
 
 const snapshot: OrgSnapshot = {
 	position: { epoch: 1, seq: 2 },
-	teams: [{ id: 't1', name: 'Platform', version: 1 }],
+	teams: [{ id: 't1', name: 'Platform', slug: 'platform', version: 1 }],
 	members: [
 		{ id: 'm-owner', kind: 'person', name: 'Vinicius', owner: true, version: 1 },
 		{

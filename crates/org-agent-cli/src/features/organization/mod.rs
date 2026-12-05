@@ -80,16 +80,48 @@ fn attach_conflict_retry_with<T: OfficeTransport + ?Sized>(
         return;
     };
     let current = match target {
-        ConflictTarget::Team(id) => snapshot
-            .teams
-            .iter()
-            .find(|t| t.id == id)
-            .map(|t| t.version),
-        ConflictTarget::Member(id) => snapshot
-            .members
-            .iter()
-            .find(|m| m.id == id)
-            .map(|m| m.version),
+        ConflictTarget::Team(raw) => {
+            let trimmed = raw.trim();
+            snapshot
+                .teams
+                .iter()
+                .find(|t| t.id == trimmed || t.slug.eq_ignore_ascii_case(trimmed))
+                .map(|t| t.version)
+        }
+        ConflictTarget::Member(raw) => {
+            let trimmed = raw.trim();
+            let handle = trimmed.strip_prefix('@').unwrap_or(trimmed);
+            if trimmed.eq_ignore_ascii_case("me") {
+                transport
+                    .call_method("auth.whoami", json!({}))
+                    .ok()
+                    .and_then(|v| {
+                        v.get("member_id")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .and_then(|me| {
+                        snapshot
+                            .members
+                            .iter()
+                            .find(|m| m.id == me)
+                            .map(|m| m.version)
+                    })
+            } else if handle.eq_ignore_ascii_case("owner") {
+                snapshot.members.iter().find(|m| m.owner).map(|m| m.version)
+            } else {
+                snapshot
+                    .members
+                    .iter()
+                    .find(|m| {
+                        m.id == trimmed
+                            || m.handle
+                                .as_deref()
+                                .is_some_and(|h| h.eq_ignore_ascii_case(handle))
+                    })
+                    .map(|m| m.version)
+            }
+        }
     };
     if let Some(version) = current {
         let mut map = Map::new();

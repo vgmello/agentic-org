@@ -118,10 +118,15 @@ fn read_team_inspect<T: OfficeTransport + ?Sized>(
 }
 
 fn find_team<'a>(snapshot: &'a OrgSnapshot, target: &str) -> Result<&'a Team, Refusal> {
-    if let Some(team) = snapshot.teams.iter().find(|t| t.id == target) {
+    let trimmed = target.trim();
+    if let Some(team) = snapshot
+        .teams
+        .iter()
+        .find(|t| t.id == trimmed || t.slug.eq_ignore_ascii_case(trimmed))
+    {
         return Ok(team);
     }
-    let needle = target.trim().to_lowercase();
+    let needle = trimmed.to_lowercase();
     let matches: Vec<&Team> = snapshot
         .teams
         .iter()

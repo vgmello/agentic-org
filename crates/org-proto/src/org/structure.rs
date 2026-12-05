@@ -27,6 +27,40 @@ pub struct Team {
     pub version: u64,
 }
 
+/// Lowercase letters, digits and single inner hyphens, at most 64 bytes.
+pub fn is_slug(text: &str) -> bool {
+    text.len() <= 64
+        && text.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+/// Derives a URL-safe slug from `name`, falling back to `fallback` if no ASCII alphanumerics exist.
+pub fn derive_slug(name: &str, fallback: &str) -> String {
+    let mut out = String::new();
+    for part in name.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if part.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.extend(part.chars().map(|c| c.to_ascii_lowercase()));
+    }
+    if out.len() > 56 {
+        out.truncate(56);
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        fallback.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 /// Whether a member is an AI agent or a human. Unknown values decode as
 /// [`MemberKind::Unknown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

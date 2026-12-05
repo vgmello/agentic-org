@@ -231,6 +231,7 @@ export const readPosition = checked(object({ epoch: readSafeInteger, seq: readSa
 const teamReader = object({
 	id: text,
 	name: text,
+	slug: text,
 	owner_team_id: optional(text),
 	lead_member_id: optional(text),
 	version: readSafeInteger

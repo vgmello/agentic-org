@@ -302,21 +302,39 @@ fn a_lead_may_hire_through_tess_only_into_the_teams_they_may_hire_into() {
             },
         )
         .unwrap();
-        // The lead hires anywhere (`may_hire_anywhere`), but only into their own team.
+        // The lead hires anywhere (`may_hire_anywhere`), but only into their own team
+        // — whether referenced by UUIDv7, slug, or TEAM-N key.
         assert!(office.caller_authority(lead_a.as_str()).unwrap().may_hire);
-        assert!(
-            office
-                .caller_may_hire_into(lead_a.as_str(), team_a.as_str())
-                .unwrap(),
-            "{engine:?}"
-        );
-        assert!(!office
-            .caller_may_hire_into(lead_a.as_str(), team_b.as_str())
-            .unwrap());
-        assert!(!office
-            .caller_may_hire_into(lead_a.as_str(), TOP_TEAM)
-            .unwrap());
-        for team in [team_a.as_str(), team_b.as_str(), TOP_TEAM] {
+        for team_ref in [team_a.as_str(), "platform", "TEAM-2"] {
+            assert!(
+                office
+                    .caller_may_hire_into(lead_a.as_str(), team_ref)
+                    .unwrap(),
+                "{engine:?} ref={team_ref}"
+            );
+        }
+        for team_ref in [
+            team_b.as_str(),
+            "design",
+            "TEAM-3",
+            TOP_TEAM,
+            "unknown-team",
+        ] {
+            assert!(
+                !office
+                    .caller_may_hire_into(lead_a.as_str(), team_ref)
+                    .unwrap(),
+                "{engine:?} ref={team_ref}"
+            );
+        }
+        for team in [
+            team_a.as_str(),
+            "platform",
+            "TEAM-2",
+            team_b.as_str(),
+            "design",
+            TOP_TEAM,
+        ] {
             assert!(office.caller_may_hire_into(CREATOR, team).unwrap());
             assert!(!office.caller_may_hire_into(HR, team).unwrap());
             assert!(!office.caller_may_hire_into("not-an-id", team).unwrap());

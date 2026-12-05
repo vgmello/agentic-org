@@ -146,7 +146,7 @@ fn seed_store(engine: EngineChoice) -> Seed {
                 owner: owner.clone(),
                 by: Actor::Employee(owner.clone()),
                 command: DeactivatePerson {
-                    id: inactive_person.clone(),
+                    id: inactive_person.to_string(),
                     expected_revision: 1,
                 },
             })

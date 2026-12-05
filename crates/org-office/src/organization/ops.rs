@@ -352,7 +352,7 @@ pub(crate) fn allocate_team_slug(
     name: &str,
 ) -> Result<String, Refusal> {
     let used: std::collections::HashSet<_> = view.teams()?.into_iter().map(|t| t.slug).collect();
-    let available = |slug: &str| records::is_team_slug(slug) && !used.contains(slug);
+    let available = |s: &str| records::is_team_slug(s) && !used.contains(s);
     if let Some(slug) = explicit {
         if !records::is_team_slug(slug) {
             return reject(RejectCode::InvalidRequest, "invalid or reserved team slug");
@@ -369,10 +369,10 @@ pub(crate) fn allocate_team_slug(
     if available(&base) {
         return Ok(base);
     }
-    let base = if base == "team" { "team-copy" } else { &base };
+    let prefix = if base == "team" { "team-copy" } else { &base };
     (2..=used.len() + 2)
-        .map(|n| format!("{base}-{n}"))
-        .find(|slug| available(slug))
+        .map(|n| format!("{prefix}-{n}"))
+        .find(|s| available(s))
         .ok_or_else(|| Refusal::invalid("could not allocate a unique team slug"))
 }
 
@@ -408,13 +408,21 @@ pub(crate) fn employee_ref(
     view: &impl OrganizationRead,
     raw: &str,
     actor: &Id,
+    owner: &Id,
 ) -> Result<records::Employee, Refusal> {
-    let raw = if raw == "me" { actor.as_str() } else { raw };
-    let handle = raw.trim().strip_prefix('@').unwrap_or(raw.trim());
+    let trimmed = raw.trim();
+    let handle = trimmed.strip_prefix('@').unwrap_or(trimmed);
+    let target = if trimmed.eq_ignore_ascii_case("me") {
+        actor.as_str()
+    } else if handle.eq_ignore_ascii_case("owner") {
+        owner.as_str()
+    } else {
+        trimmed
+    };
     unique_ref(
-        view.employees()?
-            .into_iter()
-            .filter(|e| e.id.as_str() == raw || e.handle.eq_ignore_ascii_case(handle)),
+        view.employees()?.into_iter().filter(|e| {
+            e.id.as_str() == target || (target == trimmed && e.handle.eq_ignore_ascii_case(handle))
+        }),
         "member",
     )
 }

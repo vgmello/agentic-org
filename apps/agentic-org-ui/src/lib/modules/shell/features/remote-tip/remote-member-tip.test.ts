@@ -19,8 +19,14 @@ import {
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 1 },
 	teams: [
-		{ id: 't-ui', name: 'UI', version: 1 },
-		{ id: 't-core', name: 'Core Platform', lead_member_id: 'ada', version: 1 }
+		{ id: 't-ui', name: 'UI', slug: 'ui', version: 1 },
+		{
+			id: 't-core',
+			name: 'Core Platform',
+			slug: 'core-platform',
+			lead_member_id: 'ada',
+			version: 1
+		}
 	],
 	members: [
 		{

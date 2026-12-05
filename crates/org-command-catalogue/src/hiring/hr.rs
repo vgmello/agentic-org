@@ -126,7 +126,11 @@ const HR_HIRE_INPUT: &[Field] = &[
         "Manager @handle, me or UUIDv7 (defaults to Tess if omitted)",
     ),
     Field::optional("office", Type::String, "Assigned office slug or UUIDv7"),
-    Field::optional("model_profile_id", Type::String, "Model profile key or UUIDv7"),
+    Field::optional(
+        "model_profile_id",
+        Type::String,
+        "Model profile key or UUIDv7",
+    ),
     Field::optional("model_id", Type::String, "Model identifier"),
     Field::optional(
         "permission_preset",

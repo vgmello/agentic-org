@@ -783,7 +783,7 @@ mod suite {
 
         fn deactivate(&self, op: u64, person: u64) -> Changed {
             let command = DeactivatePerson {
-                id: id(person),
+                id: id(person).to_string(),
                 expected_revision: self.employee(person).meta.revision,
             };
             self.done(op, &command)

@@ -115,6 +115,7 @@ enum EffectiveOutput {
 pub(super) struct PreflightedHrBind {
     pub(super) canonical_workspace: PathBuf,
     pub(super) explicit_format: Option<ExplicitFormat>,
+    pub(super) hire_office: Option<String>,
 }
 
 fn resolve_output(explicit: Option<ExplicitFormat>, shown: Shown) -> EffectiveOutput {
@@ -196,7 +197,6 @@ fn parse_explicit_format(args: &[String]) -> Result<Option<ExplicitFormat>, CliE
 pub(super) fn preflight_hr_bind(
     hire_args: &[String],
     workspace: &Path,
-    target_office: Option<&str>,
     ctx: &ExecutionContext,
     state_root: Option<&Path>,
 ) -> Result<PreflightedHrBind, CliError> {
@@ -217,20 +217,10 @@ pub(super) fn preflight_hr_bind(
         ));
     }
     let explicit_format = parse_explicit_format(hire_args)?;
-    if let Some(hire_office) = extract_flag_value(hire_args, "--office")? {
-        if hire_office.is_empty() {
+    let hire_office = extract_flag_value(hire_args, "--office")?;
+    if let Some(office) = &hire_office {
+        if office.is_empty() {
             return Err(CliError::usage("--office needs a value"));
-        }
-        if target_office != Some(hire_office.as_str()) {
-            let office_arg = shell_arg(&hire_office);
-            let quoted_ws = shell_quote(&workspace.display().to_string());
-            return Err(CliError::usage(format!(
-                "--bind-workspace cannot hire onto office `{hire_office}` while targeting a different office"
-            ))
-            .with_help(format!(
-                "Run `agentic-org hr hire --office {office_arg} ...` first, then bind on that office with: \
-                 agentic-org agent bind --member <employee-id> --office {office_arg} --workspace {quoted_ws}"
-            )));
         }
     }
     let (canonical_workspace, _) =
@@ -238,7 +228,79 @@ pub(super) fn preflight_hr_bind(
     Ok(PreflightedHrBind {
         canonical_workspace,
         explicit_format,
+        hire_office,
     })
+}
+
+fn office_mismatch_error(hire_office: &str, workspace: &Path) -> CliError {
+    let office_arg = shell_arg(hire_office);
+    let quoted_ws = shell_quote(&workspace.display().to_string());
+    CliError::usage(format!(
+        "--bind-workspace cannot hire onto office `{hire_office}` while targeting a different office"
+    ))
+    .with_help(format!(
+        "Run `agentic-org hr hire --office {office_arg} ...` first, then bind on that office with: \
+         agentic-org agent bind --member <employee-id> --office {office_arg} --workspace {quoted_ws}"
+    ))
+}
+
+fn resolve_office_id(
+    offices: &[org_proto::federation::OrgOfficeSummary],
+    raw: &str,
+) -> Option<String> {
+    let trimmed = raw.trim();
+    offices
+        .iter()
+        .find(|o| o.id == trimmed || o.slug.eq_ignore_ascii_case(trimmed))
+        .map(|o| o.id.clone())
+}
+
+fn verify_hire_office_matches_target<T: OfficeTransport + ?Sized>(
+    transport: &mut T,
+    hire_office: &str,
+    target_office: Option<&str>,
+    workspace: &Path,
+) -> Result<(), CliError> {
+    let hire_trimmed = hire_office.trim();
+    if target_office.is_some_and(|t| t.trim().eq_ignore_ascii_case(hire_trimmed)) {
+        return Ok(());
+    }
+    let mismatch = || office_mismatch_error(hire_office, workspace);
+    if let Some(target) = target_office {
+        let target_trimmed = target.trim();
+        if !org_proto::is_uuid_v7(hire_trimmed) && !org_proto::is_uuid_v7(target_trimmed) {
+            return Err(mismatch());
+        }
+    }
+    let Ok(dir_value) = transport.call_method("office.directory", serde_json::json!({})) else {
+        return Err(mismatch());
+    };
+    let Ok(directory) =
+        serde_json::from_value::<org_proto::federation::OfficeDirectoryListResult>(dir_value)
+    else {
+        return Err(mismatch());
+    };
+    let hire_id = resolve_office_id(&directory.offices, hire_trimmed);
+    let target_id = match target_office {
+        Some(target) => resolve_office_id(&directory.offices, target),
+        None => {
+            let Ok(whoami_value) = transport.call_method("auth.whoami", serde_json::json!({}))
+            else {
+                return Err(mismatch());
+            };
+            let Ok(whoami) =
+                serde_json::from_value::<org_proto::external_auth::AuthWhoamiResult>(whoami_value)
+            else {
+                return Err(mismatch());
+            };
+            Some(whoami.office_id)
+        }
+    };
+    if hire_id.is_some() && hire_id == target_id {
+        Ok(())
+    } else {
+        Err(mismatch())
+    }
 }
 
 /// Options for [`execute_hire_and_bind`].
@@ -258,14 +320,17 @@ pub(super) fn execute_hire_and_bind<T: OfficeTransport + ?Sized>(
     ctx: &mut ExecutionContext,
     transport: &mut T,
 ) -> Result<(), CliError> {
-    let pre = preflight_hr_bind(
-        &hire_args,
-        opts.workspace,
-        opts.target_office,
-        ctx,
-        opts.state_root,
-    )
-    .map_err(with_instance_hint)?;
+    let pre = preflight_hr_bind(&hire_args, opts.workspace, ctx, opts.state_root)
+        .map_err(with_instance_hint)?;
+    if let Some(hire_office) = pre.hire_office.as_deref() {
+        verify_hire_office_matches_target(
+            transport,
+            hire_office,
+            opts.target_office,
+            opts.workspace,
+        )
+        .map_err(with_instance_hint)?;
+    }
     let effective = resolve_output(pre.explicit_format, opts.shown);
     let json_args = with_json_format(&hire_args);
     let command = org_agent_cli::runtime_table().find("hr", "hire");

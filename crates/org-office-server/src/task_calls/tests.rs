@@ -2181,6 +2181,7 @@ fn transition_checks_omitted_and_stale_revisions_for_each_caller() {
     let team = submit(OrgCommand::TeamCreate(TeamCreateParams {
         command_id: uuid(51),
         name: "Delivery".into(),
+        slug: None,
         owner_team_id: Some(root),
     }))
     .unwrap();

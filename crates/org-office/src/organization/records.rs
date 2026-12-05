@@ -274,16 +274,7 @@ pub fn is_line(text: &str) -> bool {
             .any(|c| c.is_control() || org_docs::is_invisible_or_break(c))
 }
 
-/// Lowercase letters, digits and single inner hyphens, at most 64 bytes.
-pub fn is_slug(text: &str) -> bool {
-    let parts_ok = text.split('-').all(|part| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-    });
-    text.len() <= 64 && parts_ok
-}
+pub use org_proto::{derive_slug, is_slug};
 
 /// Team slugs cannot occupy the stable UUID or numbered TEAM-key namespaces.
 pub(crate) fn is_team_slug(text: &str) -> bool {
@@ -292,34 +283,6 @@ pub(crate) fn is_team_slug(text: &str) -> bool {
         && !text
             .strip_prefix("team-")
             .is_some_and(|n| n.parse::<u64>().is_ok())
-}
-
-pub fn derive_slug(name: &str, fallback: &str) -> String {
-    let mut out = String::new();
-    let mut prev_hyphen = false;
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-            prev_hyphen = false;
-        } else if !out.is_empty() && !prev_hyphen {
-            out.push('-');
-            prev_hyphen = true;
-        }
-    }
-    while out.ends_with('-') {
-        out.pop();
-    }
-    if out.len() > 56 {
-        out.truncate(56);
-        while out.ends_with('-') {
-            out.pop();
-        }
-    }
-    if out.is_empty() {
-        fallback.to_owned()
-    } else {
-        out
-    }
 }
 
 /// The characters and length every handle has, whoever checks it: 1 to

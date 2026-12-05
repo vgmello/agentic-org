@@ -118,14 +118,14 @@ where
     }
     let admitted = admit(uow, here, owner, by)?;
     let view = uow.view();
-    let person = super::super::ops::employee_ref(view, &command.id, owner)?;
+    let person = super::super::ops::employee_ref(view, &command.id, owner, owner)?;
     if let Some(role) = command.role.set() {
         if view.role(role)?.is_none() {
             return reject(RejectCode::NotFound, "no such role");
         }
     }
     let manager = match command.manager.set() {
-        Some(raw) => Some(super::super::ops::employee_ref(view, raw, owner)?),
+        Some(raw) => Some(super::super::ops::employee_ref(view, raw, owner, owner)?),
         None => None,
     };
     if person.kind != EmployeeKind::Person {

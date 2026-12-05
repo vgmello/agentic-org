@@ -30,7 +30,7 @@ function makeSession(members: Member[]): {
 	const command = vi.fn(async () => ({}));
 	const snapshot: OrgSnapshot = {
 		position: { epoch: 1, seq: 1 },
-		teams: [{ id: 'team-1', name: 'Core', version: 1 }],
+		teams: [{ id: 'team-1', name: 'Core', slug: 'core', version: 1 }],
 		members
 	};
 	return {

@@ -149,6 +149,14 @@ fn derive_handle(name: &str) -> String {
     out
 }
 
+fn wrap<C>((operation_id, by): (Id, Actor), command: C) -> StructureRequest<C> {
+    StructureRequest {
+        operation_id,
+        by,
+        command,
+    }
+}
+
 /// The family's request for `team.create` from `member`, the member the caller's grant is
 /// bound to. Refused with the protocol's answer when the request cannot be one.
 pub fn team_create_request(
@@ -156,92 +164,84 @@ pub fn team_create_request(
     params: &TeamCreateParams,
     team: Id,
 ) -> Result<TeamCreateRequest, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
+    let header = parse_header(member, &params.command_id)?;
     let parent = params
         .owner_team_id
         .as_deref()
         .map(|parent| require_id(parent, "owner_team_id"))
         .transpose()?;
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command: CreateTeam {
+    Ok(wrap(
+        header,
+        CreateTeam {
             id: team,
             name: params.name.clone(),
             slug: params.slug.clone(),
             parent,
         },
-    })
+    ))
 }
 
 fn team_rename_request(
     member: &str,
     params: &TeamRenameParams,
 ) -> Result<StructureRequest<UpdateTeam>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let id = require_id(&params.team_id, "team_id")?;
-    let mut command = UpdateTeam::new(id, params.expected_version);
+    let header = parse_header(member, &params.command_id)?;
+    let mut command = UpdateTeam::new(
+        require_id(&params.team_id, "team_id")?,
+        params.expected_version,
+    );
     command.name = Some(params.name.clone());
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command,
-    })
+    Ok(wrap(header, command))
 }
 
 fn team_set_lead_request(
     member: &str,
     params: &TeamSetLeadParams,
 ) -> Result<StructureRequest<UpdateTeam>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let id = require_id(&params.team_id, "team_id")?;
-    let mut command = UpdateTeam::new(id, params.expected_version);
+    let header = parse_header(member, &params.command_id)?;
+    let mut command = UpdateTeam::new(
+        require_id(&params.team_id, "team_id")?,
+        params.expected_version,
+    );
     match &params.lead_member_id {
         Some(lead) => command.lead = Some(require_id(lead, "lead_member_id")?),
         None => command.clear_lead = true,
     }
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command,
-    })
+    Ok(wrap(header, command))
 }
 
 fn team_move_request(
     member: &str,
     params: &TeamMoveParams,
 ) -> Result<StructureRequest<MoveTeam>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
+    let header = parse_header(member, &params.command_id)?;
     let id = require_id(&params.team_id, "team_id")?;
-    let Some(parent) = &params.owner_team_id else {
-        return Err(invalid("owner_team_id is required when moving a team"));
-    };
-    let parent = require_id(parent, "owner_team_id")?;
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command: MoveTeam {
+    let parent = params
+        .owner_team_id
+        .as_deref()
+        .ok_or_else(|| invalid("owner_team_id is required when moving a team"))?;
+    Ok(wrap(
+        header,
+        MoveTeam {
             id,
             expected_revision: params.expected_version,
-            parent,
+            parent: require_id(parent, "owner_team_id")?,
         },
-    })
+    ))
 }
 
 fn team_delete_request(
     member: &str,
     params: &TeamDeleteParams,
 ) -> Result<StructureRequest<ArchiveTeam>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let id = require_id(&params.team_id, "team_id")?;
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command: ArchiveTeam {
-            id,
+    let header = parse_header(member, &params.command_id)?;
+    Ok(wrap(
+        header,
+        ArchiveTeam {
+            id: require_id(&params.team_id, "team_id")?,
             expected_revision: params.expected_version,
         },
-    })
+    ))
 }
 
 fn add_person_request(
@@ -250,7 +250,7 @@ fn add_person_request(
     id: Id,
     default_home_team: impl FnOnce() -> Result<Option<Id>, StoreError>,
 ) -> Result<Result<StructureRequest<AddPerson>, ApiError>, StoreError> {
-    let (operation_id, by) = match parse_header(member, &params.command_id) {
+    let header = match parse_header(member, &params.command_id) {
         Ok(header) => header,
         Err(err) => return Ok(Err(err)),
     };
@@ -274,23 +274,18 @@ fn add_person_request(
         .unwrap_or_else(|| derive_handle(&params.name));
     let mut command = AddPerson::new(id, &handle, &params.name, home_team);
     command.contact = params.contact.clone();
-    Ok(Ok(StructureRequest {
-        operation_id,
-        by,
-        command,
-    }))
+    Ok(Ok(wrap(header, command)))
 }
 
 fn update_person_request(
     member: &str,
     params: &MemberUpdatePersonParams,
 ) -> Result<StructureRequest<UpdatePerson>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
+    let header = parse_header(member, &params.command_id)?;
     if params.contact.is_some() && params.clear_contact {
         return Err(invalid("contact and clear_contact cannot both be set"));
     }
-    let id = params.member_id.clone();
-    let mut command = UpdatePerson::new(id, params.expected_version);
+    let mut command = UpdatePerson::new(params.member_id.clone(), params.expected_version);
     command.name = params.name.clone();
     command.contact = if params.clear_contact {
         Edit::Clear
@@ -299,86 +294,64 @@ fn update_person_request(
     } else {
         Edit::Keep
     };
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command,
-    })
+    Ok(wrap(header, command))
 }
 
 fn set_reports_to_request(
     member: &str,
     params: &MemberSetReportsToParams,
 ) -> Result<StructureRequest<UpdatePerson>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let id = params.member_id.clone();
-    let mut command = UpdatePerson::new(id, params.expected_version);
-    command.manager = match &params.reports_to_member_id {
-        Some(manager) => Edit::Set(manager.clone()),
-        None => Edit::Clear,
-    };
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command,
-    })
+    let header = parse_header(member, &params.command_id)?;
+    let mut command = UpdatePerson::new(params.member_id.clone(), params.expected_version);
+    command.manager = params
+        .reports_to_member_id
+        .clone()
+        .map_or(Edit::Clear, Edit::Set);
+    Ok(wrap(header, command))
 }
 
 fn set_title_request(
     member: &str,
     params: &TeamSetTitleParams,
 ) -> Result<StructureRequest<UpdatePerson>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let id = params.membership_id.clone();
-    let mut command = UpdatePerson::new(id, params.expected_version);
-    command.title_in_team = match &params.title_in_team {
-        Some(title) => Edit::Set(title.clone()),
-        None => Edit::Clear,
-    };
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command,
-    })
+    let header = parse_header(member, &params.command_id)?;
+    let mut command = UpdatePerson::new(params.membership_id.clone(), params.expected_version);
+    command.title_in_team = params.title_in_team.clone().map_or(Edit::Clear, Edit::Set);
+    Ok(wrap(header, command))
 }
 
 fn move_person_request(
     member: &str,
     params: &MemberMoveParams,
 ) -> Result<StructureRequest<MovePerson>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
+    let header = parse_header(member, &params.command_id)?;
     if params.title_in_team.is_some() {
         return Err(invalid(
             "title_in_team cannot be changed by member.move; use team.set_title",
         ));
     }
-    let id = params.membership_id.clone();
-    let home_team = params.to_team_id.clone();
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command: MovePerson {
-            id,
+    Ok(wrap(
+        header,
+        MovePerson {
+            id: params.membership_id.clone(),
             expected_revision: params.expected_version,
-            home_team,
+            home_team: params.to_team_id.clone(),
         },
-    })
+    ))
 }
 
 fn remove_person_request(
     member: &str,
     params: &MemberRemoveParams,
 ) -> Result<StructureRequest<DeactivatePerson>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let id = require_id(&params.member_id, "member_id")?;
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command: DeactivatePerson {
-            id,
+    let header = parse_header(member, &params.command_id)?;
+    Ok(wrap(
+        header,
+        DeactivatePerson {
+            id: params.member_id.clone(),
             expected_revision: params.expected_version,
         },
-    })
+    ))
 }
 
 /// Decodes any implemented [`OrgCommand`] for dry-run validation. Rejects any non-empty
@@ -429,7 +402,7 @@ fn project_create_request(
     params: &ProjectCreateParams,
     mut mint: impl FnMut() -> Id,
 ) -> Result<StructureRequest<CreateProject>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
+    let header = parse_header(member, &params.command_id)?;
     if params.repo.is_some() || params.integration_branch.is_some() {
         return Err(invalid(
             "project repositories and integration branches are not supported in B3",
@@ -463,43 +436,42 @@ fn project_create_request(
                 .transpose()?,
         },
     };
-    let mut contributing_team_ids = Vec::with_capacity(params.contributing_team_ids.len());
-    for tid in &params.contributing_team_ids {
-        contributing_team_ids.push(require_id(tid, "contributing_team_ids")?);
-    }
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command: CreateProject {
+    let contributing_team_ids = params
+        .contributing_team_ids
+        .iter()
+        .map(|tid| require_id(tid, "contributing_team_ids"))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(wrap(
+        header,
+        CreateProject {
             id: mint(),
             name: params.name.clone(),
             slug: params.slug.clone(),
             owner_team,
             contributing_team_ids,
         },
-    })
+    ))
 }
 
 fn project_add_team_request(
     member: &str,
     params: &ProjectAddTeamParams,
 ) -> Result<StructureRequest<AddProjectTeam>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command: AddProjectTeam {
+    let header = parse_header(member, &params.command_id)?;
+    Ok(wrap(
+        header,
+        AddProjectTeam {
             project_id: require_id(&params.project_id, "project_id")?,
             team_id: require_id(&params.team_id, "team_id")?,
         },
-    })
+    ))
 }
 
 fn project_remove_team_request(
     member: &str,
     params: &ProjectRemoveTeamParams,
 ) -> Result<StructureRequest<RemoveProjectTeam>, ApiError> {
-    let (operation_id, by) = parse_header(member, &params.command_id)?;
+    let header = parse_header(member, &params.command_id)?;
     if params.areas_to_team_id.is_some() {
         return Err(invalid("areas_to_team_id is not supported in B3"));
     }
@@ -507,15 +479,14 @@ fn project_remove_team_request(
         .project_team_id
         .split_once(':')
         .ok_or_else(|| invalid("project_team_id must be '<project_id>:<team_id>'"))?;
-    Ok(StructureRequest {
-        operation_id,
-        by,
-        command: RemoveProjectTeam {
+    Ok(wrap(
+        header,
+        RemoveProjectTeam {
             project_id: require_id(project_raw, "project_id")?,
             team_id: require_id(team_raw, "team_id")?,
             expected_revision: params.expected_version,
         },
-    })
+    ))
 }
 
 /// Decodes any implemented [`OrgCommand`] into a typed [`WireOp`]; `mint` gives the ID of

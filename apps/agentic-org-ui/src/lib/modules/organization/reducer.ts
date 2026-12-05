@@ -445,6 +445,11 @@ function applyTeamCommand(s: OrgSnapshot, c: TeamCmd): OrgSnapshot {
 					{
 						id: p.command_id,
 						name,
+						slug:
+							name
+								.toLowerCase()
+								.replace(/[^a-z0-9]+/g, '-')
+								.replace(/^-|-$/g, '') || 'team',
 						version: 1,
 						...(p.owner_team_id !== undefined ? { owner_team_id: p.owner_team_id } : {})
 					}

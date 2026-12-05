@@ -13,10 +13,10 @@ const member = (id: string, kind: Member['kind'], extra: Partial<Member> = {}): 
 const snapshot: OrgSnapshot = {
 	position: { epoch: 1, seq: 1 },
 	teams: [
-		{ id: 'web', name: 'Web', version: 1 },
-		{ id: 'eng', name: 'Engineering', lead_member_id: 'ada', version: 1 },
+		{ id: 'web', name: 'Web', slug: 'web', version: 1 },
+		{ id: 'eng', name: 'Engineering', slug: 'engineering', lead_member_id: 'ada', version: 1 },
 		// A lead outside the team is not shown as its lead.
-		{ id: 'ops', name: 'Ops', lead_member_id: 'bob', version: 1 }
+		{ id: 'ops', name: 'Ops', slug: 'ops', lead_member_id: 'bob', version: 1 }
 	],
 	members: [
 		member('own', 'person', { owner: true, home_team_id: 'eng' }),

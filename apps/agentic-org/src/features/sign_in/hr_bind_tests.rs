@@ -35,6 +35,30 @@ impl OfficeTransport for HireAndBindTransport {
     fn call_method(&mut self, method: &str, params: Value) -> Result<Value, Refusal> {
         self.calls.push((method.to_owned(), params));
         match method {
+            "office.directory" => Ok(json!({
+                "offices": [
+                    {
+                        "id": "0193a5c0-0000-7000-8000-000000000009",
+                        "organization_id": "0193a5c0-0000-7000-8000-000000000000",
+                        "name": "HQ",
+                        "slug": "hq-1",
+                        "role": "hq"
+                    },
+                    {
+                        "id": "0193a5c0-0000-7000-8000-000000000010",
+                        "organization_id": "0193a5c0-0000-7000-8000-000000000000",
+                        "name": "Satellite 1",
+                        "slug": "sat-1",
+                        "role": "satellite"
+                    }
+                ]
+            })),
+            "auth.whoami" => Ok(json!({
+                "member_id": "0193a5c0-0000-7000-8000-000000000002",
+                "handle": "owner",
+                "office_id": "0193a5c0-0000-7000-8000-000000000009",
+                "mode": "local_human"
+            })),
             "hr.hire" | "hr.hire.confirm" => {
                 if let Some(refusal) = &self.fail_hire {
                     return Err(refusal.clone());
@@ -584,7 +608,11 @@ fn format_parsing_rejects_bogus_format_and_mismatched_office() {
     }
 
     // 4. `--office <sat>` mismatching targeted office fails exit 2 BEFORE hiring with hint.
-    for target_office in [None, Some("hq-1")] {
+    for target_office in [
+        None,
+        Some("hq-1"),
+        Some("0193a5c0-0000-7000-8000-000000000009"),
+    ] {
         let mut transport = HireAndBindTransport::new();
         let (mut ctx, _) = captured(Modes::default(), Terminal::piped(), &[]);
         let err = execute_hire_and_bind(
@@ -605,8 +633,12 @@ fn format_parsing_rejects_bogus_format_and_mismatched_office() {
         .unwrap_err();
         assert_eq!(err.exit_code(), 2, "{target_office:?}");
         assert!(
-            transport.calls.is_empty(),
-            "must never leave an orphan hire"
+            transport
+                .calls
+                .iter()
+                .all(|(m, _)| m != "hr.hire" && m != "member.external_bind"),
+            "must never leave an orphan hire: {:?}",
+            transport.calls
         );
         let help = err.help().unwrap();
         assert!(help.contains("hr hire --office sat-1"), "{help}");
@@ -616,34 +648,52 @@ fn format_parsing_rejects_bogus_format_and_mismatched_office() {
         );
     }
 
-    // Matching `--office` and `target_office` proceeds cleanly.
-    let mut transport = HireAndBindTransport::new();
-    let (mut ctx, _) = captured(Modes::default(), Terminal::piped(), &[]);
-    execute_hire_and_bind(
-        words(&[
-            "hr",
-            "hire",
-            "--team",
-            "0193a5c0-0000-7000-8000-000000000001",
-            "--name",
-            "Ada",
-            "--handle",
-            "ada",
-            "--reason",
-            "same office",
-            "--office",
+    // Matching `--office` (exact UUIDv7, slug vs UUIDv7 saved context, or slug vs default office)
+    // proceeds cleanly.
+    for (hire_office, target_office) in [
+        (
             "0193a5c0-0000-7000-8000-000000000009",
-        ]),
-        HireBindOptions {
-            workspace: &ws,
-            target_office: Some("0193a5c0-0000-7000-8000-000000000009"),
-            office_selector: Some("0193a5c0-0000-7000-8000-000000000009"),
-            shown: Shown::Compact,
-            state_root: Some(&state_root),
-        },
-        &mut ctx,
-        &mut transport,
-    )
-    .unwrap();
-    assert_eq!(transport.calls.len(), 2);
+            Some("0193a5c0-0000-7000-8000-000000000009"),
+        ),
+        ("hq-1", Some("0193a5c0-0000-7000-8000-000000000009")),
+        ("hq-1", None),
+    ] {
+        let mut transport = HireAndBindTransport::new();
+        let (mut ctx, _) = captured(Modes::default(), Terminal::piped(), &[]);
+        execute_hire_and_bind(
+            words(&[
+                "hr",
+                "hire",
+                "--team",
+                "0193a5c0-0000-7000-8000-000000000001",
+                "--name",
+                "Ada",
+                "--handle",
+                "ada",
+                "--reason",
+                "same office",
+                "--office",
+                hire_office,
+            ]),
+            HireBindOptions {
+                workspace: &ws,
+                target_office,
+                office_selector: target_office,
+                shown: Shown::Compact,
+                state_root: Some(&state_root),
+            },
+            &mut ctx,
+            &mut transport,
+        )
+        .unwrap();
+        assert!(
+            transport.calls.iter().any(|(m, _)| m == "hr.hire")
+                && transport
+                    .calls
+                    .iter()
+                    .any(|(m, _)| m == "member.external_bind"),
+            "hire_office={hire_office}, target_office={target_office:?}, calls={:?}",
+            transport.calls
+        );
+    }
 }

@@ -39,8 +39,14 @@ impl OfficeTransport for Stub {
         Ok(match method {
             "org.snapshot" => json!({
                 "position": {"epoch": 1, "seq": 2},
-                "teams": [{"id": CORE, "name": "Core", "slug": "core", "version": 7}],
-                "members": [{"id": ADA, "kind": "person", "name": "Ada", "owner": false, "version": 3}]
+                "teams": [{"id": CORE, "name": "Core", "slug": "core-eng", "version": 7}],
+                "members": [{"id": ADA, "kind": "person", "name": "Ada", "handle": "ada", "owner": false, "version": 3}]
+            }),
+            "auth.whoami" => json!({
+                "member_id": ADA,
+                "handle": "ada",
+                "office_id": "0193a5c0-0000-7000-8000-000000000009",
+                "mode": "local_human"
             }),
             "who" => json!({"members": [card("Ada", "person")]}),
             "team.set_max_members" | "member.set_may_hire" => {
@@ -117,6 +123,10 @@ fn team_inspect_finds_the_team_by_name_and_lists_its_member_cards() {
     assert_eq!(env["data"]["id"], CORE);
     assert_eq!(env["data"]["members"][0]["teams"][0]["name"], "Core");
     assert_eq!(stub.calls[1], ("who".to_owned(), json!({"team": CORE})));
+
+    let (env, code) = run(&mut stub, "team inspect --team core-eng");
+    assert_eq!(code, 0, "{env}");
+    assert_eq!(env["data"]["id"], CORE);
 }
 
 #[test]
@@ -153,6 +163,26 @@ fn a_conflicting_team_rename_answers_the_current_revision_to_retry_with() {
     assert_eq!(method, "team.rename");
     assert_eq!(params["expected_version"], 6);
     assert!(params["command_id"].is_string(), "{params}");
+
+    let mut stub = Stub::new();
+    stub.conflict_on = Some("member.update_person");
+    let (env, code) = run(
+        &mut stub,
+        "person update --member @ada --name Ada2 --if-match 2",
+    );
+    assert_eq!(code, 1, "{env}");
+    assert_eq!(env["error"]["code"], "conflict");
+    assert_eq!(env["error"]["retry_with"]["if-match"], 3, "{env}");
+
+    let mut stub = Stub::new();
+    stub.conflict_on = Some("member.move");
+    let (env, code) = run(
+        &mut stub,
+        "person move --member me --to-team core-eng --if-match 2",
+    );
+    assert_eq!(code, 1, "{env}");
+    assert_eq!(env["error"]["code"], "conflict");
+    assert_eq!(env["error"]["retry_with"]["if-match"], 3, "{env}");
 }
 
 #[test]

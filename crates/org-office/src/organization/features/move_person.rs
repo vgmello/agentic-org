@@ -52,7 +52,7 @@ where
 {
     let admitted = admit(uow, here, owner, by)?;
     let view = uow.view();
-    let person = super::super::ops::employee_ref(view, &command.id, owner)?;
+    let person = super::super::ops::employee_ref(view, &command.id, owner, owner)?;
     let team = super::super::ops::team_ref(view, &command.home_team)?;
     if person.kind != EmployeeKind::Person {
         return reject(RejectCode::InvalidRequest, "agents change through HR");

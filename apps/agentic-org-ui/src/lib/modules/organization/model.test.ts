@@ -57,10 +57,10 @@ describe('TEAM-1 the ownership tree', () => {
 		const odd = {
 			...s,
 			teams: [
-				{ id: 'a', name: 'A', owner_team_id: 'ghost', version: 1 },
-				{ id: 'b', name: 'B', owner_team_id: 'b', version: 1 },
-				{ id: 'c', name: 'C', owner_team_id: 'd', version: 1 },
-				{ id: 'd', name: 'D', owner_team_id: 'c', version: 1 }
+				{ id: 'a', name: 'A', slug: 'a', owner_team_id: 'ghost', version: 1 },
+				{ id: 'b', name: 'B', slug: 'b', owner_team_id: 'b', version: 1 },
+				{ id: 'c', name: 'C', slug: 'c', owner_team_id: 'd', version: 1 },
+				{ id: 'd', name: 'D', slug: 'd', owner_team_id: 'c', version: 1 }
 			]
 		};
 		const seen: string[] = [];

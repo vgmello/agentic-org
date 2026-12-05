@@ -7,12 +7,14 @@
     {
       "id": "eng",
       "name": "Engineering",
+      "slug": "engineering",
       "version": 1,
       "lead_member_id": "sam"
     },
     {
       "id": "web",
       "name": "Web",
+      "slug": "web",
       "version": 1,
       "owner_team_id": "eng",
       "lead_member_id": "noor"
@@ -20,6 +22,7 @@
     {
       "id": "platform",
       "name": "Platform",
+      "slug": "platform",
       "version": 1,
       "owner_team_id": "eng",
       "lead_member_id": "kai"
@@ -27,12 +30,14 @@
     {
       "id": "design",
       "name": "Design",
+      "slug": "design",
       "version": 1,
       "lead_member_id": "juno"
     },
     {
       "id": "people",
       "name": "People",
+      "slug": "people",
       "version": 1,
       "lead_member_id": "hana"
     }

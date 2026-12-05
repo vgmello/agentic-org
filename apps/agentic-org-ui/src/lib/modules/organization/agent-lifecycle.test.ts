@@ -21,7 +21,7 @@ const agent = (id: string, extra: Record<string, unknown> = {}) => ({
 
 const snapshot: OrgSnapshot = {
 	position: { epoch: 1, seq: 3 },
-	teams: [{ id: 't-eng', name: 'Engineering', version: 1 }],
+	teams: [{ id: 't-eng', name: 'Engineering', slug: 'engineering', version: 1 }],
 	members: [
 		{ id: 'm-owner', kind: 'person', name: 'Vinicius', owner: true, version: 1 },
 		agent('m-noor'),

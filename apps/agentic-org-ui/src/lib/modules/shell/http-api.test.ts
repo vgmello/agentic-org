@@ -5,7 +5,7 @@ import { createHttpShellApi } from './http-api';
 const ORG = '0193a5c0-0000-7000-8000-000000000001';
 const SNAPSHOT: OrgSnapshot = {
 	position: { epoch: 1, seq: 1 },
-	teams: [{ id: 't1', name: 'Engineering', version: 1 }],
+	teams: [{ id: 't1', name: 'Engineering', slug: 'engineering', version: 1 }],
 	members: [{ id: 'm1', kind: 'person', name: 'Ada Lovelace', handle: 'ada', version: 1 }]
 };
 

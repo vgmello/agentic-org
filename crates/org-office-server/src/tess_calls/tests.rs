@@ -1842,3 +1842,221 @@ fn pass3_non_tess_dm_fails_closed_and_builtin_move_status_rejected() {
         }
     }
 }
+
+#[test]
+fn tess_preflight_accepts_team_slugs_keys_and_at_handles() {
+    let h = harness();
+    h.set_acting(Some(&h.owner));
+    let dest_team = h
+        .office
+        .submit_org(
+            &h.owner,
+            OrgCommand::TeamCreate(TeamCreateParams {
+                command_id: next_id(),
+                slug: Some("alpha-ops".into()),
+                name: "Alpha Ops".into(),
+                owner_team_id: None,
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    let other_team = h
+        .office
+        .submit_org(
+            &h.owner,
+            OrgCommand::TeamCreate(TeamCreateParams {
+                command_id: next_id(),
+                slug: Some("beta-ops".into()),
+                name: "Beta Ops".into(),
+                owner_team_id: None,
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    // Appoint Bob as lead of alpha-ops with may_hire=true.
+    let bob_ver = h
+        .office
+        .load_employee(&h.bob)
+        .unwrap()
+        .unwrap()
+        .meta
+        .revision;
+    h.office
+        .submit_org(
+            &h.owner,
+            OrgCommand::MemberMove(org_proto::org::MemberMoveParams {
+                command_id: next_id(),
+                membership_id: h.bob.clone(),
+                expected_version: bob_ver,
+                to_team_id: dest_team.clone(),
+                new_membership_id: String::new(),
+                title_in_team: None,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+    h.office
+        .submit_org(
+            &h.owner,
+            OrgCommand::TeamSetLead(TeamSetLeadParams {
+                command_id: next_id(),
+                team_id: dest_team.clone(),
+                expected_version: 1,
+                lead_member_id: Some(h.bob.clone()),
+            }),
+        )
+        .unwrap()
+        .unwrap();
+    let bob_ver = h
+        .office
+        .load_employee(&h.bob)
+        .unwrap()
+        .unwrap()
+        .meta
+        .revision;
+    dispatch_hiring::<MemberSetMayHire>(
+        &h.office,
+        &h.owner,
+        &MemberSetMayHireParams {
+            command_id: next_id(),
+            member_id: h.bob.clone(),
+            expected_version: bob_ver,
+            may_hire: true,
+        },
+    );
+    // Hire a regular agent so we can preflight `agent move` with `@handle` + team slug.
+    let worker_id = next_id();
+    dispatch_hiring::<HrHire>(
+        &h.office,
+        &h.owner,
+        &HrHireParams {
+            command_id: next_id(),
+            request_id: next_id(),
+            employee_id: worker_id.clone(),
+            home_team_id: dest_team.clone(),
+            role_id: None,
+            proposal: HireProposalWire {
+                name: "Worker".into(),
+                handle: "worker".into(),
+                ..HireProposalWire::default()
+            },
+            reason: "seed worker".into(),
+        },
+    );
+
+    // 1. Bob (lead of alpha-ops) can preflight `hr hire` via team slug and TEAM-N,
+    //    and is still denied on beta-ops's slug.
+    h.set_acting(Some(&h.bob));
+    for team_ref in ["alpha-ops", "TEAM-2"] {
+        let created = h
+            .call::<SuggestionCreate>(
+                &h.tess,
+                &SuggestionCreateParams {
+                    command: "hr hire".into(),
+                    input: map(json!({
+                        "team": team_ref,
+                        "name": "Scout",
+                        "handle": "scout",
+                        "reason": "Need help"
+                    })),
+                    summary: format!("Hire into {team_ref}"),
+                    rationale: None,
+                    expected_revision: None,
+                    ttl_seconds: None,
+                    dry_run: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(created.suggestion.call, "hr.hire");
+    }
+    assert_eq!(
+        h.call::<SuggestionCreate>(
+            &h.tess,
+            &SuggestionCreateParams {
+                command: "hr hire".into(),
+                input: map(json!({
+                    "team": "beta-ops",
+                    "name": "Scout",
+                    "handle": "scout2",
+                    "reason": "Cross-team"
+                })),
+                summary: "Cross-team hire".into(),
+                rationale: None,
+                expected_revision: None,
+                ttl_seconds: None,
+                dry_run: true,
+            },
+        )
+        .unwrap_err(),
+        ErrorCode::NotAuthorized
+    );
+
+    // 2. Owner can preflight `team set-limit`, `agent move` (`@Worker` + slug), and `task create`
+    //    using team slugs and TEAM-N keys.
+    h.set_acting(Some(&h.owner));
+    let other_ver = h
+        .office
+        .org_snapshot()
+        .unwrap()
+        .teams
+        .into_iter()
+        .find(|t| t.id == other_team)
+        .unwrap()
+        .version;
+    for team_ref in ["beta-ops", "TEAM-3"] {
+        h.call::<SuggestionCreate>(
+            &h.tess,
+            &SuggestionCreateParams {
+                command: "team set-limit".into(),
+                input: map(json!({"team": team_ref, "max_members": 12})),
+                summary: format!("Raise cap on {team_ref}"),
+                rationale: None,
+                expected_revision: Some(other_ver),
+                ttl_seconds: None,
+                dry_run: true,
+            },
+        )
+        .unwrap();
+        h.call::<SuggestionCreate>(
+            &h.tess,
+            &SuggestionCreateParams {
+                command: "task create".into(),
+                input: map(json!({
+                    "team_id": team_ref,
+                    "title": "Slug task",
+                    "body": "Body"
+                })),
+                summary: format!("Create task on {team_ref}"),
+                rationale: None,
+                expected_revision: None,
+                ttl_seconds: None,
+                dry_run: true,
+            },
+        )
+        .unwrap();
+    }
+    let worker_ver = h
+        .office
+        .load_employee(&worker_id)
+        .unwrap()
+        .unwrap()
+        .meta
+        .revision;
+    h.call::<SuggestionCreate>(
+        &h.tess,
+        &SuggestionCreateParams {
+            command: "agent move".into(),
+            input: map(json!({"member": " @Worker ", "to_team_id": "beta-ops"})),
+            summary: "Move worker by @handle and slug".into(),
+            rationale: None,
+            expected_revision: Some(worker_ver),
+            ttl_seconds: None,
+            dry_run: true,
+        },
+    )
+    .unwrap();
+}
