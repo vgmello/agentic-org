@@ -37,7 +37,6 @@ mod federation_runtime;
 pub(crate) use org_federation::stream as federation_stream;
 mod follow;
 mod git_calls;
-pub(crate) use org_office_github as github_calls;
 mod grant;
 mod hq_creation;
 pub mod inbox;

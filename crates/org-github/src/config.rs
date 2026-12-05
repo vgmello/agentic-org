@@ -1,4 +1,4 @@
-//! SSRF-hardened GitHub API endpoint validation, repository slug validation, and App config types.
+//! SSRF-hardened GitHub API endpoint validation and repository slug validation.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -8,7 +8,6 @@ use crate::error::GitHubError;
 pub const DEFAULT_GITHUB_API_BASE_URL: &str = "https://api.github.com";
 
 const MAX_URL_BYTES: usize = 512;
-const MAX_ACCOUNT_HINT_BYTES: usize = 128;
 
 /// Validated canonical GitHub REST API base URL (HTTPS-only, SSRF-hardened).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +99,7 @@ impl ValidatedApiBaseUrl {
         &self.canonical
     }
 
-    /// Joins an API endpoint path starting with `/` (e.g. `/app/installations/1/access_tokens`).
+    /// Joins an API endpoint path starting with `/` (e.g. `/repos/acme/app/pulls`).
     pub fn endpoint(&self, api_path: &str) -> Result<String, GitHubError> {
         if !api_path.starts_with('/') || !is_safe_url_chars(api_path) {
             return Err(GitHubError::InvalidEndpoint(
@@ -170,56 +169,6 @@ impl ValidatedRepoSlug {
     pub fn matches_full_name(&self, other: &str) -> bool {
         self.full_name().eq_ignore_ascii_case(other.trim())
     }
-}
-
-/// Validated non-secret GitHub App installation metadata.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitHubAppConfig {
-    pub app_id: u64,
-    pub installation_id: u64,
-    pub api_base_url: ValidatedApiBaseUrl,
-    pub account_hint: Option<String>,
-}
-
-impl GitHubAppConfig {
-    pub fn new(
-        app_id: u64,
-        installation_id: u64,
-        api_base_url: Option<&str>,
-        account_hint: Option<&str>,
-    ) -> Result<Self, GitHubError> {
-        if app_id == 0 {
-            return Err(GitHubError::InvalidConfig(
-                "app_id must be a positive integer".into(),
-            ));
-        }
-        if installation_id == 0 {
-            return Err(GitHubError::InvalidConfig(
-                "installation_id must be a positive integer".into(),
-            ));
-        }
-        let api_base_url = ValidatedApiBaseUrl::parse_or_default(api_base_url)?;
-        let account_hint = validate_account_hint(account_hint)?;
-        Ok(Self {
-            app_id,
-            installation_id,
-            api_base_url,
-            account_hint,
-        })
-    }
-}
-
-/// Validates an optional non-secret account hint label.
-pub fn validate_account_hint(raw: Option<&str>) -> Result<Option<String>, GitHubError> {
-    let Some(value) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    if value.len() > MAX_ACCOUNT_HINT_BYTES || value.chars().any(char::is_control) {
-        return Err(GitHubError::InvalidConfig(
-            "account_hint must be at most 128 bytes with no control characters".into(),
-        ));
-    }
-    Ok(Some(value.to_owned()))
 }
 
 /// Validates a GitHub-originated HTML/diff/details URL: strictly `https://`, no userinfo, no

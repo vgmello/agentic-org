@@ -292,7 +292,6 @@ fn inventory() -> (BTreeSet<String>, BTreeSet<String>) {
     };
     for source in [
         "crates/org-office-server/src/lib.rs",
-        "crates/org-office-github/src/lib.rs",
         "crates/org-office/src/rules/command.rs",
     ] {
         modules(&root.join(source), &mut |file| dispatch.visit_file(file));

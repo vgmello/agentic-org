@@ -140,14 +140,10 @@ fn try_route_org_knowledge_and_integrations(
     request: &Parts,
     org: &str,
     tail: &[&str],
-    get: bool,
-    post: bool,
-    query: bool,
 ) -> Option<Result<Route, ApiReply>> {
     super::doc_routes::try_route(api, request, org, tail)
         .or_else(|| super::delivery_routes::try_route(api, request, org, tail))
         .or_else(|| super::search_routes::try_route(api, request, org, tail))
-        .or_else(|| super::github_routes::try_route(api, request, org, tail, get, post, query))
 }
 
 pub(super) fn route_organization(
@@ -162,9 +158,7 @@ pub(super) fn route_organization(
     if org == "open" {
         return route_open_org(api, request, tail, post);
     }
-    if let Some(routed) =
-        try_route_org_knowledge_and_integrations(api, request, org, tail, get, post, query)
-    {
+    if let Some(routed) = try_route_org_knowledge_and_integrations(api, request, org, tail) {
         return routed;
     }
     if let ["projects", rest @ ..] = tail {

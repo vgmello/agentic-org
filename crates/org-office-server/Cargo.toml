@@ -23,7 +23,6 @@ org-proto = { path = "../org-proto" }
 org-office = { path = "../org-office" }
 org-doc-render = { path = "../org-doc-render" }
 org-git = { path = "../org-git" }
-org-office-github = { path = "../org-office-github" }
 # The writer custody contract the office's store calls, implemented over the host channel.
 org-store = { path = "../org-store" }
 org-mailbox = { path = "../org-mailbox" }

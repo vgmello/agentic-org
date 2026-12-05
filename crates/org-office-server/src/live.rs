@@ -387,12 +387,5 @@ impl MessageEvents for LiveEvents {
     }
 }
 
-/// GitHub webhook/sync commits publish org-change refresh signals here.
-impl org_office_github::OrgChangeNotifier for LiveEvents {
-    fn record_org_changed(&self) {
-        Self::record_org_changed(self);
-    }
-}
-
 #[cfg(test)]
 mod tests;
