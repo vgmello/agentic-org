@@ -465,19 +465,25 @@ impl SessionManager {
                     if latest.pending_resume_answers.is_empty() {
                         let _ = self.store.clear_suspended_state(emp_id);
                     } else {
+                        latest.hold_reason = None;
+                        latest.hold_detail = None;
+                        latest.held_since_ms = None;
                         latest.updated_at = rfc3339_now();
                         self.write_suspended_redacted(&latest);
                     }
                 }
                 WakeOutcome::Started
             }
-            Err(_) => {
+            Err(e) => {
                 let _lock = self.employee_locks.lock(emp_id);
                 if let Ok(Some(mut latest)) = self.store.read_suspended_state(emp_id) {
+                    let detail = crate::wake::sanitize_hold_detail(Some(&e.message));
                     if latest.hold_reason != Some(WakeHoldReason::AdmissionRefused)
                         || latest.held_since_ms.is_none()
+                        || latest.hold_detail != detail
                     {
                         latest.hold_reason = Some(WakeHoldReason::AdmissionRefused);
+                        latest.hold_detail = detail;
                         latest.held_since_ms.get_or_insert(ts);
                         latest.updated_at = rfc3339_now();
                         self.write_suspended_redacted(&latest);
@@ -672,6 +678,7 @@ pub(super) fn persist_suspended_record(
             reaped_background_tasks: Vec::new(),
             pending_resume_answers: Vec::new(),
             hold_reason: None,
+            hold_detail: None,
             held_since_ms: None,
             updated_at: now.clone(),
         });

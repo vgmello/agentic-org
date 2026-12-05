@@ -14,7 +14,7 @@ use crate::credentials::now_ms;
 use crate::manager::{set_waiting_messages_count, SessionManager};
 use crate::provenance::verified_sender_relation;
 use crate::pump::PumpCommand;
-use crate::wake::{PendingWakeItem, PendingWakeQueueRecord, WakeKind, WakeOutcome};
+use crate::wake::{PendingWakeItem, PendingWakeQueueRecord, WakeHoldReason, WakeKind, WakeOutcome};
 
 mod asks;
 mod drain;
@@ -367,6 +367,12 @@ impl SessionManager {
             });
         }
         if let Ok(Some(susp)) = self.store.read_suspended_state(employee_id) {
+            if susp.asks.is_empty() && susp.hold_reason == Some(WakeHoldReason::AdmissionRefused) {
+                return Some(refused_wake_runtime(
+                    susp.updated_at,
+                    susp.hold_detail.as_deref(),
+                ));
+            }
             return Some(MemberRuntime {
                 presence: MemberPresence::WaitingForAnswer,
                 last_seen_at: Some(susp.suspended_since.clone()),
@@ -389,6 +395,16 @@ impl SessionManager {
                     status_expires_at: None,
                     current_task_id: None,
                 });
+            }
+        }
+        if let Ok(Some(queue)) = self.store.read_pending_wakes(employee_id) {
+            if !queue.items.is_empty()
+                && queue.hold_reason == Some(WakeHoldReason::AdmissionRefused)
+            {
+                return Some(refused_wake_runtime(
+                    queue.updated_at,
+                    queue.hold_detail.as_deref(),
+                ));
             }
         }
         None
@@ -553,6 +569,20 @@ impl SessionManager {
             status_expires_at: None,
             current_task_id: state.serving_task.clone(),
         })
+    }
+}
+
+fn refused_wake_runtime(updated_at: String, detail: Option<&str>) -> MemberRuntime {
+    let status = match detail {
+        Some(reason) if !reason.trim().is_empty() => format!("Unable to run: {reason}"),
+        _ => "Unable to run: wake refused".to_owned(),
+    };
+    MemberRuntime {
+        presence: MemberPresence::UnableToRun,
+        last_seen_at: Some(updated_at),
+        status: Some(status),
+        status_expires_at: None,
+        current_task_id: None,
     }
 }
 

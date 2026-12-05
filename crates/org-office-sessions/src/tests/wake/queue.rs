@@ -145,6 +145,7 @@ fn c8_hourly_limit_person_exemption_and_post_restart_pending_wakes() {
                 effort_override: None,
             }],
             hold_reason: Some(WakeHoldReason::HourlyLimit),
+            hold_detail: None,
             held_since_ms: Some(now_ms().saturating_sub(2200)),
             retry_after_ms: Some(now_ms().saturating_sub(10)),
             updated_at: crate::credentials::rfc3339_now(),
@@ -186,6 +187,7 @@ fn c8_mutual_suspension_deadlock_breaker_resumes_peer_without_human_intervention
             reaped_background_tasks: Vec::new(),
             pending_resume_answers: Vec::new(),
             hold_reason: None,
+            hold_detail: None,
             held_since_ms: None,
             updated_at: crate::credentials::rfc3339_now(),
         })
@@ -384,6 +386,7 @@ fn pass1_concurrent_live8_deadlock_process_due_wakes_and_redaction() {
             reaped_background_tasks: Vec::new(),
             pending_resume_answers: Vec::new(),
             hold_reason: None,
+            hold_detail: None,
             held_since_ms: None,
             updated_at: crate::credentials::rfc3339_now(),
         })
@@ -415,6 +418,7 @@ fn pass1_concurrent_live8_deadlock_process_due_wakes_and_redaction() {
                 effort_override: None,
             }],
             hold_reason: Some(WakeHoldReason::Busy),
+            hold_detail: None,
             held_since_ms: Some(now_ms().saturating_sub(50)),
             retry_after_ms: None,
             updated_at: crate::credentials::rfc3339_now(),
@@ -731,6 +735,83 @@ fn wake_without_execution_config_starts_no_process_and_records_reason_once() {
         .collect();
     assert_eq!(held.len(), 1, "{history}");
     assert!(held[0].contains("EXECUTION_NOT_CONFIGURED"), "{}", held[0]);
+
+    // TASK-333.64: refused wakes surface as UnableToRun with the reason across presence,
+    // recipient presence, and session inspect (TASK-333.44 Blocker shape).
+    let rt = mgr
+        .member_runtime_presence(&agent)
+        .expect("refused wake must produce runtime presence");
+    assert_eq!(
+        rt.presence,
+        org_proto::directory::MemberPresence::UnableToRun
+    );
+    assert!(
+        rt.status
+            .as_deref()
+            .is_some_and(|s| s.contains("EXECUTION_NOT_CONFIGURED")),
+        "runtime presence status must include refusal reason: {rt:?}"
+    );
+    let recip = mgr.recipient_presence_for(&[agent.clone()]);
+    assert_eq!(recip.len(), 1);
+    assert_eq!(
+        recip[0].presence,
+        org_proto::directory::MemberPresence::UnableToRun
+    );
+    assert!(
+        recip[0]
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("EXECUTION_NOT_CONFIGURED")),
+        "recipient presence detail must include refusal reason: {:?}",
+        recip[0]
+    );
+    let inspected = mgr.inspect_session(&fx.owner_id, Some(&agent)).unwrap();
+    assert_eq!(
+        inspected.presence,
+        org_proto::directory::MemberPresence::UnableToRun
+    );
+    assert!(
+        matches!(
+            inspected.blocker,
+            Some(org_proto::sessions::Blocker::WakeRefused { ref reason })
+                if reason.contains("EXECUTION_NOT_CONFIGURED")
+        ),
+        "session inspect must expose WakeRefused blocker with reason: {inspected:?}"
+    );
+
+    // A task-assignment wake that is refused surfaces as Blocked on task_run with the blocker
+    // only for callers authorized to read the agent's session.
+    let mut task_wake = wake("w-task");
+    task_wake.kind = WakeKind::TaskAssignment;
+    task_wake.source_id = "T-A99".into();
+    assert_eq!(mgr.enqueue_wake(&agent, task_wake), refused);
+    let owner_run = mgr
+        .task_run(&fx.owner_id, &agent, "T-A99")
+        .expect("task_run for refused task wake");
+    assert_eq!(owner_run.state, org_proto::tasks::TaskRunState::Blocked);
+    assert!(
+        matches!(
+            owner_run.blocker,
+            Some(org_proto::sessions::Blocker::WakeRefused { ref reason })
+                if reason.contains("EXECUTION_NOT_CONFIGURED")
+        ),
+        "owner task_run must carry WakeRefused blocker: {owner_run:?}"
+    );
+    let peer_run = mgr
+        .task_run(&fx.agent_a, &agent, "T-A99")
+        .expect("peer task_run for refused task wake");
+    assert_eq!(peer_run.state, org_proto::tasks::TaskRunState::Blocked);
+    assert_eq!(peer_run.blocker, None);
+
+    // Clearing the pending wake queue clears UnableToRun and the WakeRefused blocker.
+    mgr.store().clear_pending_wakes(&agent).unwrap();
+    assert_eq!(mgr.member_runtime_presence(&agent), None);
+    let cleared = mgr.inspect_session(&fx.owner_id, Some(&agent)).unwrap();
+    assert_eq!(
+        cleared.presence,
+        org_proto::directory::MemberPresence::Available
+    );
+    assert_eq!(cleared.blocker, None);
 }
 
 fn suspended_on_ask(
@@ -756,6 +837,7 @@ fn suspended_on_ask(
         reaped_background_tasks: Vec::new(),
         pending_resume_answers: Vec::new(),
         hold_reason: None,
+        hold_detail: None,
         held_since_ms: None,
         updated_at: crate::credentials::rfc3339_now(),
     }

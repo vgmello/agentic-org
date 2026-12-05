@@ -117,6 +117,8 @@ pub struct SessionView {
     pub pending_wake_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_wake_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_wake_detail: Option<String>,
     /// Coarse, ephemeral live activity of the running turn (`TASK-103`); `None` between turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity_phase: Option<ActivityPhase>,
@@ -205,6 +207,11 @@ pub enum Blocker {
     RecoveryRequired {
         reason: String,
     },
+    /// A queued wake was refused at admission (for example, a missing provider credential or
+    /// unwritable session directory); the agent cannot start until the cause clears (`TASK-333.64`).
+    WakeRefused {
+        reason: String,
+    },
 }
 
 impl Blocker {
@@ -215,12 +222,13 @@ impl Blocker {
             Self::Approval { .. } => "approval",
             Self::Stall => "stall",
             Self::RecoveryRequired { .. } => "recovery_required",
+            Self::WakeRefused { .. } => "wake_refused",
         }
     }
 }
 
 impl SessionView {
-    /// The one authoritative blocker, most severe first: recovery, stall, approval, ask.
+    /// The one authoritative blocker, most severe first: recovery, stall, approval, ask, refused wake.
     pub fn blocker(&self) -> Option<Blocker> {
         if self.recovery_required {
             let reason = self.last_error.clone();
@@ -242,10 +250,23 @@ impl SessionView {
                 ),
             });
         }
-        self.suspended_on_asks.first().map(|ask_id| Blocker::Ask {
-            target_member_id: self.waiting_for_member_id.clone(),
-            ask_id: ask_id.clone(),
-        })
+        if let Some(ask_id) = self.suspended_on_asks.first() {
+            return Some(Blocker::Ask {
+                target_member_id: self.waiting_for_member_id.clone(),
+                ask_id: ask_id.clone(),
+            });
+        }
+        if !matches!(self.state, SessionState::Starting | SessionState::Running)
+            && self.pending_wake_reason.as_deref() == Some("admission_refused")
+        {
+            let reason = self
+                .pending_wake_detail
+                .clone()
+                .or_else(|| self.last_error.clone())
+                .unwrap_or_else(|| "wake was refused by the office".to_owned());
+            return Some(Blocker::WakeRefused { reason });
+        }
+        None
     }
 
     /// Presence and blocker together, so every read derives them the same way.
@@ -268,7 +289,10 @@ pub fn agent_presence(state: SessionState, blocker: Option<&Blocker>) -> MemberP
         (Some(Blocker::Approval { .. }), _) | (None, SessionState::WaitingApproval) => {
             MemberPresence::NeedsYou
         }
-        (Some(Blocker::Stall | Blocker::RecoveryRequired { .. }), _)
+        (
+            Some(Blocker::Stall | Blocker::RecoveryRequired { .. } | Blocker::WakeRefused { .. }),
+            _,
+        )
         | (None, SessionState::StallLocked | SessionState::RecoveryRequired) => {
             MemberPresence::UnableToRun
         }

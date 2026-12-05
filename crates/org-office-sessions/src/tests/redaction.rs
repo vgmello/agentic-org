@@ -74,6 +74,12 @@ fn wake_store_redacts_pending_wakes_and_suspended_asks() {
         model_override: None,
         effort_override: None,
     });
+    queue.set_hold_with_detail(
+        crate::wake::WakeHoldReason::AdmissionRefused,
+        1,
+        None,
+        Some(&corpus.text),
+    );
     store.write_pending_wakes_redacted(&queue, &[]).unwrap();
     let raw = fs::read_to_string(store.pending_wakes_path("emp-redact").unwrap()).unwrap();
     assert_no_corpus_secret(&corpus, &raw, "wake_store pending wakes");
@@ -103,8 +109,9 @@ fn wake_store_redacts_pending_wakes_and_suspended_asks() {
             asked_by_subagent: false,
             attachment_ids: Vec::new(),
         }],
-        hold_reason: None,
-        held_since_ms: None,
+        hold_reason: Some(crate::wake::WakeHoldReason::AdmissionRefused),
+        hold_detail: Some(corpus.text.clone()),
+        held_since_ms: Some(1),
         updated_at: crate::credentials::rfc3339_now(),
     };
     store.write_suspended_state_redacted(&record, &[]).unwrap();

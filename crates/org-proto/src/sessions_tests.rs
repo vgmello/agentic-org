@@ -146,3 +146,35 @@ fn member_session_start_params_supports_optional_resume_and_fresh() {
     assert_eq!(fresh.resume_runtime_session_id, None);
     assert_eq!(serde_json::to_value(&fresh).unwrap()["fresh"], json!(true));
 }
+
+#[test]
+fn refused_wake_surfaces_unable_to_run_presence_and_wake_refused_blocker() {
+    let mut raw = idle_view_json();
+    raw["pending_wake_count"] = json!(1);
+    raw["pending_wake_reason"] = json!("admission_refused");
+    raw["pending_wake_detail"] = json!("vault_credential_missing: no credential for openai");
+    let view: SessionView = serde_json::from_value(raw).unwrap();
+    assert_eq!(
+        view.status(),
+        (
+            MemberPresence::UnableToRun,
+            Some(Blocker::WakeRefused {
+                reason: "vault_credential_missing: no credential for openai".into(),
+            }),
+        )
+    );
+    let wire = serde_json::to_value(view.blocker().unwrap()).unwrap();
+    assert_eq!(
+        wire,
+        json!({
+            "kind": "wake_refused",
+            "reason": "vault_credential_missing: no credential for openai",
+        })
+    );
+    assert_eq!(view.blocker().unwrap().kind(), "wake_refused");
+
+    // While a live turn is running, a refused queued wake must not mark the agent UnableToRun.
+    let mut running = view;
+    running.state = SessionState::Running;
+    assert_eq!(running.status(), (MemberPresence::Busy, None));
+}

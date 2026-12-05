@@ -181,6 +181,7 @@ pub(crate) struct SessionRuntimeState {
     pub suspended_since: Option<String>,
     pub pending_wake_count: u32,
     pub pending_wake_reason: Option<String>,
+    pub pending_wake_detail: Option<String>,
     /// Turns queued on the pump (sent on its channel or waiting in its queue) that have not yet
     /// been dispatched, refused or carried into a failover. A session with a queued turn is
     /// never idle: only [`queue_turn`] raises it, and the pump lowers it (`TASK-80.1`).
@@ -243,6 +244,7 @@ impl SessionRuntimeState {
             suspended_since: self.suspended_since.clone(),
             pending_wake_count: self.pending_wake_count,
             pending_wake_reason: self.pending_wake_reason.clone(),
+            pending_wake_detail: self.pending_wake_detail.clone(),
             activity_phase: self.activity.phase,
             active_tool_name: self.activity.active_tool_name.clone(),
             active_tool_started_at: self.activity.active_tool_started_at.clone(),

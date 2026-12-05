@@ -36,6 +36,11 @@ describe('agent blocker', () => {
 			'recovery',
 			{ kind: 'recovery_required', reason: '<b>disk full</b>' },
 			{ text: 'Needs recovery: <b>disk full</b>' }
+		],
+		[
+			'wake_refused',
+			{ kind: 'wake_refused', reason: 'vault_credential_missing: no credential for openai' },
+			{ text: 'Unable to run: vault_credential_missing: no credential for openai' }
 		]
 	])('%s', (_name, wire, expected) => {
 		expect(copy(wire)).toEqual(expected);

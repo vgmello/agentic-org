@@ -195,6 +195,8 @@ pub struct PendingWakeQueueRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold_reason: Option<WakeHoldReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_since_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_ms: Option<u64>,
@@ -212,6 +214,7 @@ impl PendingWakeQueueRecord {
             interrupted_at_ms: None,
             restart_note: None,
             hold_reason: None,
+            hold_detail: None,
             held_since_ms: None,
             retry_after_ms: None,
             updated_at: rfc3339_now(),
@@ -260,17 +263,29 @@ impl PendingWakeQueueRecord {
         self.items.iter().any(|i| i.sender_is_person)
     }
 
-    /// Updates the queue hold state. Returns `true` if `hold_reason` or `retry_after_ms`
-    /// changed and the record must be persisted, or `false` when the hold is unchanged so
-    /// callers can skip redundant rewrites and fsyncs.
+    /// Updates the queue hold state. Returns `true` if `hold_reason`, `hold_detail`, or
+    /// `retry_after_ms` changed and the record must be persisted, or `false` when the hold is
+    /// unchanged so callers can skip redundant rewrites and fsyncs.
     pub fn set_hold(
         &mut self,
         reason: WakeHoldReason,
         now_ms: u64,
         retry_after_ms: Option<u64>,
     ) -> bool {
+        self.set_hold_with_detail(reason, now_ms, retry_after_ms, None)
+    }
+
+    pub fn set_hold_with_detail(
+        &mut self,
+        reason: WakeHoldReason,
+        now_ms: u64,
+        retry_after_ms: Option<u64>,
+        detail: Option<&str>,
+    ) -> bool {
+        let detail = sanitize_hold_detail(detail);
         let reason_changed = self.hold_reason != Some(reason);
-        if !reason_changed && self.retry_after_ms == retry_after_ms {
+        let detail_changed = self.hold_detail != detail;
+        if !reason_changed && self.retry_after_ms == retry_after_ms && !detail_changed {
             return false;
         }
         if reason_changed {
@@ -283,6 +298,7 @@ impl PendingWakeQueueRecord {
             );
         }
         self.hold_reason = Some(reason);
+        self.hold_detail = detail;
         self.retry_after_ms = retry_after_ms;
         self.updated_at = rfc3339_now();
         true
@@ -298,9 +314,28 @@ impl PendingWakeQueueRecord {
                 reason.as_str(),
             );
         }
+        self.hold_detail = None;
         self.held_since_ms = None;
         self.retry_after_ms = None;
     }
+}
+
+/// Normalizes a wake refusal detail into a single bounded line for presence/blocker surfaces.
+pub(crate) fn sanitize_hold_detail(detail: Option<&str>) -> Option<String> {
+    const MAX_BYTES: usize = 240;
+    let raw = detail?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let single_line: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.len() <= MAX_BYTES {
+        return Some(single_line);
+    }
+    let mut end = MAX_BYTES;
+    while end > 0 && !single_line.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(format!("{}…", &single_line[..end]))
 }
 
 /// One open required ask tracked for an active or suspended agent (`ADR-0020` d9, `ASK-11..12`).
@@ -368,6 +403,8 @@ pub struct SuspendedStateRecord {
     pub pending_resume_answers: Vec<PendingAskAnswer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold_reason: Option<WakeHoldReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_since_ms: Option<u64>,
     pub updated_at: String,

@@ -68,9 +68,11 @@ pub(super) fn overlay_durable_wake_state(
         view.waiting_for_name = None;
         view.suspended_since = None;
     }
-    let (count, reason) = extract_pending_wake_fields(pending_wakes.as_ref(), suspended.as_ref());
+    let (count, reason, detail) =
+        extract_pending_wake_fields(pending_wakes.as_ref(), suspended.as_ref());
     view.pending_wake_count = count;
     view.pending_wake_reason = reason;
+    view.pending_wake_detail = detail;
 }
 
 pub(super) fn build_idle_session_view(
@@ -95,7 +97,7 @@ pub(super) fn build_idle_session_view(
             stall_locked || recovery_required,
             &mut state,
         );
-    let (pending_wake_count, pending_wake_reason) =
+    let (pending_wake_count, pending_wake_reason, pending_wake_detail) =
         extract_pending_wake_fields(pending_wakes.as_ref(), suspended.as_ref());
     SessionView {
         employee_id: employee_id.to_owned(),
@@ -125,6 +127,7 @@ pub(super) fn build_idle_session_view(
         suspended_since,
         pending_wake_count,
         pending_wake_reason,
+        pending_wake_detail,
         activity_phase: None,
         active_tool_name: None,
         active_tool_started_at: None,
@@ -187,15 +190,17 @@ pub(super) fn extract_suspended_fields(
 pub(super) fn extract_pending_wake_fields(
     pending_wakes: Option<&crate::wake::PendingWakeQueueRecord>,
     suspended: Option<&crate::wake::SuspendedStateRecord>,
-) -> (u32, Option<String>) {
+) -> (u32, Option<String>, Option<String>) {
     match pending_wakes {
         Some(q) if !q.items.is_empty() => (
             q.items.len() as u32,
             q.hold_reason.map(|r| r.as_str().to_owned()),
+            q.hold_detail.clone(),
         ),
         _ => (
             0,
             suspended.and_then(|s| s.hold_reason.map(|r| r.as_str().to_owned())),
+            suspended.and_then(|s| s.hold_detail.clone()),
         ),
     }
 }

@@ -202,14 +202,15 @@ impl SessionManager {
             .ok()
             .flatten()
             .and_then(|q| q.restart_note);
-        let Ok(objective) = compose_wake_turn(
+        let objective = match compose_wake_turn(
             &self.office,
             emp_id,
             &matching,
             &susp.asks,
             restart_note.as_deref(),
-        ) else {
-            return self.hold_refused_batch(emp_id, &matching[0], ts, None);
+        ) {
+            Ok(objective) => objective,
+            Err(e) => return self.hold_refused_batch(emp_id, &matching[0], ts, Some(&e.message)),
         };
         {
             let _lock = self.employee_locks.lock(emp_id);
@@ -231,8 +232,9 @@ impl SessionManager {
         self.preprepare_task_worktrees(emp_id, &task_refs);
         let task_ref = task_refs.first().copied();
         let attachment_ids = crate::wake::collect_wake_attachment_ids(&matching);
-        let Ok(turn_override) = crate::wake::extract_wake_model_override(&matching) else {
-            return self.hold_refused_batch(emp_id, &matching[0], ts, None);
+        let turn_override = match crate::wake::extract_wake_model_override(&matching) {
+            Ok(turn_override) => turn_override,
+            Err(e) => return self.hold_refused_batch(emp_id, &matching[0], ts, Some(&e.message)),
         };
         match self.spawn_or_send_autonomous_with_affinity(
             employee,
@@ -283,7 +285,7 @@ impl SessionManager {
                 return WakeOutcome::Queued { reason };
             };
             let changed = queue.hold_reason != Some(reason);
-            if queue.set_hold(reason, ts, None) {
+            if queue.set_hold_with_detail(reason, ts, None, detail) {
                 let _ = self.write_wakes_redacted(&queue);
             }
             changed
@@ -364,14 +366,17 @@ impl SessionManager {
             self.claim_one_partition(employee, std::mem::take(&mut queue.items));
         queue.items = claimed;
         let person_triggered = queue.has_person_item();
-        let Ok(objective) = compose_wake_turn(
+        let objective = match compose_wake_turn(
             &self.office,
             emp_id,
             &queue.items,
             &[],
             queue.restart_note.as_deref(),
-        ) else {
-            return self.hold_refused_batch(emp_id, &queue.items[0], ts, None);
+        ) {
+            Ok(objective) => objective,
+            Err(e) => {
+                return self.hold_refused_batch(emp_id, &queue.items[0], ts, Some(&e.message))
+            }
         };
         let waited_ms = queue.held_since_ms.map(|since| ts.saturating_sub(since));
         let first = &queue.items[0];
@@ -429,8 +434,11 @@ impl SessionManager {
         self.preprepare_task_worktrees(emp_id, &task_refs);
         let task_ref = task_refs.first().copied();
         let attachment_ids = crate::wake::collect_wake_attachment_ids(&queue.items);
-        let Ok(turn_override) = crate::wake::extract_wake_model_override(&queue.items) else {
-            return self.hold_refused_batch(emp_id, &queue.items[0], ts, None);
+        let turn_override = match crate::wake::extract_wake_model_override(&queue.items) {
+            Ok(turn_override) => turn_override,
+            Err(e) => {
+                return self.hold_refused_batch(emp_id, &queue.items[0], ts, Some(&e.message))
+            }
         };
         match self.spawn_or_send_autonomous_with_affinity(
             employee,

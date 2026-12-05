@@ -443,17 +443,25 @@ pub(super) fn claim_live_drain_batch(
     }
     // The same turn input as a fresh start: the tasks' must-follow rules travel with it, and a
     // batch they cannot travel with stays queued instead of reaching the agent without them.
-    let Ok(objective) = compose_wake_turn(
+    let objective = match compose_wake_turn(
         &ctx.office,
         employee_id,
         &queue.items,
         &[],
         queue.restart_note.as_deref(),
-    ) else {
-        if queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None) {
-            let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+    ) {
+        Ok(objective) => objective,
+        Err(e) => {
+            if queue.set_hold_with_detail(
+                WakeHoldReason::AdmissionRefused,
+                ts,
+                None,
+                Some(&e.message),
+            ) {
+                let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+            }
+            return None;
         }
-        return None;
     };
     let first = &queue.items[0];
     let trigger = serde_json::json!({
@@ -474,11 +482,19 @@ pub(super) fn claim_live_drain_batch(
     } else {
         None
     };
-    let Ok(turn_override) = crate::wake::extract_wake_model_override(&queue.items) else {
-        if queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None) {
-            let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+    let turn_override = match crate::wake::extract_wake_model_override(&queue.items) {
+        Ok(turn_override) => turn_override,
+        Err(e) => {
+            if queue.set_hold_with_detail(
+                WakeHoldReason::AdmissionRefused,
+                ts,
+                None,
+                Some(&e.message),
+            ) {
+                let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
+            }
+            return None;
         }
-        return None;
     };
     Some(LiveDrainClaim {
         item_ids: queue.items.iter().map(|i| i.item_id.clone()).collect(),

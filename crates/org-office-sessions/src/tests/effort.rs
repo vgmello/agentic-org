@@ -966,6 +966,7 @@ fn turn_end_drain_reuses_warm_handle_across_two_queued_wakes_with_same_override(
         suspended_since: None,
         pending_wake_count: 0,
         pending_wake_reason: None,
+        pending_wake_detail: None,
         queued_turns: 0,
         serving_task: None,
         activity: Default::default(),

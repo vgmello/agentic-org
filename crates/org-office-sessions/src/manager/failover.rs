@@ -282,7 +282,7 @@ pub(crate) fn requeue_contended_failover(mgr: &SessionManager, req: &FailoverReq
         "at": rfc3339_now(),
     });
     let _ = mgr.store.append_history(&req.employee_id, &note, &[]);
-    enqueue_recovery_wake(mgr, req, None);
+    enqueue_recovery_wake(mgr, req, None, None);
 }
 
 /// Whether the shared wake queue may take a failed turn. A Chief of Staff turn of any partition
@@ -365,6 +365,7 @@ pub(super) fn record_failover_exhausted(
         mgr,
         req,
         Some(crate::wake::WakeHoldReason::AdmissionRefused),
+        Some(&err.message),
     );
 }
 
@@ -372,6 +373,7 @@ pub(super) fn enqueue_recovery_wake(
     mgr: &SessionManager,
     req: &FailoverRequest,
     hold: Option<crate::wake::WakeHoldReason>,
+    hold_detail: Option<&str>,
 ) {
     if !is_requeueable(req) {
         record_not_requeued(mgr, req);
@@ -412,7 +414,7 @@ pub(super) fn enqueue_recovery_wake(
         effort_override: req.turn_override.effort_str().map(str::to_owned),
     });
     if let Some(reason) = hold {
-        queue.set_hold(reason, ts, None);
+        queue.set_hold_with_detail(reason, ts, None, hold_detail);
     }
     let tokens = mgr.bindings.active_tokens();
     let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();

@@ -76,6 +76,7 @@ pub(super) fn test_pump_ctx(
         suspended_since: None,
         pending_wake_count: 0,
         pending_wake_reason: None,
+        pending_wake_detail: None,
         queued_turns: 0,
         serving_task: None,
         activity: Default::default(),

@@ -32,6 +32,9 @@ impl SessionStore {
         for item in &mut clean.items {
             item.summary = redact_text(&item.summary, active_secrets);
         }
+        if let Some(detail) = clean.hold_detail.as_mut() {
+            *detail = redact_text(detail, active_secrets);
+        }
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let dir = self.employee_dir(&clean.employee_id)?;
         ensure_owner_dirs(&dir)?;
@@ -75,6 +78,9 @@ impl SessionStore {
         for ans in &mut clean.pending_resume_answers {
             ans.question_summary = redact_text(&ans.question_summary, active_secrets);
             ans.answer_summary = redact_text(&ans.answer_summary, active_secrets);
+        }
+        if let Some(detail) = clean.hold_detail.as_mut() {
+            *detail = redact_text(detail, active_secrets);
         }
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let dir = self.employee_dir(&clean.employee_id)?;

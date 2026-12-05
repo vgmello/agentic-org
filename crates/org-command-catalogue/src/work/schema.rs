@@ -139,7 +139,13 @@ const LIST_RUN_FIELDS: &[Field] = &[
     Field::required("state", Type::Enum(&["running", "blocked"]), "Run state"),
     Field::optional(
         "blocker_kind",
-        Type::Enum(&["ask", "approval", "stall", "recovery_required"]),
+        Type::Enum(&[
+            "ask",
+            "approval",
+            "stall",
+            "recovery_required",
+            "wake_refused",
+        ]),
         "What blocks it; only for a caller allowed to read the agent's session",
     ),
 ];

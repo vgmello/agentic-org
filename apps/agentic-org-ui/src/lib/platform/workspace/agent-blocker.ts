@@ -6,7 +6,8 @@ export type AgentBlocker =
 	| { kind: 'ask'; askId: string; targetMemberId?: string }
 	| { kind: 'approval'; approvalId: string; tool: string; inboxRef: string }
 	| { kind: 'stall' }
-	| { kind: 'recovery_required'; reason: string };
+	| { kind: 'recovery_required'; reason: string }
+	| { kind: 'wake_refused'; reason: string };
 
 type NameOf = (memberId: string) => string | undefined;
 
@@ -33,6 +34,10 @@ export function decodeAgentBlocker(value: unknown): AgentBlocker | undefined {
 			const reason = asStr(r.reason);
 			return reason === undefined ? undefined : { kind: 'recovery_required', reason };
 		}
+		case 'wake_refused': {
+			const reason = asStr(r.reason);
+			return reason === undefined ? undefined : { kind: 'wake_refused', reason };
+		}
 		default:
 			return undefined;
 	}
@@ -57,5 +62,7 @@ export function agentBlockerCopy(
 			return { text: 'Stalled' };
 		case 'recovery_required':
 			return { text: `Needs recovery: ${b.reason}` };
+		case 'wake_refused':
+			return { text: b.reason ? `Unable to run: ${b.reason}` : 'Unable to run' };
 	}
 }

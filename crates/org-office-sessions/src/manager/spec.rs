@@ -196,6 +196,7 @@ pub(super) fn build_initial_runtime_state(
         suspended_since: None,
         pending_wake_count: 0,
         pending_wake_reason: None,
+        pending_wake_detail: None,
         queued_turns: 0,
         serving_task: None,
         activity: crate::stream_hub::SessionActivity {

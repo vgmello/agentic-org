@@ -102,6 +102,37 @@ fn set_hold_reports_only_real_hold_transitions() {
     assert!(queue.set_hold(WakeHoldReason::HourlyLimit, 9_000, Some(70_000)));
     assert_eq!(queue.held_since_ms, Some(5_000));
     assert_eq!(queue.retry_after_ms, Some(70_000));
+
+    // AdmissionRefused detail: unchanged detail skips writes; changed detail updates; clearing clears.
+    assert!(queue.set_hold_with_detail(
+        WakeHoldReason::AdmissionRefused,
+        11_000,
+        None,
+        Some("vault_credential_missing: openai"),
+    ));
+    assert_eq!(
+        queue.hold_detail.as_deref(),
+        Some("vault_credential_missing: openai")
+    );
+    assert!(!queue.set_hold_with_detail(
+        WakeHoldReason::AdmissionRefused,
+        12_000,
+        None,
+        Some("vault_credential_missing: openai"),
+    ));
+    assert!(queue.set_hold_with_detail(
+        WakeHoldReason::AdmissionRefused,
+        13_000,
+        None,
+        Some("provider_connection_disabled: openai"),
+    ));
+    assert_eq!(
+        queue.hold_detail.as_deref(),
+        Some("provider_connection_disabled: openai")
+    );
+    queue.clear_hold();
+    assert_eq!(queue.hold_reason, None);
+    assert_eq!(queue.hold_detail, None);
 }
 
 #[test]

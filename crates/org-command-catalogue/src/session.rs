@@ -262,7 +262,13 @@ const PRESENCE_TYPE: Type = Type::Enum(&[
 pub(crate) const BLOCKER_FIELDS: &[Field] = &[
     Field::required(
         "kind",
-        Type::Enum(&["ask", "approval", "stall", "recovery_required"]),
+        Type::Enum(&[
+            "ask",
+            "approval",
+            "stall",
+            "recovery_required",
+            "wake_refused",
+        ]),
         "Blocker kind",
     ),
     Field::optional("ask_id", Type::String, "Required ask awaited (kind ask)"),
@@ -281,7 +287,11 @@ pub(crate) const BLOCKER_FIELDS: &[Field] = &[
         Type::String,
         "Tool awaiting approval (kind approval)",
     ),
-    Field::optional("reason", Type::String, "Why recovery is required"),
+    Field::optional(
+        "reason",
+        Type::String,
+        "Why recovery is required or why the wake was refused",
+    ),
 ];
 
 const GRANT_RULE_FIELDS: &[Field] = &[
