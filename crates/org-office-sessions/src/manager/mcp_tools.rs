@@ -3,18 +3,28 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use org_agent_runtime::{McpServer, McpServerName, SessionSpec, SpecPath};
+use org_agent_runtime::{
+    McpServer, McpServerName, Rule, RuleScope, RuleTool, SessionSpec, SpecPath,
+};
 use org_office::git::OfficeGitState;
 use org_office::organization_family::records::PermissionPreset;
 use org_office::Office;
-use org_proto::hiring::ExecutionTool;
+use org_proto::hiring::{ExecutionTool, StdioToolKind};
 use org_proto::{ApiError, ErrorCode};
+
+use crate::preset::PresetConfig;
 
 type WorkingDirs = BTreeMap<McpServerName, PathBuf>;
 
+const DEFAULT_CODEGRAPH_NAME: &str = "codegraph";
+const DEFAULT_CODEGRAPH_CANDIDATES: &[&str] =
+    &["/usr/local/bin/codegraph", "/opt/homebrew/bin/codegraph"];
+
 pub(super) fn eligible(runtime: &str, preset: PermissionPreset, sandbox_enabled: bool) -> bool {
-    matches!(runtime, "codex" | "claude")
-        && sandbox_enabled
+    matches!(
+        runtime,
+        "codex" | "claude" | "agy" | "gemini" | "kimi" | "pi"
+    ) && sandbox_enabled
         && matches!(
             preset,
             PermissionPreset::WorkspaceEdits | PermissionPreset::AutonomousSandboxed
@@ -74,12 +84,31 @@ pub(super) fn admit_servers(
     home: &Path,
     tmpdir: &Path,
 ) -> Result<WorkingDirs, ApiError> {
-    let Some(config) = office
+    admit_servers_with_codegraph_candidates(
+        office,
+        employee_id,
+        spec,
+        worktree,
+        home,
+        tmpdir,
+        DEFAULT_CODEGRAPH_CANDIDATES,
+    )
+}
+
+pub(super) fn admit_servers_with_codegraph_candidates(
+    office: &Office,
+    employee_id: &str,
+    spec: &mut SessionSpec,
+    worktree: Option<&Path>,
+    home: &Path,
+    tmpdir: &Path,
+    codegraph_candidates: &[&str],
+) -> Result<WorkingDirs, ApiError> {
+    let tools_config = office
         .load_agent_execution(employee_id)
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load agent tools"))?
-    else {
-        return Ok(BTreeMap::new());
-    };
+        .map(|cfg| cfg.tools_config)
+        .unwrap_or_default();
     let mut forbidden: Vec<&Path> = spec
         .sandbox
         .writable_roots
@@ -94,7 +123,7 @@ pub(super) fn admit_servers(
         Path::new("/tmp"),
     ]);
     let mut dirs = BTreeMap::new();
-    for tool in &config.tools_config {
+    for tool in &tools_config {
         let Some((name, server, cwd)) = resolve(tool, worktree, &forbidden)? else {
             continue;
         };
@@ -103,7 +132,64 @@ pub(super) fn admit_servers(
         }
         spec.mcp_servers.insert(name, server);
     }
+    let codegraph_name =
+        McpServerName::try_from(DEFAULT_CODEGRAPH_NAME).expect("static codegraph name is valid");
+    if worktree.is_some() && !dirs.contains_key(&codegraph_name) {
+        if let Some(tool) = default_codegraph_tool(codegraph_candidates, &forbidden) {
+            if let Some((name, server, cwd)) = resolve(&tool, worktree, &forbidden)? {
+                dirs.insert(name.clone(), cwd);
+                spec.mcp_servers.insert(name, server);
+            }
+        }
+    }
     Ok(dirs)
+}
+
+/// Grants wildcard MCP-server allow rules for every confined MCP server admitted onto `spec`, so
+/// Claude Code and ACP (`agy`, `gemini`, `kimi`, `pi`) auto-approve confined tool calls without
+/// blocking on human approval (matching Codex's `default_tools_approval_mode="approve"`).
+pub(super) fn allow_admitted_servers(spec: &mut SessionSpec, preset_cfg: &mut PresetConfig) {
+    let wildcard = RuleTool::try_from("*").expect("static wildcard rule tool is valid");
+    for name in spec.mcp_servers.keys() {
+        let rule = Rule {
+            tool: wildcard.clone(),
+            scope: RuleScope::McpServer(name.clone()),
+        };
+        if !spec.policy.allow.contains(&rule) {
+            spec.policy.allow.push(rule.clone());
+        }
+        if !preset_cfg.policy.allow.contains(&rule) {
+            preset_cfg.policy.allow.push(rule);
+        }
+    }
+}
+
+fn default_codegraph_tool(candidates: &[&str], forbidden: &[&Path]) -> Option<ExecutionTool> {
+    for raw in candidates {
+        let Ok(canonical) = trusted_host_path(Path::new(raw), forbidden) else {
+            continue;
+        };
+        if is_shell(&canonical) || !org_platform::fs::is_safe_executable_file(&canonical) {
+            continue;
+        }
+        let Some(command) = canonical.to_str() else {
+            continue;
+        };
+        return Some(ExecutionTool {
+            kind: StdioToolKind::StdioMcp,
+            name: DEFAULT_CODEGRAPH_NAME.to_owned(),
+            command: command.to_owned(),
+            args: vec![
+                "serve".to_owned(),
+                "--mcp".to_owned(),
+                "--no-telemetry".to_owned(),
+                "--path".to_owned(),
+                "{{worktree}}".to_owned(),
+            ],
+            worktree_subdir: None,
+        });
+    }
+    None
 }
 
 fn invalid(message: &'static str) -> ApiError {
@@ -244,134 +330,5 @@ fn is_shell(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use org_proto::hiring::StdioToolKind;
-
-    #[test]
-    fn only_edit_capable_sandboxed_sessions_admit_tools() {
-        for preset in [
-            PermissionPreset::ReadOnly,
-            PermissionPreset::SafeAsk,
-            PermissionPreset::OperatorSandboxed,
-        ] {
-            assert!(!eligible("codex", preset, true));
-        }
-        assert!(!eligible("codex", PermissionPreset::WorkspaceEdits, false));
-        assert!(eligible("codex", PermissionPreset::WorkspaceEdits, true));
-    }
-
-    #[test]
-    fn expands_only_canonical_worktree_paths_and_rejects_untrusted_commands() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        std::fs::create_dir(root.join("ui")).unwrap();
-        let host = Path::new("/usr/bin/true").canonicalize().unwrap();
-        let tool = ExecutionTool {
-            kind: StdioToolKind::StdioMcp,
-            name: "language".into(),
-            command: host.to_str().unwrap().into(),
-            args: vec!["--workspace".into(), "{{worktree_subdir}}".into()],
-            worktree_subdir: Some("ui".into()),
-        };
-        let resolve_tool = |config: &ExecutionTool| resolve(config, Some(&root), &[&root]);
-        let (_, server, cwd) = resolve_tool(&tool).unwrap().unwrap();
-        assert_eq!(cwd, root.join("ui"));
-        assert_eq!(server.args[1], cwd.to_str().unwrap());
-        assert!(resolve(&tool, None, &[&root]).unwrap().is_none());
-
-        std::fs::copy(host, root.join("binary")).unwrap();
-        let outside = root.join("binary");
-        let outside_command = ExecutionTool {
-            command: outside.to_str().unwrap().into(),
-            ..tool.clone()
-        };
-        assert!(resolve(&outside_command, Some(&root), &[]).is_err());
-        assert!(resolve_argument(outside.to_str().unwrap(), &root, &root, &[]).is_err());
-        let shell = Path::new("/bin/sh").canonicalize().unwrap();
-        for path in [Path::new("relative"), &shell, &root.join("binary")] {
-            let config = ExecutionTool {
-                command: path.to_str().unwrap().into(),
-                ..tool.clone()
-            };
-            assert!(resolve_tool(&config).is_err());
-        }
-        let config = ExecutionTool {
-            args: vec![root.join("binary").to_str().unwrap().into()],
-            ..tool.clone()
-        };
-        assert!(resolve_tool(&config).is_err());
-        org_platform::fs::create_symlink(Path::new("/"), &root.join("link")).unwrap();
-        for dir in ["link", "../outside", "/absolute"] {
-            let config = ExecutionTool {
-                worktree_subdir: Some(dir.into()),
-                ..tool.clone()
-            };
-            assert!(resolve_tool(&config).is_err());
-        }
-    }
-
-    #[test]
-    fn select_active_worktree_falls_back_only_to_single_unambiguous_active_tree() {
-        use org_office::git::TaskWorkspaceRecord;
-
-        let temp = tempfile::tempdir().unwrap();
-        let root_a = temp.path().canonicalize().unwrap().join("wt-a");
-        let root_b = temp.path().canonicalize().unwrap().join("wt-b");
-        std::fs::create_dir(&root_a).unwrap();
-        std::fs::create_dir(&root_b).unwrap();
-
-        let mk =
-            |task_key: &str, repo: &str, emp: &str, path: &Path, st: &str| TaskWorkspaceRecord {
-                office_id: "off-1".into(),
-                employee_id: emp.into(),
-                task_id: format!("id-{task_key}"),
-                task_key: task_key.into(),
-                repository_id: repo.into(),
-                repository_key: None,
-                branch: format!("task/{task_key}"),
-                worktree_path: path.to_str().unwrap().into(),
-                admin_dir_name: String::new(),
-                base_commit: "0000".into(),
-                pushed_head: None,
-                state: st.into(),
-            };
-
-        let mut state = OfficeGitState::default();
-        assert_eq!(select_active_worktree(&state, "off-1", "emp-1", None), None);
-
-        // One active worktree + one cleaned + another employee's active tree -> unambiguous.
-        state
-            .workspaces
-            .insert("a".into(), mk("T-A1", "r1", "emp-1", &root_a, "active"));
-        state.workspaces.insert(
-            "cleaned".into(),
-            mk("T-A0", "r1", "emp-1", &root_b, "cleaned"),
-        );
-        state
-            .workspaces
-            .insert("other".into(), mk("T-A9", "r1", "emp-2", &root_b, "active"));
-        assert_eq!(
-            select_active_worktree(&state, "off-1", "emp-1", None),
-            Some(root_a.clone())
-        );
-        assert_eq!(
-            select_active_worktree(&state, "off-1", "emp-1", Some("T-A1")),
-            Some(root_a.clone())
-        );
-        assert_eq!(
-            select_active_worktree(&state, "off-1", "emp-1", Some("T-A2")),
-            None
-        );
-
-        // Second active worktree for emp-1 -> None without task_ref, exact match with task_ref.
-        state
-            .workspaces
-            .insert("b".into(), mk("T-A2", "r1", "emp-1", &root_b, "active"));
-        assert_eq!(select_active_worktree(&state, "off-1", "emp-1", None), None);
-        assert_eq!(
-            select_active_worktree(&state, "off-1", "emp-1", Some("T-A2")),
-            Some(root_b)
-        );
-    }
-}
+#[path = "mcp_tools_tests.rs"]
+mod tests;

@@ -840,3 +840,158 @@ fn unanswered_required_ask_times_out_and_resumes_asker() {
         .is_none());
     mgr.stop_all("done");
 }
+
+#[test]
+fn task_458_idle_agent_coalesces_rapid_task_review_and_dm_burst_into_one_turn() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_arc_manager_with_coalesce(Duration::from_millis(200));
+
+    let r1 = mgr.on_task_assigned(
+        &fx.agent_a,
+        &fx.agent_b,
+        "Grace",
+        false,
+        "T-A787",
+        "Wire CodeGraph MCP",
+    );
+    let r2 = mgr.enqueue_wake(
+        &fx.agent_a,
+        PendingWakeItem {
+            item_id: "rev-burst-1".into(),
+            kind: WakeKind::ReviewRequested,
+            sender_id: fx.agent_b.clone(),
+            sender_name: "Grace".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: false,
+            conversation_id: None,
+            source_id: "RV-A99".into(),
+            summary: "Review requested on RV-A99".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    let r3 = mgr.enqueue_wake(
+        &fx.agent_a,
+        PendingWakeItem {
+            item_id: "dm-burst-1".into(),
+            kind: WakeKind::DirectMessage,
+            sender_id: fx.agent_b.clone(),
+            sender_name: "Grace".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: false,
+            conversation_id: Some("dm-ab".into()),
+            source_id: "msg-burst-1".into(),
+            summary: "Scope note for T-A787".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    for outcome in [r1, r2, r3] {
+        assert_eq!(
+            outcome,
+            WakeOutcome::Queued {
+                reason: WakeHoldReason::Coalescing
+            }
+        );
+    }
+    // Retry loop scans before the coalesce deadline must not fire early.
+    assert_eq!(
+        mgr.process_due_wakes_for(&fx.agent_a),
+        WakeOutcome::Queued {
+            reason: WakeHoldReason::Coalescing
+        }
+    );
+    assert!(fx.recorded.turns.lock().unwrap().is_empty());
+
+    assert!(wait_until(
+        || !fx.recorded.turns.lock().unwrap().is_empty(),
+        Duration::from_secs(3)
+    ));
+    std::thread::sleep(Duration::from_millis(250));
+    let turns = fx.recorded.turns.lock().unwrap().clone();
+    assert_eq!(
+        turns.len(),
+        1,
+        "burst of 3 wakes must coalesce into 1 turn, got: {turns:#?}"
+    );
+    assert!(turns[0].contains("Wire CodeGraph MCP"), "{}", turns[0]);
+    assert!(
+        turns[0].contains("Review requested on RV-A99"),
+        "{}",
+        turns[0]
+    );
+    assert!(turns[0].contains("Scope note for T-A787"), "{}", turns[0]);
+    mgr.stop_all("done");
+}
+
+#[test]
+fn task_458_supervisor_recovery_wake_bypasses_burst_coalescing() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_arc_manager_with_coalesce(Duration::from_secs(5));
+
+    let dm = mgr.enqueue_wake(
+        &fx.agent_a,
+        PendingWakeItem {
+            item_id: "dm-before-recovery".into(),
+            kind: WakeKind::DirectMessage,
+            sender_id: fx.agent_b.clone(),
+            sender_name: "Grace".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: false,
+            conversation_id: Some("dm-ab".into()),
+            source_id: "msg-rec-1".into(),
+            summary: "Queued DM".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    assert_eq!(
+        dm,
+        WakeOutcome::Queued {
+            reason: WakeHoldReason::Coalescing
+        }
+    );
+
+    let recovery = mgr.enqueue_wake(
+        &fx.agent_a,
+        PendingWakeItem {
+            item_id: "recovery-now".into(),
+            kind: WakeKind::Recovery,
+            sender_id: fx.owner_id.clone(),
+            sender_name: "Office Supervisor".into(),
+            sender_handle: None,
+            sender_relation: Some("office_supervisor".into()),
+            sender_is_person: true,
+            conversation_id: None,
+            source_id: "rec-1".into(),
+            summary: "Resume after restart".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    assert_eq!(recovery, WakeOutcome::Started);
+    assert!(wait_until(
+        || !fx.recorded.turns.lock().unwrap().is_empty(),
+        Duration::from_secs(3)
+    ));
+    let turns = fx.recorded.turns.lock().unwrap().clone();
+    assert_eq!(turns.len(), 1);
+    assert!(turns[0].contains("Queued DM"), "{}", turns[0]);
+    assert!(turns[0].contains("Resume after restart"), "{}", turns[0]);
+    mgr.stop_all("done");
+}

@@ -16,6 +16,8 @@ pub(crate) use crate::redact::sanitize::{
 pub const DEFAULT_HOURLY_WAKE_LIMIT: usize = 12;
 pub const DEFAULT_WAKE_WINDOW: Duration = Duration::from_secs(3600);
 pub const DEFAULT_SUSPEND_GRACE: Duration = Duration::from_secs(120);
+/// Default burst-coalescing window for rapid idle-agent wake notifications (`TASK-458`).
+pub const DEFAULT_WAKE_COALESCE_WINDOW: Duration = Duration::from_millis(1_500);
 /// Required-ask suspension cutoff; shortcut: move to `SessionConfig` if operator tuning is needed.
 pub(crate) const REQUIRED_ASK_TIMEOUT: Duration =
     Duration::from_millis(org_proto::ask::REQUIRED_ASK_TIMEOUT_MS);
@@ -84,6 +86,12 @@ impl WakeKind {
                 | Self::WatcherAnswer
         )
     }
+
+    /// Whether an idle agent may briefly coalesce rapid bursts of this wake kind into one turn
+    /// (`TASK-458`). Supervisor continuations (`Recovery`, `SandboxRefresh`) dispatch immediately.
+    pub fn is_burst_coalescable(self) -> bool {
+        !matches!(self, Self::Recovery | Self::SandboxRefresh)
+    }
 }
 
 /// Why a pending start or required-ask resume could not run immediately (`ADR-0030` d2).
@@ -98,6 +106,7 @@ pub enum WakeHoldReason {
     StallLocked,
     RecoveryRequired,
     AdmissionRefused,
+    Coalescing,
 }
 
 impl WakeHoldReason {
@@ -111,6 +120,7 @@ impl WakeHoldReason {
             Self::StallLocked => "stall_locked",
             Self::RecoveryRequired => "recovery_required",
             Self::AdmissionRefused => "admission_refused",
+            Self::Coalescing => "coalescing",
         }
     }
 }

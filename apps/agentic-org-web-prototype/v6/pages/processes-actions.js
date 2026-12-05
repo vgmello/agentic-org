@@ -6,7 +6,7 @@ import {
 } from "../proc-data.js";
 import { closeSheet, openDialog, setSheetReturn } from "../shell/dialogs.js";
 import { render } from "../shell/router.js";
-import { S } from "../state.js";
+import { S, qs } from "../state.js";
 import { esc, ic, toast } from "../ui.js";
 import { currentPlace, openDocPanel, openPreview } from "./proc-reader.js";
 import { closeProcPanel, procPanelOpen } from "./proc-panel.js";
@@ -175,7 +175,14 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   const t = e.target;
   /* Choosing a place is a history entry; the URL carries it (PROC-31) */
-  if (t.id === "proc-show") { location.hash = `#/processes${location.hash.includes("/standards") ? "/standards" : ""}${t.value === "org" ? "" : `?show=${t.value}`}`; return; }
+  if (t.id === "proc-show") {
+    const params = qs();
+    if (t.value === "org") params.delete("show"); else params.set("show", t.value);
+    const query = params.size ? `?${params}` : "";
+    S.focusAfter = "#proc-show";
+    location.hash = location.hash.split("?")[0] + query;
+    return;
+  }
   if (t.id === "proc-agent") { openPreview(`project.${t.dataset.pid}`, null, t.value); document.getElementById("proc-agent")?.focus(); return; }
   const form = t.form?.closest?.("form[data-proc-form]");
   if (form && t.name === "template") applyTemplate(form, t.value);

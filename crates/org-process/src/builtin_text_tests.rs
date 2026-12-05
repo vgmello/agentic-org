@@ -331,3 +331,11 @@ fn audience_aware_formatting_guidance_is_encoded_in_managed_prompt_and_messaging
         );
     }
 }
+
+#[test]
+fn standing_prompts_forbid_ack_only_wake_ping_pong() {
+    assert!(CORE_RULES.contains("ack-only or copy-that replies"));
+    assert!(CORE_RULES.contains("every message wakes them and costs a turn"));
+    assert!(MANAGED_SESSION.contains("Never send pure ack, fyi or copy-that messages"));
+    assert!(MANAGED_SESSION.contains("end your turn without replying"));
+}

@@ -13,6 +13,9 @@ mod cache;
 mod cleanup;
 #[cfg(test)]
 mod cleanup_tests;
+mod codegraph;
+#[cfg(test)]
+mod codegraph_tests;
 mod credentials;
 mod fetch;
 mod merge;
@@ -23,6 +26,7 @@ mod vault;
 mod worktree;
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 
 pub(crate) use self::cleanup::{spawn_worktree_cleanup_loop, DEFAULT_WORKTREE_CLEANUP_INTERVAL};
@@ -82,6 +86,8 @@ pub(crate) struct GitService {
     cleanup_wake: Arc<(Mutex<bool>, Condvar)>,
     /// Tracks the last logged skip reason per workspace key so periodic sweeps do not spam stderr.
     cleanup_skip_logged: Mutex<HashMap<String, &'static str>>,
+    /// Deduplicates in-flight CodeGraph seed/init runs and tracks background workers for clean shutdown (`TASK-458`).
+    codegraph: codegraph::CodegraphTracker,
 }
 
 impl GitService {
@@ -110,7 +116,32 @@ impl GitService {
             sessions: None,
             cleanup_wake: Arc::new((Mutex::new(false), Condvar::new())),
             cleanup_skip_logged: Mutex::new(HashMap::new()),
+            codegraph: codegraph::CodegraphTracker::new(),
         }
+    }
+
+    pub(super) fn seed_or_refresh_codegraph_for_worktree(
+        &self,
+        repository_id: &str,
+        worktree_path: &Path,
+    ) {
+        let siblings: Vec<PathBuf> = {
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .workspaces
+                .values()
+                .filter(|ws| ws.repository_id == repository_id && ws.state == "active")
+                .map(|ws| PathBuf::from(&ws.worktree_path))
+                .collect()
+        };
+        codegraph::seed_or_refresh_worktree(
+            self.office.runtime_root(),
+            &self.office.info().office_id,
+            repository_id,
+            worktree_path,
+            &siblings,
+            &self.codegraph,
+        );
     }
 
     pub(crate) fn with_sessions(

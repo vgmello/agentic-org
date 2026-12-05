@@ -25,9 +25,9 @@ import { ATTACH_CLICKS, attachButton, attachmentsForSend, bindAttachments, clear
 import { refChipsHtml } from "./chat-attach-refs.js";
 import { VIEW_CLICKS, attachmentNameHit, closeViewer, filesButton, filesPanelHtml, messageAttachmentsHtml, viewerOpen } from "./chat-attach-view.js";
 import { render, route } from "../shell/router.js";
-import { CHAT_SEND_SHORTCUTS, S } from "../state.js";
+import { CHAT_SEND_SHORTCUTS, S, saveChatDock } from "../state.js";
 import {
-  av, esc, ic, joinSep, kindWord, mlink, moreMenu, plink, plural, presence, statusLine, toast,
+  av, esc, ic, joinSep, kindWord, mlink, moreMenu, plink, plural, presence, remoteConnectionHtml, remoteTipAttr, statusLine, toast,
 } from "../ui.js";
 
 const chatDrafts = new Map();      /* conversation id -> unsent message */
@@ -46,6 +46,17 @@ function chatDocTitle(id) {
 }
 const clock = () => new Date().toTimeString().slice(0, 5);
 const authorWord = (who) => (M[who].owner ? "" : kindWord(who));
+/* Global per-member name color slot (0..11, or "owner" for You): deterministic by member identity so each person/agent
+   keeps the exact same name color across every channel, DM, and thread. */
+const ROSTER_SLOTS = Object.keys(M).filter((k) => !M[k].owner);
+function memberColorSlot(who) {
+  if (M[who]?.owner) return "owner";
+  const idx = ROSTER_SLOTS.indexOf(who);
+  if (idx >= 0) return String(idx % 12);
+  let h = 2166136261;
+  for (const ch of String(who || "")) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return String((h >>> 0) % 12);
+}
 
 /* ---------------------------------------------------------------- message text: T- refs and @mentions become links */
 function mentionRef(match, name) {
@@ -119,12 +130,27 @@ function messageHead(m, time) {
 }
 function messageHtml(m, prev, opts = {}) {
   const time = splitTime(m.time)[1], cont = continues(m, prev);
+  const tools = opts.tools ? messageTools(m, opts.readOnly) : "";
+  const needs = messageNeeds(m, opts.tools && S.thread === m.id ? "in-thread" : opts.cards, opts.ch, opts.threadRoot);
+  if (opts.timeline) {
+    const member = M[m.who];
+    const role = member?.owner ? "owner" : member?.kind === "agent" ? "agent" : "person";
+    const colorSlot = memberColorSlot(m.who);
+    const needsId = m.needs || m.ref;
+    const hasOpenNeeds = Boolean(needsId && !S.answered[needsId]);
+    const timeHtml = m.pending ? sendingStatus() : time ? `<time class="msg-time">${esc(time)}</time>` : "";
+    const status = cont && m.pending ? sendingStatus() : "";
+    const author = cont
+      ? `<span class="sr-only">${esc(M[m.who].name)}</span>`
+      : `<span class="hd"><b>${mlink(m.who)}</b><span class="msg-colon">:</span></span>`;
+    const bodyText = m.text || status ? `<span class="tx">${refChipsHtml(richText(m.text || ""), m, opts.ch)}${status}</span>` : "";
+    const line = cont && !bodyText ? author : `<div class="msg-line">${author}${!cont && bodyText ? " " : ""}${bodyText}</div>`;
+    return `<div class="msg msg-tl${cont ? " cont" : ""}${m.pending ? " is-pending" : ""}" data-mid="${esc(m.id)}" data-role="${role}" data-speaker="${colorSlot}"${hasOpenNeeds ? ' data-needs="open"' : ""}><span class="msg-tl-time">${timeHtml}</span><div class="body">${line}${messageAttachmentsHtml(m, opts.ch)}${tools}${askLine(m)}${sourceLine(m)}${threadCopyLine(m)}${threadHitLine(m, opts.q)}${needs}${threadButton(m)}</div></div>`;
+  }
   const head = cont ? `<p class="sr-only">${esc(M[m.who].name)}</p>` : messageHead(m, time);
   const gutter = cont ? `<span class="msg-gutter">${m.pending ? "" : `<time class="msg-time">${esc(time)}</time>`}</span>` : av(m.who, 32);
   /* A grouped message has no header, so its send status sits after the text, never in the narrow gutter. */
   const status = cont && m.pending ? sendingStatus() : "";
-  const tools = opts.tools ? messageTools(m, opts.readOnly) : "";
-  const needs = messageNeeds(m, opts.tools && S.thread === m.id ? "in-thread" : opts.cards, opts.ch, opts.threadRoot);
   const text = m.text || status ? `<p class="tx">${refChipsHtml(richText(m.text || ""), m, opts.ch)}${status}</p>` : "";
   return `<div class="msg${cont ? " cont" : ""}${m.pending ? " is-pending" : ""}" data-mid="${esc(m.id)}">${gutter}<div class="body">${head}
     ${text}${messageAttachmentsHtml(m, opts.ch)}${tools}
@@ -161,7 +187,7 @@ function streamHtml(id) {
   const list = q ? ch.msgs.filter((m) => matches(m, q)) : ch.msgs;
   if (!list.length) return noMatches(ch, q);
   const readOnly = ch.kind === "a2a";
-  const opts = { cards: readOnly ? "chip" : "card", tools: true, readOnly, ch: id, q };
+  const opts = { cards: readOnly ? "chip" : "card", tools: true, readOnly, ch: id, q, timeline: true };
   let lastDay = "";
   const newFrom = q ? null : newFromId(id);
   return list.map((m, i) => {
@@ -219,15 +245,19 @@ function composerHtml(o) {
   const long = isLongSubmit(submitLabel(o.draft, o.submit)) ? " has-long-submit" : "";
   return `<form class="compose chat-compose${o.cls || ""}${o.draft ? " has-text" : ""}${long}" data-form="${o.form}" data-id="${esc(o.id)}"${o.ch ? ` data-ch="${esc(o.ch)}"` : ""}>
     ${o.before || ""}${o.note ? `<p class="chat-compose-note" id="${o.field}-note">${o.note}</p>` : ""}
-    ${trayHtml(o.attach)}
-    <div class="chat-compose-row">
-      ${attachButton(o.field)}
+    <div class="chat-compose-box">
+      ${trayHtml(o.attach)}
       <label class="sr-only" for="${o.field}">${esc(o.label)}</label>
       <textarea class="field" id="${o.field}" name="message" rows="1" placeholder="${esc(o.label)}" data-placeholder="${esc(o.label)}" aria-describedby="${o.note ? o.field + "-note " : ""}${o.field}-help" autocomplete="off" enterkeyhint="enter" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false">
 ${esc(o.draft || "")}</textarea>
-      ${submitButton(o, shortcut)}
+      <div class="chat-compose-bar">
+        <div class="chat-compose-bar-left">
+          ${attachButton(o.field)}
+          <p class="chat-compose-hint" id="${o.field}-help" aria-live="polite">${shortcutHint(o.form === "send")}</p>
+        </div>
+        ${submitButton(o, shortcut)}
+      </div>
     </div>
-    <p class="chat-compose-hint" id="${o.field}-help" aria-live="polite">${shortcutHint(o.form === "send")}</p>
     ${o.after || ""}
   </form>`;
 }
@@ -257,6 +287,12 @@ const chatComposer = (id, title) => composerHtml({
   form: "send", id, field: "compose", label: "Message " + title, draft: chatDrafts.get(id), button: "primary", submit: "Send", attach: `c:${id}`,
   before: composeSource(id), note: availabilityNote(CH[id]),
 });
+const dockComposerHtml = (id, title) => (CH[id]?.kind === "a2a"
+  ? readOnlyFoot(id, CH[id])
+  : composerHtml({
+    form: "send", id, field: "dock-compose", label: "Message " + title, draft: chatDrafts.get(id), button: "primary", submit: "Send", attach: `c:${id}`,
+    before: composeSource(id), note: availabilityNote(CH[id]),
+  }));
 const threadDraft = (rootId) => threadDrafts.get(rootId) || { text: "", also: false };
 const saveThreadDraft = (rootId, patch) => threadDrafts.set(rootId, { ...threadDraft(rootId), ...patch });
 /* Cross-posting exists only where a thread hangs off a channel; in a DM it would duplicate the same reader's stream.
@@ -489,7 +525,8 @@ function dmStatus(who, chId, slot) {
 function contextParts(ch, chId, slot = "ctx") {
   if (ch.kind === "dm") {
     const status = dmStatus(ch.with, chId, slot);
-    return [["Role", esc(M[ch.with].role)], ["Kind", kindWord(ch.with)], ["Status", status ? `<span class="chat-status">${status}</span>` : ""]];
+    const conn = slot === "details" && M[ch.with].kind === "agent" ? [["Connection", remoteConnectionHtml(ch.with)]] : [];
+    return [["Role", esc(M[ch.with].role)], ["Kind", kindWord(ch.with)], ...conn, ["Status", status ? `<span class="chat-status">${status}</span>` : ""]];
   }
   /* The owner's role leads the context; the footer offers the ways to weigh in. */
   if (ch.kind === "a2a") return [["Access", `<span class="chat-readas">${ic("eye", "ic14")}Reading as the owner</span>`], ["Kind", "Between agents"], ["Agents", ch.pair.map((k) => mlink(k)).join(" and ")]];
@@ -509,9 +546,9 @@ function description(ch) {
 }
 const headerContext = (ch, chId) => joinSep(contextParts(ch, chId).filter(([k]) => k !== DESCRIPTION_PART[ch.kind]).map(([, v]) => (v ? `<span>${v}</span>` : "")));
 /* "Title | description": a thin divider, then the muted description, which wraps rather than truncating. */
-function titleLine(title, desc) {
+function titleLine(title, desc, tipAttr = "") {
   const rest = desc ? `<span class="chat-desc-sep" aria-hidden="true"></span><p class="chat-desc">${esc(desc)}</p>` : "";
-  return `<div class="chat-titleline"><h1 id="ch-title" tabindex="-1">${esc(title)}</h1>${rest}</div>`;
+  return `<div class="chat-titleline"><h1 id="ch-title" tabindex="-1"${tipAttr}>${esc(title)}</h1>${rest}</div>`;
 }
 /* Plain words for when the full context line would be cut off: no links, so nothing clipped is focusable;
    Details holds the full line with its links. */
@@ -547,6 +584,14 @@ function headerLead(ch) {
   }
   return ch.kind === "a2a" ? `<span class="chat-pair" aria-hidden="true">${ch.pair.map((k) => av(k, 24)).join("")}</span>` : "";
 }
+function chatSurfaceButton() {
+  const isLight = S.chatSurface === "light";
+  const label = isLight ? "Chat background: Light mode (switch to match theme)" : "Switch Chat background to Light mode";
+  return `<button class="btn ghost icon chat-surface-btn" type="button" data-act="chat-surface" aria-pressed="${isLight}" aria-label="${label}" title="${label}">${ic(isLight ? "moon" : "sun", "ic16")}</button>`;
+}
+function chatMinimizeButton() {
+  return `<button class="btn ghost icon chat-minimize-btn" type="button" data-act="chat-dock-minimize" aria-label="Minimize to side panel" title="Minimize to side panel">${ic("minimize", "ic16")}</button>`;
+}
 function headerActions(id, title, meta = "", menu = "") {
   const open = local.search?.id === id;
   return `<div class="ph-actions chat-actions">
@@ -554,6 +599,8 @@ function headerActions(id, title, meta = "", menu = "") {
       ${filesButton(local.files, title)}
       <button class="btn ghost sm chat-details-btn" type="button" data-act="chat-details" aria-expanded="${local.details}" aria-controls="chat-details" title="Details">${ic("info", "ic16")}<span class="chat-details-word">Details</span></button>
       <button class="btn ghost icon chat-search" type="button" data-act="chat-search" aria-expanded="${open}" aria-controls="chat-search-row" aria-label="Search in ${esc(title)}" title="Search in ${esc(title)} (/)" aria-keyshortcuts="/">${ic("search", "ic20")}</button>
+      ${chatSurfaceButton()}
+      ${chatMinimizeButton()}
       ${menu}
     </div>`;
 }
@@ -610,7 +657,7 @@ function chatHeaderHtml(id, ch, title) {
     ${listButton(id)}
     <div class="ph-t chat-title">
       ${headerLead(ch)}
-      <div class="chat-heading">${backToAgent(ch)}${titleLine(title, description(ch))}
+      <div class="chat-heading">${backToAgent(ch)}${titleLine(title, description(ch), ch.kind === "dm" ? remoteTipAttr(ch.with) : "")}
         ${context}
       </div>
       ${readAsTag(ch)}${requestsTag(ch, id)}
@@ -636,7 +683,7 @@ const panelModal = () => (matchesMedia(OVERLAY_THREAD) ? ' role="dialog" aria-mo
 /* A thread reply; a chip for the ask on the thread's own root points up to its card. */
 function threadReplyHtml(id, root, i) {
   const replies = root.thread, threadRoot = CH[id].kind === "a2a" ? null : root;
-  return messageHtml(Object.assign({ id: root.id + "-r" + i }, replies[i]), i ? replies[i - 1] : null, { ch: id, threadRoot });
+  return messageHtml(Object.assign({ id: root.id + "-r" + i }, replies[i]), i ? replies[i - 1] : null, { ch: id, threadRoot, timeline: true });
 }
 function chatThreadHtml(id, root, title) {
   if (!root) return "";
@@ -644,7 +691,7 @@ function chatThreadHtml(id, root, title) {
   const count = replies.length ? plural(replies.length, "reply", "replies") : "No replies yet";
   const list = replies.map((_r, i) => threadReplyHtml(id, root, i)).join("");
   /* A writable thread carries the ask's own card, answerable here; the stream points to it while the thread is open. */
-  const head = markRoot(messageHtml(Object.assign({}, root, { thread: null }), null, { cards: readOnly ? "chip" : "thread-card", ch: id }));
+  const head = markRoot(messageHtml(Object.assign({}, root, { thread: null }), null, { cards: readOnly ? "chip" : "thread-card", ch: id, timeline: true }));
   return `<div class="thread-scrim" data-act="thread-close" data-scrim aria-hidden="true"></div>
     <aside class="thread${rootOpen(root.id) ? " root-open" : ""}"${panelModal()} aria-labelledby="chat-thread-title"><header class="side-panel-header"><div class="thread-title"><h2 id="chat-thread-title" tabindex="-1">Thread</h2><span class="muted">${esc(title)}</span></div><button class="btn ghost icon" type="button" data-act="thread-close" aria-label="Close thread">${ic("x", "ic20")}</button></header>
       <div class="msgs">${threadSummaryHtml(root)}${head}<p class="chat-thread-count">${count}</p>${list}</div>
@@ -697,7 +744,8 @@ function takeThread(id) {
 }
 function chatFrame(id, cls, header, main, side = "") {
   const overlay = listIsOverlay(), listOpen = overlay && S.chatList === id;
-  return `<div class="${["chat", ...cls, overlay ? "list-overlay" : "", listOpen ? "list-open" : ""].filter(Boolean).join(" ")}" data-ch="${esc(id)}"${panelWidthStyle()}>
+  const surface = S.chatSurface === "light" ? "light" : "auto";
+  return `<div class="${["chat", ...cls, overlay ? "list-overlay" : "", listOpen ? "list-open" : ""].filter(Boolean).join(" ")}" data-ch="${esc(id)}" data-chat-surface="${surface}"${panelWidthStyle()}>
     ${header}
     ${chatListHtml(id, listOpen)}
     <div class="chat-scrim" data-act="chat-list" data-id="${id}" data-scrim aria-hidden="true"></div>
@@ -709,12 +757,15 @@ function pageChatView(kind) {
   if (S.chatList && S.chatList !== kind) S.chatList = null;
   const view = CHAT_VIEWS[kind];
   const header = `<header class="ph chhead">${listButton(kind)}
-    <div class="ph-t chat-title"><div class="chat-heading">${titleLine(view.title, view.about)}</div></div></header>`;
+    <div class="ph-t chat-title"><div class="chat-heading">${titleLine(view.title, view.about)}</div></div>
+    <div class="ph-actions chat-actions">${chatSurfaceButton()}${chatMinimizeButton()}</div></header>`;
   return chatFrame(kind, [], header, chatViewHtml(kind));
 }
 function pageChat(id) {
   if (isChatView(id)) return pageChatView(id);
   id = resolveChatId(id);
+  S.chatDockCh = id;
+  saveChatDock();
   const ch = CH[id];
   reopenDm(id);
   startVisit(id);
@@ -972,17 +1023,24 @@ function stayInConversation(fromRow) {
   syncOverlayHistory();
 }
 function onChatClick(e) {
-  if (e.target.id === "compose" || e.target.id === "thread-compose") recheckAssist();
+  if (e.target.id === "compose" || e.target.id === "thread-compose" || e.target.id === "dock-compose") recheckAssist();
   const listed = onListClick(e, e.currentTarget);
   if (listed === "handled") return;
   if (listed === "same-conversation") { stayInConversation(Boolean(e.target.closest("#chat-nav a"))); return; }
-  const t = e.target.closest("[data-act]"), fn = t && CLICKS[t.dataset.act];
+  const t = e.target.closest("[data-act]");
+  if (t && e.currentTarget.classList.contains("is-dock") && t.dataset.act === "thread") {
+    local.openThread = { ch: e.currentTarget.dataset.ch, id: t.dataset.id };
+    location.hash = `#/chat/${e.currentTarget.dataset.ch}`;
+    return;
+  }
+  const fn = t && CLICKS[t.dataset.act];
   if (fn) fn(t.dataset.id, t, e.currentTarget.dataset.ch);
 }
 function onChatInput(e) {
   const t = e.target;
-  if (t.id === "compose" || t.id === "thread-compose") updateAssist(t, t.form.dataset.ch || t.form.dataset.id, t.id === "compose");
-  if (t.id === "compose") syncSubmitLabel(t);
+  const isMainCompose = t.id === "compose" || t.id === "dock-compose";
+  if (isMainCompose || t.id === "thread-compose") updateAssist(t, t.form.dataset.ch || t.form.dataset.id, isMainCompose);
+  if (isMainCompose) syncSubmitLabel(t);
   if (t.id === "thread-compose") { saveThreadDraft(t.form.dataset.id, { text: t.value }); fitTextarea(t); }
   else if (t.name === "also" && t.form?.dataset.form === "thread-send") saveThreadDraft(t.form.dataset.id, { also: t.checked });
   else if (t.id.startsWith("ar-")) saveAskDraft(t);
@@ -993,6 +1051,7 @@ function onChatKeydown(e) {
   const t = e.target;
   if (onAssistKeydown(e)) return;
   if (t.id === "chat-search-input" && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); toggleSearch(local.search.id); return; }
+  if ((t.id === "compose" || t.id === "thread-compose" || t.id === "dock-compose") && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); t.blur(); return; }
   if (e.key === "Escape" && t.closest(".chat-assign-ask")) { e.preventDefault(); e.stopPropagation(); cancelAssign(t.closest("form")); return; }
   if (e.key === "Escape" && t.closest(".chat-members-panel")) { e.preventDefault(); e.stopPropagation(); toggleMembers(); return; }
   if (e.key === "Escape" && t.closest(".chat-files-panel")) { e.preventDefault(); e.stopPropagation(); toggleFiles(); return; }
@@ -1099,8 +1158,13 @@ function mountChat() {
   watchListMode(root, onListModeCross);
   /* A render at inline width (the shell re-renders at its own breakpoints) closes a drawer left open. */
   if (S.chatList && !root.classList.contains("list-overlay")) closeDrawerInline();
-  takeListFocus();
+  const listFocused = takeListFocus();
   takeArrivalFocus();
+  if (!listFocused && !S.thread && !root.classList.contains("is-picking") && matchesMedia("(pointer: fine)")) {
+    const active = document.activeElement;
+    const landed = active && active !== document.body && active !== document.getElementById("ch-title") && active !== root.querySelector(".chhead h1");
+    if (!landed) document.getElementById("compose")?.focus({ preventScroll: true });
+  }
 }
 
 /* "#" and the New message command open the list (as the drawer below 960 px) on its search or recipient picker. */
@@ -1149,9 +1213,23 @@ function syncPanelMode() {
 }
 window.matchMedia?.(OVERLAY_THREAD).addEventListener?.("change", syncPanelMode);
 
+function bindChatDock(root) {
+  if (!root) return;
+  root.addEventListener("click", onChatClick);
+  root.addEventListener("input", onChatInput);
+  root.addEventListener("keydown", onChatKeydown);
+  root.addEventListener("focusout", (e) => { if (e.target.id === "dock-compose") closeAssist(); });
+  root.addEventListener("chat-command", (e) => runCommand(e.detail.name, root.dataset.ch, e.target, e.detail.text));
+  bindAttachments(root);
+  fitTextarea(root.querySelector("#dock-compose"));
+}
+
 export {
+  bindChatDock,
   chatDocTitle,
   chatDrafts,
+  chatSurfaceButton,
+  dockComposerHtml,
   findConversation,
   msgHtml,
   openDirectMessage,
