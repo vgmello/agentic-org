@@ -128,12 +128,19 @@ pub struct ValidatedAirlockDelta {
 /// raw `messaging.db` history/dumps, or any caller-supplied sensitive fragment.
 pub fn is_airlock_excluded_text(text: &str, excluded_fragments: &[&str]) -> bool {
     let lower = text.to_ascii_lowercase();
+    let collapsed: String = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    let contains_any = |needle: &str| lower.contains(needle) || collapsed.contains(needle);
     for fragment in excluded_fragments {
         let trimmed = fragment.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if text.contains(trimmed) || lower.contains(&trimmed.to_ascii_lowercase()) {
+        let frag_lower = trimmed.to_ascii_lowercase();
+        let frag_collapsed: String = frag_lower.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.contains(trimmed)
+            || lower.contains(&frag_lower)
+            || (!frag_collapsed.is_empty() && collapsed.contains(&frag_collapsed))
+        {
             return true;
         }
     }
@@ -149,7 +156,7 @@ pub fn is_airlock_excluded_text(text: &str, excluded_fragments: &[&str]) -> bool
         "agent-os note ",
         "[private note]",
     ];
-    if PRIVATE_NOTE_MARKERS.iter().any(|m| lower.contains(m)) {
+    if PRIVATE_NOTE_MARKERS.iter().any(|m| contains_any(m)) {
         return true;
     }
     const MESSAGING_DB_MARKERS: &[&str] = &[
@@ -160,14 +167,14 @@ pub fn is_airlock_excluded_text(text: &str, excluded_fragments: &[&str]) -> bool
         "agent-os msg history",
         "agent-os msg read",
     ];
-    if MESSAGING_DB_MARKERS.iter().any(|m| lower.contains(m)) {
+    if MESSAGING_DB_MARKERS.iter().any(|m| contains_any(m)) {
         return true;
     }
-    if lower.contains("select ") && lower.contains(" from messages") {
+    if contains_any("select ") && contains_any(" from messages") {
         return true;
     }
-    if lower.contains("\"conversation_id\"")
-        && (lower.contains("\"local_seq\"") || lower.contains("\"origin_seq\""))
+    if contains_any("\"conversation_id\"")
+        && (contains_any("\"local_seq\"") || contains_any("\"origin_seq\""))
     {
         return true;
     }

@@ -415,7 +415,7 @@ pub fn project_airlock_seed_transcript(
     let mut objective = cut_bytes(&redact(req.objective.trim()), max_obj);
     let fixed_extra = extra_overhead(&objective, None);
     let effective_budget = req.budget.saturating_sub(fixed_extra);
-    let (_, mut turns, budget_dropped) = fit_structured(
+    let (_, turns, budget_dropped) = fit_structured(
         None,
         allowed_turns,
         effective_budget,

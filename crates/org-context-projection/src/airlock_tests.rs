@@ -230,6 +230,79 @@ fn airlock_seed_provably_excludes_private_notes_messaging_db_summaries_and_vault
 }
 
 #[test]
+fn airlock_seed_blocks_split_same_role_and_multiline_sql_or_whitespace_obfuscated_markers() {
+    let tmp = tempdir().unwrap();
+    let home = tmp.path().join("split-home");
+    seed_transcript_file(&home, "sess-split-1");
+
+    let parser = MockCodexParser {
+        entries: vec![
+            base_entry(
+                "u1".into(),
+                1,
+                TranscriptEntryKind::UserMessage,
+                None,
+                Some("user"),
+                Some("SELECT body".into()),
+            ),
+            base_entry(
+                "u2".into(),
+                2,
+                TranscriptEntryKind::UserMessage,
+                None,
+                Some("user"),
+                Some("FROM messages".into()),
+            ),
+            base_entry(
+                "u3".into(),
+                3,
+                TranscriptEntryKind::UserMessage,
+                None,
+                Some("user"),
+                Some("SELECT *\n\tFROM   messages WHERE id = 1".into()),
+            ),
+            base_entry(
+                "u4".into(),
+                4,
+                TranscriptEntryKind::UserMessage,
+                None,
+                Some("user"),
+                Some("Run agent-os\tnote   list for confidential plans".into()),
+            ),
+            base_entry(
+                "a1".into(),
+                5,
+                TranscriptEntryKind::AssistantMessage,
+                None,
+                Some("assistant"),
+                Some("Public crate documentation confirmed safe.".into()),
+            ),
+        ],
+    };
+
+    let req = AirlockSeedRequest {
+        lease_id: "lease-split-1",
+        surface: "web_search",
+        source_session_id: Some("sess-split-1"),
+        live_runtime_session_id: None,
+        objective: "Check public crate documentation",
+        max_bytes: 8192,
+        max_turns: 8,
+        excluded_sensitive_fragments: &[],
+    };
+    let result =
+        build_airlock_seed_projection(&home, &[&parser as &dyn TranscriptParser], &req, &[])
+            .unwrap();
+    assert_eq!(result.kept_turns, 1);
+    assert!(!result.document.contains("SELECT"));
+    assert!(!result.document.contains("FROM messages"));
+    assert!(!result.document.contains("agent-os"));
+    assert!(result
+        .document
+        .contains("Public crate documentation confirmed safe."));
+}
+
+#[test]
 fn airlock_seed_rejects_sensitive_objective_bounds_and_missing_explicit_session() {
     let tmp = tempdir().unwrap();
     let home = tmp.path().join("empty-home");
