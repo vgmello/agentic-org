@@ -18,10 +18,15 @@ pub const CONTEXT_PROJECTION_PACKET_VERSION: u32 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectionMode {
+    /// Explicit operator or manager conversation import (`member.conversation_import`).
     ManualImport,
+    /// Automatic projection across different runtime harnesses (`Claude <-> Codex <-> Agy`).
     CrossHarnessSwitch,
+    /// Automatic projection across subscriptions or `SameConnectionOnly` connections.
     SubscriptionFailover,
+    /// Automatic projection after a runtime refuses native resume (`StartFailure::ResumeFailed`).
     ResumeFallback,
+    /// Scoped, bounded projection seeding an ephemeral Airlock worker (`ADR-0048`).
     AirlockSeed,
 }
 
@@ -29,7 +34,9 @@ pub enum ProjectionMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectionTurnRole {
+    /// User / caller turn text.
     User,
+    /// Assistant reply text.
     Assistant,
 }
 
@@ -37,7 +44,9 @@ pub enum ProjectionTurnRole {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectionTurn {
+    /// Speaker role (`user` or `assistant`).
     pub role: ProjectionTurnRole,
+    /// Redacted, sanitized plain text of the turn.
     pub text: String,
 }
 
@@ -45,7 +54,9 @@ pub struct ProjectionTurn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextProjectionDelta {
+    /// Origin identifier of the delta (for example, an Airlock lease provenance tag).
     pub provenance: String,
+    /// Redacted, sanitized delta summary text.
     pub summary: String,
 }
 
@@ -53,15 +64,25 @@ pub struct ContextProjectionDelta {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextProjectionPacket {
+    /// Exact packet schema version (must equal [`CONTEXT_PROJECTION_PACKET_VERSION`]).
     pub version: u32,
+    /// Runtime format ID that produced the transcript (e.g. `"claude"`, `"codex"`, `"agy"`, `"manual"`).
     pub source_runtime: String,
+    /// Optional runtime session ID from the source harness.
     pub source_session_id: Option<String>,
+    /// Reason this projection packet was generated.
     pub projection_mode: ProjectionMode,
+    /// Optional scoped objective text carried ahead of the turns.
     pub objective: String,
+    /// Optional latest compaction checkpoint summary from the source transcript.
     pub compaction_summary: Option<String>,
+    /// Chronological redacted user/assistant turns retained within budget.
     pub turns: Vec<ProjectionTurn>,
+    /// Number of oldest post-summary turns dropped to fit the target byte budget.
     pub dropped_turns: u32,
+    /// Optional structured insight/result delta merged into the projection.
     pub delta: Option<ContextProjectionDelta>,
+    /// Lowercase hex SHA-256 digest over the canonical packet payload.
     pub digest_sha256: String,
 }
 
@@ -140,4 +161,47 @@ impl Call for MemberConversationImport {
     const METHOD: &'static str = "member.conversation_import";
     type Params = MemberConversationImportParams;
     type Result = ConversationImportResult;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_projection_packet_wire_round_trip_and_deny_unknown_fields() {
+        let packet = ContextProjectionPacket {
+            version: CONTEXT_PROJECTION_PACKET_VERSION,
+            source_runtime: "codex".into(),
+            source_session_id: Some("sess-wire-1".into()),
+            projection_mode: ProjectionMode::CrossHarnessSwitch,
+            objective: "Continue task".into(),
+            compaction_summary: Some("Checkpoint".into()),
+            turns: vec![
+                ProjectionTurn {
+                    role: ProjectionTurnRole::User,
+                    text: "hello".into(),
+                },
+                ProjectionTurn {
+                    role: ProjectionTurnRole::Assistant,
+                    text: "world".into(),
+                },
+            ],
+            dropped_turns: 1,
+            delta: Some(ContextProjectionDelta {
+                provenance: "airlock:lease-1".into(),
+                summary: "validated insight".into(),
+            }),
+            digest_sha256: "a".repeat(64),
+        };
+        let encoded = serde_json::to_string(&packet).unwrap();
+        let decoded: ContextProjectionPacket = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, packet);
+
+        let mut extra: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        extra
+            .as_object_mut()
+            .unwrap()
+            .insert("unknown".into(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ContextProjectionPacket>(extra).is_err());
+    }
 }

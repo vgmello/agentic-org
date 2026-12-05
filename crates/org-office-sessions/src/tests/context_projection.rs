@@ -120,6 +120,12 @@ impl Session for ScriptedHarnessSession {
                 capability: Some(org_agent_runtime::ToolCapability::Shell),
                 input: serde_json::json!({ "command": "touch mutated.txt" }),
             })],
+            Some("turn_fail") => vec![Output::Event(SessionEvent::TurnEnded {
+                outcome: TurnOutcome::Failed {
+                    reason: "aborted".into(),
+                },
+                errors: vec!["aborted".into()],
+            })],
             Some("rate_limit_fail") => vec![
                 Output::Event(SessionEvent::RateLimit(RateLimit::new(
                     Window::FiveHour,
@@ -1677,5 +1683,317 @@ done
     assert_eq!(audit["reason"], "rate_limited");
     assert_eq!(audit["failed_connection_id"], conn_a);
     assert_eq!(audit["had_external_effect"], true);
+    mgr.stop_all("test-end");
+}
+
+#[test]
+fn chief_of_staff_auto_projection_stays_ephemeral_and_never_leaks_across_caller_partitions() {
+    use org_office::organization_family::records::PermissionPreset;
+    use org_proto::hiring::{AgentExecutionSet, AgentExecutionSetParams};
+    use org_proto::org::MemberAddPersonParams;
+
+    // Codex fails Turn 2 with rate_limited; Agy receives Caller A's opening CarryOver and fails
+    // non-retryably (`turn_fail` without cooldown) so an on-disk carryover would have stayed behind.
+    let codex_script = r#"#!/bin/sh
+echo '{"kind":"ready"}'
+while IFS= read -r line; do
+  case "$line" in
+    *CALLER_A_FAILOVER*)
+      echo '{"kind":"rate_limit_fail"}'
+      ;;
+    *)
+      echo '{"kind":"reply","text":"ok-codex"}'
+      ;;
+  esac
+done
+"#;
+    let agy_script = r#"#!/bin/sh
+echo '{"kind":"ready"}'
+while IFS= read -r line; do
+  case "$line" in
+    *CALLER_A_FAILOVER*|*CALLER_A_TOP_SECRET_NOTE*)
+      echo '{"kind":"turn_fail"}'
+      ;;
+    *)
+      echo '{"kind":"reply","text":"ok-agy"}'
+      ;;
+  esac
+done
+"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
+    office.ensure_chief_of_staff().unwrap();
+    let tess = office
+        .chief_of_staff()
+        .unwrap()
+        .unwrap()
+        .id
+        .as_str()
+        .to_owned();
+
+    // Add a second human person (Caller B) to verify cross-caller partition isolation.
+    let caller_b = office
+        .submit_org(
+            &owner,
+            org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
+                command_id: next_id(),
+                name: "Caller B".into(),
+                handle: Some("caller-b".into()),
+                home_team_id: Some(root_team),
+                contact: None,
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+
+    let (mgr, recorded) = make_manager(&office, tmp.path(), codex_script, agy_script, agy_script);
+    let codex_sub = create_bound_connection(
+        &office,
+        &mgr,
+        &owner,
+        "tess-codex",
+        "openai",
+        "codex",
+        "subscription_cli",
+        None,
+        "tess-codex-tok",
+        &[("gpt-5.4", "gpt-5.4")],
+    );
+    let agy_sub = create_bound_connection(
+        &office,
+        &mgr,
+        &owner,
+        "tess-agy",
+        "google",
+        "agy",
+        "subscription_cli",
+        None,
+        "tess-agy-tok",
+        &[("gemini-4-neon-high", "gemini-4-neon-high")],
+    );
+    let prof = create_profile(&office, &owner, "tess-pool", vec![codex_sub, agy_sub]);
+    let exec_req = Request::new::<AgentExecutionSet>(
+        1,
+        &AgentExecutionSetParams {
+            command_id: next_id(),
+            employee_id: tess.clone(),
+            expected_version: None,
+            model_profile_id: prof,
+            model_id: "gpt-5.4".into(),
+            tools_config: Some(Vec::new()),
+            permission_preset: Some(PermissionPreset::SafeAsk.as_str().into()),
+            effort: None,
+            enabled: true,
+            system_prompt_markdown: String::new(),
+        },
+    )
+    .unwrap();
+    office
+        .dispatch_hiring_rpc(Some(&owner), &exec_req)
+        .unwrap()
+        .into_result::<AgentExecutionSet>()
+        .unwrap();
+
+    // Caller A (`owner`) runs Turn 1 on Codex, then writes a private Codex transcript.
+    mgr.start_session(
+        &owner,
+        &MemberSessionStartParams {
+            command_id: next_id(),
+            employee_id: tess.clone(),
+            instruction: Some("caller-a-private-turn".into()),
+            workspace: None,
+            resume_runtime_session_id: None,
+            fresh: false,
+            model: None,
+            effort: None,
+        },
+    )
+    .unwrap();
+    assert!(wait_until(Duration::from_secs(5), || {
+        mgr.inspect_session(&owner, Some(&tess))
+            .ok()
+            .is_some_and(|r| r.session.state == SessionState::Idle)
+    }));
+    let caller_a_rsid = recorded.launches.lock().unwrap()[0].rsid.clone();
+    write_codex_transcript(
+        &office.agent_private_home_path(&tess),
+        &caller_a_rsid,
+        "CALLER_A_TOP_SECRET_NOTE",
+        "CALLER_A_PRIVATE_REPLY",
+    );
+
+    // Caller A triggers failover from Codex -> Agy; Agy receives Caller A's ephemeral projection
+    // and fails the opening CarryOver turn cleanly without writing carryover.v1.json.
+    mgr.start_session(
+        &owner,
+        &MemberSessionStartParams {
+            command_id: next_id(),
+            employee_id: tess.clone(),
+            instruction: Some("CALLER_A_FAILOVER".into()),
+            workspace: None,
+            resume_runtime_session_id: None,
+            fresh: false,
+            model: None,
+            effort: None,
+        },
+    )
+    .unwrap();
+    assert!(wait_until(Duration::from_secs(6), || {
+        recorded.launches.lock().unwrap().len() >= 2
+            && recorded
+                .turns
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|t| t.runtime_id == "agy" && t.text.contains("CALLER_A_TOP_SECRET_NOTE"))
+            && mgr
+                .inspect_session(&owner, Some(&tess))
+                .ok()
+                .is_some_and(|r| r.session.state == SessionState::Idle)
+    }));
+
+    // Unpartitioned carryover.v1.json MUST NOT exist for Chief of Staff!
+    assert!(
+        !mgr.store().carryover().has_carryover(&tess),
+        "Chief of Staff auto-projection must never persist to unpartitioned carryover.v1.json"
+    );
+
+    // Reset Caller A's partition and let Caller B talk to Tess: Caller B must NEVER see Caller A's text!
+    mgr.reset_partition_session(
+        &tess,
+        &crate::partition::PartitionKey::tess_ask(&owner),
+        "caller_reset",
+    )
+    .unwrap();
+    mgr.start_session(
+        &caller_b,
+        &MemberSessionStartParams {
+            command_id: next_id(),
+            employee_id: tess.clone(),
+            instruction: Some("caller-b-hello".into()),
+            workspace: None,
+            resume_runtime_session_id: None,
+            fresh: false,
+            model: None,
+            effort: None,
+        },
+    )
+    .unwrap();
+    assert!(wait_until(Duration::from_secs(5), || {
+        recorded
+            .turns
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.text.contains("caller-b-hello"))
+    }));
+    let caller_b_launch = recorded.launches.lock().unwrap().last().unwrap().clone();
+    let caller_b_turns: Vec<RecordedTurn> = recorded
+        .turns
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|t| t.rsid == caller_b_launch.rsid)
+        .cloned()
+        .collect();
+    assert!(
+        caller_b_turns
+            .iter()
+            .all(|t| !t.text.contains("CALLER_A_TOP_SECRET_NOTE")
+                && !t.text.contains("CALLER_A_PRIVATE_REPLY")
+                && !is_carryover_turn(&t.text)),
+        "Caller B must never receive Caller A's projected conversation: {caller_b_turns:?}"
+    );
+    mgr.stop_all("test-end");
+}
+
+#[test]
+fn explicit_fresh_session_clears_orphaned_auto_projection_but_keeps_manual_import() {
+    let ok_script = r#"#!/bin/sh
+echo '{"kind":"ready"}'
+while IFS= read -r line; do
+  echo '{"kind":"reply","text":"ok-fresh"}'
+done
+"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let (mgr, recorded) = make_manager(&office, tmp.path(), ok_script, ok_script, ok_script);
+
+    let conn = create_bound_connection(
+        &office,
+        &mgr,
+        &owner,
+        "fresh-conn",
+        "anthropic",
+        "claude",
+        "subscription_cli",
+        None,
+        "sk-fresh-tok",
+        &[("claude-sonnet-4-6", "claude-sonnet-4-6")],
+    );
+    let prof = create_profile(&office, &owner, "fresh-prof", vec![conn]);
+    let agent = hire_with_profile(
+        &office,
+        &owner,
+        "fresh-ada",
+        &prof,
+        "claude-sonnet-4-6",
+        None,
+    );
+
+    // Stage an orphaned automatic projection on disk, then launch with explicit `fresh = true`.
+    let mut auto_pkt = org_agent_runtime::carryover::ContextProjectionPacket::from_manual_document(
+        "ORPHANED_AUTO_PROJ".into(),
+        &org_context_projection::sha256_hex,
+    );
+    auto_pkt.projection_mode = ProjectionMode::SubscriptionFailover;
+    auto_pkt.seal(&org_context_projection::sha256_hex);
+    mgr.store()
+        .carryover()
+        .write_carryover(&crate::recovery::ContextProjectionRecord {
+            employee_id: agent.clone(),
+            imported_by_name: "Office Supervisor".into(),
+            imported_by_handle: None,
+            imported_by_relation: "office_supervisor".into(),
+            imported_at: "2026-12-04T00:00:00Z".into(),
+            packet: auto_pkt,
+        })
+        .unwrap();
+
+    mgr.start_session(
+        &owner,
+        &MemberSessionStartParams {
+            command_id: next_id(),
+            employee_id: agent.clone(),
+            instruction: Some("truly-fresh-turn".into()),
+            workspace: None,
+            resume_runtime_session_id: None,
+            fresh: true,
+            model: None,
+            effort: None,
+        },
+    )
+    .unwrap();
+    assert!(wait_until(Duration::from_secs(5), || {
+        recorded
+            .turns
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.text.contains("truly-fresh-turn"))
+    }));
+    let turns = recorded.turns.lock().unwrap().clone();
+    assert!(
+        turns
+            .iter()
+            .all(|t| !t.text.contains("ORPHANED_AUTO_PROJ") && !is_carryover_turn(&t.text)),
+        "explicit fresh=true must discard orphaned auto-projection: {turns:?}"
+    );
+    assert!(!mgr.store().carryover().has_carryover(&agent));
     mgr.stop_all("test-end");
 }

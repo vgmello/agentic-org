@@ -35,9 +35,9 @@ fn the_four_audited_inaccuracies_fail_the_guard() {
         "`agent-os task transition --task <ref> --status blocked --why <text> --if-match <rev>`",
         "--why is not a flag of `task transition`",
     );
-    // `task update` requires --if-match (`task transition` allows unpinned close per T-A226).
+    // Commands with `IfMatch::Required` still require `--if-match`.
     assert_fails(
-        "`agent-os task update --task <ref> --title <title>`",
+        "`agent-os task assign --task <ref> --assignee-id <id>`",
         "--if-match is required",
     );
     // --dry-run is read only on writes.
@@ -48,8 +48,10 @@ fn the_four_audited_inaccuracies_fail_the_guard() {
     // Their corrections hold.
     for good in [
         "`agent-os channel summarize --channel <ch> --question <text>`",
+        "`agent-os task transition --task <ref> --status done`",
         "`agent-os task transition --task <ref> --status blocked --reason <text> --if-match <rev>`",
         "`agent-os task transition --task <ref> --status blocked --blocked-reason <text> --waiting-on owner --if-match <rev>`",
+        "`agent-os task assign --task <ref> --assignee-id <id> --if-match <rev>`",
         r#"`agent-os msg ask --to @<handle> --input-json '{"questions":[{"id":"q1","question_type":"yes_no","prompt":"Ship?"}]}'`"#,
         "`agent-os msg ask --to @<handle> --prompt <text> --question-type choice --option <id>=<label> --default-value <id>`",
         "`agent-os member set-hiring --member <id> --allow --if-match <rev>`",
@@ -113,18 +115,18 @@ fn unknown_commands_resources_flags_and_values_fail() {
 #[test]
 fn fenced_blocks_are_invocations_including_continuations_and_attach_lines() {
     let text = "\
-Intro with a reference: `agent-os task update`.
+Intro with a reference: `agent-os task transition`.
 
 ```bash
 $ agent-os task inspect --task <task>
-agent-os task update --task <task> \\
-  --title updated
+agent-os task assign --task <task> \\
+  --assignee-id <id>
 agent-os msg inbox --state unread | head -5
 ```
 
 ```text
 {\"command\":\"task inspect\",\"input\":{\"task\":\"T-A1\"}}
-{\"command\":\"task update\",\"input\":{\"task\":\"T-A1\",\"title\":\"updated\"}}
+{\"command\":\"task assign\",\"input\":{\"task\":\"T-A1\",\"assignee_id\":\"<id>\"}}
 {\"command\":\"who\",\"options\":{\"limit\":5}}
 not a command line
 ```
@@ -134,7 +136,7 @@ not a command line
     assert!(
         !cited
             .iter()
-            .find(|c| c.cited == "agent-os task update")
+            .find(|c| c.cited == "agent-os task transition")
             .unwrap()
             .invocation
     );
@@ -145,7 +147,7 @@ not a command line
         "{found:#?}"
     );
     assert!(
-        found[0].contains("--title updated"),
+        found[0].contains("--assignee-id <id>"),
         "the continuation is joined: {found:#?}"
     );
 }

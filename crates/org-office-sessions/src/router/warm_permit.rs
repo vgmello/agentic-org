@@ -246,25 +246,24 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
     let allow_cross_harness_fallback =
         is_fallback && turn_override.and_then(|o| o.model.as_deref()).is_none();
     let now_ms = office.current_time_ms();
-    let (binding_rev, resolved_model_id, resolved_driver_model, _supports_vision) =
-        match check_local_readiness(
-            office,
-            &conn,
-            primary_driver.as_deref(),
-            effective_model,
-            allow_cross_harness_fallback,
-            now_ms,
-        ) {
-            Ok(Ok(v)) => v,
-            Ok(Err(_)) | Err(_) => return WarmPermitOutcome::StaleWarm,
-        };
+    let readiness = match check_local_readiness(
+        office,
+        &conn,
+        primary_driver.as_deref(),
+        effective_model,
+        allow_cross_harness_fallback,
+        now_ms,
+    ) {
+        Ok(Ok(v)) => v,
+        Ok(Err(_)) | Err(_) => return WarmPermitOutcome::StaleWarm,
+    };
     if let Some(expected) = expected_route_digest {
         let wt_digest = compute_worktree_sandbox_digest(office, employee_id);
         if wt_digest == "err"
             || compute_route_digest_with_wt(
                 &conn,
-                binding_rev,
-                &resolved_driver_model,
+                readiness.binding_rev,
+                &readiness.driver_model_id,
                 effective_effort,
                 exec.revision,
                 &wt_digest,
@@ -283,7 +282,7 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
                     connection_id: connection_id.to_owned(),
                     employee_id: employee_id.to_owned(),
                     task_id: task_id.map(str::to_owned),
-                    model_id: resolved_model_id.clone(),
+                    model_id: readiness.model_id.clone(),
                     is_failover_switch: false,
                 })
                 .ok()
@@ -302,7 +301,7 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
             connection_id,
             employee_id,
             task_id,
-            &resolved_model_id,
+            &readiness.model_id,
             authority,
             false,
         )

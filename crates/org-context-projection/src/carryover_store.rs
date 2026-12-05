@@ -239,6 +239,22 @@ impl CarryoverStore {
             .is_some_and(|s| s.record.packet.projection_mode == ProjectionMode::ManualImport)
     }
 
+    /// Removes any pending automatic (non-manual) projection for `employee_id`, leaving an
+    /// explicit `ManualImport` untouched (used on explicit `fresh = true` starts).
+    pub fn clear_auto_projection(&self, employee_id: &str) {
+        let mut delivered = self.delivered();
+        if let Ok(Some(stored)) = self.read_stored(employee_id) {
+            if stored.record.packet.projection_mode != ProjectionMode::ManualImport {
+                let digest = stored.delivery_id();
+                if self.remove_carryover(employee_id).is_ok() {
+                    delivered.remove(&(employee_id.to_owned(), digest));
+                } else {
+                    delivered.insert((employee_id.to_owned(), digest), Delivered::All);
+                }
+            }
+        }
+    }
+
     /// Records that `progress` of the carry-over identified by `digest` is delivered, so a later
     /// start resumes after it (`TASK-391.1`). Kept in memory as well, so a failed write never
     /// repeats a part while the office runs.

@@ -234,6 +234,13 @@ impl SessionManager {
             imported_at: rfc3339_now(),
             packet: rendered.packet,
         };
+        // Chief of Staff serves isolated per-caller partitions (`TASK-80.1`); never persist a
+        // caller's projected conversation to the unpartitioned `carryover.v1.json` store where an
+        // aborted launch or partition reset could expose it to another caller or partition.
+        if employee.builtin_key == Some(BuiltinKey::ChiefOfStaff) {
+            let ephemeral_id = format!("ephemeral-auto:{}", rendered.digest);
+            return Ok(Some((record, ephemeral_id, CarryoverProgress::default())));
+        }
         if self.store.carryover().write_carryover(&record).is_err() {
             return Ok(None);
         }

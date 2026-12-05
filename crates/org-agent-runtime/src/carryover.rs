@@ -232,7 +232,10 @@ impl ContextProjectionPacket {
     /// Deterministically renders this packet as one plain document suitable for
     /// `TurnTrigger::CarryOver`.
     pub fn render_document(&self) -> String {
-        if self.projection_mode == ProjectionMode::ManualImport
+        // Explicit manual documents constructed via `from_manual_document` carry the exact
+        // user-supplied document verbatim; exported transcripts always keep canonical framing.
+        if self.source_runtime == "manual"
+            && self.projection_mode == ProjectionMode::ManualImport
             && self.objective.is_empty()
             && self.compaction_summary.is_none()
             && self.dropped_turns == 0
@@ -880,5 +883,49 @@ mod tests {
         let mut tampered_mode = packet;
         tampered_mode.projection_mode = ProjectionMode::SubscriptionFailover;
         assert!(tampered_mode.validate(&fake_hash).is_err());
+    }
+
+    #[test]
+    fn single_turn_transcript_export_keeps_canonical_framing_while_manual_document_is_verbatim() {
+        let parsed = ParsedTranscript {
+            format_id: "codex".into(),
+            entries: vec![base_entry(
+                "u1".into(),
+                1,
+                TranscriptEntryKind::UserMessage,
+                None,
+                Some("user"),
+                Some("single user prompt".into()),
+            )],
+            files: Vec::new(),
+            usage: Default::default(),
+        };
+        let req = ProjectionBuildRequest {
+            source_runtime: "codex",
+            source_session_id: Some("sess-1turn"),
+            projection_mode: ProjectionMode::ManualImport,
+            objective: "",
+            delta: None,
+            budget: 4096,
+        };
+        let projected =
+            project_transcript(&parsed, &Summarized, &req, &|t| t.to_owned(), &fake_hash);
+        assert!(
+            projected.document.starts_with(HEADER),
+            "1-turn transcript export must preserve canonical header: {}",
+            projected.document
+        );
+        assert!(
+            projected.document.contains("### user\nsingle user prompt"),
+            "1-turn transcript export must preserve speaker heading: {}",
+            projected.document
+        );
+
+        let manual = ContextProjectionPacket::from_manual_document(
+            "custom imported text".into(),
+            &fake_hash,
+        );
+        assert_eq!(manual.source_runtime, "manual");
+        assert_eq!(manual.render_document(), "custom imported text");
     }
 }

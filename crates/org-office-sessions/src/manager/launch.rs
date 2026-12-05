@@ -363,6 +363,11 @@ impl SessionManager {
     ) -> Result<PreparedSessionLaunch, ApiError> {
         let emp_id = employee.id.as_str();
         let objective = self.prepend_watch_notices(emp_id, objective);
+        // An explicit `fresh = true` start discards any orphaned automatic projection left behind
+        // by an earlier failed failover while preserving an explicit manual import (`TASK-391`).
+        if opts.force_fresh {
+            self.store.carryover().clear_auto_projection(emp_id);
+        }
         let mut carryover = self.pending_carryover(emp_id)?;
         if carryover.is_some() {
             opts.resume_runtime_session_id = None;

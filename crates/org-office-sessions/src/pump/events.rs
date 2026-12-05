@@ -718,9 +718,7 @@ pub(super) fn evaluate_turn_failover(
         }
         return None;
     };
-    let Some(conn_id) = ctx.connection_id.as_ref() else {
-        return None;
-    };
+    let conn_id = ctx.connection_id.as_ref()?;
     if has_effects {
         let recovery_reason = format!(
             "failover blocked after side effects ({reason}) on connection `{conn_id}` (accepted_commands={accepted_commands_count}, external_effect={}); inspect workspace/state before resuming or re-running without blindly replaying mutating turns",

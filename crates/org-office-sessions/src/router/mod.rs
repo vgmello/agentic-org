@@ -321,26 +321,25 @@ fn try_admit_candidate(
         return Ok(CandidateSkip::plain(format!("{cid}:CONNECTION_DISABLED")));
     }
     let allow_cross_harness_fallback = is_fallback && !ctx.has_explicit_model_override;
-    let (binding_rev, resolved_model_id, resolved_driver_model, model_supports_vision) =
-        match check_local_readiness(
-            ctx.office,
-            &conn,
-            ctx.primary_driver,
-            ctx.model_id,
-            allow_cross_harness_fallback,
-            ctx.now_ms,
-        )? {
-            Ok(v) => v,
-            Err(reason) => {
-                return Ok(CandidateOutcome::Skipped(CandidateSkip {
-                    reason: format!("{cid}:{reason}"),
-                    cooldown_until: None,
-                    auth_error: None,
-                    is_auth_expired: reason == "AUTH_EXPIRED",
-                }));
-            }
-        };
-    let permit = match acquire_candidate_permit(ctx, &conn, cid, &resolved_model_id)? {
+    let readiness = match check_local_readiness(
+        ctx.office,
+        &conn,
+        ctx.primary_driver,
+        ctx.model_id,
+        allow_cross_harness_fallback,
+        ctx.now_ms,
+    )? {
+        Ok(v) => v,
+        Err(reason) => {
+            return Ok(CandidateOutcome::Skipped(CandidateSkip {
+                reason: format!("{cid}:{reason}"),
+                cooldown_until: None,
+                auth_error: None,
+                is_auth_expired: reason == "AUTH_EXPIRED",
+            }));
+        }
+    };
+    let permit = match acquire_candidate_permit(ctx, &conn, cid, &readiness.model_id)? {
         Ok(p) => p,
         Err(skip) => return Ok(skip),
     };
@@ -354,9 +353,9 @@ fn try_admit_candidate(
     match finalize_admitted_connection(
         ctx,
         &conn,
-        binding_rev,
-        &resolved_driver_model,
-        model_supports_vision,
+        readiness.binding_rev,
+        &readiness.driver_model_id,
+        readiness.supports_vision,
         is_cross_harness_fallback,
         permit,
     ) {
@@ -605,6 +604,13 @@ fn exhausted_pool_error(
     )
 }
 
+struct LocalReadiness {
+    binding_rev: u64,
+    model_id: String,
+    driver_model_id: String,
+    supports_vision: bool,
+}
+
 fn check_local_readiness(
     office: &Office,
     conn: &ProviderConnection,
@@ -612,7 +618,7 @@ fn check_local_readiness(
     target_model: &str,
     allow_cross_harness_fallback: bool,
     now_ms: u64,
-) -> Result<Result<(u64, String, String, bool), &'static str>, ApiError> {
+) -> Result<Result<LocalReadiness, &'static str>, ApiError> {
     let binding_rev = match office.connection_ready(conn, now_ms)? {
         Ok(rev) => rev,
         Err(reason) => return Ok(Err(reason)),
@@ -628,18 +634,20 @@ fn check_local_readiness(
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load connection models"))?;
     match matched {
         Some(m) => {
-            let vision = crate::turn_attachments::model_supports_vision(&m.capabilities_json);
-            Ok(Ok((binding_rev, m.model_id, m.driver_model_id, vision)))
+            let supports_vision =
+                crate::turn_attachments::model_supports_vision(&m.capabilities_json);
+            Ok(Ok(LocalReadiness {
+                binding_rev,
+                model_id: m.model_id,
+                driver_model_id: m.driver_model_id,
+                supports_vision,
+            }))
         }
         None => Ok(Err("MODEL_UNVERIFIED")),
     }
 }
 
 /// Binding and readiness state of a connection on this office; `Ok(rev)` when ready.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "route finalization binds connection, revision, resolved model, vision flag, cross-harness fallback flag, and permit"
-)]
 fn finalize_admitted_connection(
     ctx: &RouteWalkCtx<'_>,
     conn: &ProviderConnection,
