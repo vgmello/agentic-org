@@ -7,7 +7,8 @@
 // of an unconfirmed submit. The office mints and returns `connection_id` and `default_profile_id`.
 //
 // Validation mirrors `check_provider_fields` in crates/org-office/src/organization/features/agent_lifecycle.rs
-// (`key` and `name` use the single canonical `records::is_line` rule).
+// (`name` and `subscriptionIdentity` use `records::is_line`; `key` enforces the canonical connection slug regex
+// and rejects secret-shaped prefixes so credentials are never submitted as a plaintext slug).
 import { newId } from '$lib/modules/organization/commands';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { GatewayReply } from '$lib/platform/http/gateway-errors';
@@ -98,6 +99,29 @@ const isLine = (text: string) => {
 const MAX_TURNS = 1000;
 const LINE_PROBLEM = `Use a single line of at most ${MAX_TEXT_CHARS} characters.`;
 
+const CONNECTION_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
+const SECRET_PREFIX_RE = /^(?:sk-|ghp_|xox|bearer\s)/i;
+
+export const SECRET_SLUG_ERROR =
+	'This looks like an API key or secret. Do not paste credentials here — credentials belong in the encrypted host vault, not the connection slug.';
+export const INVALID_SLUG_ERROR =
+	'Use 2–48 lowercase letters, numbers, or hyphens, starting with a letter or number (e.g. claude-api).';
+
+/** True when a trimmed value starts with a known API key, token, or Bearer header prefix. */
+export function looksLikeSecret(value: string): boolean {
+	const trimmed = value.trim();
+	return trimmed.startsWith('AIza') || SECRET_PREFIX_RE.test(trimmed);
+}
+
+/** Validates a provider connection slug; returns a static error message (never echoes input) or undefined. */
+export function validateConnectionSlug(value: string): string | undefined {
+	const trimmed = value.trim();
+	if (!trimmed) return 'Enter a connection slug.';
+	if (looksLikeSecret(trimmed)) return SECRET_SLUG_ERROR;
+	if (!CONNECTION_SLUG_RE.test(trimmed)) return INVALID_SLUG_ERROR;
+	return undefined;
+}
+
 export class ProviderWizard {
 	step = $state<WizardStep>('provider');
 	status = $state<WizardStatus>('editing');
@@ -137,6 +161,18 @@ export class ProviderWizard {
 
 	get canGoBack(): boolean {
 		return this.status === 'editing' && this.stepIndex > 0;
+	}
+
+	/** True as soon as the connection slug input looks like an API key or secret token. */
+	get keyLooksLikeSecret(): boolean {
+		return looksLikeSecret(this.key);
+	}
+
+	clearFieldError(field: WizardField): void {
+		if (!this.fieldErrors[field]) return;
+		const rest = { ...this.fieldErrors };
+		delete rest[field];
+		this.fieldErrors = rest;
 	}
 
 	back(): void {
@@ -269,8 +305,8 @@ export class ProviderWizard {
 		if (step === 'details') {
 			if (!this.name.trim()) errors.name = 'Enter a display name.';
 			else if (!isLine(this.name.trim())) errors.name = LINE_PROBLEM;
-			if (!this.key.trim()) errors.key = 'Enter a key.';
-			else if (!isLine(this.key.trim())) errors.key = LINE_PROBLEM;
+			const slugError = validateConnectionSlug(this.key);
+			if (slugError) errors.key = slugError;
 			// The wizard always asks for `subscription_cli`, which the server refuses without an identity.
 			if (!this.subscriptionIdentity.trim())
 				errors.subscriptionIdentity = 'Enter the subscription identity the runtime signs in with.';
