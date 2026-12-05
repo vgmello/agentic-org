@@ -1,4 +1,5 @@
 import type { Member, WorkItemSummary } from '$lib/proto';
+import type { AssemblyStage } from './assembly-types';
 
 export interface AssemblyChipProgress {
 	/** Whole percent from the checklist; absent when the task has no checklist. */
@@ -29,4 +30,36 @@ export function assemblyChipProgress(
 		progressPct: checklistProgressPct(item.checklist),
 		agentFirstName: assignee?.kind === 'agent' ? firstNameOf(assignee.name) : undefined
 	};
+}
+
+/**
+ * Real elapsed seconds for a pipeline item:
+ * - `queue`: undefined (not yet started)
+ * - `merged`: `updated_at - created_at` when both are valid and non-negative
+ * - `agents` / `ci` / `review`: `nowMs - created_at` (live ticking while open)
+ * Returns `undefined` when timestamps are missing or invalid rather than inventing a duration.
+ */
+export function itemElapsedSeconds(
+	item: Pick<WorkItemSummary, 'created_at' | 'updated_at'>,
+	stage: AssemblyStage,
+	nowMs: number
+): number | undefined {
+	if (stage === 'queue') return undefined;
+	const createdMs = Date.parse(item.created_at);
+	if (!Number.isFinite(createdMs)) return undefined;
+	const endMs = stage === 'merged' ? Date.parse(item.updated_at) : nowMs;
+	if (!Number.isFinite(endMs) || endMs < createdMs) return undefined;
+	return Math.floor((endMs - createdMs) / 1000);
+}
+
+/** Sums real elapsed seconds; returns `null` when no item contributed a valid duration. */
+export function sumElapsedSeconds(values: Iterable<number | null | undefined>): number | null {
+	let sum = 0;
+	let count = 0;
+	for (const v of values) {
+		if (v === null || v === undefined || !Number.isFinite(v) || v < 0) continue;
+		sum += Math.floor(v);
+		count += 1;
+	}
+	return count > 0 ? sum : null;
 }

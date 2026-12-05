@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatCompactDuration } from '$lib/modules/workitems';
 	import {
 		formatTelemetryHours,
 		type ActivityCommandCenterModel,
@@ -27,6 +28,11 @@
 	const dataUnavailable = $derived(loading || Boolean(unavailableReason));
 	const summaryTitle = $derived(projectScope ? 'Assembly line' : model.scopeTitle);
 	const avgCycleLabel = $derived(formatTelemetryHours(model.avgCycleHours));
+	const totalTimeLabel = $derived(
+		model.totalTimeSeconds !== null && model.totalTimeSeconds > 0
+			? formatCompactDuration(model.totalTimeSeconds)
+			: null
+	);
 </script>
 
 <div class="assembly-summary">
@@ -53,16 +59,16 @@
 		<div>
 			<dt>Readiness</dt>
 			<dd class={dataUnavailable ? '' : 'assembly-metric-sky'}>
-				{dataUnavailable ? '—' : `${model.readinessPct}%`}
+				<span>{dataUnavailable ? '—' : `${model.readinessPct}%`}</span>
+				<progress
+					class={['assembly-progress-bar', !dataUnavailable && model.isComplete && 'is-complete']}
+					value={dataUnavailable ? 0 : model.mergedItems}
+					max={Math.max(1, model.totalItems)}
+					aria-label={dataUnavailable
+						? 'Readiness unavailable'
+						: `${projectScope ? 'Project' : 'Portfolio'} readiness: ${model.readinessPct}%`}
+				></progress>
 			</dd>
-			<progress
-				class={['assembly-progress-bar', !dataUnavailable && model.isComplete && 'is-complete']}
-				value={dataUnavailable ? 0 : model.mergedItems}
-				max={Math.max(1, model.totalItems)}
-				aria-label={dataUnavailable
-					? 'Readiness unavailable'
-					: `${projectScope ? 'Project' : 'Portfolio'} readiness: ${model.readinessPct}%`}
-			></progress>
 		</div>
 		<div>
 			<dt>Merged</dt>
@@ -90,6 +96,12 @@
 				{/if}
 			</dd>
 		</div>
+		{#if dataUnavailable || totalTimeLabel}
+			<div>
+				<dt>Total time</dt>
+				<dd data-testid="assembly-total-time">{dataUnavailable ? '—' : totalTimeLabel}</dd>
+			</div>
+		{/if}
 		{#if projectScope}
 			<div>
 				<dt>Avg. cycle time</dt>
