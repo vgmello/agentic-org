@@ -62,6 +62,7 @@ mod metrics;
 mod office_masks;
 mod operator_home;
 mod reap;
+mod recovery_notify;
 mod registry_guards;
 mod repo_skills;
 mod rpc;
@@ -97,6 +98,7 @@ pub(crate) use lifecycle_ops::{take_clearable_live_handle, ClearableHandle};
 #[cfg(test)]
 pub(crate) use operator_home::clean_operator_rules;
 pub(crate) use reap::{reap_live_handle, recycle_stale_warm_handle_in, ReapMode};
+pub use recovery_notify::{RecoveryChangeHook, RecoveryRequiredSession};
 use registry_guards::BgSpawnGuard;
 pub(crate) use registry_guards::StartSlotGuard;
 #[cfg(test)]
@@ -504,6 +506,7 @@ pub struct SessionManager {
     pub(crate) task_worktree_preparer: Mutex<Option<Arc<dyn TaskWorktreePreparer>>>,
     watch_notice_provider: Mutex<Option<WatchNoticeProvider>>,
     pub(crate) approval_change_hook: Arc<Mutex<Option<ApprovalChangeHook>>>,
+    pub(crate) recovery_change_hook: Arc<Mutex<Option<RecoveryChangeHook>>>,
     startup_recovery: Mutex<RecoveryReport>,
     command_cache: Mutex<HashMap<(String, String, String), CachedRpcResponse>>,
     export_snapshots: crate::transcript::ExportSnapshotCache,
@@ -573,6 +576,7 @@ impl SessionManager {
             task_worktree_preparer: Mutex::new(None),
             watch_notice_provider: Mutex::new(None),
             approval_change_hook: Arc::new(Mutex::new(None)),
+            recovery_change_hook: Arc::new(Mutex::new(None)),
             startup_recovery: Mutex::new(RecoveryReport::default()),
             command_cache: Mutex::new(HashMap::new()),
             export_snapshots: crate::transcript::ExportSnapshotCache::default(),
@@ -771,6 +775,9 @@ impl SessionManager {
                 self.requeue_after_recovery(employee_id, Some(*attempt), false);
             }
         }
+        for (employee_id, reason) in &report.newly_recovery_required {
+            self.on_recovery_required_entered(employee_id, Some(reason), false);
+        }
         *self
             .startup_recovery
             .lock()
@@ -813,11 +820,17 @@ impl SessionManager {
                 })
             }
             Err(reason) => {
+                let mut freshly_entered = false;
                 let _ = self.store.update_active_turn(employee_id, |rec| {
+                    freshly_entered = !rec.recovery_required;
                     rec.active = false;
                     rec.recovery_required = true;
                     rec.recovery_reason = Some(reason.clone());
+                    rec.updated_at = rfc3339_now();
                 });
+                if freshly_entered {
+                    self.on_recovery_required_entered(employee_id, Some(&reason), owner_cleared);
+                }
                 serde_json::json!({
                     "type": "restart_recovery_refused",
                     "reason": reason,

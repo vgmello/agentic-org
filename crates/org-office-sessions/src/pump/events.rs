@@ -12,7 +12,7 @@ use crate::subagents::BackgroundKind;
 use crate::turn_attachments::{is_provider_image_rejection_error, purge_turn_dir};
 
 use super::activity::track_activity;
-use super::approval::{handle_approval_request, notify_approval_changed};
+use super::approval::{handle_approval_request, notify_approval_changed, notify_recovery_required};
 use super::outbox::Pending;
 use super::queue::{dedup_attachment_ids, merge_queued_turns, QueuedTurn};
 use super::{
@@ -378,7 +378,7 @@ pub(super) fn handle_event(
         SessionEvent::TurnEnded {
             outcome, errors, ..
         } => {
-            let (cleared, post_side_effect_blocked) =
+            let (cleared, post_side_effect_blocked, recovery_reason) =
                 handle_turn_ended(&mut state, loop_state, ctx, outcome, errors);
             drop(state);
             if let Some(blocked) = post_side_effect_blocked {
@@ -386,6 +386,9 @@ pub(super) fn handle_event(
             }
             if cleared {
                 notify_approval_changed(ctx);
+            }
+            if let Some(reason) = recovery_reason {
+                notify_recovery_required(ctx, Some(&reason));
             }
             if let Some(t) = ctx.telemetry.as_ref() {
                 t.on_turn_ended(
@@ -539,7 +542,7 @@ pub(super) fn handle_turn_ended(
     ctx: &PumpContext,
     outcome: &org_agent_runtime::TurnOutcome,
     errors: &[String],
-) -> (bool, Option<PostSideEffectBlocked>) {
+) -> (bool, Option<PostSideEffectBlocked>, Option<String>) {
     // Immediately purge every ephemeral turn-scoped `0400` attachment file staged for this turn
     // (including any mid-turn deliveries) as soon as the turn finishes (`TASK-98.3` AC #3).
     purge_active_turn_attachments(ctx, loop_state);
@@ -617,16 +620,18 @@ pub(super) fn handle_turn_ended(
     }
     // A turn queued behind this one keeps the session busy until it is dispatched.
     state.settle_idle();
-    let recovery_reason = post_side_effect_blocked
+    let mut freshly_entered_recovery = false;
+    let blocked_reason = post_side_effect_blocked
         .as_ref()
         .map(|b| b.recovery_reason.clone());
     persist_turn_update(ctx, |rec| {
         rec.active = false;
         rec.consecutive_stalls = 0;
         rec.wakes.clear();
-        if let Some(reason) = recovery_reason {
+        if let Some(reason) = blocked_reason.as_ref() {
+            freshly_entered_recovery = !rec.recovery_required;
             rec.recovery_required = true;
-            rec.recovery_reason = Some(reason);
+            rec.recovery_reason = Some(reason.clone());
         }
         let mem_cmds: Vec<String> = ctx
             .bindings
@@ -638,7 +643,12 @@ pub(super) fn handle_turn_ended(
             rec.accepted_commands = mem_cmds;
         }
     });
-    (cleared_approvals, post_side_effect_blocked)
+    let recovery_reason = if freshly_entered_recovery {
+        blocked_reason
+    } else {
+        None
+    };
+    (cleared_approvals, post_side_effect_blocked, recovery_reason)
 }
 
 /// Maps a finished turn to a pool failover reason (`doc-88` §7). A turn that completed without

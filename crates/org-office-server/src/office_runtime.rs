@@ -114,6 +114,10 @@ pub(crate) fn hq_inbox_with_sessions(
     if let Some(sessions) = sessions {
         sources.push(Arc::new(inbox::PendingApprovalsInboxSource::new(
             Arc::clone(&office),
+            Arc::clone(&sessions),
+        )));
+        sources.push(Arc::new(inbox::RecoveryInboxSource::new(
+            Arc::clone(&office),
             sessions,
         )));
     }

@@ -200,12 +200,16 @@ pub(crate) fn reap_live_handle(
     }
     if needs_recovery {
         // Upsert durable recovery state even if `active-turn.v1.json` does not yet exist (`AE-07`).
-        let _ = mgr.store.persist_recovery_required(
-            employee_id,
-            run_id.as_deref(),
-            session_id.as_deref(),
-            runtime_session_id.as_deref(),
-        );
+        let freshly_entered = mgr
+            .store
+            .persist_recovery_required_with_reason(
+                employee_id,
+                run_id.as_deref(),
+                session_id.as_deref(),
+                runtime_session_id.as_deref(),
+                view.last_error.as_deref(),
+            )
+            .unwrap_or(false);
         match mode {
             ReapMode::FailClosedRestore { conflict_message } => {
                 // Teardown was NOT verified: restore the unrecovered handle into `reg.live`
@@ -216,9 +220,19 @@ pub(crate) fn reap_live_handle(
                     .unwrap_or_else(|p| p.into_inner())
                     .live
                     .insert(employee_id.to_owned(), handle);
+                if freshly_entered {
+                    mgr.on_recovery_required_entered(employee_id, view.last_error.as_deref(), true);
+                }
                 return Err(ApiError::new(ErrorCode::Conflict, conflict_message));
             }
             ReapMode::ShutdownDrain => {
+                if freshly_entered {
+                    mgr.on_recovery_required_entered(
+                        employee_id,
+                        view.last_error.as_deref(),
+                        false,
+                    );
+                }
                 return Ok(ReapedHandle {
                     view,
                     permit_released: false,

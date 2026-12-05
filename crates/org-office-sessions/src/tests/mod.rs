@@ -76,6 +76,7 @@ mod provenance;
 mod real_process;
 mod recovery;
 mod recovery_clear;
+mod recovery_notify;
 mod redaction;
 mod review_affinity;
 mod sandbox;

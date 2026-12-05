@@ -133,6 +133,8 @@ pub(crate) type SuspendedHook =
 
 /// Notified outside state locks whenever this run's pending tool approvals change (`TASK-102`).
 pub(crate) type ApprovalChangedHook = Arc<dyn Fn() + Send + Sync>;
+/// Notified outside state locks whenever this run freshly transitions into `recovery_required`.
+pub(crate) type RecoveryRequiredHook = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
 
 pub(crate) struct PumpHooks {
     pub has_open_required_asks: Option<OpenRequiredAsksHook>,
@@ -149,6 +151,7 @@ pub(crate) struct PumpHooks {
     pub on_mid_turn_delivered: Option<MidTurnDeliveredHook>,
     pub is_sandbox_topology_stale: Option<SandboxTopologyStaleHook>,
     pub on_approval_changed: Option<ApprovalChangedHook>,
+    pub on_recovery_required: Option<RecoveryRequiredHook>,
 }
 
 pub(crate) struct SessionRuntimeState {
