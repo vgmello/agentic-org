@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import {
 		Dialog,
@@ -33,13 +34,26 @@
 	let touched = $state(false);
 	let busy = $state(false);
 	let submitError = $state<string | undefined>();
+	let mounted = true;
+	let openEpoch = 0;
+
+	onDestroy(() => {
+		mounted = false;
+		openEpoch += 1;
+	});
 
 	function resetOnOpen() {
+		openEpoch += 1;
 		if (!form) return;
 		values = Object.fromEntries(form.fields.map((f) => [f.id, f.value]));
 		touched = false;
 		busy = false;
 		submitError = undefined;
+	}
+
+	/** Navigation uses the same busy guard as the dialog's own dismissal controls. */
+	export function dismiss() {
+		if (!busy) open = false;
 	}
 
 	const missing = $derived(
@@ -59,15 +73,18 @@
 				submitError = 'This command is unavailable right now.';
 				return;
 			}
+			const epoch = openEpoch;
 			busy = true;
 			try {
 				const message = await onexecute(currentForm, snapshotValues);
+				if (!mounted || epoch !== openEpoch) return;
 				open = false;
 				ondone(message);
 			} catch (err) {
+				if (!mounted || epoch !== openEpoch) return;
 				submitError = toAppError(err).message || 'Could not complete the command.';
 			} finally {
-				busy = false;
+				if (mounted && epoch === openEpoch) busy = false;
 			}
 			return;
 		}
@@ -77,7 +94,7 @@
 	}
 </script>
 
-<Dialog bind:open>
+<Dialog bind:open onOpenChange={(next) => !next && busy && (open = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetOnOpen}
 		onCloseAutoFocus={(event) => {

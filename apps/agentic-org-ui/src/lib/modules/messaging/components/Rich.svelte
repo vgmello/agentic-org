@@ -176,12 +176,12 @@
 <style>
 	.chat-ref-chip {
 		color: var(--tone-accent-ink);
-		background: var(--tone-accent-soft);
+		background: var(--tone-accent-bg);
 		box-shadow: inset 0 0 0 1px transparent;
 	}
 	.chat-ref-chip:hover,
 	.chat-ref-chip.is-ref-hit {
 		box-shadow: inset 0 0 0 1px var(--tone-accent-ring);
-		background: var(--tone-accent-bg);
+		background: color-mix(in srgb, var(--tone-accent-bg) 75%, var(--tone-accent-ring) 25%);
 	}
 </style>

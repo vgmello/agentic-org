@@ -5,9 +5,11 @@
 -->
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { cn } from '$lib/utils.js';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import type { AttachmentMeta } from '$lib/platform/http/attachments';
+	import { toAppError } from '$lib/proto';
 	import { useAttachmentOrgId } from './context';
 	import AttachmentImage, { type AttachmentImageStatus } from './AttachmentImage.svelte';
 	import DocumentAttachmentChip from './DocumentAttachmentChip.svelte';
@@ -65,10 +67,19 @@
 		openLightbox(index, opener);
 	}
 
+	const downloadingFileIds: Record<string, true> = {};
+
 	/** Trigger authenticated download from an inline `[File N]` chip. */
-	export function downloadFile(attachment: AttachmentMeta): void {
-		if (!orgId) return;
-		void triggerAttachmentDownload(orgId, attachment.id, attachment.filename);
+	export async function downloadFile(attachment: AttachmentMeta): Promise<void> {
+		if (!orgId || downloadingFileIds[attachment.id]) return;
+		downloadingFileIds[attachment.id] = true;
+		try {
+			await triggerAttachmentDownload(orgId, attachment.id, attachment.filename);
+		} catch (err) {
+			toast.error(toAppError(err).message || `Could not download ${attachment.filename}.`);
+		} finally {
+			delete downloadingFileIds[attachment.id];
+		}
 	}
 
 	function lightboxFallbackFocus() {
@@ -222,7 +233,7 @@
 <style>
 	.chat-att-tag {
 		color: var(--tone-accent-ink);
-		background: var(--tone-accent-soft);
+		background: var(--tone-accent-bg);
 	}
 	.chat-att-tile.is-ref-hit {
 		outline: 2px solid var(--tone-accent);

@@ -325,9 +325,7 @@
 		pushPending: (item) => (pending.push(item), pending[pending.length - 1]),
 		removePending,
 		openCommandForm: (form) =>
-			'error' in form
-				? (toast.error(form.error), false)
-				: ((ui.command = form), (ui.commandOpen = true), true),
+			'error' in form ? (toast.error(form.error), false) : ui.openCommand(form),
 		onOpenFiles: ui.openFilesFromCommand,
 		onTurnHeld: (messageId, opener) => (
 			ui.rowActivity.hold(messageId, opener, 'dialog'),

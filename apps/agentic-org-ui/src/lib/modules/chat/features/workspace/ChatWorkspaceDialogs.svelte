@@ -15,7 +15,7 @@
 	import type { OrgSnapshot } from '$lib/proto';
 	import { chatApi, type sender } from '../../api';
 	import BrowseChannelsDialog from '../browse-channels/BrowseChannelsDialog.svelte';
-	import { executeLiveChatCommand } from './chat-command-exec';
+	import { createLiveCommandExecutor } from './chat-command-exec';
 
 	let {
 		organizationId,
@@ -66,12 +66,14 @@
 	let channelDialog = $state<{ dismiss: () => void } | undefined>();
 	let dmDialog = $state<{ dismiss: () => void } | undefined>();
 	let browseDialog = $state<{ dismiss: () => void } | undefined>();
+	let commandDialog = $state<{ dismiss: () => void } | undefined>();
+	const executeCommand = createLiveCommandExecutor();
 
 	export function dismissOpenDialogs() {
 		if (browseOpen) browseDialog?.dismiss();
 		if (channelOpen) channelDialog?.dismiss();
 		if (dmOpen) dmDialog?.dismiss();
-		commandOpen = false;
+		if (commandOpen) commandDialog?.dismiss();
 	}
 
 	function requireRunningOffice() {
@@ -157,11 +159,12 @@
 	onrequest={channelOps(chatApi).requestInvitation ? browseRequest : undefined}
 />
 <CommandDialog
+	bind:this={commandDialog}
 	returnFocus={hasCommandOpener ? onReturnCommandFocus : undefined}
 	bind:open={commandOpen}
 	form={command}
 	onexecute={(activeForm, values) =>
-		executeLiveChatCommand({
+		executeCommand({
 			form: activeForm,
 			values,
 			organizationId,

@@ -711,6 +711,7 @@ describe('CHAT-14 · composing and long messages', () => {
 		expect(all.slice(4).every((o) => o.inConversation === false)).toBe(true);
 
 		expect(mentionAt('/ask @', 6)).toEqual({ start: 5, query: '', agentsOnly: true });
+		expect(mentionAt('/ask @', 6, false)).toEqual({ start: 5, query: '' });
 		const askAgents = mentionOptions(ctx, c, '', { agentsOnly: true });
 		expect(askAgents.some((o) => o.handle === 'here')).toBe(false);
 		expect(askAgents.every((o) => o.kind === 'agent')).toBe(true);

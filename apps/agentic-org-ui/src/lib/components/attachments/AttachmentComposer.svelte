@@ -405,6 +405,6 @@
 <style>
 	.chat-att-tag {
 		color: var(--tone-accent-ink);
-		background: var(--tone-accent-soft);
+		background: var(--tone-accent-bg);
 	}
 </style>

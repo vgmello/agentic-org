@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatContext, CommandForm, Conversation } from '$lib/modules/messaging';
 import type { OrgSnapshot } from '$lib/proto';
-import { executeLiveChatCommand } from './chat-command-exec';
+import { createLiveCommandExecutor, executeLiveChatCommand } from './chat-command-exec';
 
 const snapshot: OrgSnapshot = {
 	position: { epoch: 1, seq: 1 },
@@ -179,5 +179,48 @@ describe('executeLiveChatCommand', () => {
 				load: vi.fn()
 			})
 		).rejects.toThrow('Provide at least two choices');
+	});
+
+	it('preserves operationId across outcome_unknown retries for the same /task form and rotates after definite failures', async () => {
+		const run = createLiveCommandExecutor();
+		const form = baseForm('task');
+		const create = vi
+			.fn()
+			.mockRejectedValueOnce({
+				source: 'app',
+				code: 'outcome_unknown',
+				message: 'Timeout waiting for response.'
+			})
+			.mockResolvedValueOnce({ id: 'task-1', ref: 'T-A100' })
+			.mockRejectedValueOnce({
+				source: 'api',
+				code: 'validation',
+				message: 'Bad title'
+			})
+			.mockResolvedValueOnce({ id: 'task-2', ref: 'T-A101' });
+
+		const call = (activeForm = form) =>
+			run({
+				form: activeForm,
+				values: { title: 'Idempotent task', project: 'proj-atlas' },
+				organizationId: 'org-1',
+				officeRunning: true,
+				conversation: channel,
+				snapshot,
+				ctx,
+				send: vi.fn(),
+				load: vi.fn(),
+				tasksApi: { create }
+			});
+
+		await expect(call()).rejects.toMatchObject({ code: 'outcome_unknown' });
+		await expect(call()).resolves.toBe('Created task T-A100: "Idempotent task"');
+		expect(create.mock.calls[0][1].operationId).toBe(create.mock.calls[1][1].operationId);
+
+		const nextForm = baseForm('task');
+		await expect(call(nextForm)).rejects.toMatchObject({ code: 'validation' });
+		await expect(call(nextForm)).resolves.toBe('Created task T-A101: "Idempotent task"');
+		expect(create.mock.calls[2][1].operationId).not.toBe(create.mock.calls[1][1].operationId);
+		expect(create.mock.calls[3][1].operationId).not.toBe(create.mock.calls[2][1].operationId);
 	});
 });

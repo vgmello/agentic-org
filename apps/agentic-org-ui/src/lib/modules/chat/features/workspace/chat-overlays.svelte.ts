@@ -315,11 +315,25 @@ export class ChatOverlayController {
 	};
 
 	openFilesFromCommand = (): boolean => {
+		const composer =
+			this.deps.getConversationEl()?.querySelector<HTMLElement>('[data-testid="composer"]') ??
+			undefined;
 		const active =
-			typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+			typeof document !== 'undefined' &&
+			document.activeElement instanceof HTMLElement &&
+			document.activeElement !== document.body
 				? document.activeElement
-				: undefined;
+				: composer;
 		this.openFiles(active);
+		return true;
+	};
+
+	openCommand = (form: CommandForm): boolean => {
+		this.commandOpener =
+			this.deps.getConversationEl()?.querySelector<HTMLElement>('[data-testid="composer"]') ??
+			undefined;
+		this.command = form;
+		this.commandOpen = true;
 		return true;
 	};
 

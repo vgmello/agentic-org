@@ -9,7 +9,7 @@ import {
 } from '$lib/modules/messaging';
 import { newId } from '$lib/modules/organization/commands';
 import { workItemsApi, type WorkItemsApi } from '$lib/modules/workitems';
-import type { OrgSnapshot } from '$lib/proto';
+import { toAppError, type OrgSnapshot } from '$lib/proto';
 import type { sender } from '../../api';
 
 export interface LiveChatCommandContext {
@@ -22,6 +22,7 @@ export interface LiveChatCommandContext {
 	ctx: ChatContext;
 	send: ReturnType<typeof sender>;
 	load: () => Promise<void>;
+	operationId?: string;
 	tasksApi?: Pick<WorkItemsApi, 'create'>;
 }
 
@@ -64,7 +65,7 @@ export async function executeLiveChatCommand(input: LiveChatCommandContext): Pro
 		const assigneeId = (values.assignee ?? '').trim() || null;
 		const api = input.tasksApi ?? workItemsApi;
 		const created = await api.create(organizationId, {
-			operationId: newId(),
+			operationId: input.operationId ?? newId(),
 			type: 'task',
 			title,
 			description,
@@ -104,4 +105,40 @@ export async function executeLiveChatCommand(input: LiveChatCommandContext): Pro
 	}
 
 	throw new Error(`Unsupported live command: /${form.command}`);
+}
+
+function isOutcomeUnknown(err: unknown): boolean {
+	if (typeof err === 'object' && err !== null && 'code' in err) {
+		if ((err as { code?: unknown }).code === 'outcome_unknown') return true;
+	}
+	return toAppError(err).code === 'outcome_unknown';
+}
+
+/**
+ * Stateful command runner that preserves the `/task` `operationId` across `outcome_unknown` retries
+ * for the same opened form so clicking Submit again is idempotent.
+ */
+export function createLiveCommandExecutor() {
+	let pendingTaskOp: { form: CommandForm; operationId: string } | undefined;
+
+	return async function run(input: LiveChatCommandContext): Promise<string> {
+		const operationId =
+			input.form.command === 'task'
+				? (input.operationId ??
+					(pendingTaskOp?.form === input.form ? pendingTaskOp.operationId : newId()))
+				: input.operationId;
+		if (input.form.command === 'task' && operationId) {
+			pendingTaskOp = { form: input.form, operationId };
+		}
+		try {
+			const result = await executeLiveChatCommand({ ...input, operationId });
+			if (input.form.command === 'task') pendingTaskOp = undefined;
+			return result;
+		} catch (err) {
+			if (input.form.command === 'task' && !isOutcomeUnknown(err)) {
+				pendingTaskOp = undefined;
+			}
+			throw err;
+		}
+	};
 }

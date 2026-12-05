@@ -259,7 +259,7 @@
 						activeAttachmentRef={highlightedRef}
 						onAttachmentRefHover={(ref) => (highlightedRef = ref)}
 						onOpenImageAttachment={(idx, opener) => gallery?.openImage(idx, opener)}
-						onDownloadFileAttachment={(att) => gallery?.downloadFile(att)}
+						onDownloadFileAttachment={(att) => void gallery?.downloadFile(att)}
 					/>{#if long.hidden > 0}
 						<button
 							type="button"

@@ -111,11 +111,15 @@ export interface MentionQuery {
 	agentsOnly?: boolean;
 }
 
-export function mentionAt(text: string, caret: number): MentionQuery | undefined {
+export function mentionAt(
+	text: string,
+	caret: number,
+	allowCommands = true
+): MentionQuery | undefined {
 	const before = text.slice(0, caret);
 	const m = /(^|[^\w@])@([\w-]*)$/.exec(before);
 	if (!m) return undefined;
-	const agentsOnly = /^\/(?:ask|wake)\s+@[\w-]*$/i.test(before);
+	const agentsOnly = allowCommands && /^\/(?:ask|wake)\s+@[\w-]*$/i.test(before);
 	return {
 		start: caret - m[2].length - 1,
 		query: m[2],

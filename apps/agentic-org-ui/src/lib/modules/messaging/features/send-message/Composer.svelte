@@ -285,6 +285,7 @@
 			ctx.actor,
 			new Date().toISOString()
 		);
+		let openedCommand = false;
 		try {
 			if (
 				(await onsend(submittedText, {
@@ -298,6 +299,7 @@
 			) {
 				return;
 			}
+			openedCommand = !!slash?.ok;
 			draftCache.clearSent(key, clearDraft, submittedStaged);
 			if (key === resetKey && sendingDraft === draft && text === submittedText) {
 				text = '';
@@ -309,8 +311,7 @@
 			}
 		} finally {
 			busy = false;
-			const openedCommand = !!slash?.ok;
-			queueMicrotask(() => {
+			void tick().then(() => {
 				if (key === resetKey && sendingDraft === draft && !openedCommand) box?.focus();
 			});
 		}

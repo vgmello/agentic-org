@@ -54,7 +54,7 @@ export function computeComposerAssist(input: {
 	conversation: Conversation;
 	channels: readonly Conversation[];
 }): ComposerAssistState {
-	const at = mentionAt(input.text, input.caret);
+	const at = mentionAt(input.text, input.caret, input.allowCommands);
 	const hash = !at ? channelAt(input.text, input.caret) : undefined;
 	const mentions =
 		at && !input.dismissed
