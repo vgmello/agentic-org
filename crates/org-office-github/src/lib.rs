@@ -9,6 +9,8 @@
 //! - Project-scoped PR, review comment, CI failure analysis, and on-demand installation-token
 //!   sync (`github.pr.*`) enforcing `ADR-0031` active-employee & project visibility.
 
+#![forbid(unsafe_code)]
+
 mod linking;
 mod pr_ops;
 mod scope;
@@ -32,15 +34,18 @@ use org_proto::github::{
 };
 use org_proto::{ApiError, Call, ErrorCode, Request, Response};
 
-use crate::live::LiveEvents;
-
 use self::store::{load_bindings, save_bindings, StoredRepoBinding};
 use self::vault::{load_github_app_meta, now_rfc3339, revoke_github_app, store_github_app};
 
+/// Consumer-owned notification hook invoked after a committed GitHub webhook or PR sync mutates
+/// office-local PR/CI state so live SSE subscribers refresh organization views.
+pub trait OrgChangeNotifier: Send + Sync {
+    fn record_org_changed(&self);
+}
+
 /// Matches every GitHub App integration RPC using explicit `request.is::<Call>()` checks so the
-/// host operation inventory AST scan recognizes each served method directly inside
-/// `org-office-server`.
-pub(crate) fn is_github_method(request: &Request) -> bool {
+/// host operation inventory AST scan recognizes each served method in `org-office-github`.
+pub fn is_github_method(request: &Request) -> bool {
     request.is::<GitHubAppConfigure>()
         || request.is::<GitHubAppStatus>()
         || request.is::<GitHubAppRevoke>()
@@ -54,7 +59,7 @@ pub(crate) fn is_github_method(request: &Request) -> bool {
 }
 
 /// Whether `request` is an owner-only GitHub App or repository binding management RPC.
-pub(crate) fn requires_owner_grant(request: &Request) -> bool {
+pub fn requires_owner_grant(request: &Request) -> bool {
     request.is::<GitHubAppConfigure>()
         || request.is::<GitHubAppStatus>()
         || request.is::<GitHubAppRevoke>()
@@ -63,21 +68,21 @@ pub(crate) fn requires_owner_grant(request: &Request) -> bool {
 }
 
 /// Office-side GitHub App integration service.
-pub(crate) struct GitHubService {
+pub struct GitHubService {
     office: Arc<Office>,
-    live: Arc<LiveEvents>,
+    live: Arc<dyn OrgChangeNotifier>,
     tokens: InstallationTokenManager,
     store_lock: Mutex<()>,
 }
 
 impl GitHubService {
-    pub(crate) fn new(office: Arc<Office>, live: Arc<LiveEvents>) -> Self {
+    pub fn new(office: Arc<Office>, live: Arc<dyn OrgChangeNotifier>) -> Self {
         Self::with_http_client(office, live, Arc::new(SystemGitHubHttpClient))
     }
 
-    pub(crate) fn with_http_client(
+    pub fn with_http_client(
         office: Arc<Office>,
-        live: Arc<LiveEvents>,
+        live: Arc<dyn OrgChangeNotifier>,
         http: Arc<dyn GitHubHttpClient>,
     ) -> Self {
         Self {
@@ -88,7 +93,7 @@ impl GitHubService {
         }
     }
 
-    pub(crate) fn dispatch(
+    pub fn dispatch(
         &self,
         member: Option<&str>,
         via_grant: bool,
@@ -136,7 +141,12 @@ impl GitHubService {
         if request.is::<GitHubWebhookIngest>() {
             return Some(run_call::<GitHubWebhookIngest>(request, |p| {
                 self.require_webhook_grant(member, via_grant)?;
-                webhook_ops::handle_webhook_ingest(&self.office, &self.live, &self.store_lock, p)
+                webhook_ops::handle_webhook_ingest(
+                    &self.office,
+                    self.live.as_ref(),
+                    &self.store_lock,
+                    p,
+                )
             }));
         }
         if request.is::<GitHubPrList>() {
@@ -158,7 +168,7 @@ impl GitHubService {
             return Some(run_call::<GitHubPrSync>(request, |p| {
                 pr_ops::handle_pr_sync(
                     &self.office,
-                    &self.live,
+                    self.live.as_ref(),
                     &self.tokens,
                     &self.store_lock,
                     member,
