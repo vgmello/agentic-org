@@ -9,6 +9,8 @@ import { receiptLine, responseRecord } from "../pages/ask-receipt.js";
 import { answerOrgQuestion } from "../pages/home.js";
 import { detailCommentDrafts, inboxCommentPrefix, inboxItems, postDetailComment, refreshInboxSearch, resetInboxSelection } from "../pages/inbox.js";
 import { updateProjectInsights } from "../pages/insights.js";
+import { closePersonPanel } from "../pages/person-panel.js";
+import { closeProcPanel } from "../pages/proc-panel.js";
 import { removeTeam } from "../pages/projects.js";
 import { reopenFilterMenu, showFilterPanel, toggleFacetValue } from "../pages/work-filter.js";
 import { addIdeationComment, boardPlace, clearWorkFilterState, changeWorkCriterion, focusRevealedWork, shownWorkIds, closeWorkPanel, createWorkTask, fitTextarea, jumpToBoardLane, normalizeScopedWorkState, openWorkTask, publishDraftTask, refreshScopedWorkResults, refreshWorkResults, scopedWorkQueries, scopedWorkType, scopedWorkView, selectWorkView, setDoneHistory, setWorkPanelExpanded, toggleWorkGroup, workCommentPrefix, workItemHref, workSelection } from "../pages/work.js";
@@ -854,8 +856,11 @@ function handleEscapeKeydown(e) {
   }
   if (e.target.closest?.(".search") && document.body.classList.contains("searching") && narrowSearch()) { e.preventDefault(); closeNarrowSearch(); return; }
   if (document.querySelector(".sheet")) closeSheet();
-  const dockedWork = document.querySelector("#work-panel.is-docked[open]");
-  if (dockedWork && !e.target.closest?.("#chat-dock")) { e.preventDefault(); closeWorkPanel(); return; }
+  if (!e.target.closest?.("#chat-dock")) {
+    if (document.querySelector("#person-panel.is-docked[open]")) { e.preventDefault(); closePersonPanel(); return; }
+    if (document.querySelector("#proc-panel.is-docked[open]")) { e.preventDefault(); closeProcPanel(); return; }
+    if (document.querySelector("#work-panel.is-docked[open]")) { e.preventDefault(); closeWorkPanel(); return; }
+  }
   closeMenus(); endSearch(); document.body.classList.remove("drawer");
 }
 

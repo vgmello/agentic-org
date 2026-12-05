@@ -227,7 +227,7 @@ function applyShortcuts() {
   if (on) nav.setAttribute("aria-keyshortcuts", "S"); else nav.removeAttribute("aria-keyshortcuts");
 }
 const inTextField = (el) => !!el && (["input", "textarea", "select"].includes((el.tagName || "").toLowerCase()) || !!el.isContentEditable);
-const overlayOpen = () => !!(document.querySelector(".sheet, dialog[open]:not(.work-panel.is-docked), .menu:not([hidden]), .af-shell, #tess-panel.is-expanded:not([hidden])") || document.body.classList.contains("drawer"));
+const overlayOpen = () => !!(document.querySelector(".sheet, dialog[open]:not(.side-panel.is-docked), .menu:not([hidden]), .af-shell, #tess-panel.is-expanded:not([hidden])") || document.body.classList.contains("drawer"));
 const qs = () => new URLSearchParams((location.hash.split("?")[1]) || "");
 
 export {

@@ -1,6 +1,8 @@
 /* Permanent right-hand Chat side tab: pinned from the Chat sidebar row, visible across every non-Chat page. */
 import { CH } from "../data.js";
 import { bindChatDock, chatSurfaceButton, dockComposerHtml, streamHtml } from "../pages/chat.js";
+import { syncPersonPanelMode } from "../pages/person-panel.js";
+import { closeProcPanel, syncProcPanelMode } from "../pages/proc-panel.js";
 import { syncWorkPanelMode } from "../pages/work.js";
 import { needsCount, unreadDot } from "../pages/chat-list.js";
 import { DEFAULT_CHAT, chatTitle, findConversations, openAsks, openDirectMessage, shownConversations } from "../pages/chat-model.js";
@@ -58,6 +60,12 @@ function bindDockResize(dock) {
 }
 
 let focusDockCompose = false;
+
+function syncAllSidePanels() {
+  syncWorkPanelMode();
+  syncProcPanelMode();
+  syncPersonPanelMode();
+}
 
 function closeOpenWorkPanel() {
   const wp = document.getElementById("work-panel");
@@ -152,7 +160,7 @@ function renderChatDock(currentRoute = route()) {
   if (!dock) return;
   const active = Boolean(S.chatDock && currentRoute[0] !== "chat");
   document.body.classList.toggle("has-chat-dock", active);
-  syncWorkPanelMode();
+  syncAllSidePanels();
   if (!active) {
     dock.hidden = true;
     dock.innerHTML = "";
@@ -238,8 +246,11 @@ function openChatDockDm(memberId, src) {
   S.chatDockCh = chId;
   saveChatDock();
   focusDockCompose = true;
-  /* On narrow viewports (< 1080px) where side-by-side doesn't fit, close the modal task drawer so Chat isn't covered. */
-  if (!matchMedia("(min-width: 1080px)").matches && closeOpenWorkPanel()) return;
+  /* On narrow viewports (< 1080px) where side-by-side doesn't fit, close modal side panels so Chat isn't covered. */
+  if (!matchMedia("(min-width: 1080px)").matches) {
+    closeProcPanel(false);
+    if (closeOpenWorkPanel()) return;
+  }
   renderNav(r);
   renderChatDock(r);
   window.dispatchEvent(new Event("resize"));

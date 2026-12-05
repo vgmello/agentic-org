@@ -145,6 +145,7 @@ const wantsModal = () => matchMedia(NARROW).matches || Boolean(document.querySel
 
 function showPanel(el) {
   const modal = wantsModal();
+  el.classList.toggle("is-docked", !modal && document.body.classList.contains("has-chat-dock"));
   if (el.open && el.matches(":modal") !== modal) el.close();
   if (!el.open) {
     el.classList.add("is-opening");
@@ -152,6 +153,18 @@ function showPanel(el) {
   }
   el.querySelector("#person-panel-title")?.focus({ preventScroll: true });
 }
+
+function syncPersonPanelMode() {
+  if (!panel?.open) return;
+  const modal = wantsModal();
+  panel.classList.toggle("is-docked", !modal && document.body.classList.contains("has-chat-dock"));
+  if (panel.matches(":modal") !== modal) {
+    panel.classList.remove("is-opening");
+    panel.close();
+    if (modal) panel.showModal(); else panel.show();
+  }
+}
+window.matchMedia?.("(min-width: 1080px)").addEventListener?.("change", syncPersonPanelMode);
 
 function openPersonPanel(id, from) {
   if (!isMember(id)) return;
@@ -205,4 +218,4 @@ function onDocumentClick(e) {
 document.addEventListener("click", onDocumentClick, true);
 addEventListener("hashchange", () => closePersonPanel(false));
 
-export { closePersonPanel, openPersonPanel };
+export { closePersonPanel, openPersonPanel, syncPersonPanelMode };

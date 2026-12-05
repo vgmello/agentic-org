@@ -2845,15 +2845,20 @@ html[data-theme="report"] { --side-panel-shadow: -16px 0 40px -14px rgb(15 23 42
   width: min(var(--work-page-width), var(--side-panel-width));
 }
 .work-panel[data-expanded] { width: var(--work-page-width); }
+/* When the permanent Chat side tab is pinned on desktop, EVERY right-edge .side-panel docks flush to its left. */
 @media (min-width: 1080px) {
-  body.has-chat-dock .work-panel {
+  body.has-chat-dock .side-panel {
     right: var(--chat-dock-w);
     z-index: 44;
+    width: min(calc(100% - var(--content-start) - var(--chat-dock-w)), var(--side-panel-width));
+  }
+  body.has-chat-dock .work-panel {
     --work-page-width: calc(100% - var(--content-start) - var(--chat-dock-w));
     width: min(var(--work-page-width), var(--side-panel-width));
   }
   body.has-chat-dock .work-panel[data-expanded] { width: var(--work-page-width); }
-  body.is-chat-dock-resizing .work-panel { transition: none !important; }
+  body.has-chat-dock .side-panel.person-panel[open] { z-index: 46; }
+  body.is-chat-dock-resizing .side-panel { transition: none !important; }
 }
 .work-panel .toasts { max-width: calc(100% - 48px); pointer-events: none; }
 @media (max-width: calc(46rem + 64px)) {
@@ -2867,7 +2872,7 @@ html[data-theme="report"] :is(.side-panel, .activity-panel, .activity-tools) { -
 html[data-theme="cozy"] :is(.side-panel, .activity-panel, .activity-tools) { --side-panel-surface: #352b22; }
 html[data-theme="cozy"] body.a11y-mode :is(.side-panel, .activity-panel, .activity-tools) { --side-panel-surface: #1a1512; }
 @media (prefers-reduced-motion: no-preference) {
-  .work-panel { transition: width 260ms cubic-bezier(.2, .7, .25, 1), right 260ms cubic-bezier(.22, 1, .36, 1); }
+  .side-panel { transition: width 260ms cubic-bezier(.2, .7, .25, 1), right 260ms cubic-bezier(.22, 1, .36, 1); }
   .side-panel.is-opening[open] { animation: side-panel-enter 260ms cubic-bezier(.2, .7, .25, 1); }
   @keyframes side-panel-enter {
     from { transform: translateX(100%); }
