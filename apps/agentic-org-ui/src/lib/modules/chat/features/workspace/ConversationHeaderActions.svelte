@@ -14,6 +14,7 @@
 	import Search from '@lucide/svelte/icons/search';
 	import Users from '@lucide/svelte/icons/users';
 	import X from '@lucide/svelte/icons/x';
+	import { mergeProps } from 'bits-ui';
 	import { resolve } from '$app/paths';
 	import { Badge } from '$lib/components/ui/badge';
 	import {
@@ -22,7 +23,7 @@
 		DropdownMenuItem,
 		DropdownMenuTrigger
 	} from '$lib/components/ui/dropdown-menu';
-	import { ModalTooltip } from '$lib/components/ui/tooltip';
+	import * as Tooltip from '$lib/components/ui/tooltip';
 	import type { Conversation } from '$lib/modules/messaging';
 	import type { ConversationHeaderMeta } from './chat-header-model';
 
@@ -94,6 +95,20 @@
 	});
 </script>
 
+{#snippet tipContent(text: string)}
+	<Tooltip.Portal>
+		<Tooltip.Content
+			side="bottom"
+			sideOffset={6}
+			collisionPadding={8}
+			escapeKeydownBehavior="defer-otherwise-close"
+			class="z-60 rounded-md border border-line-strong bg-surface-overlay px-2 py-1 text-xs/5 font-medium text-fg shadow-md"
+		>
+			{text}
+		</Tooltip.Content>
+	</Tooltip.Portal>
+{/snippet}
+
 <div class={['chat-head-actions', showDetails && 'is-details-open']}>
 	{#if sample}<Badge variant="secondary" data-testid="sample-data-note">Sample data</Badge>{/if}
 
@@ -158,95 +173,131 @@
 			{/if}
 		</div>
 
-		<ModalTooltip label="Files in {viewTitle}" side="bottom">
-			<button
-				type="button"
-				class="chat-head-btn"
-				aria-expanded={showFiles}
-				aria-controls="chat-files-panel"
-				aria-label={fileCount > 0 ? `Files, ${fileCount}` : 'Files'}
-				data-testid="files-button"
-				onclick={(event) => onToggleFiles(event.currentTarget)}
-			>
-				<Files class="size-4 shrink-0" aria-hidden="true" />
-				<span class="chat-head-btn-word">Files</span>{#if fileCount > 0}<span
-						class="chat-head-count"
-						data-testid="files-count">{fileCount}</span
-					>{/if}
-			</button>
-		</ModalTooltip>
+		<Tooltip.Provider delayDuration={150} ignoreNonKeyboardFocus>
+			<Tooltip.Root>
+				<Tooltip.Trigger>
+					{#snippet child({ props })}
+						<button
+							{...mergeProps(props, {
+								onclick: (event: MouseEvent & { currentTarget: HTMLButtonElement }) =>
+									onToggleFiles(event.currentTarget)
+							})}
+							type="button"
+							class="chat-head-btn"
+							aria-expanded={showFiles}
+							aria-controls="chat-files-panel"
+							aria-label={fileCount > 0 ? `Files, ${fileCount}` : 'Files'}
+							data-testid="files-button"
+						>
+							<Files class="size-4 shrink-0" aria-hidden="true" />
+							<span class="chat-head-btn-word">Files</span>{#if fileCount > 0}<span
+									class="chat-head-count"
+									data-testid="files-count">{fileCount}</span
+								>{/if}
+						</button>
+					{/snippet}
+				</Tooltip.Trigger>
+				{@render tipContent(`Files in ${viewTitle}`)}
+			</Tooltip.Root>
 
-		<ModalTooltip label="Pinned messages" side="bottom">
-			<button
-				type="button"
-				class="chat-head-btn"
-				aria-pressed={showPins}
-				aria-label={pinCount > 0 ? `Pins, ${pinCount}` : 'Pins'}
-				data-testid="pins-button"
-				onclick={(event) => onTogglePins(event.currentTarget)}
-			>
-				<Pin class="size-4 shrink-0" aria-hidden="true" />
-				{#if pinCount > 0}
-					<span class="chat-head-count" data-testid="pins-count">{pinCount}</span>
-				{/if}
-			</button>
-		</ModalTooltip>
+			<Tooltip.Root>
+				<Tooltip.Trigger>
+					{#snippet child({ props })}
+						<button
+							{...mergeProps(props, {
+								onclick: (event: MouseEvent & { currentTarget: HTMLButtonElement }) =>
+									onTogglePins(event.currentTarget)
+							})}
+							type="button"
+							class="chat-head-btn"
+							aria-pressed={showPins}
+							aria-label={pinCount > 0 ? `Pins, ${pinCount}` : 'Pins'}
+							data-testid="pins-button"
+						>
+							<Pin class="size-4 shrink-0" aria-hidden="true" />
+							{#if pinCount > 0}
+								<span class="chat-head-count" data-testid="pins-count">{pinCount}</span>
+							{/if}
+						</button>
+					{/snippet}
+				</Tooltip.Trigger>
+				{@render tipContent('Pinned messages')}
+			</Tooltip.Root>
 
-		<ModalTooltip label="Conversation details" side="bottom" class="chat-details-wrap">
-			<button
-				bind:this={detailsToggle}
-				type="button"
-				class="chat-head-btn chat-details-btn"
-				aria-expanded={showDetails}
-				aria-controls={detailsId}
-				aria-label="Details"
-				data-testid="chat-details-toggle"
-				onclick={onToggleDetails}
-			>
-				<Info class="size-4 shrink-0" aria-hidden="true" />
-				<span class="chat-details-word">Details</span>
-			</button>
-		</ModalTooltip>
+			<Tooltip.Root>
+				<Tooltip.Trigger>
+					{#snippet child({ props })}
+						<button
+							{...mergeProps(props, { onclick: onToggleDetails })}
+							bind:this={detailsToggle}
+							type="button"
+							class="chat-head-btn chat-details-btn"
+							aria-expanded={showDetails}
+							aria-controls={detailsId}
+							aria-label="Details"
+							data-testid="chat-details-toggle"
+						>
+							<Info class="size-4 shrink-0" aria-hidden="true" />
+							<span class="chat-details-word">Details</span>
+						</button>
+					{/snippet}
+				</Tooltip.Trigger>
+				{@render tipContent('Conversation details')}
+			</Tooltip.Root>
+		</Tooltip.Provider>
 	{/if}
 
-	<ModalTooltip label="Search in {viewTitle}{shortcutsEnabled ? ' (/)' : ''}" side="bottom">
-		<button
-			bind:this={searchToggle}
-			type="button"
-			class="chat-head-btn"
-			aria-expanded={searchExpanded}
-			aria-controls={searchRowId}
-			aria-label="Search messages in {viewTitle}"
-			aria-keyshortcuts={shortcutsEnabled ? '/' : undefined}
-			data-testid="chat-search-toggle"
-			onclick={onToggleSearch}
-		>
-			<Search class="size-4 shrink-0" aria-hidden="true" />
-		</button>
-	</ModalTooltip>
+	<Tooltip.Provider delayDuration={150} ignoreNonKeyboardFocus>
+		<Tooltip.Root>
+			<Tooltip.Trigger>
+				{#snippet child({ props })}
+					<button
+						{...mergeProps(props, { onclick: onToggleSearch })}
+						bind:this={searchToggle}
+						type="button"
+						class="chat-head-btn"
+						aria-expanded={searchExpanded}
+						aria-controls={searchRowId}
+						aria-label="Search messages in {viewTitle}"
+						aria-keyshortcuts={shortcutsEnabled ? '/' : undefined}
+						data-testid="chat-search-toggle"
+					>
+						<Search class="size-4 shrink-0" aria-hidden="true" />
+					</button>
+				{/snippet}
+			</Tooltip.Trigger>
+			{@render tipContent(`Search in ${viewTitle}${shortcutsEnabled ? ' (/)' : ''}`)}
+		</Tooltip.Root>
 
-	{#if conversation && !searching && conversation.kind === 'dm' && onCloseDm}
-		<DropdownMenu bind:open={dmMenuOpen}>
-			<ModalTooltip label="More actions" side="bottom" disabled={dmMenuOpen}>
-				<DropdownMenuTrigger
-					class="chat-head-btn"
-					aria-label="More actions for the conversation with {viewTitle}"
-					data-testid="dm-header-menu"
-				>
-					<Ellipsis class="size-4 shrink-0" aria-hidden="true" />
-				</DropdownMenuTrigger>
-			</ModalTooltip>
-			<DropdownMenuContent align="end">
-				<DropdownMenuItem
-					data-testid="dm-header-close"
-					onclick={() => onCloseDm(conversation.id, 'header')}
-				>
-					<X class="size-4" aria-hidden="true" />
-					Close conversation
-				</DropdownMenuItem>
-			</DropdownMenuContent>
-		</DropdownMenu>
-	{/if}
+		{#if conversation && !searching && conversation.kind === 'dm' && onCloseDm}
+			<DropdownMenu bind:open={dmMenuOpen}>
+				<Tooltip.ModalTooltip label="More actions" side="bottom" disabled={dmMenuOpen}>
+					<DropdownMenuTrigger>
+						{#snippet child({ props })}
+							<button
+								{...props}
+								type="button"
+								class="chat-head-btn"
+								aria-label="More actions for the conversation with {viewTitle}"
+								data-testid="dm-header-menu"
+							>
+								<Ellipsis class="size-4 shrink-0" aria-hidden="true" />
+							</button>
+						{/snippet}
+					</DropdownMenuTrigger>
+				</Tooltip.ModalTooltip>
+				<DropdownMenuContent align="end">
+					<DropdownMenuItem
+						data-testid="dm-header-close"
+						onclick={() => onCloseDm(conversation.id, 'header')}
+					>
+						<X class="size-4" aria-hidden="true" />
+						Close conversation
+					</DropdownMenuItem>
+				</DropdownMenuContent>
+			</DropdownMenu>
+		{/if}
+	</Tooltip.Provider>
 </div>
 
 <style>
@@ -354,11 +405,9 @@
 	.chat-req-sep {
 		color: var(--fg-muted);
 	}
-	.chat-head-actions :global(.chat-details-wrap),
 	.chat-details-btn {
 		display: none;
 	}
-	.chat-head-actions.is-details-open :global(.chat-details-wrap),
 	.chat-head-actions.is-details-open .chat-details-btn {
 		display: inline-flex;
 	}
@@ -366,7 +415,6 @@
 		.chat-head-meta {
 			display: none;
 		}
-		.chat-head-actions :global(.chat-details-wrap),
 		.chat-details-btn {
 			display: inline-flex;
 		}

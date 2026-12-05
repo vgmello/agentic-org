@@ -231,7 +231,9 @@ export function resolveConversationHeaderMeta(input: {
 
 	const memberCount = conversation.members.length;
 	const membersLabel = memberCount > 0 ? plural(memberCount, 'member', 'members') : undefined;
-	const readingAsOwner = !conversation.members.includes(ctx.actor);
+	const readingAsOwner =
+		ctx.actor === ctx.orgOwner &&
+		(conversation.is_member === false || !conversation.members.includes(ctx.actor));
 	const archived = Boolean(conversation.archived);
 	const followsLabel = followsWords(conversation, snapshot);
 

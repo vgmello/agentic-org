@@ -196,6 +196,23 @@ test('T-A772: DM header shows agent sparkle badge, Role · Agent subtitle, and p
 	await page.getByTestId('dm-requests-here').click();
 	await expect(page.locator('[data-id="m-dm-sam-ask"]')).toBeVisible();
 
+	// DM header '...' trigger carries scoped .chat-head-btn sizing at desktop (>=32px) and mobile (>=44px).
+	const dmMenuBox = await page.getByTestId('dm-header-menu').boundingBox();
+	expect(dmMenuBox?.width ?? 0).toBeGreaterThanOrEqual(32);
+	expect(dmMenuBox?.height ?? 0).toBeGreaterThanOrEqual(32);
+
+	await page.setViewportSize({ width: 390, height: 760 });
+	const mobileMenuBox = await page.getByTestId('dm-header-menu').boundingBox();
+	expect(mobileMenuBox?.width ?? 0).toBeGreaterThanOrEqual(44);
+	expect(mobileMenuBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+	const mobileReqBox = await page
+		.getByTestId('dm-requests-compact')
+		.locator('.chat-req-link')
+		.first()
+		.boundingBox();
+	expect(mobileReqBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+	await page.setViewportSize({ width: 1280, height: 800 });
+
 	// Person DM has no agent sparkle badge.
 	await page
 		.getByRole('navigation', { name: 'Chat', exact: true })

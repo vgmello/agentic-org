@@ -343,4 +343,37 @@ describe('chat-header-model', () => {
 		expect(files[0].inThread).toBe(true);
 		expect(files[1].inThread).toBe(false);
 	});
+
+	it('marks readingAsOwner only when the org owner views an unjoined conversation', () => {
+		const unjoined: Conversation = {
+			id: 'c-unjoined',
+			kind: 'channel',
+			name: 'ops',
+			purpose: 'Operations',
+			members: ['sam', 'kai'],
+			is_member: false,
+			created_at: NOW
+		};
+		const state = makeState([unjoined]);
+		const baseCtx = chatContext(SNAPSHOT, { now: NOW });
+		const ownerMeta = resolveConversationHeaderMeta({
+			view: { type: 'conversation', id: 'c-unjoined' },
+			searching: false,
+			conversation: unjoined,
+			chatState: state,
+			ctx: { ...baseCtx, actor: 'owner' },
+			snapshot: SNAPSHOT
+		});
+		expect(ownerMeta.readingAsOwner).toBe(true);
+
+		const memberMeta = resolveConversationHeaderMeta({
+			view: { type: 'conversation', id: 'c-unjoined' },
+			searching: false,
+			conversation: unjoined,
+			chatState: state,
+			ctx: { ...baseCtx, actor: 'avery' },
+			snapshot: SNAPSHOT
+		});
+		expect(memberMeta.readingAsOwner).toBe(false);
+	});
 });

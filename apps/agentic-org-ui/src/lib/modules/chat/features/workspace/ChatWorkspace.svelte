@@ -269,7 +269,7 @@
 		const changed = chatViewChanged(view, next);
 		if (next.type === 'conversation' && closedDms[next.id]) actions.reopenDm(next.id);
 		if (navigate) location.cancel();
-		ui.resetForViewChange();
+		if (changed || navigate) ui.resetForViewChange();
 		query = '';
 		view = next;
 		showMuted = false;

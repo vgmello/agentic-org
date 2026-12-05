@@ -454,4 +454,10 @@
 			color: var(--fg-secondary);
 		}
 	}
+	@media (max-width: 639px), (pointer: coarse) {
+		.chat-req-link {
+			min-height: 44px;
+			padding-inline: 6px;
+		}
+	}
 </style>
