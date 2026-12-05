@@ -1,5 +1,5 @@
 mod a2a_live_three_runtimes;
-mod a2a_messaging;
+pub(crate) mod a2a_messaging;
 mod chief_of_staff_replication;
 mod external_auth;
 mod federation_blob_hardening;

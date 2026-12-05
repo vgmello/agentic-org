@@ -347,6 +347,7 @@
 			return;
 		}
 		if (event.key === '/' && !event.shiftKey) {
+			if (isChat) return;
 			event.preventDefault();
 			if (!offline) openModal();
 		}

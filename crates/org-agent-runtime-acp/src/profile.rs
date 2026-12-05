@@ -1,7 +1,7 @@
 //! Declarative per-vendor ACP profile schema shared by the generic JSON-RPC 2.0 ACP engine.
 
 use org_agent_runtime::transcript::TranscriptParser;
-use org_agent_runtime::{PermissionMode, PlanError, RuntimeHostProfile};
+use org_agent_runtime::{NativeResumeScope, PermissionMode, PlanError, RuntimeHostProfile};
 
 /// Expected ACP execution mode (never `yolo`, `auto`, `dontAsk`, or any bypass mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +172,8 @@ pub struct AcpProfile {
     pub system_prompt: SystemPromptDelivery,
     /// JSON-RPC method used when resuming an existing session (`session/resume` or `session/load`).
     pub resume_method: &'static str,
+    /// Native resume boundary across provider connection swaps (`TASK-433.2`).
+    pub native_resume_scope: NativeResumeScope,
     /// Allowed execution modes (`Ask`, `AcceptEdits`, `Plan`) — never bypass/yolo.
     pub modes: ModeMapping,
     /// Whether interactive PTY take-over is supported.

@@ -287,6 +287,7 @@ fn caps(deny_rules: bool, deny_write: bool, deny_read: bool, tools: bool) -> Cap
         unsolicited_turns: false,
         session_id_known_up_front: true,
         resume_ignores_cwd: false,
+        native_resume_scope: crate::NativeResumeScope::SameHarnessApiKey,
         resume_applies_instructions: true,
         reads_workspace_instruction_files: false,
         tools_detach_from_group: false,

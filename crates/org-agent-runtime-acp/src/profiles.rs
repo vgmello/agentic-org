@@ -3,8 +3,8 @@
 use org_agent_runtime::transcript::TranscriptParser;
 use org_agent_runtime::{
     AgentRuntime, Capabilities, CostBasis, ImageInputMode, LaunchContext, LaunchPlan,
-    MidTurnDelivery, PlanError, Probe, ProbeContext, ProbeOutput, ProbeResult, ProbeRun,
-    RuntimeHostProfile, RuntimeId, Session, SessionSpec, UsageScope, VersionRange,
+    MidTurnDelivery, NativeResumeScope, PlanError, Probe, ProbeContext, ProbeOutput, ProbeResult,
+    ProbeRun, RuntimeHostProfile, RuntimeId, Session, SessionSpec, UsageScope, VersionRange,
 };
 
 use crate::plan::{build_headless_plan, build_take_over_plan};
@@ -100,6 +100,7 @@ pub static AGY_PROFILE: AcpProfile = AcpProfile {
     writable_dir_flag: Some("--add-dir"),
     system_prompt: SystemPromptDelivery::MetaAntigravityAppend,
     resume_method: "session/resume",
+    native_resume_scope: NativeResumeScope::SameConnectionOnly,
     modes: STANDARD_ACP_MODES,
     take_over: TakeOverStrategy::AgyConversation,
     env_add: &[
@@ -171,6 +172,7 @@ pub static GEMINI_PROFILE: AcpProfile = AcpProfile {
         env_var: "GEMINI_SYSTEM_MD",
     },
     resume_method: "session/load",
+    native_resume_scope: NativeResumeScope::SameHarnessApiKey,
     modes: GEMINI_ACP_MODES,
     take_over: TakeOverStrategy::Unsupported,
     env_add: &[("GEMINI_TELEMETRY_ENABLED", "false"), ("NO_COLOR", "1")],
@@ -230,6 +232,7 @@ pub static KIMI_PROFILE: AcpProfile = AcpProfile {
     writable_dir_flag: None,
     system_prompt: SystemPromptDelivery::FirstTurnPromptBlock,
     resume_method: "session/load",
+    native_resume_scope: NativeResumeScope::SameHarnessApiKey,
     modes: STANDARD_ACP_MODES,
     take_over: TakeOverStrategy::Unsupported,
     env_add: &[("NO_COLOR", "1")],
@@ -287,6 +290,7 @@ pub static PI_PROFILE: AcpProfile = AcpProfile {
     writable_dir_flag: None,
     system_prompt: SystemPromptDelivery::FirstTurnPromptBlock,
     resume_method: "session/load",
+    native_resume_scope: NativeResumeScope::SameHarnessApiKey,
     modes: STANDARD_ACP_MODES,
     take_over: TakeOverStrategy::Unsupported,
     env_add: &[("NO_COLOR", "1")],
@@ -338,6 +342,7 @@ fn profile_capabilities(profile: &'static AcpProfile) -> Capabilities {
         unsolicited_turns: false,
         session_id_known_up_front: false,
         resume_ignores_cwd: false,
+        native_resume_scope: profile.native_resume_scope,
         resume_applies_instructions: true,
         reads_workspace_instruction_files: false,
         tools_detach_from_group: true,

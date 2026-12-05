@@ -168,7 +168,6 @@ pub fn decide_route<V: ReviewsRead + ReviewContextRead>(
         Some(&p.routing),
         project.as_ref(),
         &excluded,
-        loaded.review.independent,
         loaded.review.number.saturating_add(loaded.review.revision),
     )?;
     check_route_independent_dissent(view, &caller, &loaded, &res.reviewer_ids)?;
@@ -277,14 +276,13 @@ pub fn decide_resubmit<V: ReviewsRead + ReviewContextRead>(
         false,
     )?;
     let prev = loaded.review.current_round;
-    if loaded.review.independent
-        && loaded
-            .reviewers
-            .iter()
-            .any(|r| r.round_number == prev && !r.removed && r.reviewer_id == caller.id)
+    if loaded
+        .reviewers
+        .iter()
+        .any(|r| r.round_number == prev && !r.removed && r.reviewer_id == caller.id)
     {
         return Err(unauth(
-            "assigned reviewer cannot resubmit an independent review",
+            "assigned reviewer cannot resubmit a review they are assigned to review",
         ));
     }
     let mode = effective_session_mode(

@@ -21,7 +21,7 @@
 	import { navigating, page } from '$app/state';
 	import { clearInboxDeviceComments } from '$lib/modules/inbox/device-comments';
 	import { orgApi } from '$lib/modules/organization/api';
-	import { noteChanged } from '$lib/modules/organization/live';
+	import { noteChanged, noteResync } from '$lib/modules/organization/live';
 	import { liveState } from '$lib/modules/organization/live-state.svelte';
 	import { areaFor } from '$lib/nav';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
@@ -250,8 +250,7 @@
 			while (navigating.to) await new Promise((resolve) => setTimeout(resolve, 50));
 			if (page.url.href !== from) return;
 		}
-		await invalidate('app:org');
-		void shellData.refresh();
+		await Promise.all([invalidate('app:org'), shellData.refresh()]);
 	}
 
 	let cannotListen = $state(false);
@@ -269,7 +268,10 @@
 					liveNotices[notice.organization_id] = (liveNotices[notice.organization_id] ?? 0) + 1;
 					liveState.paused[notice.organization_id] = !notice.live;
 					if (notice.live && notice.organization_id === organizationId) retrying = false;
-				} else if (notice.organization_id === organizationId) noteChanged(notice, reload);
+				} else if (notice.organization_id === organizationId) {
+					if (notice.kind === 'resync') noteResync(notice.organization_id, reload);
+					else noteChanged(notice, reload);
+				}
 			})
 			.then((unlisten) => {
 				if (leaving) unlisten();

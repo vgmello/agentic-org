@@ -220,8 +220,8 @@ review_ops! {
         ReviewEventsRead(c: String, r: String) -> Vec<ReviewEventRecord> => |s| list_events(&ReviewView::new(s), &c, &r);
     }
     writes {
-        ReviewRequestOp(oid: Id, c: String, p: ReviewRequestParams, pin: Option<ResolvedCodePin>) -> ReviewRoundResult, "review.request", p.command_id, &c, (&p, &pin) => |u| decide_request(&ReviewView::new(u.view()), &oid, u.now().0, &c, &p, pin.as_ref());
-        ReviewRouteOp(c: String, p: ReviewRouteParams) -> ReviewRouteResult, "review.route", p.command_id, &c, &p => |u| decide_route(&ReviewView::new(u.view()), u.now().0, &c, &p);
+        ReviewRequestOp(oid: Id, owner: Id, c: String, p: ReviewRequestParams, pin: Option<ResolvedCodePin>) -> ReviewRoundResult, "review.request", p.command_id, &c, (&p, &pin) => |u| decide_request(&ReviewView::with_owner(u.view(), &owner), &oid, u.now().0, &c, &p, pin.as_ref());
+        ReviewRouteOp(owner: Id, c: String, p: ReviewRouteParams) -> ReviewRouteResult, "review.route", p.command_id, &c, &p => |u| decide_route(&ReviewView::with_owner(u.view(), &owner), u.now().0, &c, &p);
         ReviewFindingOpCmd(c: String, p: ReviewFindingParams) -> ReviewFindingResult, "review.finding", p.command_id, &c, &p => |u| decide_finding(&ReviewView::new(u.view()), u.now().0, &c, &p);
         ReviewVerdictOp(c: String, p: ReviewVerdictParams, rev: Option<u64>, sid: Option<String>) -> ReviewVerdictResult, "review.verdict", p.command_id, &c, (&p, rev) => |u| decide_verdict_with_session(&ReviewView::new(u.view()), u.now().0, &c, &p, rev, sid.as_deref());
         ReviewResubmitOp(c: String, p: ReviewResubmitParams, pin: Option<ResolvedCodePin>) -> ReviewRoundResult, "review.resubmit", p.command_id, &c, (&p, &pin) => |u| decide_resubmit(&ReviewView::new(u.view()), u.now().0, &c, &p, pin.as_ref());

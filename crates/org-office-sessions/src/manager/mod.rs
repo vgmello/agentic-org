@@ -78,7 +78,10 @@ mod views;
 mod warm;
 mod worktree_refresh;
 
+#[cfg(test)]
+pub(crate) use affinity::{decide_transition_migration, TransitionStrategy};
 pub use approvals::{ApprovalChangeHook, PendingToolApproval};
+pub use carryover::{AirlockDeltaDeliveryMode, MergedAirlockDeltaDelivery};
 pub(crate) use environment::task_process_context;
 #[cfg(test)]
 pub(crate) use environment::SessionEnvInput;
@@ -202,6 +205,7 @@ pub(crate) struct LiveSessionHandle {
     pub tx: Sender<PumpCommand>,
     pub thread: Option<JoinHandle<()>>,
     pub connection_id: Option<String>,
+    pub auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
     pub route_digest: String,
     pub oauth_expires_at_ms: Option<u64>,
     pub workspace: Option<String>,
@@ -333,6 +337,7 @@ struct PlannedSessionLaunch {
     sandbox_plan: SandboxPlan,
     outer_sandbox: Option<org_platform::confinement::OuterSandboxConfig>,
     connection_id: Option<String>,
+    auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
     oauth_token_fp: Option<String>,
@@ -355,7 +360,9 @@ struct PlannedSessionLaunch {
     tmpdir: PathBuf,
     preset_cfg: PresetConfig,
     spec_hash: String,
+    effective_resume: Option<String>,
     fallback_notice: Option<String>,
+    auto_projection: Option<affinity::AutoProjectionRequest>,
     auth_env: Vec<(OsString, OsString)>,
     ctx: LaunchContext,
     plan: org_agent_runtime::LaunchPlan,
@@ -375,6 +382,8 @@ struct PreparedSessionLaunch {
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
     connection_id: Option<String>,
+    auth_mode: Option<org_office::organization_family::records::ProviderAuthMode>,
+    requested_resume_session_id: Option<String>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
     oauth_token_fp: Option<String>,

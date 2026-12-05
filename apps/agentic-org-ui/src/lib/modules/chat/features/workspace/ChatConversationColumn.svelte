@@ -94,7 +94,8 @@
 		onOpenThread,
 		dialogs,
 		onOpenMessage,
-		onRemovePending
+		onRemovePending,
+		onCloseDm
 	}: {
 		conversationEl: HTMLElement | undefined;
 		listEl: HTMLElement | undefined;
@@ -154,6 +155,7 @@
 			| undefined;
 		onOpenMessage: (m: ChatMessage) => void;
 		onRemovePending: (key: number) => void;
+		onCloseDm?: (conversationId: string, source: 'row' | 'header') => void;
 	} = $props();
 
 	const draftStore = useOptionalDraftStore();
@@ -268,6 +270,7 @@
 		ontogglepins={onTogglePins}
 		ontogglemembers={onToggleMembers}
 		onquerychange={onQueryChange}
+		onclosedm={onCloseDm}
 	/>
 
 	{#if bridgePreview}

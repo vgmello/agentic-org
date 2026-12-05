@@ -230,20 +230,40 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
     let effective_model = turn_override
         .and_then(|o| o.model.as_deref())
         .unwrap_or(&exec.model_id);
-    let effective_effort = turn_override.and_then(|o| o.effort).or(exec.effort);
-    let now_ms = office.current_time_ms();
-    let (binding_rev, resolved_model, _supports_vision) =
-        match check_local_readiness(office, &conn, effective_model, now_ms) {
-            Ok(Ok(v)) => v,
-            Ok(Err(_)) | Err(_) => return WarmPermitOutcome::StaleWarm,
+    let primary_driver = office.primary_pool_driver(profile).ok().flatten();
+    let is_fallback =
+        org_office::pool_connection_ids(profile).first().copied() != Some(connection_id);
+    let is_cross_harness_fallback = is_fallback
+        && primary_driver
+            .as_deref()
+            .is_some_and(|p| p != conn.runtime_driver);
+    let effective_effort =
+        if is_cross_harness_fallback && turn_override.and_then(|o| o.effort).is_none() {
+            None
+        } else {
+            turn_override.and_then(|o| o.effort).or(exec.effort)
         };
+    let allow_cross_harness_fallback =
+        is_fallback && turn_override.and_then(|o| o.model.as_deref()).is_none();
+    let now_ms = office.current_time_ms();
+    let readiness = match check_local_readiness(
+        office,
+        &conn,
+        primary_driver.as_deref(),
+        effective_model,
+        allow_cross_harness_fallback,
+        now_ms,
+    ) {
+        Ok(Ok(v)) => v,
+        Ok(Err(_)) | Err(_) => return WarmPermitOutcome::StaleWarm,
+    };
     if let Some(expected) = expected_route_digest {
         let wt_digest = compute_worktree_sandbox_digest(office, employee_id);
         if wt_digest == "err"
             || compute_route_digest_with_wt(
                 &conn,
-                binding_rev,
-                &resolved_model,
+                readiness.binding_rev,
+                &readiness.driver_model_id,
                 effective_effort,
                 exec.revision,
                 &wt_digest,
@@ -262,7 +282,7 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
                     connection_id: connection_id.to_owned(),
                     employee_id: employee_id.to_owned(),
                     task_id: task_id.map(str::to_owned),
-                    model_id: effective_model.to_owned(),
+                    model_id: readiness.model_id.clone(),
                     is_failover_switch: false,
                 })
                 .ok()
@@ -281,7 +301,7 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
             connection_id,
             employee_id,
             task_id,
-            effective_model,
+            &readiness.model_id,
             authority,
             false,
         )

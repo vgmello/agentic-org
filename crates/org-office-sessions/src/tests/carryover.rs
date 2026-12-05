@@ -646,14 +646,16 @@ fn a_delivered_carryover_is_cleared_exactly_once_and_a_newer_import_survives() {
 
     let dir = tempfile::tempdir().unwrap();
     let store = crate::recovery::SessionStore::new(dir.path(), "office-1");
-    let record = |document: &str| crate::recovery::CarryoverRecord {
-        version: 1,
+    let record = |document: &str| crate::recovery::ContextProjectionRecord {
         employee_id: "emp-1".into(),
         imported_by_name: "Owner".into(),
         imported_by_handle: None,
         imported_by_relation: "owner".into(),
         imported_at: "2026-12-03T00:00:00Z".into(),
-        document: document.into(),
+        packet: org_agent_runtime::carryover::ContextProjectionPacket::from_manual_document(
+            document.into(),
+            &org_context_projection::sha256_hex,
+        ),
     };
     store.carryover().write_carryover(&record("first")).unwrap();
     let (_, delivered, _) = store
@@ -675,7 +677,7 @@ fn a_delivered_carryover_is_cleared_exactly_once_and_a_newer_import_survives() {
         .pending_carryover("emp-1")
         .unwrap()
         .unwrap();
-    assert_eq!(kept.document, "second");
+    assert_eq!(kept.packet.render_document(), "second");
 
     // A delete that fails is never delivered again, and is deleted on the next look.
     let emp_dir = store.employee_dir("emp-1").unwrap();
@@ -803,14 +805,16 @@ done
         }
         doc
     };
-    let record = |doc: String| crate::recovery::CarryoverRecord {
-        version: 1,
+    let record = |doc: String| crate::recovery::ContextProjectionRecord {
         employee_id: f.agent.clone(),
         imported_by_name: "Owner".into(),
         imported_by_handle: None,
         imported_by_relation: "owner".into(),
         imported_at: "2026-12-03T00:00:00Z".into(),
-        document: doc,
+        packet: org_agent_runtime::carryover::ContextProjectionPacket::from_manual_document(
+            doc,
+            &org_context_projection::sha256_hex,
+        ),
     };
     // Starts a session and waits until the runtime has read the turn carrying `text`.
     let run = |text: &str| {
@@ -930,14 +934,16 @@ fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progres
             "z".repeat(50 * 1024)
         ));
     }
-    let make_record = |document: String| crate::recovery::CarryoverRecord {
-        version: 1,
+    let make_record = |document: String| crate::recovery::ContextProjectionRecord {
         employee_id: "emp-1".into(),
         imported_by_name: "Owner".into(),
         imported_by_handle: None,
         imported_by_relation: "owner".into(),
         imported_at: "2026-12-03T00:00:00Z".into(),
-        document,
+        packet: org_agent_runtime::carryover::ContextProjectionPacket::from_manual_document(
+            document,
+            &org_context_projection::sha256_hex,
+        ),
     };
 
     // An objective larger than max_opening_bytes must never saturate part size to 0/4 bytes;
@@ -1131,14 +1137,16 @@ done
     let manager = Arc::new(SessionManager::new(Arc::clone(&office), cfg));
     SessionManager::attach_self(&manager);
 
-    let make_record = |document: String| crate::recovery::CarryoverRecord {
-        version: 1,
+    let make_record = |document: String| crate::recovery::ContextProjectionRecord {
         employee_id: agent.clone(),
         imported_by_name: "Owner".into(),
         imported_by_handle: None,
         imported_by_relation: "owner".into(),
         imported_at: "2026-12-03T00:00:00Z".into(),
-        document,
+        packet: org_agent_runtime::carryover::ContextProjectionPacket::from_manual_document(
+            document,
+            &org_context_projection::sha256_hex,
+        ),
     };
 
     // Case 1: Fits on the last CarryoverPart — single turn carries carryover + objective +
@@ -1329,14 +1337,16 @@ fn fresh_failover_restarts_carryover_from_first_part_and_keeps_launch() {
     for reason in ["warm_route_stale", "resume_failed"] {
         let f = fixture(&[]);
         let store = f.manager.store().carryover();
-        let record = crate::recovery::CarryoverRecord {
-            version: 1,
+        let record = crate::recovery::ContextProjectionRecord {
             employee_id: f.agent.clone(),
             imported_by_name: "Owner".into(),
             imported_by_handle: None,
             imported_by_relation: "owner".into(),
             imported_at: "2026-12-03T00:00:00Z".into(),
-            document: "### summary\noriginal-summary\n\n### user\nsecond-part".into(),
+            packet: org_agent_runtime::carryover::ContextProjectionPacket::from_manual_document(
+                "### summary\noriginal-summary\n\n### user\nsecond-part".into(),
+                &org_context_projection::sha256_hex,
+            ),
         };
         store.write_carryover(&record).unwrap();
         let (_, digest, _) = store.pending_carryover(&f.agent).unwrap().unwrap();
@@ -1345,7 +1355,7 @@ fn fresh_failover_restarts_carryover_from_first_part_and_keeps_launch() {
             &digest,
             crate::recovery::CarryoverProgress {
                 parts: 1,
-                bytes: record.document.find("### user").unwrap() as u64,
+                bytes: record.packet.render_document().find("### user").unwrap() as u64,
             },
         );
         crate::manager::run_failover_relaunch(
@@ -1353,7 +1363,10 @@ fn fresh_failover_restarts_carryover_from_first_part_and_keeps_launch() {
             crate::pump::FailoverRequest {
                 employee_id: f.agent.clone(),
                 failed_run_id: "gone".into(),
+                failed_runtime_id: "claude".into(),
+                failed_runtime_session_id: None,
                 failed_connection_id: f.conn.clone(),
+                failed_auth_mode: None,
                 objective: "preserved-launch".into(),
                 attachment_ids: Vec::new(),
                 workspace: None,

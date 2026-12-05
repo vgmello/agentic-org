@@ -121,7 +121,7 @@
 	const toolbar = $derived(hovered || focusWithin || active);
 	const from = $derived(ctx.members.find((m) => m.id === message.from));
 	const replies = $derived(inThread ? [] : rowData.replies);
-	const inlineReply = $derived(!inThread && !!(message.also_in_channel || message.thread_root_id));
+	const inlineReply = $derived(!inThread && !!message.also_in_channel);
 	const folded = $derived(rowData.folded);
 	// Product notices show as System, with no person's affordances and no replies (chat-ux §4.2).
 	const system = $derived(message.from === OFFICE);

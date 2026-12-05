@@ -12,6 +12,7 @@ import {
 	NOW,
 	org
 } from './testkit';
+import { messageRows } from './row-data';
 import { tick } from './testing/chat-engine';
 import {
 	acceptedWords,
@@ -29,6 +30,7 @@ import {
 	conversationView,
 	deadlineWords,
 	foldedWords,
+	inMainTimeline,
 	locate,
 	mentionAt,
 	nameOf,
@@ -41,6 +43,7 @@ import {
 	parseSearch,
 	parseSlash,
 	remindDelay,
+	repliesTo,
 	searchMessages,
 	sidebar,
 	slashSuggestions,
@@ -445,17 +448,108 @@ describe('CHAT-10 · the announcement summary', () => {
 	});
 });
 
-describe('TASK-371 · thread replies in the main timeline', () => {
-	it('TASK-371 · a DM thread reply also shows in the DM; a channel thread reply does not', () => {
+describe('T-A683 · thread replies in the main timeline', () => {
+	it('hides thread-only replies from main timeline across channels, DMs, and group DMs while keeping parent reply counts', () => {
 		const s = fresh();
+		const channel = conv(s, 'c-release-v1');
 		const dm = s.conversations.find((c) => c.kind === 'dm')!;
-		const reply = s.messages.find(
-			(m) => m.thread_root_id && !m.also_in_channel && m.conversation_id === 'c-release-v1'
+		const groupDm = s.conversations.find((c) => c.kind === 'group_dm')!;
+		const channelReply = s.messages.find(
+			(m) => m.thread_root_id && !m.also_in_channel && m.conversation_id === channel.id
 		)!;
-		const dmReply = { ...reply, id: 'dm-reply', conversation_id: dm.id };
-		s.messages.push(dmReply);
-		expect(conversationView(s, ctx, dm.id).shown).toContainEqual(dmReply);
-		expect(conversationView(s, ctx, 'c-release-v1').shown).not.toContainEqual(reply);
+		const dmRoot = s.messages.find((m) => m.conversation_id === dm.id && !m.thread_root_id)!;
+		const groupRoot = s.messages.find(
+			(m) => m.conversation_id === groupDm.id && !m.thread_root_id
+		)!;
+		const dmReply = {
+			...channelReply,
+			id: 'dm-thread-only',
+			conversation_id: dm.id,
+			thread_root_id: dmRoot.id,
+			also_in_channel: undefined
+		};
+		const groupReply = {
+			...channelReply,
+			id: 'group-thread-only',
+			conversation_id: groupDm.id,
+			thread_root_id: groupRoot.id,
+			also_in_channel: false
+		};
+		s.messages.push(dmReply, groupReply);
+
+		expect(inMainTimeline(channelReply, channel)).toBe(false);
+		expect(inMainTimeline(dmReply, dm)).toBe(false);
+		expect(inMainTimeline(groupReply, groupDm)).toBe(false);
+		expect(conversationView(s, ctx, channel.id).shown).not.toContainEqual(channelReply);
+		expect(conversationView(s, ctx, dm.id).shown).not.toContainEqual(dmReply);
+		expect(conversationView(s, ctx, groupDm.id).shown).not.toContainEqual(groupReply);
+
+		// Parent messages remain in the main timeline with their thread replies indexed for the reply pill.
+		expect(conversationView(s, ctx, dm.id).shown).toContainEqual(dmRoot);
+		expect(conversationView(s, ctx, groupDm.id).shown).toContainEqual(groupRoot);
+		const rows = messageRows(s, ctx);
+		expect(rows.forMessage(dmRoot).replies).toContainEqual(dmReply);
+		expect(rows.forMessage(groupRoot).replies).toContainEqual(groupReply);
+		expect(repliesTo(s, dmRoot.id)).toContainEqual(dmReply);
+		expect(repliesTo(s, groupRoot.id)).toContainEqual(groupReply);
+	});
+
+	it('shows also_in_channel thread replies in both main timeline and thread across channels, DMs, and group DMs', () => {
+		const s = fresh();
+		const channel = conv(s, 'c-release-v1');
+		const dm = s.conversations.find((c) => c.kind === 'dm')!;
+		const groupDm = s.conversations.find((c) => c.kind === 'group_dm')!;
+		const channelMirrored = s.messages.find(
+			(m) => m.thread_root_id && m.also_in_channel && m.conversation_id === channel.id
+		)!;
+		const dmRoot = s.messages.find((m) => m.conversation_id === dm.id && !m.thread_root_id)!;
+		const groupRoot = s.messages.find(
+			(m) => m.conversation_id === groupDm.id && !m.thread_root_id
+		)!;
+		const dmMirrored = {
+			...channelMirrored,
+			id: 'dm-mirrored',
+			conversation_id: dm.id,
+			thread_root_id: dmRoot.id,
+			also_in_channel: true
+		};
+		const groupMirrored = {
+			...channelMirrored,
+			id: 'group-mirrored',
+			conversation_id: groupDm.id,
+			thread_root_id: groupRoot.id,
+			also_in_channel: true
+		};
+		s.messages.push(dmMirrored, groupMirrored);
+
+		for (const [msg, c, root] of [
+			[channelMirrored, channel, byId(s, channelMirrored.thread_root_id!)],
+			[dmMirrored, dm, dmRoot],
+			[groupMirrored, groupDm, groupRoot]
+		] as const) {
+			expect(inMainTimeline(msg, c)).toBe(true);
+			expect(conversationView(s, ctx, c.id).shown).toContainEqual(msg);
+			expect(repliesTo(s, root.id)).toContainEqual(msg);
+		}
+	});
+
+	it('filters pending optimistic thread replies consistently for channels, DMs, and group DMs', () => {
+		const s = fresh();
+		const cases = [
+			conv(s, 'c-release-v1'),
+			s.conversations.find((c) => c.kind === 'dm')!,
+			s.conversations.find((c) => c.kind === 'group_dm')!
+		];
+		for (const c of cases) {
+			expect(inMainTimeline({ conversation_id: c.id }, c)).toBe(true);
+			expect(inMainTimeline({ conversation_id: c.id, thread_root_id: 'root-1' }, c)).toBe(false);
+			expect(
+				inMainTimeline(
+					{ conversation_id: c.id, thread_root_id: 'root-1', also_in_channel: true },
+					c
+				)
+			).toBe(true);
+		}
 	});
 });
 

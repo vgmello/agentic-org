@@ -165,12 +165,8 @@ test("CHAT-18: only a hand-off's recipient sees Accept and Hand back…, and an 
 	await expect(handoff.getByRole('button', { name: 'Accept' })).toHaveCount(0);
 	await expect(handoff.getByRole('button', { name: 'Hand back…' })).toHaveCount(0);
 	await expect(handoff.getByRole('button', { name: 'Reply…' })).toBeVisible();
-	// Sam handed one to Noor, who accepted it.
-	await side(page)
-		.getByTestId('as-owner')
-		.getByTestId('conversation-link')
-		.filter({ hasText: 'Sam Okafor, Noor Haddad' })
-		.click();
+	// Sam handed one to Noor, who accepted it (A2A DMs are omitted from the main rail and opened via direct link).
+	await visit(page, '/chat?c=c-dm-sam-noor');
 	const done = page.getByTestId('handoff-card').filter({ hasText: 'take the settings page' });
 	await expect(done.getByTestId('answered')).toHaveText(/^Accepted by Noor Haddad · \d\d:\d\d$/);
 	await expect(done.getByRole('button')).toHaveCount(0);
@@ -308,13 +304,12 @@ test('CHAT-11: the owner mutes an agent in a channel or sets a digest', async ({
 	);
 });
 
-test('CHAT-12: a conversation between agents is read-only for the owner', async ({ page }) => {
+test('CHAT-12: a conversation between agents is omitted from the main rail and read-only via direct link', async ({
+	page
+}) => {
 	await open(page);
-	await side(page)
-		.getByTestId('as-owner')
-		.getByTestId('conversation-link')
-		.filter({ hasText: 'Sam Okafor, Noor Haddad' })
-		.click();
+	await expect(side(page).getByTestId('as-owner')).toHaveCount(0);
+	await visit(page, '/chat?c=c-dm-sam-noor');
 	await expect(page.getByTestId('reading-as-owner')).toHaveText(
 		"You're reading as the owner. This conversation is read-only."
 	);

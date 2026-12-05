@@ -48,6 +48,7 @@ vi.mock('$lib/platform/auth/app-session.svelte', () => {
 	};
 });
 
+import { shownPosition } from '$lib/modules/organization/live';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { ShellData } from './shell-data.svelte';
 
@@ -545,6 +546,7 @@ describe('ShellData Inbox subscription', () => {
 		await shell.refresh();
 		expect(inboxSubscribe).toHaveBeenCalledOnce();
 		expect(inboxSubscribe.mock.calls[0].slice(0, 2)).toEqual(['org-1', { org: view, messaging }]);
+		expect(shownPosition('org-1')).toEqual(view);
 
 		const onChange = inboxSubscribe.mock.calls[0][2] as () => void;
 		orgView.mockClear();

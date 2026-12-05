@@ -2135,6 +2135,7 @@ dependencies = [
  "org-private-notes",
  "org-process",
  "org-proto",
+ "org-providers",
  "org-reviews",
  "org-store",
  "org-sync",
@@ -2153,6 +2154,22 @@ dependencies = [
  "org-accounting",
  "org-budgets",
  "org-proto",
+]
+
+[[package]]
+name = "org-office-github"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "org-github",
+ "org-office",
+ "org-office-sqlite",
+ "org-pki",
+ "org-platform",
+ "org-proto",
+ "serde",
+ "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -2181,10 +2198,10 @@ dependencies = [
  "org-doc-render",
  "org-federation",
  "org-git",
- "org-github",
  "org-mailbox",
  "org-observability",
  "org-office",
+ "org-office-github",
  "org-office-launch",
  "org-office-sessions",
  "org-office-sqlite",
@@ -2335,6 +2352,15 @@ dependencies = [
  "serde",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "org-providers"
+version = "0.0.0"
+dependencies = [
+ "org-office-core",
+ "org-proto",
+ "serde",
 ]
 
 [[package]]

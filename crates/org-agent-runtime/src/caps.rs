@@ -36,6 +36,26 @@ pub enum ImageInputMode {
     None,
 }
 
+/// Whether a runtime can natively resume an existing session when the office swaps provider
+/// connections (`TASK-433.2`, `ADR-0048`).
+///
+/// **Exhaustive on purpose**: every adapter declares its native resume boundary so the office
+/// decides deterministically between direct connection swap and
+/// [`crate::carryover::ContextProjectionPacket`] migration during failover or model-profile
+/// transitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NativeResumeScope {
+    /// Native resume only succeeds while staying on the exact same provider connection/account
+    /// (for example cloud/account-bound conversation IDs like Antigravity `agy`). Switching
+    /// connections or harnesses always runs deterministic context projection.
+    SameConnectionOnly,
+    /// Native resume works across provider connections on the same harness when both sides use
+    /// stateless API keys against local session logs (for example Claude Code or Codex local
+    /// JSONL). Switching between separate CLI subscriptions or crossing harnesses runs
+    /// deterministic context projection.
+    SameHarnessApiKey,
+}
+
 /// What a runtime can and can't do. Fixed per adapter (and version range); the office reads it
 /// to choose how to act, e.g. staging non-destructive mid-turn messages where supported.
 ///
@@ -109,6 +129,9 @@ pub struct Capabilities {
     /// A resume works whatever the cwd (Claude). Otherwise conversations are tied to the cwd,
     /// and the office must resume in the original workspace.
     pub resume_ignores_cwd: bool,
+    /// Whether native resume stays valid across provider connection swaps on this harness
+    /// (`TASK-433.2`, `ADR-0048`).
+    pub native_resume_scope: NativeResumeScope,
     /// Changed instructions take effect on resume. Otherwise (Claude snapshots its system
     /// prompt) the office sends the change as a message.
     pub resume_applies_instructions: bool,

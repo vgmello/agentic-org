@@ -482,6 +482,10 @@ pub struct ChatSendResult {
     pub origin_seq: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<MentionedMember>,
+    /// Active organization member handles mentioned in the body who are not participants in this
+    /// conversation (`TASK-393`). They are not notified and are not reported as unmatched typos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions_outside_conversation: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmatched_mentions: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

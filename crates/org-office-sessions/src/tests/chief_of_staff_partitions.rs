@@ -248,6 +248,7 @@ fn stub_handle(
         tx,
         thread: None,
         connection_id: None,
+        auth_mode: None,
         route_digest: String::new(),
         oauth_expires_at_ms: None,
         workspace: None,
@@ -582,7 +583,10 @@ fn failover(f: &Fixture, partition: Option<PartitionKey>) -> FailoverRequest {
     FailoverRequest {
         employee_id: f.tess.clone(),
         failed_run_id: "run-live".into(),
+        failed_runtime_id: "claude".into(),
+        failed_runtime_session_id: None,
         failed_connection_id: "conn-1".into(),
+        failed_auth_mode: None,
         objective: "Owner: draft the board update".into(),
         attachment_ids: Vec::new(),
         workspace: None,

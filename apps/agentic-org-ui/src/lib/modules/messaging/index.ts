@@ -76,3 +76,15 @@ export {
 	type DecodedChatConversation,
 	type DecodedChatMessage
 } from './http-wire';
+export {
+	clearClosedDms,
+	closeDmLocal,
+	conversationWatermark,
+	readClosedDms,
+	reconcileClosedDms,
+	reopenDmLocal,
+	shouldAutoReopenClosedDm,
+	type ClosedDmEntry,
+	type ClosedDmMap,
+	type ClosedDmWatermark
+} from './closed-dms';
