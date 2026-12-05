@@ -82,15 +82,26 @@ impl ProviderArgs {
     }
 }
 
-pub(crate) fn run(args: ProviderArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(crate) fn run(
+    args: ProviderArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     match args.command {
-        ProviderCommand::Create(args) => create::run(args, ctx),
-        ProviderCommand::Detect(args) => detect::run(args, ctx),
-        ProviderCommand::List(args) => list::run(args, ctx),
-        ProviderCommand::Bind(args) => bind::run(args, ctx),
-        ProviderCommand::Enroll(args) => enroll::run(args, ctx),
-        ProviderCommand::Refresh(args) => refresh::run(args, ctx),
-        ProviderCommand::Bindings(args) => bindings::run(args, ctx),
-        ProviderCommand::Models(args) => models::run(args, ctx),
+        ProviderCommand::Create(args) => create::run(args, remote, ctx),
+        ProviderCommand::Detect(args) => {
+            if remote.server.is_some() || remote.tls_pin.is_some() {
+                return Err(CliError::usage(
+                    "`provider detect` inspects runtimes on this computer and does not support --server/--tls-pin",
+                ));
+            }
+            detect::run(args, ctx)
+        }
+        ProviderCommand::List(args) => list::run(args, remote, ctx),
+        ProviderCommand::Bind(args) => bind::run(args, remote, ctx),
+        ProviderCommand::Enroll(args) => enroll::run(args, remote, ctx),
+        ProviderCommand::Refresh(args) => refresh::run(args, remote, ctx),
+        ProviderCommand::Bindings(args) => bindings::run(args, remote, ctx),
+        ProviderCommand::Models(args) => models::run(args, remote, ctx),
     }
 }

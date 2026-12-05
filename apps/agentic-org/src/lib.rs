@@ -155,9 +155,9 @@ pub fn run(args: Vec<OsString>) -> u8 {
         if let Err(error) = args.merge_remote_options(remote_server.take(), remote_pin.take()) {
             return ExecutionContext::detect(modes).report(&error);
         }
-    } else if (remote_server.is_some() || remote_pin.is_some()) && top.office_resource().is_none() {
+    } else if (remote_server.is_some() || remote_pin.is_some()) && !supports_remote(&top) {
         return ExecutionContext::detect(modes).report(&CliError::usage(
-            "--server and --tls-pin are valid only for remote sign-in and office commands",
+            "--server and --tls-pin are valid only for remote sign-in, office, provider, org, and project commands",
         ));
     }
     let (top, explicit, passthrough_meta) = match prepare_modes(top, explicit, &mut modes) {
@@ -853,13 +853,17 @@ fn dispatch(
             Some(words) => {
                 let (cleaned, _) = hoist_office_words(&words)?;
                 let cleaned = apply_office_output_format(cleaned, explicit, passthrough_meta, ctx);
-                sign_in::office_proxy::run(cleaned, ctx)
+                sign_in::office_proxy::run_with_server(cleaned, ctx, server, tls_pin)
             }
-            None => org::run(args, ctx),
+            None => org::run(args, &host::RemoteFlags { server, tls_pin }, ctx),
         },
-        TopCommand::Office(args) => office::run(args, ctx),
-        TopCommand::Project(args) => project::run(args, ctx),
-        TopCommand::Provider(args) => provider::run(args, ctx),
+        TopCommand::Office(args) => office::run(args, &host::RemoteFlags { server, tls_pin }, ctx),
+        TopCommand::Project(args) => {
+            project::run(args, &host::RemoteFlags { server, tls_pin }, ctx)
+        }
+        TopCommand::Provider(args) => {
+            provider::run(args, &host::RemoteFlags { server, tls_pin }, ctx)
+        }
         TopCommand::Release(args) => release::run(args, ctx),
         TopCommand::Service(args) => service::run(args, ctx),
         TopCommand::Instance(args) => instance::run(args, ctx),
@@ -874,4 +878,16 @@ fn dispatch(
         TopCommand::Completion(args) => completion::run(args, cli::command(), ctx),
         _ => Err(CliError::usage("this command runs over the office channel")),
     }
+}
+
+fn supports_remote(top: &TopCommand) -> bool {
+    top.office_resource().is_some()
+        || matches!(
+            top,
+            TopCommand::SignIn(_)
+                | TopCommand::Provider(_)
+                | TopCommand::Org(_)
+                | TopCommand::Office(_)
+                | TopCommand::Project(_)
+        )
 }

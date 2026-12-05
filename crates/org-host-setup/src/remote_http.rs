@@ -105,7 +105,7 @@ impl RemoteClient {
     pub fn request(
         &self,
         method: Method,
-        path: &'static str,
+        path: &str,
         body: Zeroizing<Vec<u8>>,
         session: Option<&RemoteSession>,
     ) -> Result<Response<Incoming>, String> {

@@ -120,9 +120,92 @@ impl Service {
             Err(err) => connection.send_response(Response::error(request.id, err)),
         }
     }
+    fn create_cli_session(
+        &self,
+        authentication: &Authentication,
+        request: &Request,
+        connection: &Arc<Connection>,
+    ) {
+        use org_host_control::ops::CliSessionCreate;
+        if connection.web_listen().is_some() {
+            connection.send_response(not_authorized(request.id));
+            return;
+        }
+        let mut ended = Vec::new();
+        let result = browser_now_ms().and_then(|now| {
+            let params = request.params::<CliSessionCreate>().map_err(|_| {
+                ApiError::new(ErrorCode::InvalidRequest, "invalid cli session create")
+            })?;
+            authentication.create_cli_session(connection, &params.session, now, &mut ended)
+        });
+        authentication.revoke_browser_sessions(&ended);
+        match result {
+            Ok(created) => secret_response(connection, request.id, &created),
+            Err(err) => connection.send_response(Response::error(request.id, err)),
+        }
+    }
+    fn resume_cli_session(
+        &self,
+        authentication: &Authentication,
+        request: &Request,
+        connection: &Arc<Connection>,
+    ) {
+        use org_host_control::ops::CliSessionResume;
+        if connection.web_listen().is_some() {
+            connection.send_response(not_authorized(request.id));
+            return;
+        }
+        let mut ended = Vec::new();
+        let result = browser_now_ms().and_then(|now| {
+            let params = request.params::<CliSessionResume>().map_err(|_| {
+                ApiError::new(ErrorCode::InvalidRequest, "invalid cli session resume")
+            })?;
+            let mut issued =
+                authentication.resume_cli_session(connection, &params.token, now, &mut ended)?;
+            let offices = self.offices.offices();
+            for link in &mut issued.orgs {
+                link.office_ids = offices
+                    .iter()
+                    .filter(|o| o.organization_id == link.org_id)
+                    .map(|o| o.id.clone())
+                    .collect();
+            }
+            Ok(issued)
+        });
+        authentication.revoke_browser_sessions(&ended);
+        match result {
+            Ok(issued) => secret_response(connection, request.id, &issued),
+            Err(err) => connection.send_response(Response::error(request.id, err)),
+        }
+    }
+    fn revoke_cli_session(
+        &self,
+        authentication: &Authentication,
+        request: &Request,
+        connection: &Arc<Connection>,
+    ) {
+        use org_host_control::ops::CliSessionRevoke;
+        if connection.web_listen().is_some() {
+            connection.send_response(not_authorized(request.id));
+            return;
+        }
+        let mut ended = Vec::new();
+        let result = browser_now_ms().and_then(|now| {
+            let params = request.params::<CliSessionRevoke>().map_err(|_| {
+                ApiError::new(ErrorCode::InvalidRequest, "invalid cli session revoke")
+            })?;
+            authentication.revoke_cli_session(&params.token, now, &mut ended)
+        });
+        authentication.revoke_browser_sessions(&ended);
+        match result {
+            Ok(()) => connection.send_response(ok::<CliSessionRevoke>(request.id, &org_proto::Empty {})),
+            Err(err) => connection.send_response(Response::error(request.id, err)),
+        }
+    }
     pub(super) fn authenticate(&self, request: &Request, connection: &Arc<Connection>) -> bool {
         use org_host_control::ops::{
-            AccountVerify, CliApprovalCreate, CliApprovalPoll, FdsReceived, OfficeOpenChannel,
+            AccountVerify, CliApprovalCreate, CliApprovalPoll, CliSessionCreate, CliSessionResume,
+            CliSessionRevoke, FdsReceived, OfficeOpenChannel,
         };
         if request.is::<FdsReceived>() {
             acknowledge_descriptors(request, connection);
@@ -143,6 +226,12 @@ impl Service {
             self.create_cli_approval(request, connection);
         } else if request.is::<CliApprovalPoll>() {
             self.poll_cli_approval(authentication, request, connection);
+        } else if request.is::<CliSessionCreate>() {
+            self.create_cli_session(authentication, request, connection);
+        } else if request.is::<CliSessionResume>() {
+            self.resume_cli_session(authentication, request, connection);
+        } else if request.is::<CliSessionRevoke>() {
+            self.revoke_cli_session(authentication, request, connection);
         } else if request.is::<OfficeOpenChannel>() {
             self.open_authenticated_channel(authentication, request, connection);
         } else if native_org::dispatch(self, authentication, request, connection) {
@@ -288,13 +377,16 @@ fn dispatch_session_lifecycle(
 
 fn session_auth_method(request: &Request) -> bool {
     use org_host_control::ops::{
-        AccountVerify, CliApprovalCreate, CliApprovalPoll, OfficeJoin, OfficeList,
-        OfficeOpenChannel, OfficeReEnroll, OfficeRemovePending, OfficeRestart, SessionEnd,
-        SessionGrant, SessionInspect, SessionRenew,
+        AccountVerify, CliApprovalCreate, CliApprovalPoll, CliSessionCreate, CliSessionResume,
+        CliSessionRevoke, OfficeJoin, OfficeList, OfficeOpenChannel, OfficeReEnroll,
+        OfficeRemovePending, OfficeRestart, SessionEnd, SessionGrant, SessionInspect, SessionRenew,
     };
     request.is::<AccountVerify>()
         || request.is::<CliApprovalCreate>()
         || request.is::<CliApprovalPoll>()
+        || request.is::<CliSessionCreate>()
+        || request.is::<CliSessionResume>()
+        || request.is::<CliSessionRevoke>()
         || native_org::is_native_org_or_local_session(request)
         || request.is::<SessionRenew>()
         || request.is::<SessionEnd>()

@@ -41,7 +41,11 @@ pub(super) const JOINED: [Column; 7] = [
     column("hq_office_id", "hq_office_id", Show::Dim),
 ];
 
-pub(super) fn run(args: ReEnrollArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: ReEnrollArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let plan = json!({"action": "office_re_enroll", "office_id": args.office_id});
     let action = format!("re-enroll satellite office {}", args.office_id);
     if !guard(ctx, &action, &plan)? {
@@ -49,13 +53,9 @@ pub(super) fn run(args: ReEnrollArgs, ctx: &mut ExecutionContext) -> Result<(), 
     }
     let invitation = args.invitation.read()?;
     let target = selection::select(args.instance.name.as_deref(), None)?;
-    let joined = org_host_setup::office_re_enroll(
-        target.instance(),
-        args.login.login.as_deref(),
-        &args.office_id,
-        invitation,
-        true,
-    )?;
+    let auth = remote.auth(args.login.login.as_deref(), args.instance.name.is_some(), ctx);
+    let joined =
+        org_host_setup::office_re_enroll(target.instance(), &auth, &args.office_id, invitation, true)?;
     let json = view::json(&joined)?;
     view::detail(ctx, &json, &json, "office_id", &JOINED)?;
     if let Some(code) = json["check_code"].as_str() {

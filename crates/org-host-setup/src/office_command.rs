@@ -25,9 +25,10 @@ use org_proto::{Call, ErrorCode, ListOfficesResult, OfficeInfo};
 use serde::Serialize;
 
 use super::cli_session::{
-    connect_and_sign_in, connect_cli_session, connect_local_peer, end_session, AskPassword, Target,
-    APPROVAL_MAX_WAIT, APPROVAL_POLL_INTERVAL,
+    authenticate_on_wire, connect_and_sign_in, connect_cli_session, connect_local_peer,
+    end_session, AskPassword, CliAuth, Target,
 };
+use super::remote_admin::RemoteAdmin;
 use super::wire::registered;
 use crate::cli_error::{refused_by, HostCliError};
 use org_host::human::Wire;
@@ -92,12 +93,15 @@ pub enum OfficeOperationOutcome {
     Completed,
 }
 
-/// `agentic-org office list` for registered instance `name`.
+/// `agentic-org office list` for registered instance `name` or active remote session.
 pub fn office_list(
     name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
 ) -> Result<ListOfficesResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.office_list(org_id);
+    }
     let (_, id, socket) = registered(&org_host::human::paths(name)?, name)?;
     let mut err_out = std::io::stderr().lock();
     list(
@@ -106,19 +110,24 @@ pub fn office_list(
             instance_id: &id,
             name,
         },
-        login,
+        auth.login,
+        auth.interactive,
         org_id,
         &mut org_host::human::password,
         &mut err_out,
     )
 }
 
-/// `agentic-org office restart` for registered instance `name`.
+/// `agentic-org office restart` for registered instance `name` or active remote session.
 pub fn office_restart(
     name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     office_id: &str,
 ) -> Result<OfficeOperationCompleted, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        let operation_id = remote.office_restart(None, office_id)?;
+        return Ok(completed(office_id, operation_id));
+    }
     let (_, id, socket) = registered(&org_host::human::paths(name)?, name)?;
     let mut err_out = std::io::stderr().lock();
     restart(
@@ -127,7 +136,8 @@ pub fn office_restart(
             instance_id: &id,
             name,
         },
-        login,
+        auth.login,
+        auth.interactive,
         office_id,
         &mut org_host::human::password,
         &mut err_out,
@@ -138,10 +148,15 @@ pub fn office_restart(
 /// with its check code while HQ has not approved it.
 pub fn office_join(
     name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     invitation: InvitationTokenSecret,
     consent: bool,
 ) -> Result<OfficeJoinResult, HostCliError> {
+    if auth.server.is_some() || auth.tls_pin.is_some() {
+        return Err(HostCliError::usage(
+            "`office join` acts on this computer's local host and does not support --server/--tls-pin",
+        ));
+    }
     let (_, id, socket) = registered(&org_host::human::paths(name)?, name)?;
     let target = Target {
         socket: &socket,
@@ -153,7 +168,8 @@ pub fn office_join(
     let mut err_out = std::io::stderr().lock();
     let answer = run_join_authority_call::<OfficeJoin, _>(
         &target,
-        login,
+        auth.login,
+        auth.interactive,
         &mut org_host::human::password,
         &mut err_out,
         move |session| OfficeJoinParams {
@@ -189,9 +205,14 @@ pub fn office_join(
 /// `agentic-org office remove-pending <office_id>` for registered instance `name`.
 pub fn office_remove_pending(
     name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     office_id: &str,
 ) -> Result<OfficeOperationCompleted, HostCliError> {
+    if auth.server.is_some() || auth.tls_pin.is_some() {
+        return Err(HostCliError::usage(
+            "`office remove-pending` acts on this computer's local host and does not support --server/--tls-pin",
+        ));
+    }
     let (_, id, socket) = registered(&org_host::human::paths(name)?, name)?;
     let target = Target {
         socket: &socket,
@@ -203,7 +224,8 @@ pub fn office_remove_pending(
     let mut err_out = std::io::stderr().lock();
     let answer = run_join_authority_call::<OfficeRemovePending, _>(
         &target,
-        login,
+        auth.login,
+        auth.interactive,
         &mut org_host::human::password,
         &mut err_out,
         |session| OfficeRemovePendingParams {
@@ -236,11 +258,16 @@ pub fn office_remove_pending(
 /// `agentic-org office re-enroll <office_id>` (D25) for registered instance `name`.
 pub fn office_re_enroll(
     name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     office_id: &str,
     invitation: InvitationTokenSecret,
     consent: bool,
 ) -> Result<OfficeJoinResult, HostCliError> {
+    if auth.server.is_some() || auth.tls_pin.is_some() {
+        return Err(HostCliError::usage(
+            "`office re-enroll` acts on this computer's local host and does not support --server/--tls-pin",
+        ));
+    }
     let (_, id, socket) = registered(&org_host::human::paths(name)?, name)?;
     let target = Target {
         socket: &socket,
@@ -252,7 +279,8 @@ pub fn office_re_enroll(
     let mut err_out = std::io::stderr().lock();
     let answer = run_join_authority_call::<OfficeReEnroll, _>(
         &target,
-        login,
+        auth.login,
+        auth.interactive,
         &mut org_host::human::password,
         &mut err_out,
         move |session| OfficeReEnrollParams {
@@ -299,6 +327,7 @@ fn completed(office_id: &str, operation_id: String) -> OfficeOperationCompleted 
 fn run_join_authority_call<C, F>(
     target: &Target<'_>,
     login: Option<&str>,
+    interactive: bool,
     password: AskPassword<'_>,
     prompt_out: &mut dyn Write,
     build_params: F,
@@ -337,14 +366,9 @@ where
         return Ok(wire.call_answer::<C>(&build_params(None), None)?);
     }
 
-    // Host has an administrator and authentication is enabled: authenticate via browser approval
-    // on the already-verified `host.sock` wire before transmitting any join secret.
-    let (mut wire, session, _, _) = super::cli_session::approve_on_wire(
-        wire,
-        APPROVAL_POLL_INTERVAL,
-        APPROVAL_MAX_WAIT,
-        prompt_out,
-    )?;
+    // Host has an administrator and authentication is enabled: reuse any saved local CLI
+    // session or authenticate via browser approval before transmitting any join secret.
+    let (mut wire, session) = authenticate_on_wire(wire, target, interactive, prompt_out)?;
     let handle = SessionHandle::new(session.expose().into()).expect("a live handle");
     let answer = wire.call_answer::<C>(&build_params(Some(handle)), None);
     end_session(&mut wire, &session);
@@ -356,11 +380,13 @@ where
 pub fn list(
     target: &Target<'_>,
     login: Option<&str>,
+    interactive: bool,
     org_id: Option<&str>,
     password: AskPassword<'_>,
     prompt_out: &mut dyn Write,
 ) -> Result<ListOfficesResult, HostCliError> {
-    let (mut wire, session) = connect_cli_session(target, login, password, prompt_out)?;
+    let (mut wire, session) =
+        connect_cli_session(target, login, interactive, password, prompt_out)?;
     let handle = SessionHandle::new(session.expose().into()).expect("a live handle");
     let answer = wire.call_answer::<OfficeList>(
         &OfficeListParams {
@@ -455,13 +481,15 @@ fn merge_remote_directory_offices(
 pub fn restart(
     target: &Target<'_>,
     login: Option<&str>,
+    interactive: bool,
     office_id: &str,
     password: AskPassword<'_>,
     prompt_out: &mut dyn Write,
 ) -> Result<OfficeOperationCompleted, HostCliError> {
     let operation_id =
         org_host::ids::uuid_v7().map_err(|_| "no operation ID could be generated")?;
-    let (mut wire, session) = connect_cli_session(target, login, password, prompt_out)?;
+    let (mut wire, session) =
+        connect_cli_session(target, login, interactive, password, prompt_out)?;
     let handle = SessionHandle::new(session.expose().into()).expect("a live handle");
     let answer = wire.call_answer::<OfficeRestart>(
         &OfficeRestartParams {

@@ -74,7 +74,11 @@ fn model_specs(raw: &str) -> Result<Vec<(String, String)>, CliError> {
     Ok(out)
 }
 
-pub(super) fn run(args: RefreshArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: RefreshArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let target = selection::select(args.instance.name.as_deref(), args.office.as_deref())?;
     let input = ProviderRefreshInput {
         org_id: args.org.org.as_deref(),
@@ -99,8 +103,12 @@ pub(super) fn run(args: RefreshArgs, ctx: &mut ExecutionContext) -> Result<(), C
         );
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
-    let refreshed =
-        org_host_setup::provider_refresh(target.instance(), args.login.login.as_deref(), &input)?;
+    let auth = remote.auth(
+        args.login.login.as_deref(),
+        args.instance.name.is_some(),
+        ctx,
+    );
+    let refreshed = org_host_setup::provider_refresh(target.instance(), &auth, &input)?;
     let json = view::json(&refreshed)?;
     let rows = view::items(&json, "models");
     view::list(

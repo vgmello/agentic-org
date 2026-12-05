@@ -26,11 +26,20 @@ pub(crate) struct InspectArgs {
     pub(super) login: LoginArgs,
 }
 
-pub(super) fn run(args: InspectArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: InspectArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let target = selection::select(args.instance.name.as_deref(), None)?;
+    let auth = remote.auth(
+        args.login.login.as_deref(),
+        args.instance.name.is_some(),
+        ctx,
+    );
     let project = org_host_setup::project_inspect(
         target.instance(),
-        args.login.login.as_deref(),
+        &auth,
         args.org.org.as_deref(),
         &args.project,
     )?;

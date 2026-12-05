@@ -36,7 +36,11 @@ pub(crate) struct CreateArgs {
     pub(super) login: LoginArgs,
 }
 
-pub(super) fn run(args: CreateArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: CreateArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let input = ProjectCreateInput {
         org_id: args.org.org.as_deref(),
         name: &args.name,
@@ -56,8 +60,12 @@ pub(super) fn run(args: CreateArgs, ctx: &mut ExecutionContext) -> Result<(), Cl
         return Ok(ctx.render_dry_run(&format!("would create project \"{}\"", args.name), &plan)?);
     }
     let target = selection::select(args.instance.name.as_deref(), None)?;
-    let created =
-        org_host_setup::project_create(target.instance(), args.login.login.as_deref(), &input)?;
+    let auth = remote.auth(
+        args.login.login.as_deref(),
+        args.instance.name.is_some(),
+        ctx,
+    );
+    let created = org_host_setup::project_create(target.instance(), &auth, &input)?;
     let json = view::json(&created)?;
     view::detail(ctx, &json, &json, "id", &RECORD)?;
     ctx.success(&format!("Created project \"{}\".", args.name));

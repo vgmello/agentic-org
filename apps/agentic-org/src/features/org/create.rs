@@ -58,7 +58,11 @@ struct Plan<'a> {
     state_branch: &'a str,
 }
 
-pub(super) fn run(args: CreateArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: CreateArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let input = OrgCreateInput {
         name: &args.name,
         slug: &args.slug,
@@ -82,8 +86,12 @@ pub(super) fn run(args: CreateArgs, ctx: &mut ExecutionContext) -> Result<(), Cl
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
     let target = selection::select(args.instance.name.as_deref(), None)?;
-    let outcome =
-        org_host_setup::org_create(target.instance(), args.login.login.as_deref(), &input)?;
+    let auth = remote.auth(
+        args.login.login.as_deref(),
+        args.instance.name.is_some(),
+        ctx,
+    );
+    let outcome = org_host_setup::org_create(target.instance(), &auth, &input)?;
     let json = view::json(&outcome)?;
     match &outcome {
         OrgCreateOutcome::Created(_) => {

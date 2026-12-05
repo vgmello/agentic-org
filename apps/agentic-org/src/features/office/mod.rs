@@ -157,21 +157,25 @@ impl OfficeArgs {
     }
 }
 
-pub(crate) fn run(args: OfficeArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(crate) fn run(
+    args: OfficeArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     match args.command {
-        OfficeCommand::List(args) => list::run(args, ctx),
-        OfficeCommand::Restart(args) => restart::run(args, ctx),
-        OfficeCommand::Invite(args) => invite::run(args, ctx),
-        OfficeCommand::Invitations(args) => invitations::run(args, ctx),
-        OfficeCommand::Approve(args) => approve::run(args, ctx),
-        OfficeCommand::Decline(args) => decline::run(args, ctx),
-        OfficeCommand::Cancel(args) => cancel::run(args, ctx),
-        OfficeCommand::Remove(args) => remove::run(args, ctx),
-        OfficeCommand::SyncStatus(args) => sync_status::run(args, ctx),
-        OfficeCommand::Metrics(args) => metrics::run(args, ctx),
-        OfficeCommand::Join(args) => join::run(args, ctx),
-        OfficeCommand::RemovePending(args) => remove_pending::run(args, ctx),
-        OfficeCommand::ReEnroll(args) => re_enroll::run(args, ctx),
+        OfficeCommand::List(args) => list::run(args, remote, ctx),
+        OfficeCommand::Restart(args) => restart::run(args, remote, ctx),
+        OfficeCommand::Invite(args) => invite::run(args, remote, ctx),
+        OfficeCommand::Invitations(args) => invitations::run(args, remote, ctx),
+        OfficeCommand::Approve(args) => approve::run(args, remote, ctx),
+        OfficeCommand::Decline(args) => decline::run(args, remote, ctx),
+        OfficeCommand::Cancel(args) => cancel::run(args, remote, ctx),
+        OfficeCommand::Remove(args) => remove::run(args, remote, ctx),
+        OfficeCommand::SyncStatus(args) => sync_status::run(args, remote, ctx),
+        OfficeCommand::Metrics(args) => metrics::run(args, remote, ctx),
+        OfficeCommand::Join(args) => join::run(args, remote, ctx),
+        OfficeCommand::RemovePending(args) => remove_pending::run(args, remote, ctx),
+        OfficeCommand::ReEnroll(args) => re_enroll::run(args, remote, ctx),
     }
 }
 

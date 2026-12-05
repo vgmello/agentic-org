@@ -291,12 +291,14 @@ pub(crate) fn logout(ctx: &mut ExecutionContext) -> Result<(), CliError> {
     }
     let path = remote_session::default_path().map_err(failed)?;
     let session = remote_session::load(&path).ok().flatten();
-    let revoked = session.as_ref().is_some_and(|session| {
+    let remote_revoked = session.as_ref().is_some_and(|session| {
         RemoteClient::new(&session.server, session.tls_pin.as_deref())
             .is_ok_and(|client| revoke(&client, session))
     });
     remote_session::remove(&path)
         .map_err(|error| failed(format!("Cannot remove remote session: {error}")))?;
+    let (local_revoked, _) = org_host_setup::logout_local_sessions()?;
+    let revoked = remote_revoked || local_revoked;
     let data = json!({"revoked": revoked, "local_session_removed": true});
     view::detail(
         ctx,

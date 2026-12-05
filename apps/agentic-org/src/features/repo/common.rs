@@ -220,8 +220,10 @@ pub(super) fn merge_selector<'a>(
 pub(super) fn open_channel(
     instance: Option<&str>,
     office: Option<&str>,
+    ctx: &ExecutionContext,
 ) -> Result<ChannelTransport, CliError> {
-    let channel = org_host_setup::open_for_command(instance, office, &mut io::stderr())?;
+    let channel =
+        org_host_setup::open_for_command(instance, office, ctx.can_prompt(), &mut io::stderr())?;
     Ok(ChannelTransport(channel))
 }
 

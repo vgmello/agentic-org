@@ -67,10 +67,14 @@ impl ProjectArgs {
     }
 }
 
-pub(crate) fn run(args: ProjectArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(crate) fn run(
+    args: ProjectArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     match args.command {
-        ProjectCommand::List(args) => list::run(args, ctx),
-        ProjectCommand::Inspect(args) => inspect::run(args, ctx),
-        ProjectCommand::Create(args) => create::run(args, ctx),
+        ProjectCommand::List(args) => list::run(args, remote, ctx),
+        ProjectCommand::Inspect(args) => inspect::run(args, remote, ctx),
+        ProjectCommand::Create(args) => create::run(args, remote, ctx),
     }
 }

@@ -546,6 +546,7 @@ impl Authentication {
 }
 
 mod browser;
+mod cli_session;
 mod multi_person;
 #[cfg(test)]
 pub(crate) mod tests;

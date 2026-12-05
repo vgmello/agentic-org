@@ -223,6 +223,7 @@ pub(crate) fn open_approved_office(
 pub fn open_for_command(
     explicit_instance: Option<&str>,
     explicit_office: Option<&str>,
+    interactive: bool,
     prompt_out: &mut dyn Write,
 ) -> Result<ApprovedOfficeChannel, HostCliError> {
     let ctx_path = cli_context::default_context_path()?;
@@ -261,6 +262,7 @@ pub fn open_for_command(
     let (mut wire, session) = super::cli_session::connect_cli_session(
         &target,
         None,
+        interactive,
         &mut org_host::human::password,
         prompt_out,
     )?;
@@ -336,18 +338,21 @@ pub fn sign_in_only(
         &org_host::human::paths(explicit_instance)?,
         explicit_instance,
     )?;
+    let target = Target {
+        socket: &socket,
+        instance_id: &instance_id,
+        name: explicit_instance,
+    };
     let (mut wire, session, account, orgs) = approve_on_target(
-        &Target {
-            socket: &socket,
-            instance_id: &instance_id,
-            name: explicit_instance,
-        },
+        &target,
         Duration::from_millis(250),
         Duration::from_secs(10 * 60),
         prompt_out,
     )?;
+    let persisted = super::cli_session::persist_local_session(&mut wire, &session, &target);
     let handle = SessionHandle::new(session.expose().into()).expect("a live handle");
     let _ = wire.call::<SessionEnd>(&SessionParams { session: handle }, None);
+    persisted?;
 
     let chosen_office = explicit_office.map(str::to_owned).or_else(|| {
         let all: Vec<&str> = orgs

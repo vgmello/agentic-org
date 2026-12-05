@@ -21,7 +21,8 @@ use org_proto::web::organizations::{RepositoryRegistration, SelectedCreateParams
 use org_proto::ErrorCode;
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
-use super::cli_session::{connect_cli_session, end_session, AskPassword, Target};
+use super::cli_session::{connect_cli_session, end_session, AskPassword, CliAuth, Target};
+use super::remote_admin::RemoteAdmin;
 use super::wire::registered;
 use crate::cli_error::{refused_by, wire_name, HostCliError};
 
@@ -107,13 +108,16 @@ pub fn validate_create_plan(input: &OrgCreateInput<'_>) -> Result<PlanV1, HostCl
     })
 }
 
-/// `agentic-org org create` for registered instance `instance_name`.
+/// `agentic-org org create` for registered instance `instance_name` or active remote session.
 pub fn org_create(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     input: &OrgCreateInput<'_>,
 ) -> Result<OrgCreateOutcome, HostCliError> {
     let plan = validate_create_plan(input)?;
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.org_create(input);
+    }
     let (_, id, socket) = registered(&org_host::human::paths(instance_name)?, instance_name)?;
     let mut err_out = std::io::stderr().lock();
     create_with_plan(
@@ -122,7 +126,8 @@ pub fn org_create(
             instance_id: &id,
             name: instance_name,
         },
-        login,
+        auth.login,
+        auth.interactive,
         plan,
         input.no_wait,
         &mut org_host::human::password,
@@ -130,12 +135,15 @@ pub fn org_create(
     )
 }
 
-/// `agentic-org org list` for registered instance `instance_name`: the organizations the
-/// account can open and the creates it started that have not completed.
+/// `agentic-org org list` for registered instance `instance_name` or active remote session: the
+/// organizations the account can open and the creates it started that have not completed.
 pub fn org_list(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
 ) -> Result<ListResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.org_list();
+    }
     let (_, id, socket) = registered(&org_host::human::paths(instance_name)?, instance_name)?;
     let mut err_out = std::io::stderr().lock();
     list(
@@ -144,15 +152,21 @@ pub fn org_list(
             instance_id: &id,
             name: instance_name,
         },
-        login,
+        auth.login,
+        auth.interactive,
         &mut org_host::human::password,
         &mut err_out,
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "connects, plans, polls, and formats errors for org create with explicit test seams"
+)]
 pub(crate) fn create_with_plan(
     target: &Target<'_>,
     login: Option<&str>,
+    interactive: bool,
     plan: PlanV1,
     no_wait: bool,
     password: AskPassword<'_>,
@@ -160,7 +174,8 @@ pub(crate) fn create_with_plan(
 ) -> Result<OrgCreateOutcome, HostCliError> {
     let operation_id =
         org_host::ids::uuid_v7().map_err(|_| "no operation ID could be generated")?;
-    let (mut wire, session) = connect_cli_session(target, login, password, prompt_out)?;
+    let (mut wire, session) =
+        connect_cli_session(target, login, interactive, password, prompt_out)?;
     let handle = || SessionHandle::new(session.expose().into()).expect("a live handle");
     let initial = wire.call_answer::<OrgCreate>(
         &OrgCreateParams {
@@ -235,10 +250,12 @@ fn poll_org_create(
 pub(crate) fn list(
     target: &Target<'_>,
     login: Option<&str>,
+    interactive: bool,
     password: AskPassword<'_>,
     prompt_out: &mut dyn Write,
 ) -> Result<ListResult, HostCliError> {
-    let (mut wire, session) = connect_cli_session(target, login, password, prompt_out)?;
+    let (mut wire, session) =
+        connect_cli_session(target, login, interactive, password, prompt_out)?;
     let handle = SessionHandle::new(session.expose().into()).expect("a live handle");
     let answer = wire.call_answer::<OrgList>(&OrgListParams { session: handle }, None);
     end_session(&mut wire, &session);

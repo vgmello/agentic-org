@@ -35,16 +35,18 @@ use crate::error::CliError;
 struct LazyGrantTransport {
     instance: Option<String>,
     office: Option<String>,
+    interactive: bool,
     channel: Option<ApprovedOfficeChannel>,
     /// The host's own answer when the channel could not be opened, as it said it.
     failed: Option<HostCliError>,
 }
 
 impl LazyGrantTransport {
-    fn new(instance: Option<&str>, office: Option<&str>) -> Self {
+    fn new(instance: Option<&str>, office: Option<&str>, interactive: bool) -> Self {
         Self {
             instance: instance.map(str::to_owned),
             office: office.map(str::to_owned),
+            interactive,
             channel: None,
             failed: None,
         }
@@ -54,6 +56,7 @@ impl LazyGrantTransport {
         org_host_setup::open_for_command(
             self.instance.as_deref(),
             self.office.as_deref(),
+            self.interactive,
             &mut super::approval_link_stream(),
         )
     }
@@ -185,11 +188,7 @@ fn hoist(scanned: &Selectors, ctx: &mut ExecutionContext) -> Result<(), CliError
     Ok(())
 }
 
-/// Runs office command `words` (`<resource> <verb> ...`) for the selected office.
-pub(crate) fn run(words: Vec<String>, ctx: &mut ExecutionContext) -> Result<(), CliError> {
-    run_with_server(words, ctx, None, None)
-}
-
+/// Runs office command `words` (`<resource> <verb> ...`) for the selected office or remote server.
 pub(crate) fn run_with_server(
     words: Vec<String>,
     ctx: &mut ExecutionContext,
@@ -230,8 +229,11 @@ pub(crate) fn run_with_server(
     }
     let (bind_workspace, hire_args) = super::hr_bind::split_bind_workspace(&scanned.forwarded)?;
     let target = crate::selection::select(scanned.instance.as_deref(), scanned.office.as_deref())?;
-    let mut transport =
-        LazyGrantTransport::new(target.explicit_instance(), target.explicit_office());
+    let mut transport = LazyGrantTransport::new(
+        target.explicit_instance(),
+        target.explicit_office(),
+        ctx.can_prompt(),
+    );
     if let Some(workspace) = bind_workspace {
         let shown = shown(&hire_args, ctx);
         return super::hr_bind::execute_hire_and_bind(
@@ -280,7 +282,7 @@ pub(super) fn sign_in_and_execute(
     let (bind_workspace, hire_args) = super::hr_bind::split_bind_workspace(&forwarded)?;
     if let Some(workspace) = bind_workspace {
         let shown = shown(&hire_args, ctx);
-        let mut transport = LazyGrantTransport::new(instance, office);
+        let mut transport = LazyGrantTransport::new(instance, office, !ctx.modes().no_input);
         let result = super::hr_bind::execute_hire_and_bind(
             hire_args,
             super::hr_bind::HireBindOptions {
@@ -298,7 +300,7 @@ pub(super) fn sign_in_and_execute(
         }
         return result;
     }
-    let mut grant = LazyGrantTransport::new(instance, office);
+    let mut grant = LazyGrantTransport::new(instance, office, !ctx.modes().no_input);
     if let Some(result) = try_msg_watch_stream(&forwarded, ctx, &mut grant, true) {
         return result;
     }
@@ -871,7 +873,7 @@ mod tests {
             Terminal::piped(),
             &[],
         );
-        let mut grant = LazyGrantTransport::new(None, None);
+        let mut grant = LazyGrantTransport::new(None, None, false);
         let err = try_msg_watch_stream(&words(&["msg", "watch"]), &mut ctx, &mut grant, false)
             .expect("handled by msg watch stream path")
             .unwrap_err();
@@ -880,7 +882,7 @@ mod tests {
 
         // `--help` prints the shared table help without opening any office.
         let (mut ctx, streams) = captured(Modes::default(), Terminal::piped(), &[]);
-        let mut grant = LazyGrantTransport::new(None, None);
+        let mut grant = LazyGrantTransport::new(None, None, false);
         try_msg_watch_stream(
             &words(&["msg", "watch", "--help"]),
             &mut ctx,
@@ -894,7 +896,7 @@ mod tests {
 
         // `--once` defers to the standard office_proxy table path (`None`).
         let (mut ctx, _streams) = captured(Modes::default(), Terminal::piped(), &[]);
-        let mut grant = LazyGrantTransport::new(None, None);
+        let mut grant = LazyGrantTransport::new(None, None, false);
         assert!(try_msg_watch_stream(
             &words(&["msg", "watch", "--once"]),
             &mut ctx,

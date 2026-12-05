@@ -217,7 +217,7 @@ fn run_with_defaults(
     )?;
     let office = merge_selector("--office", default_office, args.office.as_deref())?;
     let target = selection::select(instance, office)?;
-    let mut transport = open_channel(target.explicit_instance(), target.explicit_office())?;
+    let mut transport = open_channel(target.explicit_instance(), target.explicit_office(), ctx)?;
     execute_action(args.action, &mut transport, ctx)
 }
 

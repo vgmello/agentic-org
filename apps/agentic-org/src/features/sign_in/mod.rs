@@ -38,11 +38,11 @@ const EXAMPLES: &str = "Examples:
 pub(crate) struct SignInArgs {
     #[command(flatten)]
     instance: InstanceArgs,
-    /// Remote web server origin (HTTPS requires an explicit certificate fingerprint)
-    #[arg(long, value_name = "ORIGIN")]
+    /// Remote web server origin (populated from global `--server`)
+    #[arg(skip)]
     pub(crate) server: Option<String>,
-    /// SHA-256 fingerprint of the remote server's leaf certificate
-    #[arg(long, value_name = "FINGERPRINT")]
+    /// SHA-256 fingerprint of the remote server's leaf certificate (populated from global `--tls-pin`)
+    #[arg(skip)]
     pub(super) tls_pin: Option<String>,
     /// Human account login for remote sign-in
     #[arg(long)]

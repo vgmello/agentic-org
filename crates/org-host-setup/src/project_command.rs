@@ -19,7 +19,8 @@ use org_proto::{
     Response,
 };
 
-use super::cli_session::{connect_cli_session, end_session, AskPassword, Target};
+use super::cli_session::{connect_cli_session, end_session, AskPassword, CliAuth, Target};
+use super::remote_admin::RemoteAdmin;
 use super::wire::registered;
 use crate::cli_error::{office_refused, refused_by, HostCliError};
 use org_host::human::Wire;
@@ -50,13 +51,16 @@ pub struct ProjectCreateInput<'a> {
     pub parent_team_id: Option<&'a str>,
 }
 
-/// `agentic-org project list` for registered instance `instance_name`.
+/// `agentic-org project list` for registered instance `instance_name` or active remote session.
 pub fn project_list(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     include_archived: bool,
 ) -> Result<ProjectListResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.project_list(org_id, include_archived);
+    }
     let (_, id, socket) = registered(&org_host::human::paths(instance_name)?, instance_name)?;
     let mut err_out = std::io::stderr().lock();
     list(
@@ -65,7 +69,8 @@ pub fn project_list(
             instance_id: &id,
             name: instance_name,
         },
-        login,
+        auth.login,
+        auth.interactive,
         org_id,
         include_archived,
         &mut org_host::human::password,
@@ -73,13 +78,16 @@ pub fn project_list(
     )
 }
 
-/// `agentic-org project inspect` for registered instance `instance_name`.
+/// `agentic-org project inspect` for registered instance `instance_name` or active remote session.
 pub fn project_inspect(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     project: &str,
 ) -> Result<ProjectRecord, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.project_inspect(org_id, project);
+    }
     let (_, id, socket) = registered(&org_host::human::paths(instance_name)?, instance_name)?;
     let mut err_out = std::io::stderr().lock();
     inspect(
@@ -88,7 +96,8 @@ pub fn project_inspect(
             instance_id: &id,
             name: instance_name,
         },
-        login,
+        auth.login,
+        auth.interactive,
         org_id,
         project,
         &mut org_host::human::password,
@@ -96,12 +105,15 @@ pub fn project_inspect(
     )
 }
 
-/// `agentic-org project create` for registered instance `instance_name`: the created project.
+/// `agentic-org project create` for registered instance `instance_name` or active remote session.
 pub fn project_create(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     input: &ProjectCreateInput<'_>,
 ) -> Result<ProjectRecord, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.project_create(input);
+    }
     let (_, id, socket) = registered(&org_host::human::paths(instance_name)?, instance_name)?;
     let mut err_out = std::io::stderr().lock();
     create(
@@ -110,7 +122,8 @@ pub fn project_create(
             instance_id: &id,
             name: instance_name,
         },
-        login,
+        auth.login,
+        auth.interactive,
         input,
         &mut org_host::human::password,
         &mut err_out,
@@ -268,7 +281,7 @@ impl OfficeSession {
 /// session. The office's refusal is the inner error.
 pub(super) fn call_office<C: Call>(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     office_id: Option<&str>,
     require_hq: bool,
@@ -281,8 +294,13 @@ pub(super) fn call_office<C: Call>(
         name: instance_name,
     };
     let mut err_out = std::io::stderr().lock();
-    let (mut wire, session) =
-        connect_cli_session(&target, login, &mut org_host::human::password, &mut err_out)?;
+    let (mut wire, session) = connect_cli_session(
+        &target,
+        auth.login,
+        auth.interactive,
+        &mut org_host::human::password,
+        &mut err_out,
+    )?;
     let answer = (|| {
         let mut office = if require_hq {
             OfficeSession::open_hq(&mut wire, &session, org_id)?
@@ -362,15 +380,21 @@ pub(super) fn office_hello(reader: &mut BufReader<UnixStream>) -> Result<(), Hos
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "connects, opens office session, and forwards project list with explicit test seams"
+)]
 pub fn list(
     target: &Target<'_>,
     login: Option<&str>,
+    interactive: bool,
     org_id: Option<&str>,
     include_archived: bool,
     password: AskPassword<'_>,
     prompt_out: &mut dyn Write,
 ) -> Result<ProjectListResult, HostCliError> {
-    let (mut wire, session) = connect_cli_session(target, login, password, prompt_out)?;
+    let (mut wire, session) =
+        connect_cli_session(target, login, interactive, password, prompt_out)?;
     let answer = (|| {
         let mut office = OfficeSession::open(&mut wire, &session, org_id)?;
         office.call::<ProjectList>(&mut wire, &session, &ProjectListParams { include_archived })
@@ -379,15 +403,21 @@ pub fn list(
     answer?.map_err(|error| office_refused("project list", &error))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "connects, opens office session, and forwards project inspect with explicit test seams"
+)]
 pub fn inspect(
     target: &Target<'_>,
     login: Option<&str>,
+    interactive: bool,
     org_id: Option<&str>,
     project_ref: &str,
     password: AskPassword<'_>,
     prompt_out: &mut dyn Write,
 ) -> Result<ProjectRecord, HostCliError> {
-    let (mut wire, session) = connect_cli_session(target, login, password, prompt_out)?;
+    let (mut wire, session) =
+        connect_cli_session(target, login, interactive, password, prompt_out)?;
     let answer = (|| {
         let mut office = OfficeSession::open(&mut wire, &session, org_id)?;
         office.call::<ProjectInspect>(
@@ -408,13 +438,15 @@ pub fn inspect(
 pub fn create(
     target: &Target<'_>,
     login: Option<&str>,
+    interactive: bool,
     input: &ProjectCreateInput<'_>,
     password: AskPassword<'_>,
     prompt_out: &mut dyn Write,
 ) -> Result<ProjectRecord, HostCliError> {
     let command_id =
         org_host::ids::uuid_v7().map_err(|e| format!("could not mint command id: {e}"))?;
-    let (mut wire, session) = connect_cli_session(target, login, password, prompt_out)?;
+    let (mut wire, session) =
+        connect_cli_session(target, login, interactive, password, prompt_out)?;
     let answer = (|| -> Result<Result<ProjectRecord, ApiError>, HostCliError> {
         let mut office = OfficeSession::open(&mut wire, &session, input.org_id)?;
         let params = ProjectCreateParams {

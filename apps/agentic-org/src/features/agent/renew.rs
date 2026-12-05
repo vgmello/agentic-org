@@ -200,7 +200,7 @@ fn run_with_defaults(
         );
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
-    let mut transport = open_channel(target.explicit_instance(), target.explicit_office())?;
+    let mut transport = open_channel(target.explicit_instance(), target.explicit_office(), ctx)?;
     execute_prepared(&prepared, &mut transport, ctx)
 }
 

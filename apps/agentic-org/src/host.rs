@@ -16,8 +16,34 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Write};
 
+use org_cli_shell::context::ExecutionContext;
 use org_cli_shell::error::ShellError;
-use org_host_setup::{Platform, Request, ServiceReport, ServiceState};
+use org_host_setup::{CliAuth, Platform, Request, ServiceReport, ServiceState};
+
+/// Remote gateway flags (`--server`, `--tls-pin`) threaded from top-level parsing into
+/// remote-capable host-admin command slices (`provider`, `org`, `office`, `project`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RemoteFlags {
+    pub(crate) server: Option<String>,
+    pub(crate) tls_pin: Option<String>,
+}
+
+impl RemoteFlags {
+    pub(crate) fn auth<'a>(
+        &'a self,
+        login: Option<&'a str>,
+        explicit_instance: bool,
+        ctx: &ExecutionContext,
+    ) -> CliAuth<'a> {
+        CliAuth {
+            login,
+            server: self.server.as_deref(),
+            tls_pin: self.tls_pin.as_deref(),
+            explicit_instance,
+            interactive: ctx.can_prompt(),
+        }
+    }
+}
 
 pub(crate) fn own_program() -> Result<std::path::PathBuf, String> {
     std::env::current_exe()

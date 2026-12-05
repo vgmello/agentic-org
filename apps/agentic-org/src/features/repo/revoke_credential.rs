@@ -144,7 +144,7 @@ fn run_with_defaults(
         let summary = format!("would revoke stored HTTPS token for repository {repository_id}");
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
-    let mut transport = open_channel(target.explicit_instance(), target.explicit_office())?;
+    let mut transport = open_channel(target.explicit_instance(), target.explicit_office(), ctx)?;
     execute_revoke(&repository_id, &mut transport, ctx)
 }
 

@@ -35,7 +35,11 @@ const FIELDS: [Column; 5] = [
     column("cert_serial_hex", "cert_serial_hex", Show::Dim),
 ];
 
-pub(super) fn run(args: ApproveArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: ApproveArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     if ctx.modes().dry_run {
         let plan = serde_json::json!({
             "action": "office_approve",
@@ -49,9 +53,10 @@ pub(super) fn run(args: ApproveArgs, ctx: &mut ExecutionContext) -> Result<(), C
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
     let target = selection::select(args.instance.name.as_deref(), None)?;
+    let auth = remote.auth(args.login.login.as_deref(), args.instance.name.is_some(), ctx);
     let approved = org_host_setup::office_approve(
         target.instance(),
-        args.login.login.as_deref(),
+        &auth,
         args.org.org.as_deref(),
         &args.invitation_id,
         &args.code,

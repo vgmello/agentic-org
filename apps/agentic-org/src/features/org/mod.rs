@@ -87,10 +87,14 @@ fn shown_org(org: &serde_json::Value) -> serde_json::Value {
     shown
 }
 
-pub(crate) fn run(args: OrgArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(crate) fn run(
+    args: OrgArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     match args.command {
-        OrgCommand::Create(args) => create::run(args, ctx),
-        OrgCommand::List(args) => list::run(args, ctx),
+        OrgCommand::Create(args) => create::run(args, remote, ctx),
+        OrgCommand::List(args) => list::run(args, remote, ctx),
         OrgCommand::Inspect(_) => Err(CliError::usage("org inspect runs as an office command")),
     }
 }

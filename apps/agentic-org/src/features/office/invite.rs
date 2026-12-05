@@ -45,7 +45,11 @@ const FIELDS: [Column; 6] = [
     column("token", "token", Show::Plain),
 ];
 
-pub(super) fn run(args: InviteArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: InviteArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let input = OfficeInviteInput {
         org_id: args.org.org.as_deref(),
         office_name: &args.office_name,
@@ -65,8 +69,8 @@ pub(super) fn run(args: InviteArgs, ctx: &mut ExecutionContext) -> Result<(), Cl
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
     let target = selection::select(args.instance.name.as_deref(), None)?;
-    let created =
-        org_host_setup::office_invite(target.instance(), args.login.login.as_deref(), &input)?;
+    let auth = remote.auth(args.login.login.as_deref(), args.instance.name.is_some(), ctx);
+    let created = org_host_setup::office_invite(target.instance(), &auth, &input)?;
     let json = view::json(&created)?;
     // `-q` prints the token: what the satellite needs.
     view::detail(ctx, &json, &json, "token", &FIELDS)?;

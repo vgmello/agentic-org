@@ -15,7 +15,9 @@ use org_proto::providers::{
 };
 use serde::Serialize;
 
+use super::cli_session::CliAuth;
 use super::project_command::call_office;
+use super::remote_admin::RemoteAdmin;
 use crate::cli_error::{office_refused, HostCliError};
 
 /// Help text for `agentic-org provider`.
@@ -103,7 +105,7 @@ pub struct ProviderCreated {
 /// `agentic-org provider create`
 pub fn provider_create(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     input: &ProviderCreateInput<'_>,
 ) -> Result<ProviderCreated, HostCliError> {
     let command_id = org_host::ids::uuid_v7().map_err(|_| "could not generate command ID")?;
@@ -124,15 +126,19 @@ pub fn provider_create(
         endpoint_url: None,
         max_concurrent_turns: input.max_concurrent_turns.max(1),
     };
-    let created = call_office::<ProviderConnectionCreate>(
-        instance_name,
-        login,
-        input.org_id,
-        None,
-        true,
-        &params,
-    )?
-    .map_err(|err| office_refused("creating provider connection", &err))?;
+    let created = if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        remote.provider_create(input.org_id, &params)?
+    } else {
+        call_office::<ProviderConnectionCreate>(
+            instance_name,
+            auth,
+            input.org_id,
+            None,
+            true,
+            &params,
+        )?
+        .map_err(|err| office_refused("creating provider connection", &err))?
+    };
     Ok(ProviderCreated {
         connection_id: created.connection_id,
         default_profile_id: created.default_profile_id,
@@ -146,13 +152,16 @@ pub fn provider_create(
 /// `agentic-org provider list`
 pub fn provider_list(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     include_archived: bool,
 ) -> Result<ProviderConnectionListResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.provider_list(org_id, include_archived);
+    }
     call_office::<ProviderConnectionList>(
         instance_name,
-        login,
+        auth,
         org_id,
         None,
         false,
@@ -164,7 +173,7 @@ pub fn provider_list(
 /// `agentic-org provider bind`
 pub fn provider_bind(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     input: &ProviderBindInput<'_>,
 ) -> Result<ProviderBindingSetResult, HostCliError> {
     let operation_id = org_host::ids::uuid_v7().map_err(|_| "could not generate operation ID")?;
@@ -176,9 +185,12 @@ pub fn provider_bind(
         runtime_binary_path: input.runtime_binary_path.map(|s| s.trim().to_owned()),
         account_identity_ref: input.account_identity_ref.map(|s| s.trim().to_owned()),
     };
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.provider_bind(input.org_id, &params);
+    }
     call_office::<ProviderBindingSet>(
         instance_name,
-        login,
+        auth,
         input.org_id,
         input.office_id,
         false,
@@ -190,7 +202,7 @@ pub fn provider_bind(
 /// `agentic-org provider refresh`
 pub fn provider_refresh(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     input: &ProviderRefreshInput<'_>,
 ) -> Result<ProviderConnectionRefreshResult, HostCliError> {
     let models = input
@@ -213,9 +225,12 @@ pub fn provider_refresh(
         issue_code: None,
         ttl_seconds: input.ttl_seconds,
     };
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.provider_refresh(input.org_id, &params);
+    }
     call_office::<ProviderConnectionRefresh>(
         instance_name,
-        login,
+        auth,
         input.org_id,
         input.office_id,
         false,
@@ -227,14 +242,17 @@ pub fn provider_refresh(
 /// `agentic-org provider bindings`
 pub fn provider_bindings(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     office_id: Option<&str>,
     connection_id: Option<&str>,
 ) -> Result<ProviderBindingListResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.provider_bindings(org_id, connection_id);
+    }
     call_office::<ProviderBindingList>(
         instance_name,
-        login,
+        auth,
         org_id,
         office_id,
         false,
@@ -248,13 +266,16 @@ pub fn provider_bindings(
 /// `agentic-org provider models`
 pub fn provider_models(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     office_id: Option<&str>,
 ) -> Result<ModelProfileListResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.provider_models(org_id);
+    }
     call_office::<ModelProfileList>(
         instance_name,
-        login,
+        auth,
         org_id,
         office_id,
         false,

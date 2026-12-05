@@ -187,6 +187,64 @@ impl Call for CliApprovalPoll {
     type Result = CliApprovalPollResult;
 }
 
+/// `cli.session.create` (`host.sock` only, authenticated non-authless session): mints a durable,
+/// reusable local CLI session token stored by digest in the host registry (`TASK-462`), so later
+/// `agentic-org` invocations can resume without repeating browser approval.
+pub struct CliSessionCreate;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CliSessionCreateParams {
+    pub session: SessionHandle,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CliSessionCreateResult {
+    pub token: SessionHandle,
+    pub account: String,
+    pub idle_expires_at_ms: u64,
+}
+
+impl Call for CliSessionCreate {
+    const METHOD: &'static str = "cli.session.create";
+    type Params = CliSessionCreateParams;
+    type Result = CliSessionCreateResult;
+}
+
+/// `cli.session.resume` (open on `host.sock` only): validates a saved local CLI session token
+/// against the host registry, refreshes its idle deadline, and issues a fresh connection-bound
+/// native session (`SES-8`) on this connection.
+pub struct CliSessionResume;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CliSessionResumeParams {
+    pub token: SessionHandle,
+}
+
+impl Call for CliSessionResume {
+    const METHOD: &'static str = "cli.session.resume";
+    type Params = CliSessionResumeParams;
+    type Result = AccountVerifyResult;
+}
+
+/// `cli.session.revoke` (open on `host.sock` only): revokes a saved local CLI session token
+/// (`agentic-org logout`). Idempotent if already gone or expired.
+pub struct CliSessionRevoke;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CliSessionRevokeParams {
+    pub token: SessionHandle,
+}
+
+impl Call for CliSessionRevoke {
+    const METHOD: &'static str = "cli.session.revoke";
+    type Params = CliSessionRevokeParams;
+    type Result = Empty;
+}
+
 /// The params of an op that names only its session.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SessionParams {

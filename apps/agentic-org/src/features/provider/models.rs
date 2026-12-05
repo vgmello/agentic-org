@@ -33,11 +33,20 @@ const COLUMNS: [Column; 5] = [
     column("ARCHIVED", "archived", Show::Plain),
 ];
 
-pub(super) fn run(args: ModelsArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: ModelsArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let target = selection::select(args.instance.name.as_deref(), args.office.as_deref())?;
+    let auth = remote.auth(
+        args.login.login.as_deref(),
+        args.instance.name.is_some(),
+        ctx,
+    );
     let listed = org_host_setup::provider_models(
         target.instance(),
-        args.login.login.as_deref(),
+        &auth,
         args.org.org.as_deref(),
         target.office(),
     )?;

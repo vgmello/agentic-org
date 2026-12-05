@@ -33,11 +33,20 @@ const COLUMNS: [Column; 7] = [
     column("ENABLED", "enabled", Show::Plain),
 ];
 
-pub(super) fn run(args: ListArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: ListArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let target = selection::select(args.instance.name.as_deref(), None)?;
+    let auth = remote.auth(
+        args.login.login.as_deref(),
+        args.instance.name.is_some(),
+        ctx,
+    );
     let listed = org_host_setup::provider_list(
         target.instance(),
-        args.login.login.as_deref(),
+        &auth,
         args.org.org.as_deref(),
         args.include_archived,
     )?;

@@ -53,7 +53,11 @@ const FIELDS: [Column; 6] = [
     column("replayed", "replayed", Show::Dim),
 ];
 
-pub(super) fn run(args: BindArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: BindArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let target = selection::select(args.instance.name.as_deref(), args.office.as_deref())?;
     let input = ProviderBindInput {
         org_id: args.org.org.as_deref(),
@@ -77,8 +81,12 @@ pub(super) fn run(args: BindArgs, ctx: &mut ExecutionContext) -> Result<(), CliE
         );
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
-    let bound =
-        org_host_setup::provider_bind(target.instance(), args.login.login.as_deref(), &input)?;
+    let auth = remote.auth(
+        args.login.login.as_deref(),
+        args.instance.name.is_some(),
+        ctx,
+    );
+    let bound = org_host_setup::provider_bind(target.instance(), &auth, &input)?;
     let json = view::json(&bound)?;
     view::detail(ctx, &json, &json, "binding.connection_id", &FIELDS)?;
     ctx.success(&format!(

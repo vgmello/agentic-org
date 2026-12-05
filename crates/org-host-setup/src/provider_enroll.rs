@@ -30,8 +30,9 @@ use org_proto::{ApiError, ErrorCode};
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
 
-use super::cli_session::{connect_cli_session, end_session, Target};
+use super::cli_session::{connect_cli_session, end_session, CliAuth, Target};
 use super::project_command::OfficeSession;
+use super::remote_admin::RemoteAdmin;
 use super::wire::registered;
 use crate::cli_error::{office_refused, HostCliError};
 use org_host::human::Wire;
@@ -163,11 +164,12 @@ impl EnrollRpc for LiveEnrollRpc<'_> {
     }
 }
 
-/// `agentic-org provider enroll --connection <key|id>`: signs in once, opens one office channel,
-/// runs the office vault enrollment flow, and returns redacted custody metadata.
+/// `agentic-org provider enroll --connection <key|id>`: signs in once (reusing any saved
+/// local or remote sign-in session), opens one office channel, runs the office vault enrollment
+/// flow, and returns redacted custody metadata.
 pub fn provider_enroll(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     input: &ProviderEnrollInput<'_>,
     secret_source: EnrollSecretSource<'_>,
     prompt_out: &mut dyn Write,
@@ -178,14 +180,30 @@ pub fn provider_enroll(
             "provider connection key or ID cannot be empty",
         ));
     }
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        let mut rpc = remote.enroll_rpc(input.org_id)?;
+        return enroll_over_rpc(
+            &mut rpc,
+            conn_ref,
+            secret_source,
+            prompt_out,
+            DEFAULT_POLL_INTERVAL,
+            DEFAULT_MAX_WAIT,
+        );
+    }
     let (_, id, socket) = registered(&org_host::human::paths(instance_name)?, instance_name)?;
     let target = Target {
         socket: &socket,
         instance_id: &id,
         name: instance_name,
     };
-    let (mut wire, session) =
-        connect_cli_session(&target, login, &mut org_host::human::password, prompt_out)?;
+    let (mut wire, session) = connect_cli_session(
+        &target,
+        auth.login,
+        auth.interactive,
+        &mut org_host::human::password,
+        prompt_out,
+    )?;
     let answer = (|| {
         let mut office =
             OfficeSession::open_for_office(&mut wire, &session, input.org_id, input.office_id)?;

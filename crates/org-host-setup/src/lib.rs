@@ -52,10 +52,13 @@ pub(crate) mod cli_session;
 pub(crate) mod domain_command;
 pub(crate) mod federation_command;
 pub(crate) mod local_ca_provider;
+pub mod local_session;
 pub(crate) mod recovery_command;
+pub(crate) mod remote_admin;
 pub mod remote_http;
 pub mod remote_session;
 pub mod remote_tls;
+pub use cli_session::{logout_local_sessions, CliAuth};
 pub use domain_command::{
     domain_apply_root, domain_disable, domain_doctor, domain_enable, domain_router, domain_status,
     domain_uninstall_router, DomainDoctorReport,
@@ -194,14 +197,78 @@ pub mod test_support {
     use org_host_control::SessionHandle;
 
     pub use crate::cli_session::Target;
-    pub use crate::office_command::{list as office_list_at, restart as office_restart_at};
-    pub use crate::project_command::{
-        create as project_create_at, inspect as project_inspect_at, list as project_list_at,
-        ProjectCreateInput,
-    };
+    pub use crate::project_command::ProjectCreateInput;
     pub use crate::sign_in_command::ApprovedOfficeChannel;
     pub use crate::tls_command::{set as tls_set_at, Target as TlsTarget};
     pub use crate::wire::registered_with_origin;
+
+    pub fn office_list_at(
+        target: &Target<'_>,
+        login: Option<&str>,
+        org_id: Option<&str>,
+        password: &mut dyn FnMut() -> Result<org_host_control::Password, String>,
+        prompt_out: &mut dyn Write,
+    ) -> Result<org_proto::ListOfficesResult, HostCliError> {
+        crate::office_command::list(target, login, true, org_id, password, prompt_out)
+    }
+
+    pub fn office_restart_at(
+        target: &Target<'_>,
+        login: Option<&str>,
+        office_id: &str,
+        password: &mut dyn FnMut() -> Result<org_host_control::Password, String>,
+        prompt_out: &mut dyn Write,
+    ) -> Result<crate::office_command::OfficeOperationCompleted, HostCliError> {
+        crate::office_command::restart(target, login, true, office_id, password, prompt_out)
+    }
+
+    pub fn project_list_at(
+        target: &Target<'_>,
+        login: Option<&str>,
+        org_id: Option<&str>,
+        include_archived: bool,
+        password: &mut dyn FnMut() -> Result<org_host_control::Password, String>,
+        prompt_out: &mut dyn Write,
+    ) -> Result<org_proto::projects::ProjectListResult, HostCliError> {
+        crate::project_command::list(
+            target,
+            login,
+            true,
+            org_id,
+            include_archived,
+            password,
+            prompt_out,
+        )
+    }
+
+    pub fn project_inspect_at(
+        target: &Target<'_>,
+        login: Option<&str>,
+        org_id: Option<&str>,
+        project_ref: &str,
+        password: &mut dyn FnMut() -> Result<org_host_control::Password, String>,
+        prompt_out: &mut dyn Write,
+    ) -> Result<org_proto::projects::ProjectRecord, HostCliError> {
+        crate::project_command::inspect(
+            target,
+            login,
+            true,
+            org_id,
+            project_ref,
+            password,
+            prompt_out,
+        )
+    }
+
+    pub fn project_create_at(
+        target: &Target<'_>,
+        login: Option<&str>,
+        input: &ProjectCreateInput<'_>,
+        password: &mut dyn FnMut() -> Result<org_host_control::Password, String>,
+        prompt_out: &mut dyn Write,
+    ) -> Result<org_proto::projects::ProjectRecord, HostCliError> {
+        crate::project_command::create(target, login, true, input, password, prompt_out)
+    }
 
     pub fn approve_on_target(
         target: &Target<'_>,

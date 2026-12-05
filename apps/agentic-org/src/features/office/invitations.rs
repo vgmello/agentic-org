@@ -29,13 +29,15 @@ const COLUMNS: [Column; 6] = [
     column("CERTIFICATE", "issued_cert_serial_hex", Show::Dim),
 ];
 
-pub(super) fn run(args: InvitationsArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: InvitationsArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let target = selection::select(args.instance.name.as_deref(), None)?;
-    let listed = org_host_setup::office_invitations(
-        target.instance(),
-        args.login.login.as_deref(),
-        args.org.org.as_deref(),
-    )?;
+    let auth = remote.auth(args.login.login.as_deref(), args.instance.name.is_some(), ctx);
+    let listed =
+        org_host_setup::office_invitations(target.instance(), &auth, args.org.org.as_deref())?;
     let json = view::json(&listed)?;
     let rows = view::items(&json, "invitations");
     view::list(

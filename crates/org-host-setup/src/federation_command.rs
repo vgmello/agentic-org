@@ -15,7 +15,9 @@ use org_proto::federation::{
 };
 use org_proto::Call;
 
+use super::cli_session::CliAuth;
 use super::project_command::call_office;
+use super::remote_admin::RemoteAdmin;
 use crate::cli_error::{office_refused, HostCliError};
 
 /// Input for `agentic-org office invite`.
@@ -31,12 +33,12 @@ pub struct OfficeInviteInput<'a> {
 /// [`call_office`] on HQ, with an office refusal of `action` as an error.
 fn on_hq<C: Call>(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     action: &str,
     params: &C::Params,
 ) -> Result<C::Result, HostCliError> {
-    call_office::<C>(instance_name, login, org_id, None, true, params)?
+    call_office::<C>(instance_name, auth, org_id, None, true, params)?
         .map_err(|error| office_refused(action, &error))
 }
 
@@ -44,7 +46,7 @@ fn on_hq<C: Call>(
 /// its one-time token (a secret the satellite takes with `--invitation-stdin`).
 pub fn office_invite(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     input: &OfficeInviteInput<'_>,
 ) -> Result<OfficeInvitationCreateResult, HostCliError> {
     let office_name = input.office_name.trim();
@@ -57,6 +59,20 @@ pub fn office_invite(
         .map(|a| a.trim().to_owned())
         .filter(|a| !a.is_empty())
         .collect();
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        if hq_addresses.is_empty() {
+            return Err(HostCliError::usage(
+                "pass --address <host:port> when inviting a satellite over a remote session",
+            ));
+        }
+        let params = OfficeInvitationCreateParams {
+            office_name: office_name.to_owned(),
+            hq_addresses,
+            ttl_secs: input.ttl_secs,
+            existing_office_id: input.existing_office_id.map(str::to_owned),
+        };
+        return remote.office_invite(input.org_id, &params);
+    }
     if hq_addresses.is_empty() {
         hq_addresses = infer_hq_federation_addresses(instance_name)?;
     }
@@ -68,7 +84,7 @@ pub fn office_invite(
     };
     on_hq::<OfficeInvitationCreate>(
         instance_name,
-        login,
+        auth,
         input.org_id,
         "creating office invitation",
         &params,
@@ -79,12 +95,15 @@ pub fn office_invite(
 /// the satellite).
 pub fn office_invitations(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
 ) -> Result<OfficeInvitationListResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.office_invitations(org_id);
+    }
     on_hq::<OfficeInvitationList>(
         instance_name,
-        login,
+        auth,
         org_id,
         "listing office invitations",
         &OfficeInvitationListParams {},
@@ -94,14 +113,17 @@ pub fn office_invitations(
 /// `agentic-org office approve <invitation_id> --code <check_code>`
 pub fn office_approve(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     invitation_id: &str,
     check_code: &str,
 ) -> Result<OfficeInvitationApproveResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.office_approve(org_id, invitation_id, check_code.trim());
+    }
     on_hq::<OfficeInvitationApprove>(
         instance_name,
-        login,
+        auth,
         org_id,
         "approving office invitation",
         &OfficeInvitationApproveParams {
@@ -114,13 +136,16 @@ pub fn office_approve(
 /// `agentic-org office decline <invitation_id>`
 pub fn office_decline(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     invitation_id: &str,
 ) -> Result<OfficeInvitationActionResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.office_decline(org_id, invitation_id);
+    }
     on_hq::<OfficeInvitationDecline>(
         instance_name,
-        login,
+        auth,
         org_id,
         "declining office invitation",
         &OfficeInvitationActionParams {
@@ -132,13 +157,16 @@ pub fn office_decline(
 /// `agentic-org office cancel <invitation_id>`
 pub fn office_cancel(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     invitation_id: &str,
 ) -> Result<OfficeInvitationActionResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.office_cancel(org_id, invitation_id);
+    }
     on_hq::<OfficeInvitationCancel>(
         instance_name,
-        login,
+        auth,
         org_id,
         "cancelling office invitation",
         &OfficeInvitationActionParams {
@@ -151,13 +179,16 @@ pub fn office_cancel(
 /// HQ revoked.
 pub fn office_remove(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     office_id: &str,
 ) -> Result<OfficeRemoveResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.office_remove(org_id, office_id);
+    }
     on_hq::<OfficeRemove>(
         instance_name,
-        login,
+        auth,
         org_id,
         "removing satellite office",
         &OfficeRemoveParams {
@@ -169,13 +200,16 @@ pub fn office_remove(
 /// `agentic-org office sync-status [--org <org_id>] [--office <office_id>]`
 pub fn office_sync_status(
     instance_name: Option<&str>,
-    login: Option<&str>,
+    auth: &CliAuth<'_>,
     org_id: Option<&str>,
     office_id: Option<&str>,
 ) -> Result<OfficeSyncStatusResult, HostCliError> {
+    if let Some(remote) = RemoteAdmin::resolve(auth)? {
+        return remote.office_sync_status(org_id);
+    }
     call_office::<OfficeSyncStatus>(
         instance_name,
-        login,
+        auth,
         org_id,
         office_id,
         false,

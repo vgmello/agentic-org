@@ -94,7 +94,11 @@ fn ask_terminal_secret(label: &str) -> Result<Zeroizing<String>, HostCliError> {
     })
 }
 
-pub(super) fn run(args: EnrollArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: EnrollArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let connection = args.connection.trim();
     if connection.is_empty() {
         return Err(CliError::usage(
@@ -121,12 +125,17 @@ pub(super) fn run(args: EnrollArgs, ctx: &mut ExecutionContext) -> Result<(), Cl
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
 
+    let auth = remote.auth(
+        args.login.login.as_deref(),
+        args.instance.name.is_some(),
+        ctx,
+    );
     let mut prompt_out = std::io::stderr();
     let enrolled = if !std::io::stdin().is_terminal() {
         let secret = read_stdin_secret(&mut std::io::stdin().lock())?;
         org_host_setup::provider_enroll(
             target.instance(),
-            args.login.login.as_deref(),
+            &auth,
             &input,
             EnrollSecretSource::Stdin(secret),
             &mut prompt_out,
@@ -135,7 +144,7 @@ pub(super) fn run(args: EnrollArgs, ctx: &mut ExecutionContext) -> Result<(), Cl
         let mut ask = ask_terminal_secret;
         org_host_setup::provider_enroll(
             target.instance(),
-            args.login.login.as_deref(),
+            &auth,
             &input,
             EnrollSecretSource::Terminal(&mut ask),
             &mut prompt_out,
@@ -148,7 +157,7 @@ pub(super) fn run(args: EnrollArgs, ctx: &mut ExecutionContext) -> Result<(), Cl
         };
         org_host_setup::provider_enroll(
             target.instance(),
-            args.login.login.as_deref(),
+            &auth,
             &input,
             EnrollSecretSource::Unavailable(why),
             &mut prompt_out,

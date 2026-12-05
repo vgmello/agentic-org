@@ -28,17 +28,18 @@ pub(crate) struct RestartArgs {
     pub(super) login: LoginArgs,
 }
 
-pub(super) fn run(args: RestartArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: RestartArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let plan = json!({"action": "office_restart", "office_id": args.office_id});
     if !guard(ctx, &format!("restart office {}", args.office_id), &plan)? {
         return Ok(());
     }
     let target = selection::select(args.instance.name.as_deref(), None)?;
-    let done = org_host_setup::office_restart(
-        target.instance(),
-        args.login.login.as_deref(),
-        &args.office_id,
-    )?;
+    let auth = remote.auth(args.login.login.as_deref(), args.instance.name.is_some(), ctx);
+    let done = org_host_setup::office_restart(target.instance(), &auth, &args.office_id)?;
     let json = view::json(&done)?;
     view::detail(ctx, &json, &json, "office_id", &DONE)?;
     ctx.success(&format!("Restarted office {}.", args.office_id));

@@ -36,7 +36,11 @@ const FIELDS: [Column; 4] = [
     column("office_name", "invitation.office_name", Show::Name),
 ];
 
-pub(super) fn run(args: CancelArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: CancelArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let plan = json!({"action": "office_cancel", "invitation_id": args.invitation_id, "org_id": args.org.org});
     if !guard(
         ctx,
@@ -46,9 +50,10 @@ pub(super) fn run(args: CancelArgs, ctx: &mut ExecutionContext) -> Result<(), Cl
         return Ok(());
     }
     let target = selection::select(args.instance.name.as_deref(), None)?;
+    let auth = remote.auth(args.login.login.as_deref(), args.instance.name.is_some(), ctx);
     let done = org_host_setup::office_cancel(
         target.instance(),
-        args.login.login.as_deref(),
+        &auth,
         args.org.org.as_deref(),
         &args.invitation_id,
     )?;

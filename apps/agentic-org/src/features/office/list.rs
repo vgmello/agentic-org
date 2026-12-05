@@ -30,13 +30,14 @@ const COLUMNS: [Column; 7] = [
     column("REASON", "status_reason", Show::Dim),
 ];
 
-pub(super) fn run(args: ListArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: ListArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let target = selection::select(args.instance.name.as_deref(), None)?;
-    let listed = org_host_setup::office_list(
-        target.instance(),
-        args.login.login.as_deref(),
-        args.org.org.as_deref(),
-    )?;
+    let auth = remote.auth(args.login.login.as_deref(), args.instance.name.is_some(), ctx);
+    let listed = org_host_setup::office_list(target.instance(), &auth, args.org.org.as_deref())?;
     let json = view::json(&listed)?;
     completers::remember(
         target.instance(),

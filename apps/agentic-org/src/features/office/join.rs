@@ -36,7 +36,11 @@ pub(super) const JOINED: [Column; 7] = [
     column("hq_office_id", "hq_office_id", Show::Dim),
 ];
 
-pub(super) fn run(args: JoinArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+pub(super) fn run(
+    args: JoinArgs,
+    remote: &crate::host::RemoteFlags,
+    ctx: &mut ExecutionContext,
+) -> Result<(), CliError> {
     let plan = json!({"action": "office_join"});
     if !guard(
         ctx,
@@ -47,13 +51,11 @@ pub(super) fn run(args: JoinArgs, ctx: &mut ExecutionContext) -> Result<(), CliE
     }
     let invitation = args.invitation.read()?;
     let target = selection::select(args.instance.name.as_deref(), None)?;
-    ensure_host_bootstrapped(target.instance())?;
-    let joined = org_host_setup::office_join(
-        target.instance(),
-        args.login.login.as_deref(),
-        invitation,
-        true,
-    )?;
+    let auth = remote.auth(args.login.login.as_deref(), args.instance.name.is_some(), ctx);
+    if auth.server.is_none() && auth.tls_pin.is_none() {
+        ensure_host_bootstrapped(target.instance())?;
+    }
+    let joined = org_host_setup::office_join(target.instance(), &auth, invitation, true)?;
     let json = view::json(&joined)?;
     view::detail(ctx, &json, &json, "office_id", &JOINED)?;
     if let Some(code) = json["check_code"].as_str() {

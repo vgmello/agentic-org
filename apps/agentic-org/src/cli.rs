@@ -57,11 +57,11 @@ pub(crate) enum ColorArg {
 #[derive(Args, Debug, Default)]
 #[command(next_help_heading = "Global Options")]
 pub(crate) struct GlobalArgs {
-    /// Remote API server origin (for office commands)
-    #[arg(long, value_name = "ORIGIN")]
+    /// Remote API server origin (HTTPS requires an explicit certificate fingerprint)
+    #[arg(long, global = true, value_name = "ORIGIN")]
     pub(crate) server: Option<String>,
-    /// Match the saved remote TLS certificate fingerprint
-    #[arg(long, value_name = "FINGERPRINT")]
+    /// SHA-256 fingerprint of the remote server's leaf certificate
+    #[arg(long, global = true, value_name = "FINGERPRINT")]
     pub(crate) tls_pin: Option<String>,
     /// Print the result as JSON on standard output, and errors as JSON on standard error
     #[arg(long, global = true)]

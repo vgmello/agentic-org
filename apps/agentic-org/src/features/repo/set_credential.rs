@@ -258,7 +258,7 @@ fn run_with_defaults(
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
     let token = read_token(&args, ctx)?;
-    let mut transport = open_channel(target.explicit_instance(), target.explicit_office())?;
+    let mut transport = open_channel(target.explicit_instance(), target.explicit_office(), ctx)?;
     execute_set(&repository_id, username, token, &mut transport, ctx)
 }
 

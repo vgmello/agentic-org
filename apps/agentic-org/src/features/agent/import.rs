@@ -95,7 +95,7 @@ fn run_with_defaults(
     )?;
     let office = merge_selector("--office", default_office, args.office.as_deref())?;
     let target = selection::select(instance, office)?;
-    let mut transport = open_channel(target.explicit_instance(), target.explicit_office())?;
+    let mut transport = open_channel(target.explicit_instance(), target.explicit_office(), ctx)?;
     let raw = send_document(&mut transport, &member, &document)?;
     if ctx.modes().json {
         ctx.out(&format!("{raw}\n"))?;
