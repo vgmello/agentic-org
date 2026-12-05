@@ -273,8 +273,7 @@ pub fn rollback_created_worktree(worktree_dir: &Path) {
     let _ = fs::remove_dir_all(worktree_dir);
 }
 
-const LOCAL_CONFIG: &str =
-    "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n";
+const LOCAL_CONFIG: &str = crate::guard::LOCAL_WORKTREE_CONFIG;
 
 fn alternate_contents(cache_dir: &Path) -> Result<String, GitError> {
     let objects = cache_dir.join("objects");
@@ -324,14 +323,19 @@ pub fn sanitize_worktree_links(
         ("objects/info/alternates", alternate.as_str()),
     ] {
         let path = git.join(name);
-        let meta = fs::symlink_metadata(&path).map_err(|e| GitError::io(&path, e))?;
-        if !meta.is_file()
-            || meta.len() != expected.len() as u64
-            || fs::read(&path).map_err(|e| GitError::io(&path, e))? != expected.as_bytes()
-        {
-            return Err(GitError::SecurityViolation(format!(
-                "unexpected local {name}"
-            )));
+        match crate::guard::read_regular_file_bounded(&path, name)? {
+            Some(actual) if actual == expected.as_bytes() => {}
+            Some(_) => {
+                return Err(GitError::SecurityViolation(format!(
+                    "unexpected local {name}"
+                )));
+            }
+            None => {
+                return Err(GitError::io(
+                    &path,
+                    std::io::Error::new(std::io::ErrorKind::NotFound, "missing local git metadata"),
+                ));
+            }
         }
     }
     match fs::symlink_metadata(git.join("info")) {
@@ -952,6 +956,11 @@ pub fn derive_sandbox_rules(
             "shallow",
         ]
         .map(|name| git.join(name)),
+    );
+    fixed_write_denies.extend(
+        org_platform::confinement::fixed_git_path_dirs()
+            .iter()
+            .map(PathBuf::from),
     );
     SandboxRules {
         writable_roots: vec![worktree_dir.to_path_buf()],

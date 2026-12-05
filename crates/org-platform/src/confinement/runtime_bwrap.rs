@@ -117,9 +117,38 @@ pub fn build_runtime_bwrap_args(
     // fail or create spurious mountpoints inside the overlay.
     deny_read_files.retain(|f| !is_covered_by_dir(f, &ephemeral_overlays));
 
+    let fixed_git_dirs = super::fixed_git_path_dirs();
+    for wr in &cfg.writable_roots {
+        if super::path_overlaps_fixed_git_dirs(wr, fixed_git_dirs) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "writable root overlaps office fixed git PATH directory",
+            ));
+        }
+    }
+    for overlay in &cfg.ephemeral_overlays {
+        if super::path_overlaps_fixed_git_dirs(overlay, fixed_git_dirs) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "ephemeral overlay overlaps office fixed git PATH directory",
+            ));
+        }
+    }
+    for (_, dst) in &cfg.overlay_writable_binds {
+        if super::path_overlaps_fixed_git_dirs(dst, fixed_git_dirs) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "overlay writable bind destination overlaps office fixed git PATH directory",
+            ));
+        }
+    }
     let writable_roots =
         collect_writable_roots(&cfg.writable_roots, &deny_read_dirs, &ephemeral_overlays);
-    let deny_write = collect_deny_write(&cfg.deny_write, &deny_read_dirs, &ephemeral_overlays);
+    let mut raw_deny_write = cfg.deny_write.clone();
+    for fixed in fixed_git_dirs {
+        raw_deny_write.push(PathBuf::from(fixed));
+    }
+    let deny_write = collect_deny_write(&raw_deny_write, &deny_read_dirs, &ephemeral_overlays);
     let overlay_writable_binds = collect_overlay_binds(
         &cfg.overlay_writable_binds,
         &ephemeral_overlays,
@@ -685,5 +714,64 @@ mod tests {
         };
         let err = wrap_outer_sandbox(&cfg, Path::new("/bin/echo"), &[]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn build_args_refuses_overlays_and_overlay_binds_overlapping_fixed_git_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let ws = root.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        for bad_target in super::super::fixed_git_path_dirs()
+            .iter()
+            .copied()
+            .chain(["/usr", "/"])
+        {
+            let target = PathBuf::from(bad_target);
+            let bad_overlay = OuterSandboxConfig {
+                writable_roots: vec![ws.clone()],
+                deny_write: Vec::new(),
+                deny_read: Vec::new(),
+                ephemeral_overlays: vec![target.clone()],
+                overlay_writable_binds: Vec::new(),
+                overlay_readonly_files: Vec::new(),
+                cwd: ws.clone(),
+            };
+            assert_eq!(
+                build_runtime_bwrap_args(
+                    Path::new(RUNTIME_BWRAP_BIN),
+                    &bad_overlay,
+                    Path::new("/usr/bin/true"),
+                    &[],
+                )
+                .unwrap_err()
+                .kind(),
+                io::ErrorKind::InvalidInput,
+                "ephemeral_overlays overlapping `{bad_target}` must fail closed"
+            );
+
+            let bad_bind = OuterSandboxConfig {
+                writable_roots: vec![ws.clone()],
+                deny_write: Vec::new(),
+                deny_read: Vec::new(),
+                ephemeral_overlays: Vec::new(),
+                overlay_writable_binds: vec![(ws.clone(), target)],
+                overlay_readonly_files: Vec::new(),
+                cwd: ws.clone(),
+            };
+            assert_eq!(
+                build_runtime_bwrap_args(
+                    Path::new(RUNTIME_BWRAP_BIN),
+                    &bad_bind,
+                    Path::new("/usr/bin/true"),
+                    &[],
+                )
+                .unwrap_err()
+                .kind(),
+                io::ErrorKind::InvalidInput,
+                "overlay_writable_binds dst overlapping `{bad_target}` must fail closed"
+            );
+        }
     }
 }

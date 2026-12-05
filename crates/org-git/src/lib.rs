@@ -13,6 +13,7 @@
 
 mod bounded;
 pub mod cache;
+mod guard;
 pub mod inspect;
 pub mod refresh;
 pub mod runner;

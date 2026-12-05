@@ -980,3 +980,243 @@ fn task135_concurrent_offline_cargo_check_with_readonly_host_cache() {
     assert!(home_a.join(".cargo").is_dir());
     assert!(home_b.join(".cargo").is_dir());
 }
+
+#[test]
+fn task349_sandbox_profiles_block_writes_to_office_fixed_git_path_on_macos_and_linux() {
+    use org_agent_runtime::{
+        AgentIdentity, AgentName, AgentRuntime as _, LaunchContext, RuntimeId, SessionKind,
+        SessionSpec, SpecPath,
+    };
+    use org_platform::confinement::{
+        build_runtime_bwrap_args, fixed_git_path_dirs, outer_sandbox_available, wrap_outer_sandbox,
+        OuterSandboxConfig, LINUX_FIXED_GIT_PATH_DIRS, MACOS_FIXED_GIT_PATH_DIRS,
+        RUNTIME_BWRAP_BIN,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let ws = root.join("ws");
+    let rt_dir = root.join("rt");
+    let tmp_dir = root.join("tmp");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::create_dir_all(&rt_dir).unwrap();
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let ws_spec = SpecPath::try_from(ws.to_str().unwrap()).unwrap();
+    let ctx = LaunchContext {
+        runtime_path: std::path::PathBuf::from("/usr/bin/true"),
+        runtime_version: Some("0.172.0".into()),
+        runtime_dir: SpecPath::try_from(rt_dir.to_str().unwrap()).unwrap(),
+        tmpdir: SpecPath::try_from(tmp_dir.to_str().unwrap()).unwrap(),
+        office_env_names: vec![],
+        new_session_id: Some(
+            org_agent_runtime::SessionId::try_from(new_uuid_v7().as_str()).unwrap(),
+        ),
+        resume: None,
+        config_dir: None,
+    };
+
+    // 1. Verify BOTH macOS (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`) and Linux
+    //    (`/usr/local/bin`, `/usr/bin`, `/bin`) fixed git PATH sets compile cleanly into Codex's
+    //    `permissions.office.filesystem` as `"read"` (never `"write"`, never `"none"`) and into
+    //    Claude's sandbox settings without ever granting write access.
+    for (label, dirs) in [
+        ("macos", MACOS_FIXED_GIT_PATH_DIRS),
+        ("linux", LINUX_FIXED_GIT_PATH_DIRS),
+    ] {
+        let mut preset = crate::preset::build_session_policy(
+            PermissionPreset::AutonomousSandboxed,
+            true,
+            &ws_spec,
+            None,
+            &[],
+            1,
+        )
+        .unwrap();
+        org_session_presets::append_fixed_git_path_write_denies(
+            &mut preset.policy.deny,
+            &mut preset.sandbox.deny_write,
+            dirs,
+        );
+
+        let make_spec = |runtime: &str| SessionSpec {
+            runtime: RuntimeId::try_from(runtime).unwrap(),
+            kind: SessionKind::Home {},
+            agent: AgentIdentity {
+                name: AgentName::try_from("sec-agent").unwrap(),
+                description: "Engineer".into(),
+                prompt: "Work".into(),
+            },
+            model: None,
+            effort: None,
+            workspace: ws_spec.clone(),
+            read_only_dirs: vec![],
+            instructions: "Work".into(),
+            repository_instructions: String::new(),
+            permission_mode: preset.permission_mode,
+            policy: preset.policy.clone(),
+            sandbox: preset.sandbox.clone(),
+            mcp_servers: Default::default(),
+            tools: preset.allowed_tools.clone(),
+            operator_shell_prefixes: Vec::new(),
+        };
+
+        let (codex_plan, _) = org_agent_runtime_codex::CodexRuntime::new()
+            .plan_session(&make_spec("codex"), &ctx)
+            .expect("Codex must compile fixed git PATH write denies");
+        let fs_arg = codex_plan
+            .args
+            .iter()
+            .find(|a| a.starts_with("permissions.office.filesystem="))
+            .expect("Codex office filesystem profile");
+        for &dir in dirs {
+            let expected_ro = format!("\"{dir}\"=\"read\"");
+            let forbidden_rw = format!("\"{dir}\"=\"write\"");
+            let forbidden_none = format!("\"{dir}\"=\"none\"");
+            assert!(
+                fs_arg.contains(&expected_ro),
+                "{label}: Codex profile missing `{expected_ro}`: {fs_arg}"
+            );
+            assert!(
+                !fs_arg.contains(&forbidden_rw) && !fs_arg.contains(&forbidden_none),
+                "{label}: Codex profile must keep `{dir}` read-only: {fs_arg}"
+            );
+        }
+
+        let (claude_plan, _) = org_agent_runtime_claude::ClaudeRuntime::new()
+            .plan_session(&make_spec("claude"), &ctx)
+            .expect("Claude must compile fixed git PATH write denies");
+        let settings_file = claude_plan
+            .files
+            .iter()
+            .find(|f| f.rel_path.as_str().ends_with("settings.json"))
+            .expect("Claude settings.json planned");
+        let settings: serde_json::Value = serde_json::from_slice(&settings_file.contents).unwrap();
+        let allow_write = settings["sandbox"]["filesystem"]["allowWrite"]
+            .as_array()
+            .unwrap();
+        for &dir in dirs {
+            assert!(
+                !allow_write.iter().any(|v| v.as_str() == Some(dir)),
+                "{label}: Claude allowWrite must never include `{dir}`: {allow_write:?}"
+            );
+        }
+        let perm_deny = settings["permissions"]["deny"].as_array().unwrap();
+        for &dir in dirs {
+            assert!(
+                perm_deny
+                    .iter()
+                    .any(|v| v.as_str().is_some_and(|s| s.contains(dir))),
+                "{label}: Claude permissions.deny must block edits to `{dir}`: {perm_deny:?}"
+            );
+        }
+        // On macOS Seatbelt (`unix_socket_path_filter_supported == true`), every fixed git dir
+        // must also appear explicitly in `sandbox.filesystem.denyWrite`.
+        if org_platform::confinement::unix_socket_path_filter_supported() {
+            let deny_write = settings["sandbox"]["filesystem"]["denyWrite"]
+                .as_array()
+                .unwrap();
+            for &dir in dirs {
+                assert!(
+                    deny_write
+                        .iter()
+                        .any(|v| v.as_str().is_some_and(|s| s == dir || s == format!("{dir}/**"))),
+                    "{label}: Seatbelt sandbox.filesystem.denyWrite missing `{dir}`: {deny_write:?}"
+                );
+            }
+        }
+    }
+
+    // 2. Outer Linux `bwrap` planner refuses any fixed git PATH dir in `writable_roots` and
+    //    emits explicit `--ro-bind` overlays for every existing fixed git PATH dir.
+    for &dir in fixed_git_path_dirs() {
+        let bad_cfg = OuterSandboxConfig {
+            writable_roots: vec![ws.clone(), std::path::PathBuf::from(dir)],
+            deny_write: Vec::new(),
+            deny_read: Vec::new(),
+            ephemeral_overlays: Vec::new(),
+            overlay_writable_binds: Vec::new(),
+            overlay_readonly_files: Vec::new(),
+            cwd: ws.clone(),
+        };
+        let err = build_runtime_bwrap_args(
+            std::path::Path::new(RUNTIME_BWRAP_BIN),
+            &bad_cfg,
+            std::path::Path::new("/usr/bin/true"),
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::InvalidInput,
+            "bwrap must reject writable fixed git PATH dir `{dir}`"
+        );
+    }
+
+    let ok_cfg = OuterSandboxConfig {
+        writable_roots: vec![ws.clone()],
+        deny_write: Vec::new(),
+        deny_read: Vec::new(),
+        ephemeral_overlays: Vec::new(),
+        overlay_writable_binds: Vec::new(),
+        overlay_readonly_files: Vec::new(),
+        cwd: ws.clone(),
+    };
+    let (_, argv) = build_runtime_bwrap_args(
+        std::path::Path::new(RUNTIME_BWRAP_BIN),
+        &ok_cfg,
+        std::path::Path::new("/usr/bin/true"),
+        &[],
+    )
+    .unwrap();
+    let argv_s: Vec<String> = argv
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    for &dir in fixed_git_path_dirs() {
+        if let Ok(canon) = std::fs::canonicalize(dir) {
+            let cs = canon.display().to_string();
+            assert!(
+                argv_s
+                    .windows(3)
+                    .any(|w| w == ["--ro-bind", cs.as_str(), cs.as_str()]),
+                "outer bwrap must explicitly --ro-bind `{cs}`: {argv_s:?}"
+            );
+        }
+    }
+
+    // 3. Real Linux kernel bwrap execution: prove an agent process confined by `wrap_outer_sandbox`
+    //    cannot create a file in any existing Linux fixed git PATH dir, while workspace writes and
+    //    `git --version` succeed.
+    if outer_sandbox_available() {
+        let probe_script = format!(
+            "set -e; touch {}/ok.txt; git --version >/dev/null; \
+             for d in /usr/local/bin /usr/bin /bin; do \
+               if [ -d \"$d\" ]; then \
+                 if touch \"$d/task349-escape\" 2>/dev/null; then exit 99; fi; \
+               fi; \
+             done",
+            ws.display()
+        );
+        let (bwrap_exe, bwrap_args) = wrap_outer_sandbox(
+            &ok_cfg,
+            std::path::Path::new("/usr/bin/sh"),
+            &[
+                std::ffi::OsString::from("-c"),
+                std::ffi::OsString::from(probe_script),
+            ],
+        )
+        .unwrap();
+        let out = std::process::Command::new(bwrap_exe)
+            .args(bwrap_args)
+            .output()
+            .expect("spawn live bwrap probe");
+        assert!(
+            out.status.success(),
+            "live Linux bwrap probe failed (status={:?}): stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(ws.join("ok.txt").is_file());
+    }
+}
