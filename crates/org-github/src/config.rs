@@ -99,7 +99,7 @@ impl ValidatedApiBaseUrl {
         &self.canonical
     }
 
-    /// Joins an API endpoint path starting with `/` (e.g. `/app/installations/1/access_tokens`).
+    /// Joins an API endpoint path starting with `/` (e.g. `/repos/acme/app/pulls`).
     pub fn endpoint(&self, api_path: &str) -> Result<String, GitHubError> {
         if !api_path.starts_with('/') || !is_safe_url_chars(api_path) {
             return Err(GitHubError::InvalidEndpoint(
