@@ -407,7 +407,7 @@ struct PreparedSessionLaunch {
     attachments_root: PathBuf,
     tmpdir: PathBuf,
     binding_file: PathBuf,
-    materialized_credential_file: Option<PathBuf>,
+    materialized_credential_cleanup: Option<crate::host_auth::MaterializedCredentialCleanup>,
     vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,
     preset_cfg: PresetConfig,
     spec_hash: String,

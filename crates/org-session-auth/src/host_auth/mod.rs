@@ -21,7 +21,8 @@ pub use detect::{
 };
 pub use materialize::{
     is_plain_relative_path, materialize_vault_config_credential, remove_vault_config_credential,
-    MaterializeError, MaterializedCredential, MAX_VAULT_CONFIG_CRED_BYTES,
+    MaterializeError, MaterializedCredential, MaterializedCredentialCleanup,
+    MAX_VAULT_CONFIG_CRED_BYTES,
 };
 
 use crate::credentials::{

@@ -328,7 +328,7 @@ pub(crate) struct PumpContext {
     pub stop_plan: org_agent_runtime::StopPlan,
     pub cleanup_paths: Vec<org_agent_runtime::CleanupPath>,
     pub binding_file: std::path::PathBuf,
-    pub materialized_credential_file: Option<std::path::PathBuf>,
+    pub materialized_credential_cleanup: Option<crate::host_auth::MaterializedCredentialCleanup>,
     /// Zeroizing vault credential values extracted at launch so live replies, approvals, and
     /// durable history always redact active provider tokens alongside session binding tokens.
     pub vault_redaction_secrets: Vec<zeroize::Zeroizing<String>>,

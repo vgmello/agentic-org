@@ -364,3 +364,162 @@ fn multibyte_pty_error_truncation_never_panics_and_preserves_utf8() {
     assert!(out.len() <= MAX_ERROR_DETAIL_BYTES);
     assert!(!out.contains("sk-ant-1234567890"));
 }
+
+#[test]
+fn agy_pty_concurrent_submit_code_conflicts_without_destroying_inflight_enrollment() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready_marker = dir.path().join("ready");
+    let release_marker = dir.path().join("release");
+    let fake_agy = write_script(
+        dir.path(),
+        "fake-agy-slow-submit",
+        &format!(
+            r#"#!/bin/sh
+gemini_dir=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--gemini-dir" ]; then
+    gemini_dir="$2"
+    shift 2
+    continue
+  fi
+  shift
+done
+echo "  https://accounts.google.com/o/oauth2/auth?state=concurrent"
+read -r pasted
+: > "{ready}"
+i=0
+while [ ! -f "{release}" ] && [ "$i" -lt 200 ]; do
+  sleep 0.02
+  i=$((i + 1))
+done
+mkdir -p "$gemini_dir/antigravity-cli"
+printf '%s' '{{"access_token":"ya29.concurrent-ok"}}' > "$gemini_dir/antigravity-cli/antigravity-oauth-token"
+exit 0
+"#,
+            ready = ready_marker.display(),
+            release = release_marker.display(),
+        ),
+    );
+
+    let vault = CredentialVault::new(
+        dir.path().to_path_buf(),
+        "org-1",
+        "office-1",
+        Some([0x88u8; 32]),
+    );
+    let mgr = Arc::new(EnrollmentManager::with_timeout(
+        vault.clone(),
+        dir.path().join("enroll-tmp"),
+        Arc::new(CliEnrollmentDriver::with_agy_binary(fake_agy)),
+        Duration::from_secs(60),
+    ));
+
+    let started = mgr.start("owner-1", "conn-conc", "agy").unwrap();
+    let enroll_dir = mgr.temp_dir_for(&started.login_id);
+
+    let mgr_t1 = Arc::clone(&mgr);
+    let login_id_t1 = started.login_id.clone();
+    let t1 = std::thread::spawn(move || {
+        mgr_t1.submit_code("owner-1", "conn-conc", &login_id_t1, "code-first")
+    });
+
+    // Wait until thread 1's submission has reached the live PTY child.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready_marker.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for first submit_code to reach PTY child"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Concurrent second submit_code must conflict without mutating state or wiping temp_dir.
+    let second = mgr.submit_code("owner-1", "conn-conc", &started.login_id, "code-second");
+    assert!(
+        matches!(second, Err(EnrollmentVaultError::Conflict(_))),
+        "expected Conflict for concurrent submit_code, got: {second:?}"
+    );
+    assert!(
+        enroll_dir.exists(),
+        "concurrent Conflict must not wipe the in-flight temp_dir"
+    );
+    let polled = mgr
+        .status("owner-1", "conn-conc", &started.login_id)
+        .unwrap();
+    assert_eq!(polled.state, EnrollmentState::AwaitingCode);
+
+    // Release the first submission and confirm it completes cleanly and wraps the token.
+    fs::write(&release_marker, b"go").unwrap();
+    let first = t1.join().unwrap().unwrap();
+    assert_eq!(first.state, EnrollmentState::Completed);
+    assert!(!enroll_dir.exists());
+    assert_eq!(
+        vault
+            .load_unwrapped("conn-conc")
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        br#"{"access_token":"ya29.concurrent-ok"}"#
+    );
+}
+
+#[test]
+fn agy_pty_runner_concurrent_submit_conflict_preserves_active_handle_for_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("agy.pid");
+    let ready_marker = dir.path().join("ready");
+    let fake_agy = write_script(
+        dir.path(),
+        "fake-agy-runner-conc",
+        &format!(
+            r#"#!/bin/sh
+echo "$$" > "{pid}"
+echo "  https://accounts.google.com/o/oauth2/auth?state=runner-conc"
+read -r _
+: > "{ready}"
+sleep 30
+"#,
+            pid = pid_file.display(),
+            ready = ready_marker.display(),
+        ),
+    );
+
+    let temp_dir = dir.path().join("enroll-runner");
+    fs::create_dir_all(&temp_dir).unwrap();
+    fs::set_permissions(&temp_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let runner = Arc::new(AgyPtyRunner::new(AgyBinarySource::Explicit(fake_agy)));
+    let _prompt = runner.start(&temp_dir).unwrap();
+    let pid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    let runner_t1 = Arc::clone(&runner);
+    let temp_t1 = temp_dir.clone();
+    let t1 = std::thread::spawn(move || runner_t1.submit_code(&temp_t1, "code-1"));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready_marker.exists() {
+        assert!(Instant::now() < deadline, "timed out waiting for PTY child");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Direct concurrent submit_code on the runner returns Conflict AND leaves `active` intact.
+    let second = runner.submit_code(&temp_dir, "code-2");
+    assert!(matches!(second, Err(EnrollmentVaultError::Conflict(_))));
+    assert!(
+        org_platform::posix::process_exists(pid),
+        "live child must remain tracked after concurrent Conflict"
+    );
+
+    // Subsequent cancel must still locate the active handle, terminate, and reap the child.
+    runner.cancel(&temp_dir);
+    let first = t1.join().unwrap();
+    assert!(matches!(first, Err(EnrollmentVaultError::Conflict(_))));
+    assert!(
+        !org_platform::posix::process_exists(pid),
+        "cancel must terminate and reap the live child even after a concurrent submit Conflict"
+    );
+}

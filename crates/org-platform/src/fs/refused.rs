@@ -177,6 +177,10 @@ pub(super) fn remove_symlink_at(_dir: &File, _name: &std::ffi::OsStr) -> io::Res
     refused()
 }
 
+pub(super) fn remove_regular_file_at(_dir: &File, _name: &std::ffi::OsStr) -> io::Result<bool> {
+    refused()
+}
+
 pub(super) fn paths_case_insensitive_by_default() -> bool {
     false
 }
@@ -429,6 +433,15 @@ mod tests {
         assert!(
             fs::symlink_metadata(dir.path().join("kept")).is_ok(),
             "an existing symlink is never removed"
+        );
+        fs::write(dir.path().join("regular"), b"data").unwrap();
+        assert_refused(super::remove_regular_file_at(
+            &held,
+            std::ffi::OsStr::new("regular"),
+        ));
+        assert!(
+            dir.path().join("regular").exists(),
+            "an existing regular file is never removed"
         );
     }
 }

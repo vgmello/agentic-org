@@ -27,15 +27,34 @@ impl std::fmt::Display for MaterializeError {
 
 impl std::error::Error for MaterializeError {}
 
+/// Descriptor-pinned cleanup handle for a materialized vault config credential file.
+///
+/// Always removes the credential via [`remove_vault_config_credential`] (`OwnerOnlyDir`
+/// traversal + `unlinkat` on a verified regular file), never via path-based `remove_file`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaterializedCredentialCleanup {
+    runtime_dir: PathBuf,
+    isolated_rel: String,
+    cred_rel: String,
+}
+
+impl MaterializedCredentialCleanup {
+    /// Removes the materialized credential file safely via [`remove_vault_config_credential`].
+    pub fn remove(&self) -> Result<(), MaterializeError> {
+        remove_vault_config_credential(&self.runtime_dir, &self.isolated_rel, &self.cred_rel)
+    }
+}
+
 /// Paths produced by [`materialize_vault_config_credential`] plus an RAII cleanup guard.
 ///
-/// Dropping this guard before calling [`Self::disarm`] immediately unlinks the materialized
-/// credential file so failed launches never leave plaintext secrets on disk.
+/// Dropping this guard before calling [`Self::disarm`] immediately removes the materialized
+/// credential file via [`remove_vault_config_credential`] so failed launches never leave
+/// plaintext secrets on disk or follow symlinks.
 #[derive(Debug)]
 pub struct MaterializedCredential {
     config_dir: PathBuf,
     credential_file: PathBuf,
-    cleanup_on_drop: bool,
+    cleanup: Option<MaterializedCredentialCleanup>,
 }
 
 impl MaterializedCredential {
@@ -49,17 +68,19 @@ impl MaterializedCredential {
         &self.credential_file
     }
 
-    /// Transfers cleanup ownership to the live session pump and returns the materialized file path.
-    pub fn disarm(mut self) -> PathBuf {
-        self.cleanup_on_drop = false;
-        self.credential_file.clone()
+    /// Transfers cleanup ownership to the live session pump and returns the descriptor-pinned
+    /// cleanup handle.
+    pub fn disarm(mut self) -> MaterializedCredentialCleanup {
+        self.cleanup
+            .take()
+            .expect("MaterializedCredential cleanup handle is present before disarm")
     }
 }
 
 impl Drop for MaterializedCredential {
     fn drop(&mut self) {
-        if self.cleanup_on_drop {
-            let _ = std::fs::remove_file(&self.credential_file);
+        if let Some(cleanup) = self.cleanup.take() {
+            let _ = cleanup.remove();
         }
     }
 }
@@ -99,7 +120,7 @@ pub fn materialize_vault_config_credential(
     let mut dir = OwnerOnlyDir::open(&canon_runtime, uid).map_err(|_| {
         MaterializeError::Io("agent runtime directory failed owner-only verification")
     })?;
-    let mut config_dir = canon_runtime;
+    let mut config_dir = canon_runtime.clone();
     for comp in Path::new(isolated_rel).components() {
         let Component::Normal(seg) = comp else {
             return Err(MaterializeError::InvalidPath(
@@ -141,12 +162,17 @@ pub fn materialize_vault_config_credential(
     Ok(MaterializedCredential {
         config_dir,
         credential_file,
-        cleanup_on_drop: true,
+        cleanup: Some(MaterializedCredentialCleanup {
+            runtime_dir: canon_runtime,
+            isolated_rel: isolated_rel.to_owned(),
+            cred_rel: cred_rel.to_owned(),
+        }),
     })
 }
 
 /// Safely removes a previously materialized `<runtime_dir>/<isolated_rel>/<cred_rel>` file if it
-/// exists as a regular file beneath owner-only directories (never following symlinks).
+/// exists as a regular file beneath owner-only directories (never following symlinks). Every
+/// directory hop and the final regular-file unlink execute on open [`OwnerOnlyDir`] descriptors.
 pub fn remove_vault_config_credential(
     runtime_dir: &Path,
     isolated_rel: &str,
@@ -157,47 +183,68 @@ pub fn remove_vault_config_credential(
             "invalid relative vault config credential path",
         ));
     }
-    let Ok(canon_runtime) = runtime_dir.canonicalize() else {
-        return Ok(());
+    let canon_runtime = match runtime_dir.canonicalize() {
+        Ok(p) => p,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => {
+            return Err(MaterializeError::Io(
+                "could not resolve agent runtime directory",
+            ));
+        }
     };
     let uid = org_platform::fs::effective_uid()
         .map_err(|_| MaterializeError::Io("could not determine effective uid"))?;
-    let Ok(mut dir) = OwnerOnlyDir::open(&canon_runtime, uid) else {
-        return Ok(());
+    let mut dir = match OwnerOnlyDir::open(&canon_runtime, uid) {
+        Ok(d) => d,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => {
+            return Err(MaterializeError::Io(
+                "agent runtime directory failed owner-only verification",
+            ));
+        }
     };
-    let mut full = canon_runtime;
     for comp in Path::new(isolated_rel).components() {
         let Component::Normal(seg) = comp else {
-            return Ok(());
+            return Err(MaterializeError::InvalidPath(
+                "invalid isolated config directory segment",
+            ));
         };
-        let Ok(next) = dir.open_child(seg, uid) else {
-            return Ok(());
+        dir = match dir.open_child(seg, uid) {
+            Ok(next) => next,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => {
+                return Err(MaterializeError::Io(
+                    "agent config directory failed owner-only verification",
+                ));
+            }
         };
-        dir = next;
-        full.push(seg);
     }
     let cred_path = Path::new(cred_rel);
     if let Some(parent) = cred_path.parent() {
         for comp in parent.components() {
             let Component::Normal(seg) = comp else {
-                return Ok(());
+                return Err(MaterializeError::InvalidPath(
+                    "invalid credential parent segment",
+                ));
             };
-            let Ok(next) = dir.open_child(seg, uid) else {
-                return Ok(());
+            dir = match dir.open_child(seg, uid) {
+                Ok(next) => next,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(_) => {
+                    return Err(MaterializeError::Io(
+                        "credential subdirectory failed owner-only verification",
+                    ));
+                }
             };
-            dir = next;
-            full.push(seg);
         }
     }
     let Some(file_name) = cred_path.file_name() else {
-        return Ok(());
+        return Err(MaterializeError::InvalidPath(
+            "invalid credential file name",
+        ));
     };
-    full.push(file_name);
-    let Ok(meta) = std::fs::symlink_metadata(&full) else {
-        return Ok(());
-    };
-    if meta.file_type().is_file() {
-        let _ = std::fs::remove_file(&full);
-    }
+    dir.remove_regular_file(file_name).map_err(|_| {
+        MaterializeError::Io("refused to remove non-regular or inaccessible credential entry")
+    })?;
     Ok(())
 }

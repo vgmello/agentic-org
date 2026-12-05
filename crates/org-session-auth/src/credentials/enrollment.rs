@@ -212,6 +212,25 @@ pub(super) struct ActiveEnrollment {
     pub(super) message: Option<String>,
     pub(super) expires_at_ms: u64,
     pub(super) expires_at_rfc3339: String,
+    pub(super) submitting: bool,
+}
+
+struct SubmittingGuard<'a> {
+    sessions: &'a Mutex<HashMap<String, ActiveEnrollment>>,
+    login_id: &'a str,
+    armed: bool,
+}
+
+impl Drop for SubmittingGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(entry) = sessions.get_mut(self.login_id) {
+            entry.submitting = false;
+        }
+    }
 }
 
 impl ActiveEnrollment {
@@ -330,6 +349,7 @@ impl EnrollmentManager {
                     message: None,
                     expires_at_ms,
                     expires_at_rfc3339: format_rfc3339_ms(expires_at_ms),
+                    submitting: false,
                 },
             );
             expired
@@ -386,7 +406,7 @@ impl EnrollmentManager {
             let expired = Self::expire_stale_locked(&mut sessions, now);
             let target =
                 match find_owned_mut(&mut sessions, owner_member_id, connection_id, login_id) {
-                    Ok(entry) if entry.is_terminal() => Ok(Ok(entry.view())),
+                    Ok(entry) if entry.is_terminal() || entry.submitting => Ok(Ok(entry.view())),
                     Ok(entry) => Ok(Err((entry.provider.clone(), entry.temp_dir.clone()))),
                     Err(err) => Err(err),
                 };
@@ -426,14 +446,27 @@ impl EnrollmentManager {
                             "enrollment session is already finished".to_owned(),
                         ));
                     }
+                    if entry.submitting {
+                        return Err(EnrollmentVaultError::Conflict(
+                            "enrollment code submission is already in progress".to_owned(),
+                        ));
+                    }
+                    entry.submitting = true;
                     Ok((entry.provider.clone(), entry.temp_dir.clone()))
                 });
             (target, expired)
         };
         self.cleanup_cancelled(expired);
         let (provider, temp_dir) = target?;
+        let mut guard = SubmittingGuard {
+            sessions: &self.sessions,
+            login_id,
+            armed: true,
+        };
         let outcome = self.driver.submit_code(&provider, &temp_dir, validated);
-        self.apply_outcome(owner_member_id, connection_id, login_id, outcome, true)
+        let res = self.apply_outcome(owner_member_id, connection_id, login_id, outcome, true);
+        guard.armed = false;
+        res
     }
 
     /// Cancels an enrollment, terminates any active login subprocess, and immediately wipes its
@@ -496,6 +529,9 @@ impl EnrollmentManager {
                         return Err(err);
                     }
                 };
+            if reject_if_terminal {
+                entry.submitting = false;
+            }
             if entry.is_terminal() {
                 cleanup.push((entry.provider.clone(), entry.temp_dir.clone()));
                 let res = if reject_if_terminal {

@@ -116,7 +116,9 @@ struct LivePtyChild {
     child: Child,
     controller: File,
     output: Zeroizing<Vec<u8>>,
-    reaped: bool,
+    /// Serializes reaping (`try_wait` / `wait`) against external process-group signals so
+    /// `ActiveHandle::cancel` can never signal `pid` after the child has been reaped.
+    reaped: Arc<Mutex<bool>>,
 }
 
 impl LivePtyChild {
@@ -139,12 +141,13 @@ impl LivePtyChild {
     }
 
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        if self.reaped {
+        let mut reaped = self.reaped.lock().unwrap_or_else(|p| p.into_inner());
+        if *reaped {
             return Ok(None);
         }
         match self.child.try_wait()? {
             Some(status) => {
-                self.reaped = true;
+                *reaped = true;
                 Ok(Some(status))
             }
             None => Ok(None),
@@ -154,27 +157,37 @@ impl LivePtyChild {
     /// Single teardown choke-point: terminates the child process group (`SIGTERM`, short grace,
     /// then `SIGKILL`) and reaps the child so no `agy acp --login` process is ever orphaned.
     fn terminate_and_reap(&mut self) {
-        if self.reaped {
-            return;
-        }
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
-            self.reaped = true;
-            return;
-        }
         let pid = self.child.id();
-        let _ = org_platform::posix::terminate_group(pid);
+        {
+            let mut reaped = self.reaped.lock().unwrap_or_else(|p| p.into_inner());
+            if *reaped {
+                return;
+            }
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                *reaped = true;
+                return;
+            }
+            let _ = org_platform::posix::terminate_group(pid);
+        }
         let grace_deadline = Instant::now() + TERM_GRACE;
         while Instant::now() < grace_deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                self.reaped = true;
+            if matches!(self.try_wait(), Ok(Some(_))) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        let mut reaped = self.reaped.lock().unwrap_or_else(|p| p.into_inner());
+        if *reaped {
+            return;
+        }
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            *reaped = true;
+            return;
+        }
         let _ = org_platform::posix::force_kill_group(pid);
         let _ = self.child.kill();
         let _ = self.child.wait();
-        self.reaped = true;
+        *reaped = true;
     }
 }
 
@@ -187,6 +200,7 @@ impl Drop for LivePtyChild {
 struct ActiveHandle {
     pid: u32,
     cancelled: AtomicBool,
+    reaped: Arc<Mutex<bool>>,
     inner: Mutex<Option<LivePtyChild>>,
 }
 
@@ -195,15 +209,21 @@ impl ActiveHandle {
         Self {
             pid: child.pid(),
             cancelled: AtomicBool::new(false),
+            reaped: Arc::clone(&child.reaped),
             inner: Mutex::new(Some(child)),
         }
     }
 
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        // Signal the process group immediately even if `submit_code` holds `inner` briefly,
-        // then reap if `inner` is still owned by the table.
-        let _ = org_platform::posix::terminate_group(self.pid);
+        // Signal the process group only while the child is still unreaped; holding `reaped`
+        // across `terminate_group` prevents signaling a recycled PID after a concurrent reap.
+        {
+            let reaped = self.reaped.lock().unwrap_or_else(|p| p.into_inner());
+            if !*reaped {
+                let _ = org_platform::posix::terminate_group(self.pid);
+            }
+        }
         if let Ok(mut guard) = self.inner.try_lock() {
             if let Some(mut live) = guard.take() {
                 live.terminate_and_reap();
@@ -334,30 +354,34 @@ impl AgyPtyRunner {
             ));
         };
 
-        let result = self.drive_submit(&handle, temp_dir, code);
-        self.active
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(temp_dir);
+        let live = {
+            let mut guard = handle.inner.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(live) = guard.take() else {
+                return Err(EnrollmentVaultError::Conflict(
+                    "agy login submission is already in progress".to_owned(),
+                ));
+            };
+            live
+        };
+
+        let result = self.drive_submit(&handle, live, temp_dir, code);
+        let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
+        if active
+            .get(temp_dir)
+            .is_some_and(|h| Arc::ptr_eq(h, &handle))
+        {
+            active.remove(temp_dir);
+        }
         result
     }
 
     fn drive_submit(
         &self,
         handle: &ActiveHandle,
+        mut live: LivePtyChild,
         temp_dir: &Path,
         code: &str,
     ) -> Result<EnrollmentOutcome, EnrollmentVaultError> {
-        let mut live = {
-            let mut guard = handle.inner.lock().unwrap_or_else(|p| p.into_inner());
-            let Some(live) = guard.take() else {
-                return Err(EnrollmentVaultError::Conflict(
-                    "agy login process is no longer active".to_owned(),
-                ));
-            };
-            live
-        };
-
         if handle.cancelled.load(Ordering::SeqCst) {
             live.terminate_and_reap();
             return Err(EnrollmentVaultError::Conflict(
@@ -457,10 +481,14 @@ impl AgyPtyRunner {
             let output = Zeroizing::new(std::mem::take(&mut *live.output));
             *guard = None;
             drop(guard);
-            self.active
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(temp_dir);
+            let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
+            if active
+                .get(temp_dir)
+                .is_some_and(|h| Arc::ptr_eq(h, &handle))
+            {
+                active.remove(temp_dir);
+            }
+            drop(active);
             if status.success() {
                 if let Ok(token_bytes) = read_agy_token_file(temp_dir) {
                     return Ok(EnrollmentOutcome::Completed {
@@ -519,7 +547,8 @@ fn spawn_agy_login(binary: &Path, canon_temp: &Path) -> Result<LivePtyChild, Enr
             EnrollmentVaultError::Io("could not allocate pseudo-terminal for agy login".to_owned())
         })?;
     // Disable PTY echo so pasted authorization codes / callback URLs are never reflected back.
-    let _ = org_platform::posix::disable_terminal_echo(&terminal_fd);
+    org_platform::posix::disable_terminal_echo(&terminal_fd)
+        .map_err(|_| EnrollmentVaultError::Io("could not disable PTY terminal echo".to_owned()))?;
     org_platform::posix::set_nonblocking(&controller_fd, true).map_err(|_| {
         EnrollmentVaultError::Io("could not configure non-blocking PTY controller".to_owned())
     })?;
@@ -564,7 +593,7 @@ fn spawn_agy_login(binary: &Path, canon_temp: &Path) -> Result<LivePtyChild, Enr
         child,
         controller: File::from(controller_fd),
         output: Zeroizing::new(Vec::new()),
-        reaped: false,
+        reaped: Arc::new(Mutex::new(false)),
     })
 }
 

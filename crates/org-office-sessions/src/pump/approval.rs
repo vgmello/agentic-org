@@ -603,8 +603,8 @@ pub(crate) fn finalize_child(
             },
         ),
     };
-    if let Some(path) = &ctx.materialized_credential_file {
-        let _ = std::fs::remove_file(path);
+    if let Some(cleanup) = &ctx.materialized_credential_cleanup {
+        let _ = cleanup.remove();
     }
     let _ = session.on_exit(exit_info, Instant::now());
     // Purge every leftover turn-scoped staged attachment directory on child exit/crash/stop (`TASK-98.3` AC #3).

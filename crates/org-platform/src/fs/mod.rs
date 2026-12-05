@@ -389,6 +389,13 @@ impl OwnerOnlyDir {
     pub fn remove_symlink(&self, name: &std::ffi::OsStr) -> io::Result<bool> {
         native::remove_symlink_at(&self.dir, name)
     }
+
+    /// Descriptor-pinned removal of a regular file `name` inside this directory via
+    /// `fstatat(AT_SYMLINK_NOFOLLOW)` + `unlinkat`. Returns `Ok(true)` if removed, `Ok(false)` if
+    /// missing, and refuses symlinks, directories, or other non-regular entries without unlinking.
+    pub fn remove_regular_file(&self, name: &std::ffi::OsStr) -> io::Result<bool> {
+        native::remove_regular_file_at(&self.dir, name)
+    }
 }
 
 /// Whether the build target's default filesystem folds case when matching deny patterns

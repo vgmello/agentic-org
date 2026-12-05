@@ -110,10 +110,11 @@ pub(super) use super::shared::{
     create_owner_only_dir, create_owner_only_dir_all, create_symlink, effective_uid,
     ensure_symlink_at, filesystem_usage, find_safe_setuid_root_executable_in_dirs,
     is_safe_executable_file, open_nofollow_ro, open_or_create_owner_only_child,
-    open_owner_only_child, open_owner_only_dir, remove_symlink_at, resolve_safe_executable_file,
-    set_owner_only_dir, set_owner_read_only_dir, set_owner_read_only_dir_handle,
-    verify_owner_only_ancestors, verify_owner_only_dir, verify_owner_only_file,
-    write_owner_only_file, write_owner_read_only_file, write_owner_read_only_file_at,
+    open_owner_only_child, open_owner_only_dir, remove_regular_file_at, remove_symlink_at,
+    resolve_safe_executable_file, set_owner_only_dir, set_owner_read_only_dir,
+    set_owner_read_only_dir_handle, verify_owner_only_ancestors, verify_owner_only_dir,
+    verify_owner_only_file, write_owner_only_file, write_owner_read_only_file,
+    write_owner_read_only_file_at,
 };
 pub(super) use super::tree::{
     create_private_child_dir, find_named_subdir_paths_at, list_entry_names_at, measure_tree_at,

@@ -812,19 +812,72 @@ fn agy_subscription_cli_resolves_file_backed_vault_credential_without_env_var_an
         "RAII drop must unlink materialized credential file"
     );
 
-    // 5. Disarm preserves the file until explicit remove_vault_config_credential.
+    // 5. Disarm preserves the file until explicit cleanup handle removal.
     let kept =
         super::materialize_vault_config_credential(&runtime_dir, "gemini", cred_rel, &secret)
             .unwrap();
-    let kept_path = kept.disarm();
+    let kept_path = kept.credential_file().to_path_buf();
+    let cleanup = kept.disarm();
     assert!(kept_path.exists());
-    super::remove_vault_config_credential(&runtime_dir, "gemini", cred_rel).unwrap();
+    cleanup.remove().unwrap();
     assert!(!kept_path.exists());
 
-    // 6. Fail-closed adversarial cases: symlinks, traversal, empty/oversized secrets, corrupt vault.
+    // 5b. Symlink-swapped leaf or intermediate dir is refused on Drop and cleanup.remove()
+    // without touching the symlink target.
     let outside = dir.path().join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let victim = outside.join("victim.txt");
+    std::fs::write(&victim, b"must-survive").unwrap();
+
+    let guarded =
+        super::materialize_vault_config_credential(&runtime_dir, "gemini", cred_rel, &secret)
+            .unwrap();
+    let guarded_path = guarded.credential_file().to_path_buf();
+    std::fs::remove_file(&guarded_path).unwrap();
+    std::os::unix::fs::symlink(&victim, &guarded_path).unwrap();
+    drop(guarded);
+    assert!(
+        std::fs::symlink_metadata(&guarded_path).is_ok(),
+        "Drop must refuse removing a leaf symlink"
+    );
+    assert_eq!(std::fs::read(&victim).unwrap(), b"must-survive");
+    assert!(
+        cleanup.remove().is_err(),
+        "descriptor-pinned cleanup must fail closed on a leaf symlink"
+    );
+    assert_eq!(std::fs::read(&victim).unwrap(), b"must-survive");
+    std::fs::remove_file(&guarded_path).unwrap();
+
+    // Swapping an intermediate directory with a symlink to `outside` refuses cleanup without
+    // unlinking `outside/antigravity-oauth-token`.
+    let outside_nested = outside.join("antigravity-oauth-token");
+    std::fs::write(&outside_nested, b"must-survive-nested").unwrap();
+    let guarded_dir_swap =
+        super::materialize_vault_config_credential(&runtime_dir, "gemini", cred_rel, &secret)
+            .unwrap();
+    let sub_dir = runtime_dir.join("gemini/antigravity-cli");
+    std::fs::remove_dir_all(&sub_dir).unwrap();
+    std::os::unix::fs::symlink(&outside, &sub_dir).unwrap();
+    drop(guarded_dir_swap);
+    assert_eq!(
+        std::fs::read(&outside_nested).unwrap(),
+        b"must-survive-nested",
+        "Drop must never traverse an intermediate symlink"
+    );
+    assert!(
+        cleanup.remove().is_err(),
+        "cleanup.remove() must fail closed on an intermediate symlink"
+    );
+    assert_eq!(
+        std::fs::read(&outside_nested).unwrap(),
+        b"must-survive-nested"
+    );
+    std::fs::remove_file(&sub_dir).unwrap();
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::set_permissions(&sub_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // 6. Fail-closed adversarial cases: symlinks, traversal, empty/oversized secrets, corrupt vault.
 
     // Symlink at leaf file.
     std::os::unix::fs::symlink(outside.join("target"), &kept_path).unwrap();
